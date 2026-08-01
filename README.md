@@ -1,5 +1,7 @@
 # jepa-agent
 
+[![ci](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml)
+
 JEPA world models, planners, and environments for embodied agents.
 [Agentic Learning AI Lab](https://agenticlearning.ai), New York University.
 
