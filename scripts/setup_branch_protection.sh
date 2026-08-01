@@ -2,8 +2,14 @@
 # Apply branch protection to main. Requires GitHub Team (or public repo) and admin rights.
 #
 # Usage:
-#   bash scripts/setup_branch_protection.sh                    # defaults, approvals=0 (solo phase)
-#   bash scripts/setup_branch_protection.sh <owner/repo> 1     # once students contribute
+#   bash scripts/setup_branch_protection.sh [owner/repo] [approvals] [enforce_admins]
+#   bash scripts/setup_branch_protection.sh                              # defaults: 1 approval, admins enforced
+#   bash scripts/setup_branch_protection.sh agentic-learning-ai-lab/jepa-agent 1 false
+#                                                                        # setup phase: PI can bypass
+#
+# Review gate: approvals must come from a CODE OWNER (.github/CODEOWNERS), so only
+# code-owner approvals count. enforce_admins=false lets repo admins (org owners)
+# bypass the gate — use only during repo setup, then re-run with the default (true).
 #
 # Notes:
 # - required_linear_history stays FALSE: this repo merges with merge commits only
@@ -13,7 +19,8 @@
 set -euo pipefail
 
 REPO="${1:-agentic-learning-ai-lab/jepa-agent}"
-APPROVALS="${2:-0}"
+APPROVALS="${2:-1}"
+ENFORCE_ADMINS="${3:-true}"
 
 gh api --method PUT -H "Accept: application/vnd.github+json" \
   "repos/${REPO}/branches/main/protection" --input - <<EOF
@@ -28,10 +35,10 @@ gh api --method PUT -H "Accept: application/vnd.github+json" \
       {"context": "gitleaks"}
     ]
   },
-  "enforce_admins": true,
+  "enforce_admins": ${ENFORCE_ADMINS},
   "required_pull_request_reviews": {
     "required_approving_review_count": ${APPROVALS},
-    "require_code_owner_reviews": false,
+    "require_code_owner_reviews": true,
     "dismiss_stale_reviews": false
   },
   "restrictions": null,
@@ -42,4 +49,4 @@ gh api --method PUT -H "Accept: application/vnd.github+json" \
 }
 EOF
 
-echo "Branch protection applied to ${REPO}:main (required approvals: ${APPROVALS})."
+echo "Branch protection applied to ${REPO}:main (approvals: ${APPROVALS}, code-owner review required, enforce_admins: ${ENFORCE_ADMINS})."

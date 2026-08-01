@@ -1,4 +1,6 @@
-# Auto-requests review from the PI on every PR.
-# Add senior lab members for specific subtrees as the team grows, e.g.:
+# Code owners are the review gate: branch protection requires an approving review
+# from one of them on every PR (require_code_owner_reviews). A PR author's own
+# approval never counts, so PRs by a code owner need the other code owner.
+# Scope owners to subtrees as the team grows, e.g.:
 #   /src/jepa_agent/envs/  @<github-handle>
-* @renmengye
+* @renmengye @YingWANGG

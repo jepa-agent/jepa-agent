@@ -20,7 +20,8 @@ uv run pre-commit install
 ## Pull requests
 
 - All five CI checks must pass: `lint`, `types`, `test`, `lock`, `gitleaks`.
-- The PI is auto-requested for review (CODEOWNERS). Wait for approval before merging.
+- Every PR needs an approving review from a code owner (`.github/CODEOWNERS`),
+  who are auto-requested. Your own approval doesn't count, even as a code owner.
 - Fill in the PR template; update `CHANGELOG.md` under `[Unreleased]` for
   user-visible changes.
 
