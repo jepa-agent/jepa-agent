@@ -1,0 +1,7 @@
+# Root config. Per-paper configs in projects/<name>/configs compose on top of
+# this tree via `hydra.searchpath: [pkg://jepa_agent.configs]`.
+seed: 0
+wandb:
+  entity: nyu-mengye-group
+  project: null
+  mode: disabled

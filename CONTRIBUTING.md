@@ -1,0 +1,63 @@
+# Contributing
+
+## Setup
+
+```bash
+uv sync
+uv run pre-commit install
+```
+
+## Branching and merging
+
+- `main` is protected: all changes land via PR with green CI.
+- Branch off `main`: `feat/<topic>`, `fix/<topic>`, or `proj/<name>` for paper projects.
+- **Merge commits only — squash and rebase merges are disabled at the repo level.**
+  Commit hashes must stay shared with the private `-dev` mirror after the public flip
+  (see RELEASING.md); rewriting history breaks that permanently.
+- Keep long-lived branches fresh with `git merge main`, never rebase.
+- Never force-push a shared branch.
+
+## Pull requests
+
+- All five CI checks must pass: `lint`, `types`, `test`, `lock`, `gitleaks`.
+- The PI is auto-requested for review (CODEOWNERS). Wait for approval before merging.
+- Fill in the PR template; update `CHANGELOG.md` under `[Unreleased]` for
+  user-visible changes.
+
+## Style
+
+- `ruff` is the single source of truth for lint + formatting (line length 100).
+  `uv run ruff check --fix . && uv run ruff format .` before pushing.
+- Type hints are encouraged, not required; `uv run mypy` must pass (lenient config).
+- Imports are always absolute (`from jepa_agent...`). Code must work from an
+  installed wheel — no repo-root-relative paths, no `sys.path` hacks.
+
+## Tests
+
+| Tier | Marker | Where it runs | Command |
+| --- | --- | --- | --- |
+| unit | *(none)* | CI, every PR | `uv run pytest` |
+| env | `@pytest.mark.env` | CI (headless sims); self-skips if extra not installed | included in `uv run pytest` |
+| slow | `@pytest.mark.slow` | nightly / manual | `uv run pytest -m slow` |
+| gpu | `@pytest.mark.gpu` | cluster only, never CI | `uv run pytest -m gpu` |
+
+Every ported or new component lands with tests in the appropriate tier.
+
+## Dependencies
+
+- Runtime deps go into the optional extra that owns them (see the planned-extras
+  comment in `pyproject.toml`); dev-only tools go in the `dev` dependency group.
+- Regenerate the lockfile after any dependency change: `uv lock`. The `lock` CI
+  check fails the PR otherwise.
+
+## Experiments
+
+- **Don't edit code after launching a job** (lab wiki rule) — jobs run launch-time
+  code, not queue-time code. The phase-4 launcher will snapshot code per run.
+- W&B: entity `nyu-mengye-group`, always config-driven (`wandb.*` keys in the hydra
+  config) — never hardcode project names in code.
+
+## Confidentiality
+
+Research is confidential until published. See SECURITY.md for the never-commit list —
+remember that today's private history becomes public at first release.

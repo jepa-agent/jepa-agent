@@ -1,0 +1,4 @@
+# Auto-requests review from the PI on every PR.
+# Add senior lab members for specific subtrees as the team grows, e.g.:
+#   /src/jepa_agent/envs/  @<github-handle>
+* @renmengye

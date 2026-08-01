@@ -1,0 +1,36 @@
+# CLAUDE.md
+
+JEPA world models, planners, and environments for embodied agents. Currently scaffold-phase:
+`docs/roadmap.md` says what exists vs. what is planned — check it before assuming
+a module exists.
+
+## Commands
+
+```bash
+uv sync                                          # setup (.venv + dev tools)
+uv run pytest                                    # tests (slow/gpu excluded by default)
+uv run ruff check --fix . && uv run ruff format .
+uv run mypy
+uv run pre-commit run --all-files
+```
+
+## Layout
+
+- `src/jepa_agent/` — installable src-layout package; hydra configs are packaged at
+  `src/jepa_agent/configs` and composed via `pkg://jepa_agent.configs`.
+- `projects/<name>/` — per-paper entry points/configs; import from `jepa_agent` only.
+- `scripts/` — operational scripts and cluster launchers, always committed.
+- `tests/` — tiers via markers: unmarked unit, `env`, `slow`, `gpu`.
+
+## Hard rules
+
+- **Merge commits only** — never rebase, squash, or force-push. History must stay
+  identical with the private `-dev` mirror (RELEASING.md).
+- Never commit secrets, personal cluster paths, or files >500 KB (SECURITY.md has
+  the full list). This private repo's history goes public at first release.
+- Imports are absolute (`from jepa_agent...`); code must work from an installed
+  wheel — no repo-root-relative paths.
+- Dependency changes: add to the owning extra / dev group in `pyproject.toml`,
+  then regenerate with `uv lock` (the `lock` CI check enforces this).
+- Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+- W&B settings are config-driven (`wandb.*` keys); never hardcode project names.
