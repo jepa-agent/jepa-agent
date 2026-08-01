@@ -1,0 +1,127 @@
+from collections.abc import Mapping
+from typing import Any
+
+import numpy as np
+import pytest
+
+from jepa_agent.envs import (
+    AgentEnv,
+    BaseEnvWrapper,
+    DynamicsShift,
+    EvalResult,
+    ShiftSpec,
+    VisualShift,
+    stack_obs_dicts,
+)
+
+STATE_DIM = 3
+OBS_SHAPE = (4, 4, 3)
+
+
+class ScriptedEnv(BaseEnvWrapper):
+    """Deterministic dummy env: state increments by the action each step."""
+
+    SUPPORTED_SHIFT_AXES = frozenset({"visual"})
+
+    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
+        rs = np.random.RandomState(seed)
+        return rs.rand(STATE_DIM), rs.rand(STATE_DIM)
+
+    def prepare(
+        self, seed: int, init_state: np.ndarray
+    ) -> tuple[dict[str, np.ndarray], np.ndarray]:
+        self._state = init_state.astype(np.float64)
+        return {"visual": np.zeros(OBS_SHAPE)}, self._state.copy()
+
+    def step_multiple(
+        self, actions: np.ndarray
+    ) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray, dict[str, Any]]:
+        states = []
+        for action in actions:
+            self._state = self._state + action
+            states.append(self._state.copy())
+        num_steps = len(actions)
+        obses = {"visual": np.ones((num_steps, *OBS_SHAPE))}
+        return (
+            obses,
+            np.zeros(num_steps),
+            np.zeros(num_steps, dtype=bool),
+            {"state": np.stack(states)},
+        )
+
+    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
+        dist = float(np.linalg.norm(goal_state - cur_state))
+        return EvalResult(success=dist < 0.1, metrics={"state_dist": dist})
+
+
+class NotAnEnv:
+    def prepare(self, seed: int, init_state: np.ndarray) -> None:
+        pass
+
+
+def test_scripted_env_satisfies_protocol() -> None:
+    assert isinstance(ScriptedEnv(), AgentEnv)
+
+
+def test_incomplete_class_fails_protocol() -> None:
+    assert not isinstance(NotAnEnv(), AgentEnv)
+
+
+def test_shift_spec_axes() -> None:
+    assert ShiftSpec().axes == ()
+    spec = ShiftSpec(visual=VisualShift(color="red"), dynamics=DynamicsShift(density_scale=1.5))
+    assert spec.axes == ("visual", "dynamics")
+
+
+def test_unsupported_shift_axis_raises() -> None:
+    with pytest.raises(ValueError, match="dynamics"):
+        ScriptedEnv(shift=ShiftSpec(dynamics=DynamicsShift(damping_scale=2.0)))
+
+
+def test_supported_shift_axis_accepted() -> None:
+    env = ScriptedEnv(shift=ShiftSpec(visual=VisualShift(color="red")))
+    assert env.shift.visual is not None
+    assert env.shift.visual.color == "red"
+
+
+def test_update_env_opt_in() -> None:
+    with pytest.raises(NotImplementedError):
+        ScriptedEnv().update_env({"color": "red"})
+
+
+def test_rollout_prepends_initial_frame() -> None:
+    env = ScriptedEnv()
+    init_state = np.zeros(STATE_DIM)
+    actions = np.ones((5, STATE_DIM))
+    obses, states = env.rollout(seed=0, init_state=init_state, actions=actions)
+    assert obses["visual"].shape == (6, *OBS_SHAPE)
+    assert states.shape == (6, STATE_DIM)
+    np.testing.assert_array_equal(states[0], init_state)
+    np.testing.assert_array_equal(states[-1], np.full(STATE_DIM, 5.0))
+    # first frame comes from prepare (zeros), later frames from step_multiple (ones)
+    assert obses["visual"][0].sum() == 0
+    assert obses["visual"][1:].min() == 1
+
+
+def test_eval_result() -> None:
+    env = ScriptedEnv()
+    goal = np.zeros(STATE_DIM)
+    result = env.eval_state(goal, np.zeros(STATE_DIM))
+    assert result.success
+    assert result.metrics["state_dist"] == 0.0
+    assert not env.eval_state(goal, np.ones(STATE_DIM)).success
+
+
+def test_stack_obs_dicts() -> None:
+    dcts: list[Mapping[str, np.ndarray]] = [
+        {"visual": np.full(OBS_SHAPE, i), "proprio": np.full(2, i)} for i in range(3)
+    ]
+    stacked = stack_obs_dicts(dcts)
+    assert stacked["visual"].shape == (3, *OBS_SHAPE)
+    assert stacked["proprio"].shape == (3, 2)
+    np.testing.assert_array_equal(stacked["proprio"][:, 0], np.arange(3))
+
+
+def test_stack_obs_dicts_empty_raises() -> None:
+    with pytest.raises(ValueError, match="empty"):
+        stack_obs_dicts([])
