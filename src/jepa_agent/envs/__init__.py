@@ -7,14 +7,16 @@ The interface contract lives in :mod:`jepa_agent.envs.core`; concrete env famili
 from jepa_agent.envs.core import (
     AgentEnv,
     BaseEnvWrapper,
-    DynamicsShift,
     EvalResult,
-    LayoutShift,
     ObsDict,
+    stack_obs_dicts,
+)
+from jepa_agent.envs.shifts import (
+    DynamicsShift,
+    LayoutShift,
     ShapeShift,
     ShiftSpec,
     VisualShift,
-    stack_obs_dicts,
 )
 
 __all__ = [

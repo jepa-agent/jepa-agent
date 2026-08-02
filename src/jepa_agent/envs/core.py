@@ -16,6 +16,8 @@ from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
 
+from jepa_agent.envs.shifts import ShiftSpec
+
 ObsDict = dict[str, np.ndarray]
 """Observation dict (e.g. {"visual": ..., "proprio": ...}). Single-frame when returned
 by ``prepare``; stacked along a leading time axis in trajectories."""
@@ -27,62 +29,6 @@ class EvalResult:
 
     success: bool
     metrics: dict[str, float]
-
-
-@dataclass(frozen=True)
-class ShapeShift:
-    """Object-shape shift (PushT block: "T", "I", "L", "Z", "square", "small_tee")."""
-
-    shape: str
-
-
-@dataclass(frozen=True)
-class VisualShift:
-    """Appearance shift: named colors and/or an image corruption ("blur", "snp1", ...)."""
-
-    color: str | None = None
-    agent_color: str | None = None
-    goal_color: str | None = None
-    corruption: str | None = None
-
-
-@dataclass(frozen=True)
-class DynamicsShift:
-    """Physics shift, consumed at MJCF build time (geom density, joint damping)."""
-
-    density_scale: float = 1.0
-    damping_scale: float = 1.0
-
-
-@dataclass(frozen=True)
-class LayoutShift:
-    """Per-episode maze layout, as a maze-spec string of the D4RL grid dialect."""
-
-    maze_spec: str
-
-
-@dataclass(frozen=True)
-class ShiftSpec:
-    """Typed bundle of the four distribution-shift axes; ``None`` means unshifted.
-
-    Replaces adajepa's stringly ``++env_kwargs_override`` dicts. Envs declare the
-    axes they support (``BaseEnvWrapper.SUPPORTED_SHIFT_AXES``) and constructing an
-    env with an unsupported axis raises immediately.
-    """
-
-    shape: ShapeShift | None = None
-    visual: VisualShift | None = None
-    dynamics: DynamicsShift | None = None
-    layout: LayoutShift | None = None
-
-    @property
-    def axes(self) -> tuple[str, ...]:
-        """Names of the axes that are set on this spec."""
-        return tuple(
-            name
-            for name in ("shape", "visual", "dynamics", "layout")
-            if getattr(self, name) is not None
-        )
 
 
 @runtime_checkable
