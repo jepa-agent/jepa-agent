@@ -8,6 +8,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `jepa_agent.envs.core`: the `AgentEnv` protocol, `ShiftSpec` distribution-shift
+  API, `EvalResult`, `BaseEnvWrapper`, and `stack_obs_dicts` (roadmap phase 1).
 - Repository scaffold: src-layout package with packaged hydra configs, tiered test
   setup, CI gates (lint/types/test/lock/gitleaks), pre-commit hooks, branch
   protection script, and governance docs.
