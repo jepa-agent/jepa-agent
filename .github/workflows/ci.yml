@@ -1,5 +1,5 @@
-# Job names (lint, types, test, lock, gitleaks) are required-check contexts in
-# branch protection — renaming a job requires updating scripts/setup_branch_protection.sh.
+# Job names (lint, types, test, test-extras, lock, gitleaks) are required-check contexts
+# in branch protection — renaming a job requires updating scripts/setup_branch_protection.sh.
 name: ci
 
 on:
@@ -47,6 +47,22 @@ jobs:
       - run: uv sync --locked
       # addopts in pyproject.toml already excludes the slow/gpu tiers
       - run: uv run pytest
+
+  # Heavier tier: everything behind the extras (torch, pymunk, torchcodec, ...).
+  # Relies on the uv cache to keep the CUDA torch wheels from re-downloading each run.
+  test-extras:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      # torchcodec loads FFmpeg shared libraries at import time.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: uv sync --locked --all-extras
+      - run: uv run pytest
+        env:
+          SDL_VIDEODRIVER: dummy
 
   lock:
     runs-on: ubuntu-latest

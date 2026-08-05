@@ -17,12 +17,37 @@ dependencies = [
 ]
 
 # Optional extras are added together with the code that needs them (see docs/roadmap.md).
-# Planned:
-#   envs-pusht : gymnasium, pymunk, pygame, shapely
-#   envs-maze  : gymnasium, mujoco>=3.2
-#   train      : torch, accelerate, wandb, submitit, hydra-submitit-launcher, einops
-#   eval       : lpips, scikit-image, imageio[ffmpeg]
-#   all        : union of the above
+# Still planned:
+#   envs-maze : gymnasium, mujoco>=3.2
+[project.optional-dependencies]
+envs-pusht = [
+    "gymnasium>=1.0",
+    # pymunk 7.x removed add_collision_handler and changed solver internals; exact
+    # physics reproduction of released adajepa checkpoints requires the 6.x line.
+    "pymunk>=6.8,<7",
+    "pygame>=2.5",
+    "shapely>=2",
+    # cv2 is load-bearing: render resize + visual-corruption pixels must match adajepa.
+    "opencv-python-headless>=4.10",
+]
+train = [
+    "torch>=2.6",
+    "torchvision>=0.21",
+    "torchcodec>=0.2",
+    "accelerate>=1.0",
+    "einops>=0.8",
+    "wandb>=0.19",
+    "tqdm>=4.66",
+    "submitit>=1.5",
+    "hydra-submitit-launcher>=1.2",
+]
+eval = [
+    "lpips>=0.1.4",
+    "scikit-image>=0.24",
+    "imageio[ffmpeg]>=2.34",
+    "pillow>=10",
+]
+all = ["jepa-agent[envs-pusht,train,eval]"]
 
 [dependency-groups]
 dev = [

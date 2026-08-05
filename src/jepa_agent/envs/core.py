@@ -1,8 +1,6 @@
 """Core environment interface: the contract between planners/evaluators and envs.
 
-This formalizes the duck-typed wrapper interface shared by the adajepa/DINO-WM
-lineage of environments without changing its shape. Design rationale and porting
-notes: docs/design/envs.md.
+Design rationale and porting notes: docs/design/envs.md.
 
 Boundary rule: numpy in, numpy out — torch tensors never cross the env boundary.
 """
@@ -73,8 +71,7 @@ class AgentEnv(Protocol):
 def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
     """Stack per-step obs dicts into one dict of (T, ...) arrays.
 
-    Numpy-only port of adajepa's ``aggregate_dct``; keys are taken from the first
-    dict and must be present in all of them.
+    Keys are taken from the first dict and must be present in all of them.
     """
     if not dcts:
         raise ValueError("cannot stack an empty sequence of obs dicts")
@@ -84,8 +81,8 @@ def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
 class BaseEnvWrapper(ABC):
     """Shared implementation for in-repo envs satisfying :class:`AgentEnv`.
 
-    Centralizes what adajepa duplicated across every wrapper: shift validation,
-    ``rollout`` composition, and initial-frame prepending.
+    Centralizes shift validation, ``rollout`` composition, and initial-frame
+    prepending.
     """
 
     SUPPORTED_SHIFT_AXES: ClassVar[frozenset[str]] = frozenset()
