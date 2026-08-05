@@ -1,0 +1,22 @@
+# The `model` group node consumed by jepa_agent.models.build.build_world_model.
+defaults:
+  - encoder: dino
+  - predictor: vit
+  - decoder: vqvae
+  - action_encoder: proprio
+  - proprio_encoder: proprio
+  - conditioning: feature_concat
+  - target: stopgrad
+  - _self_
+
+image_size: 224
+num_hist: 3
+num_pred: 1
+action_emb_dim: 10
+proprio_emb_dim: 10
+train_encoder: true
+train_predictor: true
+train_decoder: true
+# Regularizers compose into this dict:
+#   defaults: - model/regularizer@model.regularizers.vicreg: vicreg
+regularizers: {}

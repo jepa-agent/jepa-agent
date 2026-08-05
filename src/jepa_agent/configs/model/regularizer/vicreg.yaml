@@ -1,0 +1,3 @@
+_target_: jepa_agent.losses.VICReg
+std_coeff: 10.0
+cov_coeff: 1.0

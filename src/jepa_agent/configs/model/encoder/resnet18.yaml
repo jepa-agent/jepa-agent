@@ -1,0 +1,3 @@
+_target_: jepa_agent.models.encoders.ResNet18Encoder
+pretrained: true
+unit_norm: false
