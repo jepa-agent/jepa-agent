@@ -1,0 +1,69 @@
+"""Environment registry: name -> AgentEnv factory, plus gymnasium registration.
+
+``make_env`` is the single entry point for constructing an evaluation env from a
+name and a :class:`~jepa_agent.envs.shifts.ShiftSpec`. Third-party suites
+(ogbench, metaworld, libero, ...) plug in later as thin adapter wrappers with
+their own factory entries — never vendored code.
+"""
+
+import dataclasses
+from collections.abc import Callable
+from typing import Any
+
+import gymnasium
+
+from jepa_agent.envs.core import AgentEnv
+from jepa_agent.envs.corruption import CorruptionWrapper
+from jepa_agent.envs.shifts import ShiftSpec, VisualShift
+
+_FACTORIES: dict[str, Callable[..., AgentEnv]] = {}
+
+
+def register_env(name: str, factory: Callable[..., AgentEnv]) -> None:
+    if name in _FACTORIES:
+        raise ValueError(f"Env '{name}' is already registered")
+    _FACTORIES[name] = factory
+
+
+def make_env(name: str, shift: ShiftSpec | None = None, **kwargs: Any) -> AgentEnv:
+    """Build the named env under a shift; installs sensor-level wrappers.
+
+    Visual corruption is universal (any env with a ``"visual"`` obs key), so it
+    is stripped here and applied as a :class:`CorruptionWrapper` — an env's
+    "visual" axis support refers to renderer changes (colors), not corruption.
+    """
+    if name not in _FACTORIES:
+        raise ValueError(f"Unknown env '{name}'. Registered: {sorted(_FACTORIES)}")
+    corruption = None
+    if shift is not None and shift.visual is not None and shift.visual.corruption:
+        corruption = shift.visual.corruption
+        stripped = dataclasses.replace(shift.visual, corruption=None)
+        # Drop the visual axis entirely when corruption was its only field, so
+        # envs without renderer-color support still accept the shift.
+        visual: VisualShift | None = stripped
+        if stripped == VisualShift():
+            visual = None
+        shift = dataclasses.replace(shift, visual=visual)
+    env = _FACTORIES[name](shift=shift, **kwargs)
+    if corruption is not None:
+        env = CorruptionWrapper(env, corruption=corruption)
+    return env
+
+
+def _pusht_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.pusht.wrapper import PushTAgentEnv
+
+    return PushTAgentEnv(**kwargs)
+
+
+# PushT and PushObj share the environment class; PushObj differs only in the
+# dataset/goal segments (and shape shifts) driven from configs.
+register_env("pusht", _pusht_factory)
+register_env("pushobj", _pusht_factory)
+
+for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
+    gymnasium.register(
+        id=_gym_id,
+        entry_point="jepa_agent.envs.pusht.wrapper:PushTAgentEnv",
+        disable_env_checker=True,
+    )
