@@ -4,12 +4,13 @@ Shared by the trainer (``WorldModel.forward``) and test-time adaptation so both
 optimize the identical objective.
 """
 
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import torch
 import torch.nn.functional as F
 
-from jepa_agent.models.conditioning import ActionConditioner
+if TYPE_CHECKING:
+    from jepa_agent.models.conditioning import ActionConditioner
 
 
 class PredictionLosses(NamedTuple):
@@ -26,7 +27,7 @@ class PredictionLosses(NamedTuple):
 def prediction_loss(
     z_pred: torch.Tensor,
     z_tgt: torch.Tensor,
-    conditioner: ActionConditioner,
+    conditioner: "ActionConditioner",
 ) -> PredictionLosses:
     """Latent MSE between predictions and targets, excluding action dims.
 

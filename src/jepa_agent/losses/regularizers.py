@@ -8,15 +8,14 @@ disabling, or adding an anti-collapse technique is a config change.
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import torch
 import torch.nn.functional as F
 from torch import nn
 
-from jepa_agent.models.conditioning import ActionConditioner
-
 if TYPE_CHECKING:
+    from jepa_agent.models.conditioning import ActionConditioner
     from jepa_agent.models.world_model import WorldModel
 
 
@@ -33,7 +32,7 @@ class LossContext:
     z_tgt: torch.Tensor | None
     """Targets as built by the model's target strategy (detached or not)."""
 
-    conditioner: ActionConditioner
+    conditioner: "ActionConditioner"
     model: "WorldModel"
     """Escape hatch for structural access (e.g. ``model.encoder.agg``)."""
 
@@ -130,11 +129,12 @@ class Curvature(Regularizer):
                 f"got {features.shape[1]}"
             )
         if self.mode == "aggcos":
-            if not hasattr(model.encoder, "agg"):
+            encoder: Any = model.encoder
+            if not hasattr(encoder, "agg"):
                 raise ValueError("curvature mode 'aggcos' requires encoder.agg().")
             b, t, p, d = features.shape
             tokens = features.reshape(b * t, p, d)
-            z = model.encoder.agg(tokens).reshape(b, t, -1)
+            z = encoder.agg(tokens).reshape(b, t, -1)
             v1 = z[:, 1:-1] - z[:, :-2]
             v2 = z[:, 2:] - z[:, 1:-1]
         else:

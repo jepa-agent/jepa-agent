@@ -5,6 +5,7 @@ codebase (VWorldModel) so any drift in the refactored versions is caught here.
 """
 
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -158,7 +159,7 @@ def test_prediction_loss_without_proprio_is_zero_proprio_term():
 
 
 def test_target_strategies_detach_semantics():
-    model = SimpleNamespace(num_pred=1)
+    model = cast(Any, SimpleNamespace(num_pred=1))
     z = torch.randn(B, T, P, D, requires_grad=True) * 2
     stop = StopGradTarget().build_targets(model, {}, torch.zeros(1), z)
     online = OnlineTarget().build_targets(model, {}, torch.zeros(1), z)
