@@ -14,11 +14,12 @@ build/
 .ruff_cache/
 
 # Experiment outputs (hydra run dirs, logging, artifacts)
-outputs/
-multirun/
-wandb/
-checkpoints/
-data/
+# Root-anchored: package code lives in src/jepa_agent/data, tests in tests/data.
+/outputs/
+/multirun/
+/wandb/
+/checkpoints/
+/data/
 
 # OS / editor
 .DS_Store
