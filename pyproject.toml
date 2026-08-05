@@ -22,8 +22,7 @@ dependencies = [
 [project.optional-dependencies]
 envs-pusht = [
     "gymnasium>=1.0",
-    # pymunk 7.x removed add_collision_handler and changed solver internals; exact
-    # physics reproduction of released adajepa checkpoints requires the 6.x line.
+    # pymunk 7.x removed the add_collision_handler API the PushT env relies on.
     "pymunk>=6.8,<7",
     "pygame>=2.5",
     "shapely>=2",
