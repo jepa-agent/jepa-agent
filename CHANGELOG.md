@@ -8,6 +8,33 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `jepa_agent.planning`: planners (`GDPlanner`, `CEMPlanner`, `MPCPlanner` with a
+  clean `_target_`-based sub-planner config — no more in-place config mutation),
+  planning objectives (`last`/`all`/`staged` registry), `PlanEvaluator`
+  (side-by-side world-model/env rollouts, plots, videos), goal sources
+  (`dset`/`random_action`/`random_state`/`file`/`segments` registry), and
+  `PlanningSession` wiring it all together (roadmap phase 3).
+- `jepa_agent.planning.adajepa`: test-time adaptation (`AdaJEPATrainer`, sharing
+  `prediction_loss` with training and selecting parameters via the components'
+  `tta_parameters()` accessors) and the per-sample `AdaJEPAMPCPlanner` with
+  `recent<N>`/`hard<N>` replay buffers.
+- `jepa_agent.checkpoint`: state-dict-only checkpoint schema v1
+  (`torch.load(weights_only=True)`-safe) with per-component payloads, optimizer
+  states, and a config snapshot for rebuild-on-load.
+- `jepa_agent.envs.pusht`: the PushT/PushObj environment (physics preserved
+  verbatim) with shape/visual shift support; env-boundary `CorruptionWrapper`
+  (blur/salt-and-pepper/darken) driven by `ShiftSpec.visual.corruption`; env
+  registry with `make_env` plus gymnasium ids `jepa_agent/PushT-v0`,
+  `jepa_agent/PushObj-v0`.
+- `jepa_agent.envs.vector`: `VectorAgentEnv` protocol with `SyncVectorAgentEnv`
+  (per-sample `sub_env` views) and subprocess `AsyncVectorAgentEnv` built on
+  gymnasium.
+- `jepa_agent.data`: trajectory datasets (`TrajDataset`, `TrajSlicerDataset`,
+  train/val splitting), the PushT dataset with public normalization stats, and
+  torchcodec-backed `video_io.read_frames`.
+- Hydra config groups `model/**` (encoder, predictor, decoder, action/proprio
+  encoders, conditioning, target, regularizer) composed via
+  `build_world_model`; proprio and regularizers are ablatable from the CLI.
 - `jepa_agent.models`: world-model components (roadmap phase 2) — encoders
   (DINOv2, resnet18, from-scratch resnets, dummy), causal `ViTPredictor`
   (device-agnostic causal mask; multiple instances per process now work),

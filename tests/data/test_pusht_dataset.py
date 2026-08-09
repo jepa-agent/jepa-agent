@@ -65,7 +65,7 @@ def test_pusht_dataset_shapes_and_normalization(dataset_dir):
     assert torch.equal(ds.action_mean, ACTION_MEAN)
     assert torch.equal(ds.action_std, ACTION_STD)
 
-    obs, act, state, info = ds.get_frames(1, [0, 4])
+    obs, _act, state, info = ds.get_frames(1, [0, 4])
     assert obs["visual"].shape == (2, 3, H, H)
     assert obs["visual"].dtype == torch.float32
     assert obs["visual"].max() <= 1.0
@@ -81,7 +81,7 @@ def test_pusht_dataset_without_velocity(dataset_dir):
 
 
 def test_load_pusht_slice_train_val(dataset_dir):
-    np.random.seed(0)
+    np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
     datasets, traj_dset = load_pusht_slice_train_val(
         transform=None,
         n_rollout=None,
@@ -93,7 +93,7 @@ def test_load_pusht_slice_train_val(dataset_dir):
     assert set(datasets) == {"train", "valid"}
     # windows per traj: T - num_frames*frameskip + 1 = 8 - 6 + 1 = 3
     assert len(datasets["train"]) == N_TRAJ * 3
-    obs, act, state = datasets["train"][0]
+    obs, act, _state = datasets["train"][0]
     assert obs["visual"].shape == (3, 3, H, H)
     assert act.shape == (3, 4)  # frameskip-concatenated actions
     assert traj_dset["train"].get_seq_length(0) == T

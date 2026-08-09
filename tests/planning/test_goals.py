@@ -1,0 +1,191 @@
+import pickle
+import random
+
+import pytest
+
+torch = pytest.importorskip("torch")
+pytest.importorskip("torchvision")
+pytest.importorskip("imageio")
+pytest.importorskip("tqdm")
+
+import numpy as np  # noqa: E402
+import planning_helpers as ph  # noqa: E402
+
+from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
+from jepa_agent.planning.goals import (  # noqa: E402
+    GoalContext,
+    PlanTargets,
+    make_pusht_stats_stub,
+    prepare_targets,
+)
+
+N_EVALS = 3
+GOAL_H = 4
+FRAMESKIP = 2
+
+
+@pytest.fixture
+def env():
+    env = SyncVectorAgentEnv([ph.DummyAgentEnv for _ in range(N_EVALS)])
+    yield env
+    env.close()
+
+
+def make_ctx(env, **overrides):
+    kwargs = {
+        "dset": ph.DummyDset(),
+        "env": env,
+        "env_name": "dummy",
+        "preprocessor": ph.make_preprocessor(),
+        "eval_seed": [1, 2, 3],
+        "n_evals": N_EVALS,
+        "goal_H": GOAL_H,
+        "frameskip": FRAMESKIP,
+        "seed": 7,
+    }
+    kwargs.update(overrides)
+    return GoalContext(**kwargs)
+
+
+def assert_reachability(targets):
+    """state_g must equal state_0 plus the (identity-normalized) action sum."""
+    assert targets.gt_actions is not None
+    total = targets.gt_actions.reshape(targets.gt_actions.shape[0], -1, 2).sum(dim=1)
+    expected = torch.tensor(targets.state_0, dtype=torch.float32) + total
+    assert torch.allclose(torch.tensor(targets.state_g, dtype=torch.float32), expected, atol=1e-5)
+
+
+def test_from_dset_shapes_and_replay(env):
+    random.seed(0)
+    targets = prepare_targets("dset", make_ctx(env))
+    assert targets.obs_0["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
+    assert targets.obs_g["proprio"].shape == (N_EVALS, 1, 2)
+    assert targets.gt_actions is not None
+    assert targets.gt_actions.shape == (N_EVALS, GOAL_H // FRAMESKIP, FRAMESKIP * 2)
+    assert targets.goal_H == GOAL_H
+    assert_reachability(targets)
+    # goal obs is the endpoint of the env replay
+    assert np.allclose(targets.obs_g["proprio"][:, 0], targets.state_g, atol=1e-5)
+    # env_info from the dataset reached every member env
+    for member in env.envs:
+        assert member.env_infos and "shape" in member.env_infos[-1]
+
+
+def test_from_dset_rng_determinism(env):
+    random.seed(0)
+    first = prepare_targets("dset", make_ctx(env))
+    random.seed(0)
+    second = prepare_targets("dset", make_ctx(env))
+    assert np.array_equal(first.state_0, second.state_0)
+    assert np.array_equal(first.state_g, second.state_g)
+    assert torch.equal(first.gt_actions, second.gt_actions)
+
+
+def test_from_random_action_differs_from_dset(env):
+    random.seed(0)
+    dset_targets = prepare_targets("dset", make_ctx(env))
+    random.seed(0)
+    rand_targets = prepare_targets("random_action", make_ctx(env))
+    assert np.array_equal(dset_targets.state_0, rand_targets.state_0)
+    assert not torch.equal(dset_targets.gt_actions, rand_targets.gt_actions)
+    assert_reachability(rand_targets)
+
+
+def test_from_random_state(env):
+    random.seed(0)
+    ctx = make_ctx(env)
+    targets = prepare_targets("random_state", ctx)
+    assert targets.gt_actions is None
+    assert targets.obs_0["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
+    # states come from each member env's seeded sampler
+    single = ph.DummyAgentEnv()
+    for i, seed in enumerate(ctx.eval_seed):
+        init, goal = single.sample_random_init_goal_states(seed)
+        assert np.allclose(targets.state_0[i], init)
+        assert np.allclose(targets.state_g[i], goal)
+
+
+def test_from_file_round_trip(env, tmp_path):
+    random.seed(0)
+    targets = prepare_targets("dset", make_ctx(env))
+    path = tmp_path / "plan_targets.pkl"
+    targets.save(path)
+
+    loaded = prepare_targets("file", make_ctx(env, goal_file_path=str(path)))
+    assert np.array_equal(loaded.state_0, targets.state_0)
+    assert np.array_equal(loaded.state_g, targets.state_g)
+    assert np.array_equal(loaded.obs_g["visual"], targets.obs_g["visual"])
+    assert torch.equal(loaded.gt_actions, targets.gt_actions)
+    assert loaded.goal_H == targets.goal_H
+
+
+def test_from_file_requires_path(env):
+    with pytest.raises(ValueError, match="goal_file_path"):
+        prepare_targets("file", make_ctx(env))
+
+
+def test_from_segments(env, tmp_path):
+    rng = np.random.RandomState(0)
+    traj_len = 4
+    segments = []
+    for i in range(5):
+        actions = rng.uniform(-0.2, 0.2, size=(traj_len, 2)).astype(np.float32)
+        init = rng.uniform(-1, 1, size=2).astype(np.float32)
+        states = np.vstack([init, init + np.cumsum(actions, axis=0)])
+        segments.append({"states": states, "actions": actions, "shape": f"seg_{i}"})
+    path = tmp_path / "segments.pkl"
+    with open(path, "wb") as f:
+        pickle.dump({"segments": segments, "traj_len": traj_len}, f)
+
+    ctx = make_ctx(
+        env,
+        segments_path=str(path),
+        env_kwargs_override={"color": "red", "goal_color": "green"},
+        goal_H=999,  # must be overridden by the file's traj_len
+    )
+    targets = prepare_targets("segments", ctx)
+    assert targets.goal_H == traj_len
+    assert targets.state_0.shape == (N_EVALS, 2)
+    assert targets.gt_actions is not None
+    assert targets.gt_actions.shape == (N_EVALS, traj_len // FRAMESKIP, FRAMESKIP * 2)
+    assert_reachability(targets)
+    # color overrides folded into per-sample env_info
+    for member in env.envs:
+        info = member.env_infos[-1]
+        assert info["color"] == "red"
+        assert info["goal_color"] == "green"
+        assert info["shape"].startswith("seg_")
+
+
+def test_segments_determinism_across_calls(env, tmp_path):
+    """The segments source samples with its own Random(seed), independent of
+    the global RNG state."""
+    rng = np.random.RandomState(1)
+    segments = []
+    for _i in range(6):
+        actions = rng.uniform(-0.2, 0.2, size=(2, 2)).astype(np.float32)
+        init = rng.uniform(-1, 1, size=2).astype(np.float32)
+        states = np.vstack([init, init + np.cumsum(actions, axis=0)])
+        segments.append({"states": states, "actions": actions})
+    path = tmp_path / "segments.pkl"
+    with open(path, "wb") as f:
+        pickle.dump({"segments": segments, "traj_len": 2}, f)
+
+    random.seed(11)
+    first = prepare_targets("segments", make_ctx(env, segments_path=str(path)))
+    random.seed(999)
+    second = prepare_targets("segments", make_ctx(env, segments_path=str(path)))
+    assert np.array_equal(first.state_0, second.state_0)
+
+
+def test_unknown_source_raises(env):
+    with pytest.raises(ValueError, match="Unknown goal_source"):
+        prepare_targets("maze_dist", make_ctx(env))
+
+
+def test_pusht_stats_stub():
+    stub = make_pusht_stats_stub(transform=lambda x: x)
+    assert stub.action_dim == 2
+    assert stub.state_mean.shape == (5,)
+    assert stub.proprio_std.shape == (4,)
+    assert isinstance(PlanTargets.__dataclass_fields__, dict)  # sanity: dataclass API

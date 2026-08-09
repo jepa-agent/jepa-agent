@@ -1,0 +1,245 @@
+"""Shared dummies for planning tests: a 2-D point env whose state moves by the
+action, a linear world model with matching dynamics, and a scripted sub-planner
+that heads straight for the goal."""
+
+import numpy as np
+import torch
+from torch import nn
+
+from jepa_agent.data.preprocessor import Preprocessor
+from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, stack_obs_dicts
+from jepa_agent.losses import StopGradTarget
+from jepa_agent.models import FeatureConcat, WorldModel
+from jepa_agent.models.predictors.vit import ViTPredictor
+from jepa_agent.planning.base import BasePlanner
+
+RENDER = 32
+STATE_DIM = 2
+SUCCESS_DIST = 0.5
+
+
+def make_preprocessor(action_dim: int = 2) -> Preprocessor:
+    """Identity normalization + identity visual transform."""
+    return Preprocessor(
+        action_mean=torch.zeros(action_dim),
+        action_std=torch.ones(action_dim),
+        state_mean=torch.zeros(STATE_DIM),
+        state_std=torch.ones(STATE_DIM),
+        proprio_mean=torch.zeros(STATE_DIM),
+        proprio_std=torch.ones(STATE_DIM),
+        transform=lambda x: x,
+    )
+
+
+class DummyAgentEnv(BaseEnvWrapper):
+    """Point mass on the plane: state == proprio == position, moved by the action."""
+
+    SUPPORTED_SHIFT_AXES = frozenset()
+
+    def __init__(self, shift=None):
+        super().__init__(shift)
+        self._pos = np.zeros(STATE_DIM)
+        self.env_infos: list[dict] = []  # records update_env payloads
+
+    def _obs(self):
+        visual = np.zeros((RENDER, RENDER, 3), dtype=np.uint8)
+        pixel = np.clip(self._pos * 10 + 128, 0, 255).astype(np.uint8)
+        visual[0, 0, :STATE_DIM] = pixel
+        return {"visual": visual, "proprio": self._pos.astype(np.float32)}
+
+    def sample_random_init_goal_states(self, seed):
+        rng = np.random.RandomState(seed)
+        return rng.uniform(-1, 1, STATE_DIM), rng.uniform(-1, 1, STATE_DIM)
+
+    def prepare(self, seed, init_state):
+        self._pos = np.asarray(init_state, dtype=np.float64).copy()
+        return self._obs(), self._pos.copy()
+
+    def step_multiple(self, actions):
+        obses, states = [], []
+        for action in np.asarray(actions):
+            self._pos = self._pos + action
+            obses.append(self._obs())
+            states.append(self._pos.copy())
+        n = len(states)
+        return (
+            stack_obs_dicts(obses),
+            np.zeros(n),
+            np.zeros(n, dtype=bool),
+            {"state": np.stack(states)},
+        )
+
+    def eval_state(self, goal_state, cur_state):
+        dist = float(np.linalg.norm(np.asarray(goal_state) - np.asarray(cur_state)))
+        return EvalResult(success=dist < SUCCESS_DIST, metrics={"state_dist": dist})
+
+    def update_env(self, env_info):
+        self.env_infos.append(dict(env_info))
+
+
+class LinearWorldModel(nn.Module):
+    """Perfect latent model of :class:`DummyAgentEnv`: proprio latents integrate
+    the actions; visual latents are constant zeros (no gradient signal)."""
+
+    def __init__(self):
+        super().__init__()
+        self.dummy = nn.Parameter(torch.zeros(1))
+        self.decoder = None
+        self.num_hist = 1
+
+    def encode_obs(self, obs):
+        visual = obs["visual"]
+        b, t = visual.shape[:2]
+        return {
+            "visual": torch.zeros(b, t, 1, STATE_DIM, device=visual.device),
+            "proprio": obs["proprio"],
+        }
+
+    def rollout(self, obs_0, act):
+        p0 = obs_0["proprio"][:, -1]  # (b, 2)
+        steps = torch.cumsum(act, dim=1)
+        traj = torch.cat([p0.unsqueeze(1), p0.unsqueeze(1) + steps], dim=1)  # (b, T+1, 2)
+        b, num_frames = traj.shape[:2]
+        z_obses = {
+            "visual": torch.zeros(b, num_frames, 1, STATE_DIM, device=traj.device),
+            "proprio": traj,
+        }
+        return z_obses, traj
+
+
+class TinyEncoder(nn.Module):
+    """Conv encoder producing a 2x2 patch grid over RENDER-sized frames."""
+
+    EMB = 8
+
+    def __init__(self):
+        super().__init__()
+        self.emb_dim = self.EMB
+        self.latent_ndim = 2
+        self.patch_size: int | None = None
+        self.conv = nn.Conv2d(3, self.EMB, kernel_size=RENDER // 2, stride=RENDER // 2)
+
+    def tta_parameters(self, last_layer_only: bool = True):
+        return list(self.conv.parameters())
+
+    def forward(self, x):
+        out = self.conv(x)  # (b, EMB, 2, 2)
+        return out.flatten(2).transpose(1, 2)  # (b, 4, EMB)
+
+
+class TinyTokenizer(nn.Module):
+    def __init__(self, in_chans, emb_dim):
+        super().__init__()
+        self.emb_dim = emb_dim
+        self.linear = nn.Linear(in_chans, emb_dim)
+
+    def forward(self, x):
+        return self.linear(x)
+
+
+def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> WorldModel:
+    """A real (tiny) WorldModel over DummyAgentEnv observations, for TTA tests."""
+    conditioner = FeatureConcat(proprio_emb_dim=3, action_emb_dim=2)
+    predictor = ViTPredictor(
+        num_patches=conditioner.num_tokens(4),
+        num_frames=num_hist,
+        dim=conditioner.predictor_dim(TinyEncoder.EMB),
+        depth=1,
+        heads=2,
+        mlp_dim=16,
+        dim_head=4,
+    )
+    return WorldModel(
+        image_size=RENDER,
+        num_hist=num_hist,
+        num_pred=num_pred,
+        encoder=TinyEncoder(),
+        proprio_encoder=TinyTokenizer(STATE_DIM, 3),
+        action_encoder=TinyTokenizer(2, 2),
+        predictor=predictor,
+        decoder=None,
+        conditioner=conditioner,
+        target=StopGradTarget(),
+    )
+
+
+class ScriptedSubPlanner(BasePlanner):
+    """Moves straight at the goal, at most ``max_step`` per axis, all in the
+    first action of the horizon. Records every call for warm-start assertions."""
+
+    def __init__(
+        self,
+        horizon,
+        max_step=10.0,
+        push_when_done=False,
+        wm=None,
+        action_dim=STATE_DIM,
+        objective_fn=None,
+        preprocessor=None,
+        evaluator=None,
+        wandb_run=None,
+        log_filename=None,
+        **kwargs,
+    ):
+        super().__init__(
+            wm, action_dim, objective_fn, preprocessor, evaluator, wandb_run, log_filename
+        )
+        self.horizon = horizon
+        self.max_step = max_step
+        # When already at the goal, push anyway — planned actions for successful
+        # samples must be neutralized by MPC's success mask, not by this planner.
+        self.push_when_done = push_when_done
+        self.logging_prefix = ""
+        self.calls: list[dict] = []
+
+    def plan(self, obs_0, obs_g, actions=None, step=None):
+        self.calls.append(
+            {
+                "warm_start": None if actions is None else actions.clone(),
+                "step": step,
+            }
+        )
+        cur = torch.as_tensor(np.asarray(obs_0["proprio"]), dtype=torch.float32)[:, -1]
+        goal = torch.as_tensor(np.asarray(obs_g["proprio"]), dtype=torch.float32)[:, -1]
+        delta = goal - cur
+        first = torch.clamp(delta, -self.max_step, self.max_step)
+        if self.push_when_done:
+            done = delta.abs().sum(dim=-1, keepdim=True) < 1e-6
+            first = torch.where(done, torch.full_like(first, self.max_step), first)
+        acts = torch.zeros(cur.shape[0], self.horizon, self.action_dim)
+        acts[:, 0, :] = first
+        return acts, np.full(cur.shape[0], np.inf)
+
+
+class DummyDset:
+    """Trajectory dataset matching the goals-module contract:
+    dset[i] -> (obs, act, state, env_info) with normalized torch actions."""
+
+    def __init__(self, n_traj=4, traj_len=10, seed=0):
+        g = torch.Generator().manual_seed(seed)
+        self.action_dim = STATE_DIM
+        self.action_mean = torch.zeros(STATE_DIM)
+        self.action_std = torch.ones(STATE_DIM)
+        self.state_mean = torch.zeros(STATE_DIM)
+        self.state_std = torch.ones(STATE_DIM)
+        self.proprio_mean = torch.zeros(STATE_DIM)
+        self.proprio_std = torch.ones(STATE_DIM)
+        self.transform = lambda x: x
+        self._trajs = []
+        for i in range(n_traj):
+            actions = torch.rand(traj_len - 1, STATE_DIM, generator=g) * 0.4 - 0.2
+            init = torch.rand(STATE_DIM, generator=g)
+            states = torch.cat([init.unsqueeze(0), init + torch.cumsum(actions, dim=0)])
+            # pad the action sequence to traj_len like real trajectory datasets
+            actions = torch.cat([actions, torch.zeros(1, STATE_DIM)])
+            obs = {
+                "visual": torch.zeros(traj_len, 3, RENDER, RENDER),
+                "proprio": states.clone(),
+            }
+            self._trajs.append((obs, actions, states, {"shape": f"shape_{i}"}))
+
+    def __len__(self):
+        return len(self._trajs)
+
+    def __getitem__(self, idx):
+        return self._trajs[idx]

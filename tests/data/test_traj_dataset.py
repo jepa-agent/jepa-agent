@@ -39,7 +39,7 @@ class SyntheticTrajDataset(TrajDataset):
 
 
 def make_slicer(num_frames=4, frameskip=1, **kwargs):
-    np.random.seed(0)
+    np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
     return TrajSlicerDataset(SyntheticTrajDataset(**kwargs), num_frames, frameskip)
 
 
@@ -74,13 +74,14 @@ def test_frameskip_slices_obs_but_concats_actions():
     ds = make_slicer(num_frames=3, frameskip=2, length=12)
     i, start, end = ds.slices[0]
     assert end - start == 6  # num_frames * frameskip
-    obs, act, state = ds[0]
+    _obs, act, state = ds[0]
     assert state.shape[0] == 3  # obs/state subsampled by frameskip
     assert act.shape == (3, 4)  # actions concatenated per model step
     expected = i * 100 + torch.arange(start, end, 2, dtype=torch.float32)
     assert torch.equal(state[:, 0], expected)
     # each model step carries both raw actions of its window
-    assert torch.equal(act[0], torch.tensor([i * 100 + start] * 2 + [i * 100 + start + 1] * 2).float())
+    both_actions = torch.tensor([i * 100 + start] * 2 + [i * 100 + start + 1] * 2)
+    assert torch.equal(act[0], both_actions.float())
 
 
 def test_short_sequences_are_skipped():
@@ -102,8 +103,8 @@ def test_split_and_subset_passthrough():
 
 
 def test_get_train_val_sliced():
-    np.random.seed(0)
-    train, val, train_slices, val_slices = get_train_val_sliced(
+    np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
+    _train, _val, train_slices, val_slices = get_train_val_sliced(
         SyntheticTrajDataset(n_traj=10), train_fraction=0.8, num_frames=4
     )
     assert len(train_slices) == 8 * 7
