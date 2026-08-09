@@ -1,0 +1,30 @@
+# The paper method: curvature regularization of latent trajectories at 1e-1.
+# mode=cos for global-feature encoders (dino_global, small_resnet);
+# mode=aggcos for patch encoders with a pooling head (dino_channel,
+# resnet_spatial) — override model.regularizers.curvature.mode per encoder.
+defaults:
+  - base/train
+  - /model/regularizer@model.regularizers.curvature: curvature
+  - override /env: point_maze
+  - override /dataset: point_maze
+  - _self_
+
+model:
+  regularizers:
+    curvature:
+      mode: cos
+      weight: 0.1
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/straighten/${env.name}_${model.regularizers.curvature.mode}${model.regularizers.curvature.weight}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/straighten/${env.name}_${model.regularizers.curvature.mode}${model.regularizers.curvature.weight}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening

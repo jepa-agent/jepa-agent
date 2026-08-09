@@ -1,0 +1,82 @@
+"""The temporal-straightening paper configs compose on top of the packaged tree
+via hydra.searchpath — compose-only, no torch needed."""
+
+from pathlib import Path
+
+import pytest
+from hydra import compose, initialize_config_dir
+
+CONFIG_DIR = Path(__file__).parents[3] / "projects" / "temporal-straightening" / "configs"
+
+
+def make_cfg(name, overrides=()):
+    with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base="1.3"):
+        return compose(config_name=name, overrides=list(overrides))
+
+
+def test_baseline_train_composes_without_regularizers():
+    cfg = make_cfg("train")
+    assert cfg.env.name == "point_maze"
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.point_maze.load_point_maze_slice_train_val"
+    assert cfg.wandb.project == "temporal-straightening"
+    # baseline arm: stop-grad only
+    assert cfg.model.target._target_.endswith("StopGradTarget")
+    assert cfg.model.regularizers == {}
+
+
+def test_straighten_arm_composes_curvature():
+    cfg = make_cfg("straighten")
+    assert set(cfg.model.regularizers) == {"curvature"}
+    curvature = cfg.model.regularizers.curvature
+    assert curvature._target_ == "jepa_agent.losses.Curvature"
+    assert curvature.mode == "cos"
+    assert curvature.weight == 0.1
+    # the per-encoder pooled variant is a one-line override
+    cfg = make_cfg("straighten", ["model.regularizers.curvature.mode=aggcos"])
+    assert cfg.model.regularizers.curvature.mode == "aggcos"
+
+
+def test_plan_gd_is_single_replan_open_loop():
+    cfg = make_cfg("plan_gd", ["ckpt_path=/tmp/x.pt"])
+    assert cfg.planner.max_iter == 1
+    assert cfg.planner.n_taken_actions == 25
+    sub = cfg.planner.sub_planner
+    assert sub._target_.endswith("GDPlanner")
+    assert sub.horizon == 25 and sub.sample_type == "zero" and sub.lr == 0.1
+    assert cfg.env.sync_only is True  # point maze vectorizes in-process
+
+
+def test_plan_cem_swaps_sub_planner():
+    cfg = make_cfg("plan_cem", ["ckpt_path=/tmp/x.pt"])
+    assert cfg.planner.max_iter == 1
+    sub = cfg.planner.sub_planner
+    assert sub._target_.endswith("CEMPlanner")
+    assert sub.num_samples == 200 and sub.opt_steps == 10
+
+
+def test_plan_mpc_is_closed_loop():
+    cfg = make_cfg("plan_mpc", ["ckpt_path=/tmp/x.pt"])
+    assert cfg.planner.max_iter == 20
+    assert cfg.planner.n_taken_actions == 5
+    assert cfg.planner.sub_planner._target_.endswith("GDPlanner")
+
+
+@pytest.mark.parametrize(
+    ("env", "dataset_target"),
+    [
+        ("point_maze_medium", "jepa_agent.data.envs.point_maze.load_point_maze_slice_train_val"),
+        ("tworoom", "jepa_agent.data.envs.tworoom.load_tworoom_slice_train_val"),
+        ("pusht", "jepa_agent.data.envs.pusht.load_pusht_slice_train_val"),
+    ],
+)
+def test_task_suite_swaps(env, dataset_target):
+    cfg = make_cfg("plan_gd", [f"env={env}", f"dataset={env}", "ckpt_path=/tmp/x.pt"])
+    assert cfg.env.name == env
+    assert cfg.dataset._target_ == dataset_target
+
+
+@pytest.mark.parametrize("name", ["train", "straighten", "plan_gd", "plan_cem", "plan_mpc"])
+def test_project_configs_declare_searchpath(name):
+    text = (CONFIG_DIR / f"{name}.yaml").read_text()
+    assert "pkg://jepa_agent.configs" in text
+    assert "chdir: true" in text

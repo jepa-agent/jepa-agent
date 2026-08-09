@@ -1,0 +1,21 @@
+# Temporal-straightening training: baseline arm (stop-grad only, no curvature).
+# The straightened arm is --config-name=straighten.
+defaults:
+  - base/train
+  - override /env: point_maze
+  - override /dataset: point_maze
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train/${env.name}_f${frameskip}_h${model.num_hist}_p${model.num_pred}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/train/${env.name}_f${frameskip}_h${model.num_hist}_p${model.num_pred}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening
