@@ -106,18 +106,24 @@ class PushTDataset(TrajDataset):
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
 
-    def get_frames(self, idx: int, frames):
-        video = self.data_path / "obses" / f"episode_{idx:03d}.mp4"
-        act = self.actions[idx, frames]
-        state = self.states[idx, frames]
-        proprio = self.proprios[idx, frames]
-        shape = self.shapes[idx]
-
-        image = read_frames(video, frames)  # (T, H, W, C) uint8
+    def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+        """Decode only the requested frames (the slicer's frameskip-subsampled
+        indices) — decoding the full window and discarding 4/5 of it starves
+        the GPU during training."""
+        video = self.data_path / "obses" / f"episode_{episode_idx:03d}.mp4"
+        image = read_frames(video, list(frame_indices))  # (T, H, W, C) uint8
         image = image / 255.0
         image = rearrange(image, "T H W C -> T C H W")
         if self.transform:
             image = self.transform(image)
+        return image
+
+    def get_frames(self, idx: int, frames):
+        act = self.actions[idx, frames]
+        state = self.states[idx, frames]
+        proprio = self.proprios[idx, frames]
+        shape = self.shapes[idx]
+        image = self.load_visual_frames(idx, frames)
         obs = {"visual": image, "proprio": proprio}
         return obs, act, state, {"shape": shape}
 
