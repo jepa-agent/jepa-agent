@@ -1,0 +1,14 @@
+# @package _global_
+# Training base. Compose directly (config name "train") or extend from a
+# project primary config via `defaults: [- base/train, ...]` — a project config
+# named train.yaml cannot extend "train" itself (the primary config dir wins
+# name resolution, so it would include itself).
+defaults:
+  - /config
+  - /model: world_model
+  - /env: pusht
+  - /dataset: pusht
+  - /training: default
+  - _self_
+
+frameskip: 5

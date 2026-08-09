@@ -1,6 +1,6 @@
 # Frozen-model planning evaluation (MPC + GD sub-planner).
 defaults:
-  - plan
+  - base/plan
   - _self_
 
 hydra:

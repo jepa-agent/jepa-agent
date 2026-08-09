@@ -3,9 +3,9 @@
 # Frozen baseline arm of the same protocol:
 #   --config-name=adajepa planner.adapt.lr=0 planner.adapt.steps=0
 defaults:
-  - plan
-  - override planner: adajepa_gd
-  - override objective: staged
+  - base/plan
+  - override /planner: adajepa_gd
+  - override /objective: staged
   - _self_
 
 hydra:

@@ -1,11 +1,4 @@
-# Training root. Project configs compose on top via
-# `hydra.searchpath: [pkg://jepa_agent.configs]`.
+# Direct-use alias of the training base (projects extend base/train instead).
 defaults:
-  - config
-  - model: world_model
-  - env: pusht
-  - dataset: pusht
-  - training: default
+  - base/train
   - _self_
-
-frameskip: 5

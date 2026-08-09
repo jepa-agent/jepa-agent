@@ -1,6 +1,6 @@
-# AdaJEPA paper training config: composes the packaged training root.
+# AdaJEPA paper training config: extends the packaged training base.
 defaults:
-  - train
+  - base/train
   - _self_
 
 hydra:
