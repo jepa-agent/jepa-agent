@@ -20,7 +20,7 @@ hydra:
     subdir: ${hydra.job.num}
 
 training:
-  epochs: 5
+  epochs: 3
   batch_size: 64
   decoder_start_epoch: 3
 
