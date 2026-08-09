@@ -56,10 +56,18 @@ def _pusht_factory(**kwargs: Any) -> AgentEnv:
     return PushTAgentEnv(**kwargs)
 
 
+def _tworoom_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.tworoom.wrapper import TwoRoomAgentEnv
+
+    return TwoRoomAgentEnv(**kwargs)
+
+
 # PushT and PushObj share the environment class; PushObj differs only in the
 # dataset/goal segments (and shape shifts) driven from configs.
 register_env("pusht", _pusht_factory)
 register_env("pushobj", _pusht_factory)
+# TwoRoom has no gymnasium surface: vectorize with SyncVectorAgentEnv only.
+register_env("tworoom", _tworoom_factory)
 
 for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
     gymnasium.register(

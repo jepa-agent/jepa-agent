@@ -88,6 +88,14 @@ def test_env_group_pushobj():
     assert cfg.env.kwargs.with_velocity is True
 
 
+def test_env_group_tworoom():
+    cfg = make_cfg("plan", ["env=tworoom", "dataset=tworoom", "ckpt_path=/tmp/x.pt"])
+    assert cfg.env.name == "tworoom"
+    assert cfg.env.sync_only is True
+    assert cfg.dataset._target_ == "jepa_agent.data.tworoom.load_tworoom_slice_train_val"
+    assert cfg.dataset.transform.img_size == 224
+
+
 def test_shift_override():
     cfg = make_cfg(
         "plan",

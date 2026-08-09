@@ -36,9 +36,15 @@ class DynamicsShift:
 
 @dataclass(frozen=True)
 class LayoutShift:
-    """Per-episode maze layout, as a maze-spec string of the D4RL grid dialect."""
+    """World-layout shift; each env consumes the fields it understands.
 
-    maze_spec: str
+    Mazes take a maze-spec string of the D4RL grid dialect; the two-room env
+    takes wall/door pixel locations.
+    """
+
+    maze_spec: str | None = None
+    wall_location: int | None = None
+    door_location: int | None = None
 
 
 @dataclass(frozen=True)

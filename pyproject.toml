@@ -29,6 +29,16 @@ envs-pusht = [
     # cv2 is load-bearing: render resize + visual-corruption pixels must match adajepa.
     "opencv-python-headless>=4.10",
 ]
+# The two-room env renders with torch and resizes with torchvision.
+envs-tworoom = [
+    "torch>=2.6",
+    "torchvision>=0.21",
+]
+# Point-maze on modern MuJoCo (no mujoco_py/d4rl).
+envs-maze = [
+    "gymnasium>=1.0",
+    "mujoco>=3.2",
+]
 train = [
     "torch>=2.6",
     "torchvision>=0.21",
@@ -46,7 +56,7 @@ eval = [
     "imageio[ffmpeg]>=2.34",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,train,eval]"]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,train,eval]"]
 
 [dependency-groups]
 dev = [

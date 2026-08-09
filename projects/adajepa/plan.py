@@ -69,7 +69,9 @@ def run_planning(cfg: DictConfig) -> dict:
         )
         dset = traj_dsets["valid"]
 
-    use_sync = "adajepa" in cfg.planner._target_
+    # Per-sample planners need sub_env views; some envs have no gymnasium
+    # surface for subprocess workers (env.sync_only).
+    use_sync = bool(cfg.env.get("sync_only", False)) or "adajepa" in cfg.planner._target_
     env = build_vector_env(cfg, use_sync)
     try:
         session = PlanningSession(
