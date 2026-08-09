@@ -15,9 +15,11 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       `ShiftSpec` (design: [docs/design/envs.md](design/envs.md))
 - [x] Port PushT/PushObj (pymunk — no MuJoCo, physics ported verbatim);
       `[envs-pusht]` extra; sensor-level `CorruptionWrapper` at the env boundary
-- [ ] Port point_maze / point_maze_medium / diverse_maze from `mujoco_py`+`d4rl` to
-      Gymnasium + `mujoco>=3.2`; runtime MJCF generation via `mujoco.MjSpec`;
-      `[envs-maze]` extra
+- [x] Port point_maze / point_maze_medium from `mujoco_py`+`d4rl` to
+      `mujoco>=3.2` (direct MJCF generation; dynamics-shift knobs at build
+      time); `[envs-maze]` extra. diverse_maze (per-episode layouts) still open.
+- [x] Port the two-room (wall) env — recovered complete from DINO-WM upstream
+      (the lab forks were missing its data module); `[envs-tworoom]` extra
 - [x] Replace the vendored tianshou vector env (~1k LOC): `VectorAgentEnv`
       Protocol with `SyncVectorAgentEnv` (per-sample `sub_env` views) and
       `AsyncVectorAgentEnv` over gymnasium with an index-slicing worker shim

@@ -70,10 +70,22 @@ def test_rollout_prepends_initial_frame(env):
     assert np.allclose(states[0], states[-1])  # zero actions -> no motion
 
 
-def test_eval_state(env):
-    result = env.eval_state(np.array([20.0, 20.0]), np.array([22.0, 21.0]))
-    assert result.success and result.metrics["state_dist"] == pytest.approx(np.sqrt(5))
-    assert not env.eval_state(np.array([20.0, 20.0]), np.array([30.0, 20.0])).success
+class TestSuccessCriterion:
+    """success iff ||goal[:2] - cur[:2]|| < 4.5 px on the 65px grid.
+
+    Boundary tests pinning a science constant — see docs/envs/tworoom.md.
+    """
+
+    GOAL = np.array([40.0, 30.0])
+
+    def test_distance_threshold_is_4_5px(self, env):
+        assert env.eval_state(self.GOAL, self.GOAL + np.array([4.49, 0.0])).success
+        assert not env.eval_state(self.GOAL, self.GOAL + np.array([4.51, 0.0])).success
+
+    def test_state_dist_metric_is_full_distance(self, env):
+        result = env.eval_state(self.GOAL, self.GOAL + np.array([3.0, 4.0]))
+        assert result.metrics["state_dist"] == pytest.approx(5.0)
+        assert not result.success  # 5.0 > 4.5
 
 
 def test_sample_random_states_cross_the_wall(env):

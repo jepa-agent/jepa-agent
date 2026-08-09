@@ -8,6 +8,29 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `jepa_agent.envs.tworoom`: the two-room dot env (DINO-WM "wall"), recovered
+  complete from upstream; layout shift moves the wall/door
+  (`LayoutShift.wall_location`/`door_location`), per-sample layouts via
+  `update_env`. `envs-tworoom` extra.
+- `jepa_agent.envs.pointmaze`: the D4RL maze2d point mass rebuilt on
+  `mujoco>=3.2` (no `mujoco_py`/`d4rl`/`gym`); maze presets by name, layout
+  shift swaps the maze spec, dynamics shift scales density/damping at MJCF
+  build time. `envs-maze` extra; CI renders through OSMesa.
+- `jepa_agent.data.envs`: per-environment dataset loaders grouped in a
+  subpackage (`pusht`, `tworoom`, `point_maze`); generic machinery stays at
+  `jepa_agent.data`.
+- `jepa_agent.planning.runner`: shared `run_planning` glue (checkpoint -> env
+  under shift -> session) behind every project's `plan.py`; builds all four
+  shift axes from config and honors `env.sync_only` for envs without a
+  gymnasium surface.
+- `projects/temporal-straightening`: entry points and paper configs — baseline
+  vs `--config-name=straighten` (curvature at 1e-1, `cos`/`aggcos` per
+  encoder), and the three planning protocols (open-loop GD/CEM, MPC+GD) over
+  point_maze/point_maze_medium/tworoom/pusht.
+- `docs/envs/`: one doc per environment (pusht, tworoom, pointmaze) — state
+  and action layout, shift axes, dataset, and the success criterion as a
+  science constant, pinned by `TestSuccessCriterion` boundary suites in each
+  env's test file.
 - `docs/design/world-model.md`: architecture design doc (component composition,
   the three strategy interfaces and how to extend each, checkpoint schema,
   env-suite adapter pattern, wandb conventions, reproducibility notes).

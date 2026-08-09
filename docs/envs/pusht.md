@@ -1,0 +1,36 @@
+# PushT / PushObj
+
+Push a block into a goal zone with a circular agent, in a pymunk 2-D physics
+world rendered at 512px and resized with cv2 (the resize is part of the
+observation function — never swap it). `pusht` and `pushobj` share the env
+class (`jepa_agent.envs.pusht.PushTAgentEnv`); PushObj differs only in the
+dataset/goal segments and the shape shifts exercised at eval time.
+
+| | |
+|---|---|
+| registry names | `pusht`, `pushobj` (gymnasium: `jepa_agent/PushT-v0`, `jepa_agent/PushObj-v0`) |
+| state | `[agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]` — velocities with `with_velocity=true` |
+| action | 2-D agent target position (PD-controlled), pixel space |
+| observation | `visual` uint8 HWC (`render_size`, default 224), `proprio` = agent position (+velocity) |
+| shift axes | `shape` (block: T/I/L/Z/square/small_tee), `visual` (block/agent/goal colors); corruption via `ShiftSpec.visual.corruption` (env-boundary wrapper) |
+| per-sample `update_env` | `shape`, `color`, `agent_color`, `goal_color` (applied at next `prepare`) |
+| dataset | `jepa_agent.data.envs.pusht` — mp4 episodes via torchcodec + precomputed stats |
+| vectorization | gymnasium surface -> Sync or Async |
+
+## Success criterion
+
+Success is a **conjunction** over positions and block orientation:
+
+```
+success  iff  ‖goal[:4] − cur[:4]‖ < 20 px  AND  wrapped |goal[4] − cur[4]| < π/9
+```
+
+- The position term is a joint L2 over agent + block positions (4 dims).
+- The angle difference wraps around 2π: raw values ε and 2π − ε are 2ε apart.
+- Velocities never affect success; `metrics["state_dist"]` is the L2 over the
+  full state and does include them.
+
+These thresholds are science constants — planning success rates are only
+comparable across runs (and to the papers) if they never drift. They are
+pinned by `tests/envs/test_pusht.py::TestSuccessCriterion`; change either only
+together, with a CHANGELOG entry.

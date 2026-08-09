@@ -166,10 +166,27 @@ def test_sample_random_init_goal_states_medium_uses_cells():
         assert tuple(cell) in {tuple(map(float, c)) for c in env.env.empty_and_goal_locations}
 
 
-def test_eval_state_threshold():
-    env = PointMazeAgentEnv()
-    assert env.eval_state(np.array([1.0, 1.0, 0, 0]), np.array([1.3, 1.0, 0, 0])).success
-    assert not env.eval_state(np.array([1.0, 1.0, 0, 0]), np.array([1.7, 1.0, 0, 0])).success
+class TestSuccessCriterion:
+    """success iff ||goal[:2] - cur[:2]|| < 0.5 maze units (half a cell).
+
+    Boundary tests pinning a science constant — see docs/envs/pointmaze.md.
+    """
+
+    GOAL = np.array([1.0, 1.0, 2.0, -3.0])
+
+    @pytest.fixture(scope="class")
+    def env(self):
+        return PointMazeAgentEnv()  # eval_state needs no rendering
+
+    def test_distance_threshold_is_half_a_cell(self, env):
+        assert env.eval_state(self.GOAL, self.GOAL + np.array([0.49, 0, 0, 0])).success
+        assert not env.eval_state(self.GOAL, self.GOAL + np.array([0.51, 0, 0, 0])).success
+
+    def test_velocities_excluded_from_success_but_in_state_dist(self, env):
+        cur = self.GOAL + np.array([0.0, 0.0, 5.0, 5.0])  # same position, very different velocity
+        result = env.eval_state(self.GOAL, cur)
+        assert result.success
+        assert result.metrics["state_dist"] == pytest.approx(np.sqrt(50))
 
 
 # ------------------------------------------------------------- rendering (GL)

@@ -13,7 +13,9 @@ this design formalizes it without changing its shape.
   `eval_state(goal_state, cur_state)`, `update_env(env_info)`.
 - Boundary types: numpy arrays in/out at the env boundary; torch stays above it.
 - `eval_state` returns a typed `EvalResult(success: bool, metrics: dict[str, float])`
-  instead of an ad-hoc dict.
+  instead of an ad-hoc dict. Per-env success predicates are science constants:
+  each env has a doc under [docs/envs/](../envs/) stating its criterion, pinned
+  by a `TestSuccessCriterion` boundary suite in that env's test file.
 - `BaseEnvWrapper` (ABC) implements `rollout()` from `prepare` + `step_multiple` and
   centralizes seeding — ported envs inherit it; external implementations (e.g. a
   future robot interface) only need to satisfy the Protocol.

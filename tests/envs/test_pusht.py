@@ -85,14 +85,58 @@ def test_update_env_applies_at_next_prepare():
     assert env.shape == "square"
 
 
-def test_eval_state_success_criterion():
-    env = make()
-    goal = np.array([100.0, 100.0, 200.0, 200.0, 1.0, 0.0, 0.0])
-    near = goal + np.array([5.0, 5.0, 5.0, 5.0, 0.1, 0.0, 0.0])
-    far = goal + np.array([100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    assert env.eval_state(goal, near).success
-    assert not env.eval_state(goal, far).success
-    assert env.eval_state(goal, far).metrics["state_dist"] > 0
+class TestSuccessCriterion:
+    """success iff ||goal[:4] - cur[:4]|| < 20 px AND wrapped angle diff < pi/9.
+
+    Boundary tests pinning a science constant — see docs/envs/pusht.md.
+    """
+
+    GOAL = np.array([100.0, 100.0, 200.0, 200.0, 1.0, 0.0, 0.0])
+
+    @pytest.fixture(scope="class")
+    def env(self):
+        return make()
+
+    def at(self, pos_diff=0.0, angle_diff=0.0, vel=0.0):
+        cur = self.GOAL.copy()
+        cur[0] += pos_diff  # move the agent along x
+        cur[4] += angle_diff
+        cur[5:] = vel
+        return cur
+
+    def test_position_threshold_is_20px(self, env):
+        assert env.eval_state(self.GOAL, self.at(pos_diff=19.9)).success
+        assert not env.eval_state(self.GOAL, self.at(pos_diff=20.1)).success
+
+    def test_position_is_joint_over_agent_and_block(self, env):
+        cur = self.GOAL.copy()
+        cur[:4] += 10.1  # each of the 4 position dims off by ~10 -> joint norm > 20
+        assert not env.eval_state(self.GOAL, cur).success
+
+    def test_angle_threshold_is_pi_over_9(self, env):
+        assert env.eval_state(self.GOAL, self.at(angle_diff=np.pi / 9 - 1e-3)).success
+        assert not env.eval_state(self.GOAL, self.at(angle_diff=np.pi / 9 + 1e-3)).success
+
+    def test_angle_difference_wraps(self, env):
+        # 2*pi - 0.1 apart on the raw values is only 0.1 apart on the circle
+        assert env.eval_state(self.GOAL, self.at(angle_diff=2 * np.pi - 0.1)).success
+
+    def test_success_requires_both_conditions(self, env):
+        assert not env.eval_state(
+            self.GOAL, self.at(pos_diff=19.9, angle_diff=np.pi / 9 + 1e-3)
+        ).success
+        assert not env.eval_state(
+            self.GOAL, self.at(pos_diff=20.1, angle_diff=np.pi / 9 - 1e-3)
+        ).success
+        assert env.eval_state(
+            self.GOAL, self.at(pos_diff=19.9, angle_diff=np.pi / 9 - 1e-3)
+        ).success
+
+    def test_velocities_excluded_from_success_but_in_state_dist(self, env):
+        still = env.eval_state(self.GOAL, self.at())
+        racing = env.eval_state(self.GOAL, self.at(vel=100.0))
+        assert still.success and racing.success
+        assert racing.metrics["state_dist"] > still.metrics["state_dist"] + 100
 
 
 def test_make_env_registry():
