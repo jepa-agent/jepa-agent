@@ -18,10 +18,14 @@ def read_frames(path: str | Path, indices: Sequence[int]) -> torch.Tensor:
     """
     from torchcodec.decoders import VideoDecoder
 
+    # seek_mode="approximate": exact mode's per-open full-file index scan leaks
+    # native memory (~11KB/open), which OOM-kills long dataloader runs. Our
+    # episode files are constant-fps, where approximate seeking is
+    # frame-accurate — verified bitwise against exact mode.
     decoder = VideoDecoder(
         str(path),
         dimension_order="NHWC",
-        seek_mode="exact",
+        seek_mode="approximate",
         num_ffmpeg_threads=1,
     )
     return decoder.get_frames_at(indices=list(indices)).data
