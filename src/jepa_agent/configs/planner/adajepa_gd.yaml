@@ -1,7 +1,8 @@
-# Per-sample MPC with test-time adaptation (paper setting).
-# Frozen baseline arm: planner.adapt.lr=0 planner.adapt.steps=0.
+# Per-sample MPC with test-time adaptation, GD sub-planner (paper setting).
+# Adaptation is orthogonal to the sub-planner: adajepa_cem swaps only the
+# sub_planner node. Frozen baseline arm: planner.adapt.lr=0 planner.adapt.steps=0.
 _target_: jepa_agent.planning.adajepa.mpc.AdaJEPAMPCPlanner
-name: adajepa_mpc
+name: adajepa_gd
 max_iter: 20
 n_taken_actions: 5
 reuse_actions: true # warm-start from unexecuted actions of previous replan

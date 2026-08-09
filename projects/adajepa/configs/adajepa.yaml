@@ -1,9 +1,10 @@
 # AdaJEPA arm: per-sample MPC with test-time adaptation on pre-sampled segments
-# (paper evaluation protocol). Frozen baseline arm of the same protocol:
+# (paper evaluation protocol). CEM sub-planner arm: planner=adajepa_cem.
+# Frozen baseline arm of the same protocol:
 #   --config-name=adajepa planner.adapt.lr=0 planner.adapt.steps=0
 defaults:
   - plan
-  - override planner: adajepa_mpc
+  - override planner: adajepa_gd
   - override objective: staged
   - _self_
 

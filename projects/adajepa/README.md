@@ -53,7 +53,9 @@ uv run python projects/adajepa/plan.py ... 'shift.shape={shape: L}'
 uv run python projects/adajepa/plan.py ... 'env_kwargs_override={color: Red}'
 ```
 
-The planner group (`planner=gd|cem|mpc_gd|mpc_cem|adajepa_mpc`) and objective
-group (`objective=last|all|staged`) swap strategies; AdaJEPA planners run on an
-in-process vector env (per-sample adaptation), batched planners on subprocess
-workers — the entry point picks automatically.
+The planner group (`planner=gd|cem|mpc_gd|mpc_cem|adajepa_gd|adajepa_cem`) and
+objective group (`objective=last|all|staged`) swap strategies — adaptation is
+orthogonal to the sub-planner, so `adajepa_gd`/`adajepa_cem` differ only in the
+`sub_planner` node. AdaJEPA planners run on an in-process vector env
+(per-sample adaptation), batched planners on subprocess workers — the entry
+point picks automatically.

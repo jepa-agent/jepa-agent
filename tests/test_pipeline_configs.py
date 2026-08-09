@@ -49,7 +49,8 @@ def test_plan_root_composes_without_model_node():
         ("cem", "jepa_agent.planning.cem.CEMPlanner"),
         ("mpc_gd", "jepa_agent.planning.mpc.MPCPlanner"),
         ("mpc_cem", "jepa_agent.planning.mpc.MPCPlanner"),
-        ("adajepa_mpc", "jepa_agent.planning.adajepa.mpc.AdaJEPAMPCPlanner"),
+        ("adajepa_gd", "jepa_agent.planning.adajepa.mpc.AdaJEPAMPCPlanner"),
+        ("adajepa_cem", "jepa_agent.planning.adajepa.mpc.AdaJEPAMPCPlanner"),
     ],
 )
 def test_planner_group_options(option, target):
@@ -58,11 +59,20 @@ def test_planner_group_options(option, target):
     assert cfg.planner.name == option
 
 
-def test_adajepa_planner_carries_adaptation_config():
-    cfg = make_cfg("plan", ["planner=adajepa_mpc", "ckpt_path=/tmp/x.pt"])
+@pytest.mark.parametrize("option", ["adajepa_gd", "adajepa_cem"])
+def test_adajepa_planner_carries_adaptation_config(option):
+    """The adaptation block is identical across sub-planner arms."""
+    cfg = make_cfg("plan", [f"planner={option}", "ckpt_path=/tmp/x.pt"])
     assert cfg.planner.adapt.steps == 1
     assert cfg.planner.adapt.replay_buffer == "recent5"
-    assert cfg.planner.sub_planner.sample_type == "zero"
+    assert cfg.planner.adapt.encoder_lr == 1e-5
+    sub_target = cfg.planner.sub_planner._target_
+    if option == "adajepa_gd":
+        assert sub_target == "jepa_agent.planning.gd.GDPlanner"
+        assert cfg.planner.sub_planner.sample_type == "zero"
+    else:
+        assert sub_target == "jepa_agent.planning.cem.CEMPlanner"
+        assert cfg.planner.sub_planner.num_samples == 200
 
 
 @pytest.mark.parametrize("mode", ["last", "all", "staged"])

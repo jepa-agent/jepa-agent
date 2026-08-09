@@ -19,8 +19,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   never imports wandb). Checkpoints save/resume through the v1 schema,
   including all four optimizer states.
 - Config groups `env/{pusht,pushobj}`, `dataset/pusht`,
-  `planner/{gd,cem,mpc_gd,mpc_cem,adajepa_mpc}`, `objective/{last,all,staged}`,
-  `training/default`, and the `train`/`plan` roots.
+  `planner/{gd,cem,mpc_gd,mpc_cem,adajepa_gd,adajepa_cem}`,
+  `objective/{last,all,staged}`, `training/default`, and the `train`/`plan`
+  roots.
 - `projects/adajepa`: `train.py`/`plan.py` entry points and paper configs
   (frozen and test-time-adaptation arms), composing the packaged config tree
   via `pkg://jepa_agent.configs`.
