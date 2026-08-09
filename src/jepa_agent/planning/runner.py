@@ -94,7 +94,11 @@ def run_planning(cfg: DictConfig) -> dict:
             env=env,
             env_name=cfg.env.name,
             frameskip=int(frameskip),
-            wandb_run=init_wandb(cfg, config=OmegaConf.to_container(cfg, resolve=True)),  # type: ignore[arg-type]
+            wandb_run=init_wandb(
+                cfg,
+                name=cfg.wandb.get("name"),
+                config=OmegaConf.to_container(cfg, resolve=True),  # type: ignore[arg-type]
+            ),
         )
         return session.perform_planning()
     finally:

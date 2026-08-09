@@ -93,6 +93,7 @@ class Trainer:
         self.total_epochs = int(training.epochs)
         self.save_every_x_epoch = int(training.save_every_x_epoch)
         self.save_every_x_iterations = int(training.get("save_every_x_iterations", 0))
+        self.log_every_x_iterations = int(training.get("log_every_x_iterations", 1000))
         self.num_reconstruct_samples = int(training.get("num_reconstruct_samples", 2))
         self.decoder_start_epoch = int(training.get("decoder_start_epoch", 1))
         if self.decoder_start_epoch < 1:
@@ -132,6 +133,7 @@ class Trainer:
         if self.accelerator.is_main_process:
             self.wandb_run = init_wandb(
                 cfg,
+                name=cfg.wandb.get("name"),
                 run_id=wandb_run_id,
                 config=OmegaConf.to_container(cfg, resolve=True),  # type: ignore[arg-type]
             )
@@ -236,6 +238,7 @@ class Trainer:
         self.wm.target.post_optim_step(self.wm)
 
     def train_epoch(self) -> None:
+        steps_per_epoch = len(self.dataloaders["train"])
         for i, (obs, act, _state) in enumerate(
             tqdm(self.dataloaders["train"], desc=f"Epoch {self.epoch} Train")
         ):
@@ -251,9 +254,22 @@ class Trainer:
             if i == 0 and decoder_active:
                 self._plot_batch(out, obs, phase="train", batch=i)
 
+            if (
+                self.log_every_x_iterations > 0
+                and i > 0
+                and i % self.log_every_x_iterations == 0
+                and self.accelerator.is_main_process
+            ):
+                global_step = (self.epoch - 1) * steps_per_epoch + i
+                self.wandb_run.log(
+                    {
+                        **self.metrics.means(),
+                        "iter": i,
+                        "global_step": global_step,
+                        "epoch": self.epoch,
+                    }
+                )
             if self.save_every_x_iterations > 0 and i > 0 and i % self.save_every_x_iterations == 0:
-                if self.accelerator.is_main_process:
-                    self.wandb_run.log({**self.metrics.means(), "iter": i, "epoch": self.epoch})
                 self.save_ckpt()
 
     @torch.no_grad()

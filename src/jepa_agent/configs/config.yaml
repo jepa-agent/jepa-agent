@@ -4,4 +4,5 @@ seed: 0
 wandb:
   entity: nyu-mengye-group
   project: null
+  name: null # run name; null lets wandb auto-name
   mode: disabled
