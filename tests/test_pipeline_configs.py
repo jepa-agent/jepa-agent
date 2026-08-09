@@ -19,7 +19,7 @@ def test_train_root_composes():
     assert cfg.training.batch_size == 32
     assert cfg.model.image_size == 224
     assert cfg.env.name == "pusht"
-    assert cfg.dataset._target_ == "jepa_agent.data.pusht.load_pusht_slice_train_val"
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.pusht.load_pusht_slice_train_val"
     # dataset transform tracks the model's image size
     assert cfg.dataset.transform.img_size == 224
     assert cfg.wandb.mode == "disabled"
@@ -92,7 +92,7 @@ def test_env_group_tworoom():
     cfg = make_cfg("plan", ["env=tworoom", "dataset=tworoom", "ckpt_path=/tmp/x.pt"])
     assert cfg.env.name == "tworoom"
     assert cfg.env.sync_only is True
-    assert cfg.dataset._target_ == "jepa_agent.data.tworoom.load_tworoom_slice_train_val"
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.tworoom.load_tworoom_slice_train_val"
     assert cfg.dataset.transform.img_size == 224
 
 
@@ -104,7 +104,7 @@ def test_env_group_point_maze(option, maze):
     assert cfg.env.name == option
     assert cfg.env.kwargs.maze == maze
     assert cfg.env.sync_only is True
-    assert cfg.dataset._target_ == "jepa_agent.data.point_maze.load_point_maze_slice_train_val"
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.point_maze.load_point_maze_slice_train_val"
     assert cfg.dataset.data_path.endswith(option)
 
 

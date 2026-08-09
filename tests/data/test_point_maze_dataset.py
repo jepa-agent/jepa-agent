@@ -5,7 +5,7 @@ pytest.importorskip("einops")
 
 import numpy as np  # noqa: E402
 
-from jepa_agent.data.point_maze import (  # noqa: E402
+from jepa_agent.data.envs.point_maze import (  # noqa: E402
     PointMazeDataset,
     load_point_maze_slice_train_val,
 )

@@ -279,7 +279,7 @@ def prepare_targets(goal_source: str, ctx: GoalContext) -> PlanTargets:
 def make_pusht_stats_stub(transform: Any) -> SimpleNamespace:
     """Stats-only stand-in for a PushT dataset, for evaluations that need no
     training data (the ``segments`` goal source carries states+actions itself)."""
-    from jepa_agent.data.pusht import (
+    from jepa_agent.data.envs.pusht import (
         ACTION_MEAN,
         ACTION_STD,
         PROPRIO_MEAN,

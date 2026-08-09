@@ -1,4 +1,4 @@
-_target_: jepa_agent.data.point_maze.load_point_maze_slice_train_val
+_target_: jepa_agent.data.envs.point_maze.load_point_maze_slice_train_val
 n_rollout: null
 normalize_action: true
 data_path: ${oc.env:DATASET_DIR,data}/point_maze

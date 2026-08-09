@@ -1,4 +1,4 @@
-_target_: jepa_agent.data.tworoom.load_tworoom_slice_train_val
+_target_: jepa_agent.data.envs.tworoom.load_tworoom_slice_train_val
 n_rollout: null
 normalize_action: true
 data_path: ${oc.env:DATASET_DIR,data}/wall_single

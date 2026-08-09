@@ -1,7 +1,8 @@
 """Datasets, preprocessing, and video IO.
 
-Concrete dataset loaders (PushT today; more suites per docs/roadmap.md) build on
-``TrajDataset``/``TrajSlicerDataset``, which assume nothing about on-disk format.
+Generic machinery lives here (``TrajDataset``/``TrajSlicerDataset``,
+``Preprocessor``, transforms, video IO); per-environment dataset loaders live
+under :mod:`jepa_agent.data.envs`, one module per env suite.
 """
 
 from jepa_agent.data.preprocessor import Preprocessor

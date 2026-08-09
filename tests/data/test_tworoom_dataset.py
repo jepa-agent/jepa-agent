@@ -4,7 +4,7 @@ torch = pytest.importorskip("torch")
 
 import numpy as np  # noqa: E402
 
-from jepa_agent.data.tworoom import TwoRoomDataset, load_tworoom_slice_train_val  # noqa: E402
+from jepa_agent.data.envs.tworoom import TwoRoomDataset, load_tworoom_slice_train_val  # noqa: E402
 
 N_TRAJ, T, H = 6, 8, 16
 

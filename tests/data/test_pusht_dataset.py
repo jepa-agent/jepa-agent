@@ -10,7 +10,7 @@ except Exception:  # RuntimeError when FFmpeg is missing, not just ImportError
     pytest.skip("torchcodec/FFmpeg unavailable", allow_module_level=True)
 iio = pytest.importorskip("imageio.v3")
 
-from jepa_agent.data.pusht import (  # noqa: E402
+from jepa_agent.data.envs.pusht import (  # noqa: E402
     ACTION_MEAN,
     ACTION_STD,
     PushTDataset,

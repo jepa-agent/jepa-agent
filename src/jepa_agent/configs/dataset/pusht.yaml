@@ -1,4 +1,4 @@
-_target_: jepa_agent.data.pusht.load_pusht_slice_train_val
+_target_: jepa_agent.data.envs.pusht.load_pusht_slice_train_val
 with_velocity: true
 n_rollout: null
 normalize_action: true
