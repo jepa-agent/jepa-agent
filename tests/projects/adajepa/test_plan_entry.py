@@ -26,7 +26,7 @@ from jepa_agent.models.build import build_world_model  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.env]
 
-REPO_ROOT = Path(__file__).parent.parent.parent
+REPO_ROOT = Path(__file__).parents[3]
 
 
 def import_plan_entry():
