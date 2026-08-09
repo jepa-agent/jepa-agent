@@ -1,0 +1,5 @@
+# Env group: name resolves through jepa_agent.envs.registration.make_env.
+name: pusht
+kwargs:
+  with_velocity: true
+  with_target: true

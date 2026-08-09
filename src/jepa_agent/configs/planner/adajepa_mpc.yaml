@@ -1,0 +1,25 @@
+# Per-sample MPC with test-time adaptation (paper setting).
+# Frozen baseline arm: planner.adapt.lr=0 planner.adapt.steps=0.
+_target_: jepa_agent.planning.adajepa.mpc.AdaJEPAMPCPlanner
+name: adajepa_mpc
+max_iter: 20
+n_taken_actions: 5
+reuse_actions: true # warm-start from unexecuted actions of previous replan
+adapt:
+  lr: 5e-4
+  steps: 1
+  optimizer: adam
+  finetune_every: 1 # adapt every N MPC iterations
+  replay_buffer: recent5 # false | 'recent<N>' | 'hard<N>'
+  finetune_encoder: true # adapt the encoder head too
+  encoder_lr: 1e-5 # separate encoder LR (defaults to lr if null)
+  last_layer_only: true # predictor's last transformer layer only
+  encoder_last_layer_only: true # encoder's last submodule only
+sub_planner:
+  _target_: jepa_agent.planning.gd.GDPlanner
+  horizon: 25
+  action_noise: 0
+  sample_type: zero
+  lr: 0.1
+  opt_steps: 100
+  eval_every: -1

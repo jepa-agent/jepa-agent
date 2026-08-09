@@ -1,0 +1,6 @@
+# PushObj shares the PushT env class; it differs in dataset/goal segments and
+# the shape-shift axis exercised at eval time.
+name: pushobj
+kwargs:
+  with_velocity: true
+  with_target: true

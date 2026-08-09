@@ -1,0 +1,9 @@
+_target_: jepa_agent.data.pusht.load_pusht_slice_train_val
+with_velocity: true
+n_rollout: null
+normalize_action: true
+data_path: ${oc.env:DATASET_DIR,data}/pusht_noise
+transform:
+  _target_: jepa_agent.data.transforms.default_transform
+  # falls back to the default when composed without a model node (planning)
+  img_size: ${oc.select:model.image_size,224}

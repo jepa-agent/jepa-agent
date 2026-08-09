@@ -20,6 +20,10 @@ build/
 /wandb/
 /checkpoints/
 /data/
+# Per-project hydra run dirs (entry points chdir into outputs/)
+/projects/*/outputs/
+/projects/*/multirun/
+/projects/*/wandb/
 
 # OS / editor
 .DS_Store

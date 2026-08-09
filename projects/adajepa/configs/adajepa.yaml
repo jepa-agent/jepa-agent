@@ -1,0 +1,26 @@
+# AdaJEPA arm: per-sample MPC with test-time adaptation on pre-sampled segments
+# (paper evaluation protocol). Frozen baseline arm of the same protocol:
+#   --config-name=adajepa planner.adapt.lr=0 planner.adapt.steps=0
+defaults:
+  - plan
+  - override planner: adajepa_mpc
+  - override objective: staged
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/adajepa/lr${planner.adapt.lr}_steps${planner.adapt.steps}_seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/adajepa/lr${planner.adapt.lr}_steps${planner.adapt.steps}_seed${seed}
+    subdir: ${hydra.job.num}
+
+goal_source: segments
+segments_path: ??? # pre-sampled segment pickle for the eval split
+decode_for_viz: false
+
+wandb:
+  project: adajepa-plan

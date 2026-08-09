@@ -8,6 +8,19 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `jepa_agent.training`: `Trainer` (accelerate-based epoch loop with the
+  original per-component optimizer step gating and `decoder_start_epoch`;
+  DDP via `accelerate launch`, no SLURM plumbing in code), per-component
+  `build_optimizers`, latent error evals + open-loop rollout evaluation,
+  `MetricAccumulator`, and config-driven `init_wandb` (``wandb.mode: disabled``
+  never imports wandb). Checkpoints save/resume through the v1 schema,
+  including all four optimizer states.
+- Config groups `env/{pusht,pushobj}`, `dataset/pusht`,
+  `planner/{gd,cem,mpc_gd,mpc_cem,adajepa_mpc}`, `objective/{last,all,staged}`,
+  `training/default`, and the `train`/`plan` roots.
+- `projects/adajepa`: `train.py`/`plan.py` entry points and paper configs
+  (frozen and test-time-adaptation arms), composing the packaged config tree
+  via `pkg://jepa_agent.configs`.
 - `jepa_agent.planning`: planners (`GDPlanner`, `CEMPlanner`, `MPCPlanner` with a
   clean `_target_`-based sub-planner config — no more in-place config mutation),
   planning objectives (`last`/`all`/`staged` registry), `PlanEvaluator`

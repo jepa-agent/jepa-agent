@@ -15,7 +15,7 @@ from jepa_agent.planning.objectives import ObjectiveFn
 class RunLogger(Protocol):
     """The slice of a wandb run object planners use; satisfied by ``wandb.Run``."""
 
-    def log(self, data: dict[str, Any], **kwargs: Any) -> None: ...
+    def log(self, data: dict[str, Any], /) -> None: ...
 
 
 class NullRun:

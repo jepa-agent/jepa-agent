@@ -1,0 +1,18 @@
+# AdaJEPA paper training config: composes the packaged training root.
+defaults:
+  - train
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train/${env.name}_f${frameskip}_h${model.num_hist}_p${model.num_pred}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/train/${env.name}_f${frameskip}_h${model.num_hist}_p${model.num_pred}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: adajepa

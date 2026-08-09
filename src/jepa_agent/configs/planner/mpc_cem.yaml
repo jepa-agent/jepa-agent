@@ -1,0 +1,13 @@
+_target_: jepa_agent.planning.mpc.MPCPlanner
+name: mpc_cem
+max_iter: null # unlimited if null
+n_taken_actions: 5
+reuse_actions: true
+sub_planner:
+  _target_: jepa_agent.planning.cem.CEMPlanner
+  horizon: 5
+  topk: 30
+  num_samples: 300
+  var_scale: 1
+  opt_steps: 30
+  eval_every: 1

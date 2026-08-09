@@ -1,0 +1,16 @@
+# The sub_planner node carries a real _target_; MPCPlanner instantiates it
+# itself with the shared model/evaluator wiring (session composes with
+# _recursive_: false).
+_target_: jepa_agent.planning.mpc.MPCPlanner
+name: mpc_gd
+max_iter: null # unlimited if null
+n_taken_actions: 1
+reuse_actions: true
+sub_planner:
+  _target_: jepa_agent.planning.gd.GDPlanner
+  horizon: 5
+  action_noise: 0.003
+  sample_type: randn # 'zero' or 'randn'
+  lr: 1.0
+  opt_steps: 1000
+  eval_every: 10

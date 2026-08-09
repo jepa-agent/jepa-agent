@@ -1,0 +1,11 @@
+# Training root. Project configs compose on top via
+# `hydra.searchpath: [pkg://jepa_agent.configs]`.
+defaults:
+  - config
+  - model: world_model
+  - env: pusht
+  - dataset: pusht
+  - training: default
+  - _self_
+
+frameskip: 5
