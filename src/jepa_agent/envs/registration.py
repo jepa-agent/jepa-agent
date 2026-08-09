@@ -62,12 +62,26 @@ def _tworoom_factory(**kwargs: Any) -> AgentEnv:
     return TwoRoomAgentEnv(**kwargs)
 
 
+def _point_maze_factory(maze: str = "u_maze", **kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+
+    return PointMazeAgentEnv(maze=maze, **kwargs)
+
+
+def _point_maze_medium_factory(maze: str = "medium", **kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+
+    return PointMazeAgentEnv(maze=maze, **kwargs)
+
+
 # PushT and PushObj share the environment class; PushObj differs only in the
 # dataset/goal segments (and shape shifts) driven from configs.
 register_env("pusht", _pusht_factory)
 register_env("pushobj", _pusht_factory)
-# TwoRoom has no gymnasium surface: vectorize with SyncVectorAgentEnv only.
+# TwoRoom and the point mazes have no gymnasium surface: SyncVectorAgentEnv only.
 register_env("tworoom", _tworoom_factory)
+register_env("point_maze", _point_maze_factory)
+register_env("point_maze_medium", _point_maze_medium_factory)
 
 for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
     gymnasium.register(

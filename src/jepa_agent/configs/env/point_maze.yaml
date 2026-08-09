@@ -1,0 +1,9 @@
+# Point-mass U-maze on mujoco. Layout shift swaps the maze spec; dynamics shift
+# scales density/damping at MJCF build time.
+name: point_maze
+kwargs:
+  maze: u_maze
+  reward_type: sparse
+  reset_target: false
+# No gymnasium surface -> in-process vectorization only.
+sync_only: true

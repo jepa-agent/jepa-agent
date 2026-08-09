@@ -96,6 +96,18 @@ def test_env_group_tworoom():
     assert cfg.dataset.transform.img_size == 224
 
 
+@pytest.mark.parametrize(
+    ("option", "maze"), [("point_maze", "u_maze"), ("point_maze_medium", "medium")]
+)
+def test_env_group_point_maze(option, maze):
+    cfg = make_cfg("plan", [f"env={option}", f"dataset={option}", "ckpt_path=/tmp/x.pt"])
+    assert cfg.env.name == option
+    assert cfg.env.kwargs.maze == maze
+    assert cfg.env.sync_only is True
+    assert cfg.dataset._target_ == "jepa_agent.data.point_maze.load_point_maze_slice_train_val"
+    assert cfg.dataset.data_path.endswith(option)
+
+
 def test_shift_override():
     cfg = make_cfg(
         "plan",

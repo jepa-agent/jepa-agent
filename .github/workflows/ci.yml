@@ -57,12 +57,15 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      # torchcodec loads FFmpeg shared libraries at import time.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      # torchcodec loads FFmpeg shared libraries at import time; mujoco renders
+      # headless through OSMesa.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libosmesa6
       - run: uv sync --locked --all-extras
       - run: uv run pytest
         env:
           SDL_VIDEODRIVER: dummy
+          MUJOCO_GL: osmesa
+          PYOPENGL_PLATFORM: osmesa
 
   lock:
     runs-on: ubuntu-latest
