@@ -1,0 +1,29 @@
+# PushObj shape-shift evaluation: AdaJEPA per-sample MPC on pre-sampled
+# segments (paper protocol), planning videos on.
+#   ... ckpt_path=<ckpt> segments_path=$DATASET_DIR/pushobj/val_<shape>/plan_targets.pkl
+#   planner=adajepa_gd|adajepa_cem
+# Frozen baseline arm: planner.adapt.lr=0 planner.adapt.steps=0
+defaults:
+  - base/plan
+  - override /env: pushobj
+  - override /planner: adajepa_gd
+  - override /objective: staged
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/plan/${wandb.name}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/plan/${wandb.name}
+    subdir: ${hydra.job.num}
+
+goal_source: segments
+segments_path: ??? # $DATASET_DIR/pushobj/val_<shape>/plan_targets.pkl
+decode_for_viz: true
+
+wandb:
+  project: adajepa-pushobj-plan

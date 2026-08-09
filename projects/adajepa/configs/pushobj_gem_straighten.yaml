@@ -1,0 +1,36 @@
+# PushObj GeM world model with temporal straightening: curvature (mode=cos, on
+# the pooled global feature — the GeM encoder trains from scratch, so the
+# regularizer has a full gradient path). Sweep the weight from the CLI:
+#   model.regularizers.curvature.weight=1e-3|1e-2|1e-1
+defaults:
+  - base/train
+  - /model/regularizer@model.regularizers.curvature: curvature
+  - override /env: pushobj
+  - override /dataset: pushobj
+  - override /model/encoder: small_resnet_gem
+  - _self_
+
+model:
+  regularizers:
+    curvature:
+      mode: cos
+      weight: 0.01
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train/pushobj_gem_str${model.regularizers.curvature.weight}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/train/pushobj_gem_str${model.regularizers.curvature.weight}
+    subdir: ${hydra.job.num}
+
+training:
+  epochs: 5
+  batch_size: 64
+  decoder_start_epoch: 3
+
+wandb:
+  project: adajepa-pushobj-train
