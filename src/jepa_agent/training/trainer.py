@@ -254,23 +254,41 @@ class Trainer:
             if i == 0 and decoder_active:
                 self._plot_batch(out, obs, phase="train", batch=i)
 
-            if (
-                self.log_every_x_iterations > 0
-                and i > 0
-                and i % self.log_every_x_iterations == 0
-                and self.accelerator.is_main_process
-            ):
-                global_step = (self.epoch - 1) * steps_per_epoch + i
-                self.wandb_run.log(
-                    {
-                        **self.metrics.means(),
-                        "iter": i,
-                        "global_step": global_step,
-                        "epoch": self.epoch,
-                    }
-                )
+            if self.log_every_x_iterations > 0 and i > 0 and i % self.log_every_x_iterations == 0:
+                val_probe = self._val_probe(decoder_active)
+                if self.accelerator.is_main_process:
+                    global_step = (self.epoch - 1) * steps_per_epoch + i
+                    self.wandb_run.log(
+                        {
+                            **self.metrics.means(),
+                            **val_probe,
+                            "iter": i,
+                            "global_step": global_step,
+                            "epoch": self.epoch,
+                        }
+                    )
             if self.save_every_x_iterations > 0 and i > 0 and i % self.save_every_x_iterations == 0:
                 self.save_ckpt()
+
+    @torch.no_grad()
+    def _val_probe(self, decoder_active: bool) -> dict[str, float]:
+        """A fixed held-out subset (the valid loader's first batches — its
+        windows are pre-permuted) evaluated at the mid-epoch logging cadence and
+        logged as val_* alongside the train running means. Kept out of the
+        metric accumulator so epoch-end val averages stay pure full-set numbers."""
+        n_batches = int(self.cfg.training.get("val_batches_per_log", 8))
+        if n_batches <= 0:
+            return {}
+        self.model.eval()
+        sums: dict[str, float] = {}
+        for batch_idx, (obs, act, _state) in enumerate(self.dataloaders["valid"]):
+            if batch_idx >= n_batches:
+                break
+            out = self.model(obs, act)
+            for k, v in self._gathered_means(out.loss_components).items():
+                sums[k] = sums.get(k, 0.0) + v
+        self.model.train()
+        return {f"val_{k}": v / max(min(n_batches, batch_idx + 1), 1) for k, v in sums.items()}
 
     @torch.no_grad()
     def val_epoch(self) -> None:

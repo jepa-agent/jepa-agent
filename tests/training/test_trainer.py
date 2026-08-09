@@ -69,6 +69,22 @@ def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
     assert Path("checkpoints/model_2.pt").exists()
 
 
+def test_mid_epoch_logging_includes_val_probe(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(
+        make_cfg(["training.log_every_x_iterations=2", "training.val_batches_per_log=1"])
+    )
+    records = []
+    trainer.wandb_run = SimpleNamespace(log=lambda d, **k: records.append(d))
+    trainer.run()
+
+    mid_epoch = [r for r in records if "global_step" in r]
+    assert mid_epoch, "expected mid-epoch flushes"
+    assert all("train_loss" in r and "val_loss" in r for r in mid_epoch)
+
+
 def test_trainer_decoder_epoch_gating(tmp_path, monkeypatch):
     """With decoder_start_epoch beyond the run, the decoder never trains but
     its optimizer state is still checkpointed."""
