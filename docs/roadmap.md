@@ -11,20 +11,23 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
 
 ## Phase 1 — Environments
 
-- [ ] `jepa_agent/envs/core.py`: `AgentEnv` Protocol, `BaseEnvWrapper` ABC, typed
+- [x] `jepa_agent/envs/core.py`: `AgentEnv` Protocol, `BaseEnvWrapper` ABC, typed
       `ShiftSpec` (design: [docs/design/envs.md](design/envs.md))
-- [ ] Port PushT/PushObj (pymunk — no MuJoCo, physics reproduces exactly);
-      `[envs-pusht]` extra
+- [x] Port PushT/PushObj (pymunk — no MuJoCo, physics ported verbatim);
+      `[envs-pusht]` extra; sensor-level `CorruptionWrapper` at the env boundary
 - [ ] Port point_maze / point_maze_medium / diverse_maze from `mujoco_py`+`d4rl` to
       Gymnasium + `mujoco>=3.2`; runtime MJCF generation via `mujoco.MjSpec`;
       `[envs-maze]` extra
-- [ ] Replace the vendored tianshou vector env (~1k LOC) with
-      `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
-- [ ] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
-      `schedule:` workflow for the `slow` tier
-- [ ] Port validation: run released adajepa checkpoints, compare planning success
-      rates old vs. new envs
-- [ ] Preserve upstream MIT notices on ported files (DINO-WM lineage)
+- [x] Replace the vendored tianshou vector env (~1k LOC): `VectorAgentEnv`
+      Protocol with `SyncVectorAgentEnv` (per-sample `sub_env` views) and
+      `AsyncVectorAgentEnv` over gymnasium with an index-slicing worker shim
+- [x] `env`-tier tests in CI (via the `test-extras` job, `SDL_VIDEODRIVER=dummy`);
+      MuJoCo/osmesa setup and the nightly `slow` workflow land with the mazes
+- [ ] Port validation: fresh training + planning runs as integration checks
+      (released-checkpoint success-rate parity was descoped along with the
+      checkpoint converter — the public adajepa repo remains the reproduction
+      artifact)
+- [x] Preserve upstream MIT notices on ported files (DINO-WM lineage)
 
 Out of scope: the wall env (upstream release is broken — missing data module;
 recover from PLDM only when someone needs it) and the deformable/FleX env
@@ -33,25 +36,33 @@ paper need).
 
 ## Phase 2 — Models and data
 
-- [ ] Encoders (DINOv2 hub, ResNet variants, ViT), ViTPredictor, decoders
-      (VQVAE, transposed-conv), world-model composition, proprio/action tokenizers
-- [ ] `TrajDataset` / `TrajSlicerDataset` and per-env loaders; replace `decord`
-      (unmaintained) with maintained video IO
-- [ ] Checkpoint policy: **state_dicts + config only — never pickled modules**
-- [ ] Replace vendored `transformations.py` with `scipy.spatial.transform` and
-      vendored lpipsPyTorch with pip `lpips`; drop or isolate vendored R3M
+- [x] Encoders (DINOv2 hub, ResNet variants), ViTPredictor, decoders
+      (VQVAE, transposed-conv), world-model composition with swappable
+      conditioning/target/regularizer strategies
+      (design: [docs/design/world-model.md](design/world-model.md)),
+      proprio/action tokenizers; proprio fully ablatable
+- [x] `TrajDataset` / `TrajSlicerDataset` and the PushT loader; `decord`
+      (unmaintained) replaced with torchcodec behind `data/video_io.py`
+- [x] Checkpoint policy: **state_dicts + config only — never pickled modules**
+      (format v1 in `jepa_agent/checkpoint.py`)
+- [ ] Image metrics (pip `lpips` + scikit-image SSIM/PSNR) — descoped from the
+      port PR; vendored `transformations.py`/lpipsPyTorch/R3M were dropped with
+      the wall/deformable envs and must never be copied (license)
 
 ## Phase 3 — Planning and evaluation
 
-- [ ] `BasePlanner` ABC; GD, CEM, and MPC planners; objectives
-- [ ] Test-time adaptation (AdaJEPA) as a planner component
-- [ ] `PlanEvaluator`: world-model vs. simulator rollouts, success metrics,
+- [x] `BasePlanner` ABC; GD, CEM, and MPC planners; objective and goal-source
+      registries; `PlanningSession`
+- [x] Test-time adaptation (AdaJEPA) as a planner component, sharing the
+      training prediction loss and `tta_parameters()` accessors
+- [x] `PlanEvaluator`: world-model vs. simulator rollouts, success metrics,
       comparison videos; `[eval]` extra
 
 ## Phase 4 — Training and cluster
 
-- [ ] Trainer (decomposed from the 900-LOC monolith), `accelerate` bf16,
-      per-module optimizers, submitit eval-jobs-during-training
+- [x] Trainer (decomposed from the 900-LOC monolith), `accelerate` bf16,
+      per-module optimizers; `projects/adajepa` entry points
+- [ ] submitit eval-jobs-during-training (`Trainer.save_ckpt` is the hook point)
 - [ ] Committed launchers under `scripts/torch/` for the lab SLURM accounts and
       the workstation
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from

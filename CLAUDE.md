@@ -1,8 +1,9 @@
 # CLAUDE.md
 
-JEPA world models, planners, and environments for embodied agents. Currently scaffold-phase:
-`docs/roadmap.md` says what exists vs. what is planned — check it before assuming
-a module exists.
+JEPA world models, planners, and environments for embodied agents. The core stack
+(models, losses, envs, data, planning, training) is in place; `docs/roadmap.md`
+says what exists vs. what is planned — check it before assuming a module exists.
+Architecture: `docs/design/world-model.md` and `docs/design/envs.md`.
 
 ## Commands
 

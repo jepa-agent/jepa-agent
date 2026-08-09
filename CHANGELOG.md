@@ -8,6 +8,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `docs/design/world-model.md`: architecture design doc (component composition,
+  the three strategy interfaces and how to extend each, checkpoint schema,
+  env-suite adapter pattern, wandb conventions, reproducibility notes).
 - `jepa_agent.training`: `Trainer` (accelerate-based epoch loop with the
   original per-component optimizer step gating and `decoder_start_epoch`;
   DDP via `accelerate launch`, no SLURM plumbing in code), per-component

@@ -41,10 +41,37 @@ ShiftSpec(
 
 - Register under a namespace: `jepa_agent/PushT-v0` via `gymnasium.register`.
 - Wrappers layer above `gymnasium.Env` (5-tuple `step`, `reset(seed=...)`).
-- Vectorization: `gymnasium.vector.AsyncVectorEnv`, with `call()` for the custom
-  wrapper methods — replaces the vendored tianshou fork.
 - Mazes: port off `mujoco_py`/`d4rl` onto Gymnasium's `MujocoEnv` with `mujoco>=3.2`;
   runtime MJCF generation moves to `mujoco.MjSpec` (dynamics-shift knobs live there).
+
+## Vectorization (as landed)
+
+`jepa_agent/envs/vector.py` defines a `VectorAgentEnv` Protocol (the batched
+mirror of `AgentEnv`; leading axis = env index) with two implementations,
+replacing the vendored tianshou fork (~1k LOC):
+
+- `SyncVectorAgentEnv` — an in-process loop. Used when planning is per-sample
+  anyway (adaptive MPC / AdaJEPA): subprocess parallelism buys nothing there,
+  and `sub_env(i)` hands out single-env views for the per-sample evaluator
+  swap. Entry points pick it automatically for AdaJEPA planners.
+- `AsyncVectorAgentEnv` — subprocess workers via
+  `gymnasium.vector.AsyncVectorEnv`. gymnasium's `call()` **broadcasts
+  identical arguments to every worker**, so each worker wraps its env in an
+  index-aware shim that slices the batched seeds/states/actions down to its
+  own row. This shim is correctness-critical — without it every worker would
+  run env 0's episode — and is guarded by an Async≡Sync equivalence test.
+
+## Sensor-level corruption
+
+Image corruption ("blur", "snp1", "snp5", "dark") is declared on the shift
+spec (`ShiftSpec.visual.corruption`) but implemented at the env boundary, not
+inside envs or the evaluator (where the original code kept it): a corrupted
+camera is a property of the sensor, identical for every env. `make_env` strips
+the corruption field before the env validates its shift axes (an env's
+"visual" axis support means renderer colors) and installs an env-agnostic
+`CorruptionWrapper`, so planners, the evaluator, test-time adaptation, and any
+future data-collection stream all observe the corrupted world uniformly —
+including goal images rendered during goal preparation.
 
 ## Rendering (single source of truth)
 
