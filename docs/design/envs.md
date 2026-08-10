@@ -1,8 +1,11 @@
 # Environment API design
 
-Decisions for `jepa_agent.envs`, made before the phase-1 port. The source material is
-adajepa's `env/` tree, whose wrappers already share a de-facto duck-typed interface —
-this design formalizes it without changing its shape.
+How `jepa_agent.envs` exposes environments to planners, evaluators, and data
+collection: one small typed protocol, distribution-shift axes as first-class
+API, and batched execution behind a matching vector protocol. Relative to
+adajepa's `env/` tree it keeps the same duck-typed surface but types the shift
+axes, moves sensor corruption from the evaluator to the env boundary, and
+replaces the vendored vectorization with two implementations of one protocol.
 
 ## Interface
 
@@ -43,14 +46,13 @@ ShiftSpec(
 
 - Register under a namespace: `jepa_agent/PushT-v0` via `gymnasium.register`.
 - Wrappers layer above `gymnasium.Env` (5-tuple `step`, `reset(seed=...)`).
-- Mazes: port off `mujoco_py`/`d4rl` onto Gymnasium's `MujocoEnv` with `mujoco>=3.2`;
-  runtime MJCF generation moves to `mujoco.MjSpec` (dynamics-shift knobs live there).
+- Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`; runtime MJCF
+  generation uses `mujoco.MjSpec` (dynamics-shift knobs live there).
 
 ## Vectorization (as landed)
 
 `jepa_agent/envs/vector.py` defines a `VectorAgentEnv` Protocol (the batched
-mirror of `AgentEnv`; leading axis = env index) with two implementations,
-replacing the vendored tianshou fork (~1k LOC):
+mirror of `AgentEnv`; leading axis = env index) with two implementations:
 
 - `SyncVectorAgentEnv` — an in-process loop. Used when planning is per-sample
   anyway (adaptive MPC / AdaJEPA): subprocess parallelism buys nothing there,
@@ -67,8 +69,8 @@ replacing the vendored tianshou fork (~1k LOC):
 
 Image corruption ("blur", "snp1", "snp5", "dark") is declared on the shift
 spec (`ShiftSpec.visual.corruption`) but implemented at the env boundary, not
-inside envs or the evaluator (where the original code kept it): a corrupted
-camera is a property of the sensor, identical for every env. `make_env` strips
+inside envs or the evaluator: a corrupted camera is a property of the sensor,
+identical for every env. `make_env` strips
 the corruption field before the env validates its shift axes (an env's
 "visual" axis support means renderer colors) and installs an env-agnostic
 `CorruptionWrapper`, so planners, the evaluator, test-time adaptation, and any
@@ -79,11 +81,3 @@ including goal images rendered during goal preparation.
 
 - CI (no GPU): `MUJOCO_GL=osmesa` with apt `libosmesa6-dev`.
 - GPU nodes: `MUJOCO_GL=egl`.
-
-## Port order and validation
-
-1. PushT/PushObj first (pymunk; exact physics repro — a clean equivalence check).
-2. Mazes second (physics moves MuJoCo 2.1 → 3.x, so numbers may drift slightly).
-3. Validation gate for each: released adajepa checkpoints re-evaluated in the ported
-   env; planning success rates must match (exactly for PushT, within noise for mazes).
-   The public adajepa repo stays the paper's frozen reproduction artifact.

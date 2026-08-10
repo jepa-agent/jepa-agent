@@ -61,13 +61,24 @@ plus `post_optim_step(model)`, which the trainer contractually calls after
 every optimizer step. `StopGradTarget` and `OnlineTarget` exist; an EMA target
 encoder plugs in here later — it gets the raw inputs to re-encode, may register
 itself as a module on the model (so it checkpoints), and updates its weights in
-the post-step hook. Config: `model/target=stopgrad|online`.
+the post-step hook. Config: `model/target=stopgrad|online`; **stop-grad is the
+default**.
 
 ### Anti-collapse regularizers — `Regularizer`
 
 `nn.Module`s mapping a `LossContext(z, z_pred, z_tgt, conditioner, model)` to
-`RegularizerOutput(loss, logs)` (`jepa_agent/losses/regularizers.py`). Stored
-as an `nn.ModuleDict`, composed N-of-a-group from config:
+`RegularizerOutput(loss, logs)` (`jepa_agent/losses/regularizers.py`). Two are
+supported:
+
+- `VICReg(std_coeff, cov_coeff)` — variance + covariance terms on the
+  visual+proprio features (`model/regularizer/vicreg.yaml`).
+- `Curvature(mode, weight)` — temporal straightening on the visual latents;
+  `mode=cos` (per-patch) or `aggcos` (encoder-aggregated)
+  (`model/regularizer/curvature.yaml`).
+
+**The default composition enables none of them**: anti-collapse defaults to
+the stop-grad target alone. Regularizers are opt-in, stored as an
+`nn.ModuleDict` and composed N-of-a-group from config:
 
 ```yaml
 defaults:
@@ -117,9 +128,10 @@ The planning stack (`jepa_agent/planning/`) consumes the model only through
 
 - **Planners**: `GDPlanner`, `CEMPlanner`, and `MPCPlanner`, which replans with
   a sub-planner (a config node with a real `_target_`) and executes prefixes in
-  the env. Objectives (`last`/`all`/`staged`) and goal sources
-  (`dset`/`random_action`/`random_state`/`file`/`segments`) are registries —
-  a new one is a function plus a config entry.
+  the env. Supported objectives: `last` (final-state distance), `all`
+  (per-step distance), `staged` (staged sub-goals). Supported goal sources:
+  `dset`, `random_action`, `random_state`, `file`, `segments`. Both are
+  registries — a new one is a function plus a config entry.
 - **AdaJEPA** (`planning/adajepa/`): `AdaJEPATrainer` finetunes parameter
   subsets between replans using the shared `prediction_loss`; the subsets come
   from each component's `tta_parameters(last_layer_only)` accessor, so any
@@ -131,20 +143,9 @@ The planning stack (`jepa_agent/planning/`) consumes the model only through
   on_shift`) slots in without touching TTA internals; cross-episode memory is
   "don't clear the replay buffer".
 
-Visual corruption is **not** an evaluator concern: it is a sensor property,
-installed at the env boundary by `make_env` (see
-[envs.md](envs.md#sensor-level-corruption)), so planners, the evaluator, and
-TTA all see the corrupted world consistently.
-
-## Future env suites: adapters, never vendoring
-
-PushT is the only *vendored* env (its physics is the reproduction artifact).
-Third-party gymnasium-compatible suites — **ogbench, metaworld, libero** —
-land as thin `BaseEnvWrapper` adapters in `envs/<suite>/wrapper.py`, a
-per-suite extra (`envs-ogbench`, ...), and a `register_env` entry. Nothing in
-`planning/` or `training/` may import a concrete env; everything goes through
-`AgentEnv`/`VectorAgentEnv`. Their offline datasets plug in as `TrajDataset`
-subclasses, which assume nothing about storage format.
+Everything env-side — the `AgentEnv` interface, shift axes, vectorization,
+sensor corruption — is covered in [envs.md](envs.md); planners and training
+consume envs only through those protocols.
 
 ## wandb conventions
 
