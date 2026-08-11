@@ -9,53 +9,46 @@ composes configs and calls into it.
 
 ```bash
 uv sync --all-extras
-export DATASET_DIR=/path/to/datasets   # expects $DATASET_DIR/pusht_noise/{train,val}
+export DATASET_DIR=/path/to/datasets   # $DATASET_DIR/<dataset>/{train,val}
 ```
+
+On SLURM, `source env.sh` and wrap any command below with
+`scripts/torch/container_run.sbatch` ([docs/cluster.md](../../docs/cluster.md)).
 
 ## Training
 
 ```bash
-# single GPU / CPU
-uv run python projects/adajepa/train.py
-
-# multi-GPU (DDP is handled entirely by accelerate)
-uv run accelerate launch projects/adajepa/train.py
-
-# ablations are one-line overrides
-uv run python projects/adajepa/train.py model/encoder=resnet_spatial model/target=online
-uv run python projects/adajepa/train.py model/proprio_encoder=none
-uv run python projects/adajepa/train.py \
-    'model/regularizer@model.regularizers.vicreg=vicreg' \
-    'model.regularizers.vicreg.std_coeff=25'
+uv run python projects/adajepa/train.py --config-name=pushobj_gem     # stop-grad only
+uv run python projects/adajepa/train.py --config-name=pushobj_gem_straighten \
+    model.regularizers.curvature.weight=1e-2                          # + straightening
 ```
 
-Runs write to `outputs/train/...` (checkpoints in `checkpoints/`, sample grids,
-rollout plots). wandb is config-driven: set `wandb.mode=online` to log
-(`wandb.project`/`wandb.entity` come from the config, never from code).
+Multi-GPU: `uv run accelerate launch projects/adajepa/train.py ...`. Ablations
+are one-line overrides (`model/encoder=...`, `model/target=online`,
+`model/proprio_encoder=none`). Checkpoints land in
+`outputs/train/<wandb.name>/checkpoints/`; wandb is config-driven
+(`wandb.mode=online` to log).
 
 ## Planning evaluation
 
 ```bash
-# frozen model, MPC with GD sub-planner, goals replayed from the val dataset
-uv run python projects/adajepa/plan.py ckpt_path=/path/checkpoints/model_final.pt
+# AdaJEPA arm on pre-sampled segments (paper protocol)
+uv run python projects/adajepa/plan.py --config-name=pushobj_eval planner=adajepa_gd \
+    ckpt_path=... segments_path=$DATASET_DIR/pushobj/val_T/plan_targets.pkl
 
-# AdaJEPA arm (test-time adaptation) on pre-sampled eval segments
-uv run python projects/adajepa/plan.py --config-name=adajepa \
-    ckpt_path=... segments_path=/path/pushobj_eval/val_T/segments.pkl
-
-# frozen baseline under the identical protocol
-uv run python projects/adajepa/plan.py --config-name=adajepa \
-    ckpt_path=... segments_path=... planner.adapt.lr=0 planner.adapt.steps=0
+# frozen baseline under the identical protocol (batched)
+uv run python projects/adajepa/plan.py --config-name=pushobj_eval planner=adajepa_gd \
+    planner._target_=jepa_agent.planning.mpc.MPCPlanner ckpt_path=... segments_path=...
 
 # distribution shifts at the env boundary
-uv run python projects/adajepa/plan.py ... 'shift.visual={corruption: blur}'
-uv run python projects/adajepa/plan.py ... 'shift.shape={shape: L}'
-uv run python projects/adajepa/plan.py ... 'env_kwargs_override={color: Red}'
+uv run python projects/adajepa/plan.py ... 'shift.visual={corruption: blur}' 'shift.shape={shape: L}'
 ```
 
 The planner group (`planner=gd|cem|mpc_gd|mpc_cem|adajepa_gd|adajepa_cem`) and
 objective group (`objective=last|all|staged`) swap strategies — adaptation is
-orthogonal to the sub-planner, so `adajepa_gd`/`adajepa_cem` differ only in the
-`sub_planner` node. AdaJEPA planners run on an in-process vector env
-(per-sample adaptation), batched planners on subprocess workers — the entry
-point picks automatically.
+orthogonal to the sub-planner. AdaJEPA planners run on an in-process vector
+env (per-sample adaptation), batched planners on subprocess workers — the
+entry point picks automatically.
+
+[reproduction.md](reproduction.md): the full PushObj shape-shift protocol,
+config details, and results.

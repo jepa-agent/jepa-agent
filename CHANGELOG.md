@@ -8,6 +8,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv
+  contract — setup, single/array submit examples, required variables with
+  failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
+  to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.
+
 - `jepa_agent.envs.tworoom`: the two-room dot env (DINO-WM "wall"), recovered
   complete from upstream; layout shift moves the wall/door
   (`LayoutShift.wall_location`/`door_location`), per-sample layouts via

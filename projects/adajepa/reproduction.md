@@ -8,9 +8,9 @@ both GD and CEM sub-planners.
 
 Everything below runs from the repo root with the `pushobj` dataset available
 at `$DATASET_DIR/pushobj` (`train/`, `val/`, and per-shape
-`val_<shape>/plan_targets.pkl` segment files). On SLURM clusters, wrap any
-command with `scripts/torch/container_run.sbatch` (see its header for the
-`SIF`/`SINGULARITYENV_*` variables).
+`val_<shape>/plan_targets.pkl` segment files). On SLURM, `source env.sh` and
+wrap any command with `scripts/torch/container_run.sbatch`
+([docs/cluster.md](../../docs/cluster.md)).
 
 ## Training
 

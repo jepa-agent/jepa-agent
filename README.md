@@ -30,12 +30,28 @@ Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatica
 
 | Path | Purpose |
 | --- | --- |
-| `src/jepa_agent/` | The installable library: envs, models, planning, training (arriving in phases — see [roadmap](docs/roadmap.md)) |
+| `src/jepa_agent/` | The installable library: envs, models, planning, training ([roadmap](docs/roadmap.md)) |
 | `src/jepa_agent/configs/` | Packaged hydra configs (`pkg://jepa_agent.configs`) — entry points never require running from the repo root |
 | `projects/` | One directory per paper: thin entry points + configs composing on the library ([conventions](projects/README.md)) |
 | `tests/` | Tiered tests: unit (default), `env`, `slow`, `gpu` markers |
 | `scripts/` | Committed operational scripts and cluster launchers |
 | `docs/` | Roadmap and design notes |
+
+## Running on a cluster
+
+Everything above runs anywhere uv does. GPU jobs on SLURM run the same `.venv`
+inside a generic CUDA container:
+
+```bash
+cp scripts/torch/env.example.sh env.sh    # once; git-ignored — fill in your paths here
+cp scripts/torch/job.example.sbatch my_run.sbatch && $EDITOR my_run.sbatch
+sbatch my_run.sbatch
+```
+
+**`env.sh` is the only file you put machine-specific paths in** — container
+image (pre-filled with the cluster's shared copy), dataset root, and jemalloc;
+everything else is repo-relative or `$DATASET_DIR`-based.
+Details: [docs/cluster.md](docs/cluster.md).
 
 ## Lifecycle
 

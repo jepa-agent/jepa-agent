@@ -4,8 +4,9 @@
 # use it to launch N similar jobs (eval sweeps, per-shard processing) with a
 # single sbatch call instead of N submissions.
 #
-# Usage (all cluster-/user-specific values are flags or env vars — never commit paths):
-#   export SIF=/path/to/image.sif
+# Usage (all cluster-/user-specific values are env vars — never commit paths;
+# source an env.sh created from scripts/torch/env.example.sh, see docs/cluster.md):
+#   source env.sh
 #   export MANIFEST=/path/to/commands.txt        # one full command line per row
 #   sbatch -A <account> -p <partition> --gres=gpu:1 -t <walltime> \
 #       --array=0-$(( $(wc -l < "$MANIFEST") - 1 ))%16 \

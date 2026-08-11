@@ -15,6 +15,10 @@ uv run mypy
 uv run pre-commit run --all-files
 ```
 
+SLURM jobs: `source env.sh` first, submit via `scripts/torch/container_run.sbatch`;
+sweeps use `container_run_array.sbatch` with a manifest, never `sbatch` loops
+(`docs/cluster.md`).
+
 ## Layout
 
 - `src/jepa_agent/` — installable src-layout package; hydra configs are packaged at

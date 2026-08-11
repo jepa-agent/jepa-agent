@@ -15,6 +15,9 @@ export DATASET_DIR=/path/to/data   # point_maze/, point_maze_medium/, wall_singl
 export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa
 ```
 
+On SLURM, `source env.sh` (includes the mujoco variables) and wrap any command
+below with `scripts/torch/container_run.sbatch` ([docs/cluster.md](../../docs/cluster.md)).
+
 ## Training
 
 The two arms of the paper differ by one config name:
