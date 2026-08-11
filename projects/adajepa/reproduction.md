@@ -103,17 +103,3 @@ cell, with the largest gains on the held-out shapes (square: 0.29 → 0.50 for
 GD). Training shapes score 0.78–0.85 adapted; I is the hardest shape in every
 arm. Per-seed means vary by ≤ 2 points (e.g. GD AdaJEPA: 0.697 / 0.680 /
 0.697), and per-cell spread stays within the n=50 binomial noise floor.
-
-## Comparison with the original AdaJEPA results
-
-The original evaluation (same architecture/config, its epoch-3 checkpoint,
-`max_iter=20`, seed 100 only, 50 episodes/cell) reports means: GD adaptive
-0.65, GD frozen 0.43, CEM adaptive 0.57, CEM frozen 0.42. At matched settings
-(`max_iter=20`, seed 100) this port measured GD adaptive 0.66 — reproduction
-within noise. The tables above run a few points higher than the original's
-because of the longer MPC budget (mi 20 → 30 is worth ≈ +3 points, and
-disproportionately helps CEM), three-seed averaging smoothing single-seed
-outliers, and an independently trained checkpoint. Every qualitative
-conclusion — the size and consistency of the adaptation gain, the
-training-vs-held-out shape ordering, and λ = 1e-2 as the best straightening
-weight — reproduces.
