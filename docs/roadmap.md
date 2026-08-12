@@ -13,60 +13,82 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
 
 - [x] `jepa_agent/envs/core.py`: `AgentEnv` Protocol, `BaseEnvWrapper` ABC, typed
       `ShiftSpec` (design: [docs/design/envs.md](design/envs.md))
-- [x] Port PushT/PushObj (pymunk — no MuJoCo, physics ported verbatim);
-      `[envs-pusht]` extra; sensor-level `CorruptionWrapper` at the env boundary
-- [x] Port point_maze / point_maze_medium from `mujoco_py`+`d4rl` to
-      `mujoco>=3.2` (direct MJCF generation; dynamics-shift knobs at build
-      time); `[envs-maze]` extra. diverse_maze (per-episode layouts) still open.
-- [x] Port the two-room (wall) env — recovered complete from DINO-WM upstream
-      (the lab forks were missing its data module); `[envs-tworoom]` extra
-- [x] Replace the vendored tianshou vector env (~1k LOC): `VectorAgentEnv`
-      Protocol with `SyncVectorAgentEnv` (per-sample `sub_env` views) and
-      `AsyncVectorAgentEnv` over gymnasium with an index-slicing worker shim
-- [x] `env`-tier tests in CI (via the `test-extras` job, `SDL_VIDEODRIVER=dummy`);
-      MuJoCo/osmesa setup and the nightly `slow` workflow land with the mazes
-- [ ] Port validation: fresh training + planning runs as integration checks
-      (released-checkpoint success-rate parity was descoped along with the
-      checkpoint converter — the public adajepa repo remains the reproduction
-      artifact)
+- [x] Port PushT/PushObj (pymunk — no MuJoCo, physics reproduces exactly);
+      `[envs-pusht]` extra
+      [also: sensor-level `CorruptionWrapper` installed at the env boundary]
+- [ ] Port point_maze / point_maze_medium / diverse_maze from `mujoco_py`+`d4rl` to
+      Gymnasium + `mujoco>=3.2`; runtime MJCF generation via `mujoco.MjSpec`;
+      `[envs-maze]` extra
+      [point_maze and point_maze_medium done; diverse_maze (per-episode
+      layouts) still open]
+- [x] Replace the vendored tianshou vector env (~1k LOC) with
+      `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
+      [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
+      `sub_env` views + `AsyncVectorAgentEnv` over gymnasium with an
+      index-slicing worker shim]
+- [ ] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
+      `schedule:` workflow for the `slow` tier
+      [env tier runs in the `test-extras` CI job; the nightly `slow` workflow
+      is still open]
+- [ ] Port validation: run released adajepa checkpoints, compare planning success
+      rates old vs. new envs
+      [checkpoint converter was descoped, so released-checkpoint parity is
+      out; validated instead by a fresh training + planning reproduction —
+      [projects/adajepa/reproduction.md](../projects/adajepa/reproduction.md)]
 - [x] Preserve upstream MIT notices on ported files (DINO-WM lineage)
 
 Out of scope: the wall env (upstream release is broken — missing data module;
 recover from PLDM only when someone needs it) and the deformable/FleX env
 (requires an unmaintained custom NVIDIA FleX build; revisit only with a concrete
 paper need).
+[update: the wall (two-room) env was since recovered complete from DINO-WM
+upstream and ported — `envs-tworoom` extra]
 
 ## Phase 2 — Models and data
 
-- [x] Encoders (DINOv2 hub, ResNet variants), ViTPredictor, decoders
-      (VQVAE, transposed-conv), world-model composition with swappable
-      conditioning/target/regularizer strategies
-      (design: [docs/design/world-model.md](design/world-model.md)),
-      proprio/action tokenizers; proprio fully ablatable
-- [x] `TrajDataset` / `TrajSlicerDataset` and the PushT loader; `decord`
-      (unmaintained) replaced with torchcodec behind `data/video_io.py`
+- [x] Encoders (DINOv2 hub, ResNet variants, ViT), ViTPredictor, decoders
+      (VQVAE, transposed-conv), world-model composition, proprio/action tokenizers
+      [done except the standalone ViT encoder — dead code in adajepa, dropped;
+      composition uses swappable conditioning/target/regularizer strategies,
+      see [docs/design/world-model.md](design/world-model.md); proprio fully
+      ablatable]
+- [x] `TrajDataset` / `TrajSlicerDataset` and per-env loaders; replace `decord`
+      (unmaintained) with maintained video IO
+      [torchcodec behind `data/video_io.py`; per-env loaders under
+      `data/envs/`]
 - [x] Checkpoint policy: **state_dicts + config only — never pickled modules**
-      (format v1 in `jepa_agent/checkpoint.py`)
-- [ ] Image metrics (pip `lpips` + scikit-image SSIM/PSNR) — descoped from the
-      port PR; vendored `transformations.py`/lpipsPyTorch/R3M were dropped with
-      the wall/deformable envs and must never be copied (license)
+      [format v1 in `jepa_agent/checkpoint.py`]
+- [ ] Replace vendored `transformations.py` with `scipy.spatial.transform` and
+      vendored lpipsPyTorch with pip `lpips`; drop or isolate vendored R3M
+      [`transformations.py` became moot (deformable env descoped) and R3M was
+      dropped; the pip `lpips` (+ scikit-image SSIM/PSNR) metrics module is
+      still open]
 
 ## Phase 3 — Planning and evaluation
 
-- [x] `BasePlanner` ABC; GD, CEM, and MPC planners; objective and goal-source
-      registries; `PlanningSession`
-- [x] Test-time adaptation (AdaJEPA) as a planner component, sharing the
-      training prediction loss and `tta_parameters()` accessors
+- [x] `BasePlanner` ABC; GD, CEM, and MPC planners; objectives
+      [plus goal-source/objective registries, eval-task sampling
+      (`planning/tasks.py`), and `PlanningSession`; planners live under
+      `planning/planners/`]
+- [x] Test-time adaptation (AdaJEPA) as a planner component
+      [shares the training `prediction_loss`; parameter subsets via the
+      components' `tta_parameters()` accessors]
 - [x] `PlanEvaluator`: world-model vs. simulator rollouts, success metrics,
       comparison videos; `[eval]` extra
 
 ## Phase 4 — Training and cluster
 
-- [x] Trainer (decomposed from the 900-LOC monolith), `accelerate` bf16,
-      per-module optimizers; `projects/adajepa` entry points
-- [ ] submitit eval-jobs-during-training (`Trainer.save_ckpt` is the hook point)
-- [ ] Committed launchers under `scripts/torch/` for the lab SLURM accounts and
+- [ ] Trainer (decomposed from the 900-LOC monolith), `accelerate` bf16,
+      per-module optimizers, submitit eval-jobs-during-training
+      [trainer/accelerate/per-module optimizers done; submitit
+      eval-jobs-during-training still open — in practice superseded by
+      dependency-gated SLURM eval arrays (`--dependency=afterok` +
+      `container_run_array.sbatch`)]
+- [x] Committed launchers under `scripts/torch/` for the lab SLURM accounts and
       the workstation
+      [`container_run.sbatch`, the array variant, `env.example.sh` /
+      `job.example.sbatch` templates; contract in
+      [docs/cluster.md](cluster.md)]
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 
