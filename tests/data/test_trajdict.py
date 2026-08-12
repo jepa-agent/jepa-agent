@@ -3,7 +3,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from jepa_agent.utils import (  # noqa: E402
+from jepa_agent.data.trajdict import (  # noqa: E402
     aggregate_dct,
     concat_trajdict,
     move_to_device,

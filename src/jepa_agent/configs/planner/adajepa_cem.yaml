@@ -16,7 +16,7 @@ adapt:
   last_layer_only: true # predictor's last transformer layer only
   encoder_last_layer_only: true # encoder's last submodule only
 sub_planner:
-  _target_: jepa_agent.planning.cem.CEMPlanner
+  _target_: jepa_agent.planning.planners.cem.CEMPlanner
   horizon: 25
   topk: 30
   num_samples: 200

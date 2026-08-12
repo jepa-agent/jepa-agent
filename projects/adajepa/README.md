@@ -38,7 +38,7 @@ uv run python projects/adajepa/plan.py --config-name=pushobj_eval planner=adajep
 
 # frozen baseline under the identical protocol (batched)
 uv run python projects/adajepa/plan.py --config-name=pushobj_eval planner=adajepa_gd \
-    planner._target_=jepa_agent.planning.mpc.MPCPlanner ckpt_path=... segments_path=...
+    planner._target_=jepa_agent.planning.planners.mpc.MPCPlanner ckpt_path=... segments_path=...
 
 # distribution shifts at the env boundary
 uv run python projects/adajepa/plan.py ... 'shift.visual={corruption: blur}' 'shift.shape={shape: L}'

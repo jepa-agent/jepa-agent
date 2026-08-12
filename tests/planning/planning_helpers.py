@@ -11,7 +11,7 @@ from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, stack_obs_dicts
 from jepa_agent.losses import StopGradTarget
 from jepa_agent.models import FeatureConcat, WorldModel
 from jepa_agent.models.predictors.vit import ViTPredictor
-from jepa_agent.planning.base import BasePlanner
+from jepa_agent.planning.planners.base import BasePlanner
 
 RENDER = 32
 STATE_DIM = 2

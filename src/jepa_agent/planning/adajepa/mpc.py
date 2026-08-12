@@ -21,7 +21,7 @@ import torch
 
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.planning.adajepa.tta import AdaJEPATrainer
-from jepa_agent.planning.mpc import MPCPlanner, _cuda_sync
+from jepa_agent.planning.planners.mpc import MPCPlanner, _cuda_sync
 
 
 def _batch1_env(env: VectorAgentEnv, index: int) -> SyncVectorAgentEnv:

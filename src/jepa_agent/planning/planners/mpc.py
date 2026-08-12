@@ -15,8 +15,8 @@ import numpy as np
 import torch
 from einops import rearrange
 
-from jepa_agent.planning.base import BasePlanner
-from jepa_agent.utils.trajdict import slice_trajdict_with_t
+from jepa_agent.data.trajdict import slice_trajdict_with_t
+from jepa_agent.planning.planners.base import BasePlanner
 
 log = logging.getLogger(__name__)
 

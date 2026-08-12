@@ -11,9 +11,9 @@ from typing import Any
 
 import torch
 
+from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.losses.prediction import prediction_loss
 from jepa_agent.losses.targets import OnlineTarget
-from jepa_agent.utils.trajdict import move_to_device
 
 log = logging.getLogger(__name__)
 

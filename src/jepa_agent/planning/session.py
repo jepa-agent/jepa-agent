@@ -18,9 +18,9 @@ from omegaconf import DictConfig, OmegaConf
 
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.vector import VectorAgentEnv
-from jepa_agent.planning.base import NullRun, RunLogger
 from jepa_agent.planning.evaluator import PlanEvaluator
-from jepa_agent.planning.goals import GoalContext, prepare_targets
+from jepa_agent.planning.planners.base import NullRun, RunLogger
+from jepa_agent.planning.tasks import GoalContext, prepare_targets
 
 log = logging.getLogger(__name__)
 

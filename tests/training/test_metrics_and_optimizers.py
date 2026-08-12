@@ -9,9 +9,12 @@ import training_helpers as th  # noqa: E402
 from jepa_agent.losses import StopGradTarget  # noqa: E402
 from jepa_agent.models import FeatureConcat, WorldModel  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
-from jepa_agent.planning.base import NullRun  # noqa: E402
-from jepa_agent.training.metrics_log import MetricAccumulator, init_wandb  # noqa: E402
-from jepa_agent.training.optimizers import build_optimizers  # noqa: E402
+from jepa_agent.planning.planners.base import NullRun  # noqa: E402
+from jepa_agent.training.trainer import (  # noqa: E402
+    MetricAccumulator,
+    build_optimizers,
+    init_wandb,
+)
 
 TRAINING_CFG = SimpleNamespace(
     encoder_lr=1e-5, predictor_lr=5e-4, action_encoder_lr=5e-4, decoder_lr=3e-4

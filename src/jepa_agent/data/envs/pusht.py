@@ -9,6 +9,8 @@ import logging
 import pickle
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import torch
 from einops import rearrange
@@ -167,3 +169,18 @@ def load_pusht_slice_train_val(
     }
     traj_dset = {"train": train_dset, "valid": val_dset}
     return datasets, traj_dset
+
+
+def make_pusht_stats_stub(transform: Any) -> SimpleNamespace:
+    """Stats-only stand-in for a PushT dataset, for evaluations that need no
+    training data (the ``segments`` task source carries states+actions itself)."""
+    return SimpleNamespace(
+        action_dim=2,
+        action_mean=ACTION_MEAN,
+        action_std=ACTION_STD,
+        state_mean=STATE_MEAN[:5],
+        state_std=STATE_STD[:5],
+        proprio_mean=PROPRIO_MEAN[:4],
+        proprio_std=PROPRIO_STD[:4],
+        transform=transform,
+    )

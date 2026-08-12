@@ -1,4 +1,4 @@
-"""Goal sources: how planning episodes (init/goal observations + states) are built.
+"""Evaluation-task sampling: the (init, goal) pairs a planning run is scored on.
 
 Each source is a function ``(GoalContext) -> PlanTargets`` registered in
 ``GOAL_SOURCES``; adding a suite-specific source (e.g. maze BFS-distance goals)
@@ -15,7 +15,6 @@ import random
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Protocol
 
 import numpy as np
@@ -274,27 +273,3 @@ def prepare_targets(goal_source: str, ctx: GoalContext) -> PlanTargets:
     if goal_source not in GOAL_SOURCES:
         raise ValueError(f"Unknown goal_source '{goal_source}'. Choose from: {list(GOAL_SOURCES)}")
     return GOAL_SOURCES[goal_source](ctx)
-
-
-def make_pusht_stats_stub(transform: Any) -> SimpleNamespace:
-    """Stats-only stand-in for a PushT dataset, for evaluations that need no
-    training data (the ``segments`` goal source carries states+actions itself)."""
-    from jepa_agent.data.envs.pusht import (
-        ACTION_MEAN,
-        ACTION_STD,
-        PROPRIO_MEAN,
-        PROPRIO_STD,
-        STATE_MEAN,
-        STATE_STD,
-    )
-
-    return SimpleNamespace(
-        action_dim=2,
-        action_mean=ACTION_MEAN,
-        action_std=ACTION_STD,
-        state_mean=STATE_MEAN[:5],
-        state_std=STATE_STD[:5],
-        proprio_mean=PROPRIO_MEAN[:4],
-        proprio_std=PROPRIO_STD[:4],
-        transform=transform,
-    )

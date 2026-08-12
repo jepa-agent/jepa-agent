@@ -6,6 +6,18 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Changed
+
+- Package layout consolidation: planners move to `jepa_agent.planning.planners`
+  (`base`/`gd`/`cem`/`mpc` + `adajepa/`, config `_target_`s updated);
+  `planning/goals.py` is renamed `planning/tasks.py` (it samples the eval task
+  set; public names unchanged) and `make_pusht_stats_stub` moves next to the
+  PushT stats in `data/envs/pusht.py`; `build_optimizers`, `MetricAccumulator`,
+  and `init_wandb` fold into `training/trainer.py`; the plot helpers fold into
+  `training/evals.py`; the `utils` package dissolves — trajectory-dict helpers
+  move to `jepa_agent.data.trajdict`, `seed_everything` to
+  `jepa_agent.training` (dead `cfg_to_dict` removed).
+
 ### Added
 
 - `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv

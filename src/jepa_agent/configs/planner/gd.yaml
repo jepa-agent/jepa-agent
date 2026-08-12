@@ -1,4 +1,4 @@
-_target_: jepa_agent.planning.gd.GDPlanner
+_target_: jepa_agent.planning.planners.gd.GDPlanner
 name: gd
 horizon: 5
 action_noise: 0.003

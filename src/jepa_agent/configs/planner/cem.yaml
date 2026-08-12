@@ -1,4 +1,4 @@
-_target_: jepa_agent.planning.cem.CEMPlanner
+_target_: jepa_agent.planning.planners.cem.CEMPlanner
 name: cem
 horizon: 5
 topk: 30

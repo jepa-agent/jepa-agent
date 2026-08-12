@@ -3,6 +3,8 @@
 A thin orchestration layer — model composition lives in
 :func:`~jepa_agent.models.build.build_world_model`, loss math in the model and
 :mod:`jepa_agent.losses`, and checkpoints in :mod:`jepa_agent.checkpoint`.
+This module also owns the training-adjacent utilities: the per-component
+optimizers, the epoch metric accumulator, and config-driven wandb setup.
 
 Multi-GPU runs go through ``accelerate launch``; this class never touches SLURM
 or process groups itself. Paths (``checkpoints/``, plot dirs) are relative to
@@ -17,29 +19,120 @@ Step gating preserved from the original training code:
 - ``target.post_optim_step(model)`` runs after every step (the EMA hook).
 """
 
+import itertools
 import logging
+import random
+from collections import OrderedDict
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import hydra
+import numpy as np
 import torch
 from accelerate import Accelerator
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from jepa_agent.checkpoint import load_checkpoint, save_checkpoint
+from jepa_agent.data.trajdict import slice_trajdict_with_t
 from jepa_agent.models.build import build_world_model
-from jepa_agent.planning.base import NullRun
-from jepa_agent.training.evals import err_eval, openloop_rollout
-from jepa_agent.training.metrics_log import MetricAccumulator, init_wandb
-from jepa_agent.training.optimizers import build_optimizers
-from jepa_agent.training.viz import plot_samples
-from jepa_agent.utils.seeding import seed_everything
-from jepa_agent.utils.trajdict import slice_trajdict_with_t
+from jepa_agent.models.world_model import WorldModel
+from jepa_agent.planning.planners.base import NullRun, RunLogger
+from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
 
 log = logging.getLogger(__name__)
 
 LATEST_CKPT = "checkpoints/model_latest.pt"
+
+
+def seed_everything(seed: int) -> None:
+    """Seed ``random``, numpy's global RNG, and torch (all CUDA devices if present)."""
+    random.seed(seed)
+    torch.manual_seed(seed)
+    np.random.seed(seed)  # noqa: NPY002 -- consumers draw from the legacy global RNG
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def build_optimizers(model: WorldModel, training_cfg: Any) -> dict[str, torch.optim.Optimizer]:
+    """Per-component optimizers: encoder Adam / predictor AdamW / action+proprio
+    AdamW / decoder Adam. The trainer steps each one only when its component is
+    trainable this epoch, and every state_dict is checkpointed."""
+    optimizers: dict[str, torch.optim.Optimizer] = {
+        "encoder": torch.optim.Adam(model.encoder.parameters(), lr=training_cfg.encoder_lr)
+    }
+    if model.predictor is not None:
+        optimizers["predictor"] = torch.optim.AdamW(
+            model.predictor.parameters(), lr=training_cfg.predictor_lr
+        )
+        tokenizer_params = itertools.chain(
+            model.action_encoder.parameters(),
+            model.proprio_encoder.parameters() if model.proprio_encoder is not None else [],
+        )
+        optimizers["action_proprio"] = torch.optim.AdamW(
+            tokenizer_params, lr=training_cfg.action_encoder_lr
+        )
+    if model.decoder is not None:
+        optimizers["decoder"] = torch.optim.Adam(
+            model.decoder.parameters(), lr=training_cfg.decoder_lr
+        )
+    return optimizers
+
+
+class MetricAccumulator:
+    """Running (count, total) per key; ``flush`` returns the means and resets."""
+
+    def __init__(self) -> None:
+        self._stats: OrderedDict[str, tuple[int, float]] = OrderedDict()
+
+    def update(self, logs: Mapping[str, Sequence[float] | torch.Tensor]) -> None:
+        for key, value in logs.items():
+            values = [value.detach().cpu().item()] if isinstance(value, torch.Tensor) else value
+            count, total = self._stats.get(key, (0, 0.0))
+            self._stats[key] = (count + len(values), total + float(sum(values)))
+
+    def means(self) -> dict[str, float]:
+        """Current means without resetting (for mid-epoch logging)."""
+        return {key: total / count for key, (count, total) in self._stats.items()}
+
+    def flush(self) -> dict[str, float]:
+        means = self.means()
+        self._stats = OrderedDict()
+        return means
+
+
+def init_wandb(
+    cfg: Any,
+    *,
+    name: str | None = None,
+    run_id: str | None = None,
+    config: dict[str, Any] | None = None,
+) -> RunLogger:
+    """Start a wandb run from the config's ``wandb.*`` keys.
+
+    ``wandb.mode: disabled`` (the default) returns a no-op logger without even
+    importing wandb, so tests and CI never touch the network. Entity/project
+    come from config only — never hardcoded.
+    """
+    wandb_cfg = cfg.get("wandb", None) or {}
+    mode = wandb_cfg.get("mode", "disabled")
+    if mode in (None, "disabled"):
+        return NullRun()
+
+    import wandb
+
+    run = wandb.init(
+        entity=wandb_cfg.get("entity"),
+        project=wandb_cfg.get("project"),
+        mode=mode,
+        name=name,
+        id=run_id,
+        resume="allow",
+        config=config,
+    )
+    log.info("wandb run: %s (mode=%s)", run.id, mode)
+    return run
 
 
 class Trainer:

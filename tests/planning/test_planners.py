@@ -11,11 +11,11 @@ import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
-from jepa_agent.planning.cem import CEMPlanner  # noqa: E402
 from jepa_agent.planning.evaluator import PlanEvaluator  # noqa: E402
-from jepa_agent.planning.gd import GDPlanner  # noqa: E402
-from jepa_agent.planning.mpc import MPCPlanner  # noqa: E402
 from jepa_agent.planning.objectives import create_objective_fn  # noqa: E402
+from jepa_agent.planning.planners.cem import CEMPlanner  # noqa: E402
+from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
+from jepa_agent.planning.planners.mpc import MPCPlanner  # noqa: E402
 
 SUB_PLANNER_CFG = {
     "_target_": "planning_helpers.ScriptedSubPlanner",

@@ -11,11 +11,11 @@ pytest.importorskip("tqdm")
 import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
+from jepa_agent.data.envs.pusht import make_pusht_stats_stub  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
-from jepa_agent.planning.goals import (  # noqa: E402
+from jepa_agent.planning.tasks import (  # noqa: E402
     GoalContext,
     PlanTargets,
-    make_pusht_stats_stub,
     prepare_targets,
 )
 

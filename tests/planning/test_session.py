@@ -14,8 +14,8 @@ import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
-from jepa_agent.planning.gd import GDPlanner  # noqa: E402
-from jepa_agent.planning.mpc import MPCPlanner  # noqa: E402
+from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
+from jepa_agent.planning.planners.mpc import MPCPlanner  # noqa: E402
 from jepa_agent.planning.session import PlanningSession  # noqa: E402
 
 N_EVALS = 2
@@ -28,7 +28,7 @@ OBJECTIVE_CFG = {
 }
 
 GD_CFG = {
-    "_target_": "jepa_agent.planning.gd.GDPlanner",
+    "_target_": "jepa_agent.planning.planners.gd.GDPlanner",
     "horizon": 3,
     "action_noise": 0.0,
     "sample_type": "randn",
@@ -38,7 +38,7 @@ GD_CFG = {
 }
 
 MPC_CFG = {
-    "_target_": "jepa_agent.planning.mpc.MPCPlanner",
+    "_target_": "jepa_agent.planning.planners.mpc.MPCPlanner",
     "max_iter": 3,
     "n_taken_actions": 2,
     "reuse_actions": True,

@@ -6,8 +6,8 @@ import torch
 from einops import repeat
 from tqdm import tqdm
 
-from jepa_agent.planning.base import BasePlanner
-from jepa_agent.utils.trajdict import move_to_device
+from jepa_agent.data.trajdict import move_to_device
+from jepa_agent.planning.planners.base import BasePlanner
 
 
 class CEMPlanner(BasePlanner):

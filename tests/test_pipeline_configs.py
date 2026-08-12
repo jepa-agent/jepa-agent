@@ -35,8 +35,8 @@ def test_plan_root_composes_without_model_node():
     assert "model" not in cfg
     # oc.select falls back when there is no model node
     assert cfg.dataset.transform.img_size == 224
-    assert cfg.planner._target_ == "jepa_agent.planning.mpc.MPCPlanner"
-    assert cfg.planner.sub_planner._target_ == "jepa_agent.planning.gd.GDPlanner"
+    assert cfg.planner._target_ == "jepa_agent.planning.planners.mpc.MPCPlanner"
+    assert cfg.planner.sub_planner._target_ == "jepa_agent.planning.planners.gd.GDPlanner"
     assert cfg.objective.mode == "last"
     assert cfg.seed == 100
     assert cfg.shift.shape is None and cfg.shift.visual is None
@@ -45,10 +45,10 @@ def test_plan_root_composes_without_model_node():
 @pytest.mark.parametrize(
     ("option", "target"),
     [
-        ("gd", "jepa_agent.planning.gd.GDPlanner"),
-        ("cem", "jepa_agent.planning.cem.CEMPlanner"),
-        ("mpc_gd", "jepa_agent.planning.mpc.MPCPlanner"),
-        ("mpc_cem", "jepa_agent.planning.mpc.MPCPlanner"),
+        ("gd", "jepa_agent.planning.planners.gd.GDPlanner"),
+        ("cem", "jepa_agent.planning.planners.cem.CEMPlanner"),
+        ("mpc_gd", "jepa_agent.planning.planners.mpc.MPCPlanner"),
+        ("mpc_cem", "jepa_agent.planning.planners.mpc.MPCPlanner"),
         ("adajepa_gd", "jepa_agent.planning.adajepa.mpc.AdaJEPAMPCPlanner"),
         ("adajepa_cem", "jepa_agent.planning.adajepa.mpc.AdaJEPAMPCPlanner"),
     ],
@@ -68,10 +68,10 @@ def test_adajepa_planner_carries_adaptation_config(option):
     assert cfg.planner.adapt.encoder_lr == 1e-5
     sub_target = cfg.planner.sub_planner._target_
     if option == "adajepa_gd":
-        assert sub_target == "jepa_agent.planning.gd.GDPlanner"
+        assert sub_target == "jepa_agent.planning.planners.gd.GDPlanner"
         assert cfg.planner.sub_planner.sample_type == "zero"
     else:
-        assert sub_target == "jepa_agent.planning.cem.CEMPlanner"
+        assert sub_target == "jepa_agent.planning.planners.cem.CEMPlanner"
         assert cfg.planner.sub_planner.num_samples == 200
 
 

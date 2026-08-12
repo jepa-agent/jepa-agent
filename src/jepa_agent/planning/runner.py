@@ -12,6 +12,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from jepa_agent.checkpoint import load_world_model
+from jepa_agent.data.envs.pusht import make_pusht_stats_stub
 from jepa_agent.data.transforms import default_transform
 from jepa_agent.envs.registration import make_env
 from jepa_agent.envs.shifts import (
@@ -22,7 +23,6 @@ from jepa_agent.envs.shifts import (
     VisualShift,
 )
 from jepa_agent.envs.vector import AsyncVectorAgentEnv, SyncVectorAgentEnv, VectorAgentEnv
-from jepa_agent.planning.goals import make_pusht_stats_stub
 from jepa_agent.planning.session import PlanningSession
 
 log = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ def run_planning(cfg: DictConfig) -> dict:
         raise ValueError("frameskip not in checkpoint meta; pass frameskip=<int> explicitly")
     log.info("Loaded %s (epoch %s), frameskip=%s", cfg.ckpt_path, ckpt.meta.get("epoch"), frameskip)
 
-    from jepa_agent.utils.seeding import seed_everything
+    from jepa_agent.training import seed_everything
 
     seed_everything(cfg.seed)
     if cfg.goal_source == "segments":
@@ -82,7 +82,7 @@ def run_planning(cfg: DictConfig) -> dict:
         dset = traj_dsets["valid"]
 
     # deferred: jepa_agent.training's package import pulls the accelerate stack
-    from jepa_agent.training.metrics_log import init_wandb
+    from jepa_agent.training import init_wandb
 
     use_sync = bool(cfg.env.get("sync_only", False)) or "adajepa" in cfg.planner._target_
     env = build_vector_env(cfg, use_sync)

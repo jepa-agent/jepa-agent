@@ -16,8 +16,8 @@ from einops import rearrange
 from torchvision.utils import make_grid
 
 from jepa_agent.data.preprocessor import Preprocessor
+from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.vector import VectorAgentEnv
-from jepa_agent.utils.trajdict import move_to_device
 
 log = logging.getLogger(__name__)
 

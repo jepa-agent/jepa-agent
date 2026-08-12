@@ -63,7 +63,7 @@ python projects/adajepa/plan.py --config-name=pushobj_eval \
     planner=adajepa_gd planner.max_iter=30 seed=42 \
     ckpt_path=outputs/train/pushobj_str1e-2/checkpoints/model_latest.pt \
     segments_path=$DATASET_DIR/pushobj/val_T/plan_targets.pkl \
-    planner._target_=jepa_agent.planning.mpc.MPCPlanner   # frozen arm only
+    planner._target_=jepa_agent.planning.planners.mpc.MPCPlanner   # frozen arm only
 ```
 
 Seed split: **validation = seeds 42, 43** (frozen models only, used to select
