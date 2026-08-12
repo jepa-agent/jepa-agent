@@ -20,6 +20,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `jepa_agent.metrics`: image-quality metrics (`eval_images` — l1/mse/psnr/ssim/
+  lpips) on `[-1, 1]` frame batches, replacing the never-copied vendored
+  lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
+  scikit-image PSNR/SSIM. Requires the `[eval]` extra.
+
 - `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv
   contract — setup, single/array submit examples, required variables with
   failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical

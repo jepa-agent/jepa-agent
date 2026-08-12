@@ -58,11 +58,12 @@ upstream and ported — `envs-tworoom` extra]
       `data/envs/`]
 - [x] Checkpoint policy: **state_dicts + config only — never pickled modules**
       [format v1 in `jepa_agent/checkpoint.py`]
-- [ ] Replace vendored `transformations.py` with `scipy.spatial.transform` and
+- [x] Replace vendored `transformations.py` with `scipy.spatial.transform` and
       vendored lpipsPyTorch with pip `lpips`; drop or isolate vendored R3M
       [`transformations.py` became moot (deformable env descoped) and R3M was
-      dropped; the pip `lpips` (+ scikit-image SSIM/PSNR) metrics module is
-      still open]
+      dropped; `jepa_agent/metrics.py` provides `eval_images` (l1/mse/psnr/
+      ssim/lpips) via pip `lpips` with a cached model instance + scikit-image
+      PSNR/SSIM — the Inria-licensed vendored code was never copied]
 
 ## Phase 3 — Planning and evaluation
 
