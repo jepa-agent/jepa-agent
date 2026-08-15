@@ -121,31 +121,15 @@ per-component `state_dicts`, the resolved `model` config node as YAML,
 `build_world_model` from the stored config and loads every component with
 `strict=True`. Pickled modules are never written and never loaded.
 
-## Planning and test-time adaptation
+## Consumers
 
-The planning stack (`jepa_agent/planning/`) consumes the model only through
-`encode_obs` / `rollout` / the conditioner accessors:
-
-- **Planners**: `GDPlanner`, `CEMPlanner`, and `MPCPlanner`, which replans with
-  a sub-planner (a config node with a real `_target_`) and executes prefixes in
-  the env. Supported objectives: `last` (final-state distance), `all`
-  (per-step distance), `staged` (staged sub-goals). Supported goal sources:
-  `dset`, `random_action`, `random_state`, `file`, `segments`. Both are
-  registries — a new one is a function plus a config entry.
-- **AdaJEPA** (`planning/adajepa/`): `AdaJEPATrainer` finetunes parameter
-  subsets between replans using the shared `prediction_loss`; the subsets come
-  from each component's `tta_parameters(last_layer_only)` accessor, so any
-  encoder/predictor is adaptable without TTA knowing its internals.
-  `AdaJEPAMPCPlanner` plans per sample over `SyncVectorAgentEnv.sub_env(i)`
-  views, resetting weights bitwise between samples.
-- **Continual-learning seams** (design only, not implemented): when to reset is
-  the planner's call site — a future `ResetPolicy` (`per_episode|never|
-  on_shift`) slots in without touching TTA internals; cross-episode memory is
-  "don't clear the replay buffer".
-
-Everything env-side — the `AgentEnv` interface, shift axes, vectorization,
-sensor corruption — is covered in [envs.md](envs.md); planners and training
-consume envs only through those protocols.
+Planners and agents consume the model only through `encode_obs` / `rollout` /
+the conditioner accessors, and adapt it at test time only through the
+components' `tta_parameters()` accessors — acting and adaptation are designed
+in [agents.md](agents.md). Everything env-side — the `AgentEnv` interface,
+shift axes, vectorization, sensor corruption — is covered in
+[envs.md](envs.md); nothing in models/planning/training imports a concrete
+env.
 
 ## wandb conventions
 
