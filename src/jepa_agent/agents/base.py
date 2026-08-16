@@ -1,11 +1,12 @@
-"""The agent interface: the acting entity that owns the episode loop.
+"""The agent interface: the acting entity, as a set of verbs.
 
-An agent runs **observe -> plan (optional) -> execute (optional) -> adapt
-(optional)** itself — :meth:`BaseAgent.rollout` is the single implementation
-of that loop, and ``reset`` / ``act`` / ``adapt`` are the verbs subclasses
-override. Planner-backed agents plan inside ``act``; reactive policies make
-it a forward pass; test-time learning is the ``adapt`` verb, backed by a
-composable :class:`~jepa_agent.agents.adaptation.Adaptation` strategy.
+An agent's behavior in the episode loop **observe -> plan (optional) ->
+execute -> adapt (optional)** is expressed through its verbs: ``reset``
+begins episodes toward a goal, ``act`` chooses the next action chunk (the
+plan step for planner-backed agents, a forward pass for policies), ``adapt``
+learns from execution feedback, and ``should_stop`` allows self-termination.
+The loop itself is :func:`~jepa_agent.agents.episode.run_episode` — a
+stateless driver the evaluation layer calls; agents never sequence it.
 
 Agents work at the model stride: one action is a frameskip-flattened block of
 env actions (``action_dim = raw_action_dim * frameskip``), normalized like
@@ -18,14 +19,13 @@ Design: docs/design/agents.md.
 """
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
-import numpy as np
 import torch
 
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation
-from jepa_agent.agents.executor import Executor, Feedback
+from jepa_agent.agents.episode import BatchEpisode, Feedback
 from jepa_agent.envs.core import ObsDict
 
 
@@ -51,80 +51,30 @@ class TextGoal(Goal):
     text: str
 
 
-@dataclass
-class EpisodeResult:
-    """What :meth:`BaseAgent.rollout` returns; the evaluation layer's scoring
-    contract."""
-
-    actions: torch.Tensor
-    """(B, T, action_dim) executed actions, normalized, model stride."""
-
-    action_len: np.ndarray
-    """(B,) steps until success; ``np.inf`` where the episode never succeeded."""
-
-    logs: list[dict[str, Any]] = field(default_factory=list)
-    """Per-chunk logs (planning/adaptation metrics, timing), one dict per chunk."""
-
-
 class BaseAgent(ABC):
-    """Owns the episode loop; subclasses override the verbs, never the loop.
+    """The verb surface every agent implements; the loop lives in
+    :func:`~jepa_agent.agents.episode.run_episode`, never here."""
 
-    Verbs:
-        - :meth:`reset` — begin fresh episodes toward a goal.
-        - :meth:`act` — choose the next action chunk (abstract).
-        - :meth:`adapt` — learn from executed-chunk feedback; the default
-          delegates to the composed :class:`Adaptation` strategy.
-        - :meth:`should_stop` — optional self-termination.
-    """
-
-    def __init__(
-        self,
-        chunk_len: int,
-        adaptation: Adaptation | None = None,
-        max_chunks: int | None = None,
-    ) -> None:
-        self.chunk_len = chunk_len
+    def __init__(self, n_taken_actions: int, adaptation: Adaptation | None = None) -> None:
+        #: actions executed per replan round (= per act() call), model stride
+        self.n_taken_actions = n_taken_actions
         self.adaptation: Adaptation = adaptation if adaptation is not None else NullAdaptation()
-        self.max_chunks = max_chunks
-
-    def rollout(self, executor: Executor, obs_0: ObsDict, goal: Goal) -> EpisodeResult:
-        """Run a batch of episodes toward ``goal``: the observe -> act ->
-        execute -> adapt loop. Final — the loop is sequenced here and only
-        here; vary behavior through the verbs."""
-        self.reset(goal)
-        obs = obs_0
-        executed: list[torch.Tensor] = []
-        logs: list[dict[str, Any]] = []
-        step = 0
-        while not executor.finished() and not self.should_stop():
-            if self.max_chunks is not None and step >= self.max_chunks:
-                break
-            chunk = self.act(obs)
-            feedback = executor.execute(chunk)
-            adapt_logs = self.adapt(chunk, feedback)
-            executed.append(feedback.actions)
-            logs.append({"step": step + 1, **(adapt_logs or {})})
-            obs = {k: v[:, -1:] for k, v in feedback.obs.items()}
-            step += 1
-        return EpisodeResult(
-            actions=torch.cat(executed, dim=1),
-            action_len=executor.action_len(),
-            logs=logs,
-        )
-
-    # -- verbs -----------------------------------------------------------
 
     @abstractmethod
-    def act(self, obs: ObsDict) -> torch.Tensor:
-        """Current obs ``(B, 1, ...)`` -> ``(B, chunk_len, action_dim)``
-        actions, detached. The 'plan' step for planner-backed agents; a
-        forward pass for policies."""
+    def act(self, episode: BatchEpisode) -> torch.Tensor:
+        """One replan round: the next ``(B, n_taken_actions, action_dim)`` actions, detached.
+
+        The episode exposes ``last_obs`` (reactive agents read only this) and
+        the executed ground truth (``executed``/``done``) for
+        history-conditioned agents — each agent should be explicit about what
+        it reads. The 'plan' step for planner-backed agents; a forward pass
+        for policies."""
 
     def reset(self, goal: Goal) -> None:
         """Begin fresh episodes: store the goal and reset episode state.
         The default body starts the adaptation's episode scope; subclasses
-        extend via ``super().reset(goal)``. Raises ``TypeError`` on
-        unsupported goal formats."""
+        extend via ``super().reset(goal)`` and raise ``TypeError`` on goal
+        formats they don't support."""
         self.adaptation.begin_episode()
 
     def adapt(self, chunk: torch.Tensor, feedback: Feedback) -> dict[str, Any] | None:
@@ -135,5 +85,6 @@ class BaseAgent(ABC):
 
     def should_stop(self) -> bool:
         """Optional self-termination (e.g. a policy's confidence); the loop
-        also ends when the executor reports all episodes finished."""
+        also ends when the executor reports all episodes finished or the
+        caller's chunk budget runs out."""
         return False

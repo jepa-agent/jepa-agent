@@ -1,9 +1,10 @@
-"""Agents: acting entities that own the episode loop.
+"""Agents: acting entities, as verbs, driven through explicit episodes.
 
-``BaseAgent.rollout`` sequences observe -> act -> execute -> adapt; agents
-vary through the verbs (``reset``/``act``/``adapt``), execute through an
-``Executor`` (which holds all privileged env state), and learn through a
-composable ``Adaptation`` strategy. Design: docs/design/agents.md.
+``run_episode(agent, executor, obs_0, goal, max_replans)`` alternates the
+agent's verbs (``reset``/``act``/``adapt``/``should_stop``) with the
+executor's ``execute``, holding the loop state in a ``BatchEpisode``. Agents
+learn through a composable ``Adaptation`` strategy behind the ``adapt`` verb;
+executors hold all privileged env state. Design: docs/design/agents.md.
 
 This package currently defines the interfaces and the planner-backed agent;
 executors and the migration of the MPC planners onto agents land separately.

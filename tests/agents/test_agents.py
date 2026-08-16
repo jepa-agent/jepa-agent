@@ -1,4 +1,4 @@
-"""Interface-level tests: the rollout loop's contract, with dummy components."""
+"""Interface-level tests: the episode-driver contract, with dummy components."""
 
 import pytest
 
@@ -12,10 +12,12 @@ import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E402
 from jepa_agent.agents.base import BaseAgent, ObsGoal, TextGoal  # noqa: E402
-from jepa_agent.agents.executor import Executor, Feedback  # noqa: E402
-from jepa_agent.agents.planner import PlannerAgent  # noqa: E402
+from jepa_agent.agents.episode import BatchEpisode, Feedback, run_episode  # noqa: E402
+from jepa_agent.agents.executor import Executor  # noqa: E402
+from jepa_agent.agents.planner import PlannerAgent, PlannerLike  # noqa: E402
 
 SUCCESS_DIST = 0.1
+MAX_CHUNKS = 8
 
 
 def make_obs(positions):
@@ -30,7 +32,8 @@ def make_obs(positions):
 class PointExecutor:
     """Point-mass execution: state += action; success within SUCCESS_DIST of goal.
 
-    Masks already-done rows to the zero action, like a real executor.
+    Masks already-done rows to the (identity-normalized) env zero action and
+    replays nothing — an incremental executor is enough to pin the contract.
     """
 
     frameskip = 1
@@ -40,42 +43,33 @@ class PointExecutor:
         self.state = np.asarray(init_states, dtype=np.float32)
         self.goal = np.asarray(goal_states, dtype=np.float32)
         self._done = np.zeros(len(self.state), dtype=bool)
-        self._action_len = np.full(len(self.state), np.inf)
-        self._step = 0
-        self.executed: list = []
+        self.seen_prefix_lens: list = []  # executed-prefix length visible per call
 
-    def execute(self, chunk) -> Feedback:
+    def execute(self, episode: BatchEpisode, chunk) -> Feedback:
+        self.seen_prefix_lens.append(episode.executed.shape[1])
         chunk = chunk.detach().clone()
         chunk[torch.as_tensor(self._done)] = 0.0
-        self.executed.append(chunk)
-        frames = [make_obs(self.state)["proprio"]]
+        frames = [self.state[:, None, :].copy()]
         for t in range(chunk.shape[1]):
             self.state = self.state + chunk[:, t].numpy()
             frames.append(self.state[:, None, :].copy())
-        newly_done = (np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST) & ~self._done
-        self._action_len[newly_done] = (self._step + 1) * chunk.shape[1]
-        self._done |= newly_done
+        self._done |= np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST
         proprio = np.concatenate(frames, axis=1)
         obs = {
             "visual": np.zeros((*proprio.shape[:2], 4, 4, 3), dtype=np.uint8),
             "proprio": proprio,
         }
-        feedback = Feedback(obs=obs, actions=chunk, done=self._done.copy(), step=self._step)
-        self._step += 1
-        return feedback
+        return Feedback(obs=obs, actions=chunk, done=self._done.copy(), step=episode.step)
 
     def finished(self) -> bool:
         return bool(np.all(self._done))
 
-    def action_len(self) -> np.ndarray:
-        return self._action_len
-
 
 class GreedyAgent(BaseAgent):
-    """Steps straight at the goal, at most 0.6 per axis. Records observed obs."""
+    """Steps straight at the goal, at most 0.6 per axis; reads only last_obs."""
 
     def __init__(self, **kwargs):
-        super().__init__(chunk_len=1, **kwargs)
+        super().__init__(n_taken_actions=1, **kwargs)
         self.seen_obs = []
 
     def reset(self, goal):
@@ -84,9 +78,9 @@ class GreedyAgent(BaseAgent):
         self._goal = torch.as_tensor(goal.obs["proprio"][:, -1])
         super().reset(goal)
 
-    def act(self, obs):
-        self.seen_obs.append(obs)
-        cur = torch.as_tensor(obs["proprio"][:, -1])
+    def act(self, episode):
+        self.seen_obs.append(episode.last_obs)
+        cur = torch.as_tensor(episode.last_obs["proprio"][:, -1])
         return torch.clamp(self._goal - cur, -0.6, 0.6).unsqueeze(1)
 
 
@@ -109,51 +103,68 @@ def make_setup(**agent_kwargs):
     return agent, executor
 
 
-def test_rollout_runs_until_all_done():
+def drive(agent, executor, max_replans=MAX_CHUNKS):
+    return run_episode(
+        agent, executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)), max_replans
+    )
+
+
+def test_episode_runs_until_all_done():
     agent, executor = make_setup()
-    result = agent.rollout(executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)))
+    episode = drive(agent, executor)
 
     # sample 0 succeeds after 1 chunk, sample 1 after 2
-    assert result.actions.shape == (2, 2, 2)
-    assert np.array_equal(result.action_len, [1.0, 2.0])
-    assert executor.finished()
+    assert episode.step == 2
+    assert episode.executed.shape == (2, 2, 2)
+    assert np.array_equal(episode.action_len, [1.0, 2.0])  # derived from done flips
+    assert episode.done.all() and executor.finished()
     # done rows are masked by the executor: sample 0's second action is zero
-    assert torch.all(result.actions[0, 1] == 0)
-    assert not torch.all(result.actions[1, 1] == 0)
+    assert torch.all(episode.executed[0, 1] == 0)
+    assert not torch.all(episode.executed[1, 1] == 0)
     # observe step: the agent saw the executor's feedback, not its own plan
     assert len(agent.seen_obs) == 2
     assert np.allclose(agent.seen_obs[1]["proprio"][1, -1], [0.6, 0.0])
-    # per-chunk logs, 1-based steps
-    assert [entry["step"] for entry in result.logs] == [1, 2]
+    # the executor saw the growing executed prefix through the episode
+    assert executor.seen_prefix_lens == [0, 1]
+    # per-chunk logs, steps counted after recording
+    assert [entry["step"] for entry in episode.logs] == [1, 2]
+
+
+def test_empty_budget_returns_empty_episode():
+    agent, executor = make_setup()
+    episode = drive(agent, executor, max_replans=0)
+    assert episode.step == 0
+    assert episode.executed.shape == (2, 0, 2)
+    assert np.all(episode.action_len == np.inf)
 
 
 def test_adaptation_events_and_logs():
     adaptation = RecordingAdaptation()
     agent, executor = make_setup(adaptation=adaptation)
-    result = agent.rollout(executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)))
+    episode = drive(agent, executor)
 
-    assert adaptation.episodes == 1  # begin_episode at reset, once per rollout
+    assert adaptation.episodes == 1  # begin_episode at reset, once per episode
     assert len(adaptation.feedbacks) == 2  # on_feedback once per executed chunk
     _chunk0, feedback0 = adaptation.feedbacks[0]
     assert isinstance(feedback0, Feedback)
-    assert feedback0.obs["proprio"].shape[1] == 2  # chunk_len * frameskip + 1 frames
+    assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_actions * frameskip + 1 frames
     assert feedback0.done.tolist() == [True, False]
-    assert all("adapt_metric" in entry for entry in result.logs)
+    assert all("adapt_metric" in entry for entry in episode.logs)
     assert isinstance(adaptation, Adaptation)
 
 
 def test_null_adaptation_is_default():
     agent, executor = make_setup()
     assert isinstance(agent.adaptation, NullAdaptation)
-    result = agent.rollout(executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)))
-    assert list(result.logs[0]) == ["step"]  # no adaptation logs
+    episode = drive(agent, executor)
+    assert list(episode.logs[0]) == ["step"]  # no adaptation logs
 
 
-def test_max_chunks_bounds_the_loop():
-    agent, executor = make_setup(max_chunks=1)
-    result = agent.rollout(executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)))
-    assert result.actions.shape == (2, 1, 2)
-    assert result.action_len[0] == 1.0 and result.action_len[1] == np.inf
+def test_max_replans_is_the_drivers_budget():
+    agent, executor = make_setup()
+    episode = drive(agent, executor, max_replans=1)
+    assert episode.step == 1
+    assert episode.action_len[0] == 1.0 and episode.action_len[1] == np.inf
 
 
 def test_should_stop_self_terminates():
@@ -162,25 +173,46 @@ def test_should_stop_self_terminates():
             return len(self.seen_obs) >= 1
 
     agent, executor = OneShot(), PointExecutor([[0.0, 0.0]], [[5.0, 0.0]])
-    result = agent.rollout(executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)))
-    assert result.actions.shape == (1, 1, 2)
+    episode = drive(agent, executor)
+    assert episode.step == 1
 
 
-def test_executor_protocol_conformance():
+def test_history_conditioned_agent_sees_executed_ground_truth():
+    class HistoryAgent(GreedyAgent):
+        def __init__(self):
+            super().__init__()
+            self.seen_history = []
+
+        def act(self, episode):
+            self.seen_history.append(episode.executed.clone())
+            return super().act(episode)
+
+    agent, executor = (
+        HistoryAgent(),
+        PointExecutor([[0.7, 0.0], [0.0, 0.0]], [[1.0, 0.0], [1.2, 0.0]]),
+    )
+    episode = drive(agent, executor)
+    # the second act sees chunk 1 as EXECUTED (sample 0 not yet masked there)
+    assert agent.seen_history[0].shape == (2, 0, 2)
+    assert torch.equal(agent.seen_history[1], episode.executed[:, :1])
+
+
+def test_protocol_conformance():
     assert isinstance(PointExecutor([[0.0, 0.0]], [[1.0, 0.0]]), Executor)
+    assert isinstance(ph.ScriptedSubPlanner(horizon=3, wm=ph.LinearWorldModel()), PlannerLike)
 
 
 def test_planner_agent_warm_start_and_goals():
     sub = ph.ScriptedSubPlanner(horizon=3, max_step=0.6, wm=ph.LinearWorldModel())
-    agent = PlannerAgent(sub, chunk_len=1)
+    agent = PlannerAgent(sub, n_taken_actions=1)
 
     with pytest.raises(TypeError, match="TextGoal"):
         agent.reset(TextGoal("push the block"))
 
     executor = PointExecutor([[0.0, 0.0]], [[1.2, 0.0]])
-    result = agent.rollout(executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)))
+    episode = drive(agent, executor)
 
-    assert np.array_equal(result.action_len, [2.0])
+    assert np.array_equal(episode.action_len, [2.0])
     # warm start: replan k+1 receives the unexecuted tail; step counter threads through
     assert [c["step"] for c in sub.calls] == [0, 1]
     assert sub.calls[0]["warm_start"] is None
@@ -188,11 +220,12 @@ def test_planner_agent_warm_start_and_goals():
 
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(executor.goal)))
-    agent.act(make_obs([[0.0, 0.0]]))
+    fresh = BatchEpisode(make_obs([[0.0, 0.0]]), max_replans=1, n_taken_actions=1, action_dim=2)
+    agent.act(fresh)
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0
 
 
-def test_planner_agent_chunk_len_must_fit_horizon():
+def test_planner_agent_n_taken_actions_must_fit_horizon():
     sub = ph.ScriptedSubPlanner(horizon=3, wm=ph.LinearWorldModel())
     with pytest.raises(ValueError, match="horizon"):
-        PlannerAgent(sub, chunk_len=4)
+        PlannerAgent(sub, n_taken_actions=4)

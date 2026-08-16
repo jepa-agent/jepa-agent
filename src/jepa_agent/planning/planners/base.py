@@ -70,8 +70,12 @@ class BasePlanner(ABC):
         obs_0: dict[str, np.ndarray],
         obs_g: dict[str, np.ndarray],
         actions: torch.Tensor | None = None,
+        step: int | None = None,
     ) -> tuple[torch.Tensor, np.ndarray]:
         """Plan actions from ``obs_0`` toward ``obs_g``.
+
+        ``step`` is the online chunk index (staged objectives dispatch on it);
+        open-loop planners may ignore it.
 
         Returns (actions (B, T, action_dim), action_len (B,) — steps until success,
         ``np.inf`` where undetermined).

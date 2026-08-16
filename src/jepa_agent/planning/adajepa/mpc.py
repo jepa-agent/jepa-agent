@@ -66,7 +66,7 @@ class AdaJEPAMPCPlanner(MPCPlanner):
             )
         return m.group(1), int(m.group(2))
 
-    def plan(self, obs_0, obs_g, actions=None):
+    def plan(self, obs_0, obs_g, actions=None, step=None):
         """Plan one sample at a time, resetting the weights before each sample."""
         n_evals = obs_0["visual"].shape[0]
         all_actions, all_action_lens = [], []
