@@ -17,3 +17,20 @@ jobs:
     secrets:
       anthropic_reviewer_key: ${{ secrets.ANTHROPIC_REVIEWER_KEY }}
       checkout_ssh_key: ${{ secrets.AUTORESEARCH_CHECKOUT_KEY }}
+
+  # Independent second opinion (terra via hermes/OpenRouter) — same reusable,
+  # different backend and opinion label; runs through the least-token split.
+  second-opinion:
+    if: github.event.action != 'labeled' || github.event.label.name == 'autoresearch:review'
+    uses: agentic-learning-ai-lab/autoresearch/.github/workflows/advisory-review-agent.yml@main
+    with:
+      bot_login: agentic-learning-bot
+      backend: hermes
+      # openai-direct: same token rate, no OpenRouter platform fee; the
+      # model id is provider-native
+      hermes_provider: openai
+      model: gpt-5.6-terra
+      opinion_label: second opinion — terra
+    secrets:
+      openai_reviewer_key: ${{ secrets.OPENAI_REVIEWER_KEY }}
+      checkout_ssh_key: ${{ secrets.AUTORESEARCH_CHECKOUT_KEY }}
