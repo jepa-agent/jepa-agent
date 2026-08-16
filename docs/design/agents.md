@@ -73,8 +73,10 @@ class Feedback:                         # transient, consumed by adapt
     obs: ObsDict                        # env-stride segment, n_taken_actions*frameskip+1
                                         #   frames incl. the frame acted on
     actions: Tensor                     # the chunk actually executed — done rows
-                                        #   masked to the NORMALIZED env zero action
-                                        #   (not zeros unless the action mean is zero)
+                                        #   run the env NO-OP (env-space zero), stored
+                                        #   as normalize(0_env), NOT the normalized-
+                                        #   space zero tensor (replay must denormalize
+                                        #   back to exactly what the env ran)
     done: np.ndarray
     step: int
 
@@ -90,8 +92,8 @@ last frame); env-stride visual history belongs to executor-side recording.
 
 Batched lockstep and momentum: episodes in a batch finish at different times,
 and finished rows keep executing the zero action so shapes stay aligned. The
-zero action is least-perturbing padding, **not a freeze** — under momentum the
-state keeps evolving. This is sound because success is *sticky* (`done` is
+padding is the env's no-op (its zero action) — least-perturbing, **not a
+freeze**: under momentum the state keeps evolving. This is sound because success is *sticky* (`done` is
 cumulative) and scored at first reach: `action_len` freezes the success step
 and all metrics slice there, so post-success drift appears in videos but in no
 number. Envs defining success as reach-*and-stay* would need a different

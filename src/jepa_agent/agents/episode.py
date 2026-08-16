@@ -33,9 +33,11 @@ class Feedback:
 
     actions: torch.Tensor
     """(B, n_taken_actions, action_dim) actions actually executed — the agent's
-    chunk with already-done rows masked to the *normalized* env zero action
-    (not zeros in general: normalizing a zero env action is only the zero
-    tensor when the action mean is zero)."""
+    chunk with already-done rows overwritten so the env runs its no-op (the
+    env-space ZERO action). Recorded in normalized space like every action, so
+    the stored value is ``normalize(0_env) = -mean/std`` — not the
+    normalized-space zero tensor. Anything else would break replay:
+    ``denormalize(episode.executed)`` must equal exactly what the env ran."""
 
     done: np.ndarray
     """(B,) bool — episodes finished (success), cumulative; computed inside

@@ -33,11 +33,12 @@ class Executor(Protocol):
     """Model-stride action dim (= raw env action dim * frameskip)."""
 
     def execute(self, episode: BatchEpisode, chunk: torch.Tensor) -> Feedback:
-        """Execute ``(B, n_taken_actions, action_dim)`` normalized actions: mask
-        already-done rows to the **normalized env zero action** (not zeros in
-        general), denormalize, unflatten the frameskip, step the env — or
-        replay ``episode.executed`` plus the chunk from the episode start —
-        score success, record artifacts."""
+        """Execute ``(B, n_taken_actions, action_dim)`` normalized actions:
+        overwrite already-done rows so the env runs its no-op — the env-space
+        zero action, which in the normalized record is ``normalize(0_env)``,
+        not the zero tensor — then denormalize, unflatten the frameskip, step
+        the env (or replay ``episode.executed`` plus the chunk from the
+        episode start), score success, record artifacts."""
         ...
 
     def finished(self) -> bool:
