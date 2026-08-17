@@ -77,13 +77,18 @@ index.
 class BatchEpisode:                     # loop state, agent-visible
     actions: Tensor                     # (B, max_replans*n_taken_fs_actions, action_dim),
                                         #   preallocated, index-written per replan
+    obs: ObsDict                        # (B, max_replans*n_taken_fs_actions + 1, ...) per
+                                        #   key, preallocated; frame t = the observation
+                                        #   after t executed fs actions (frame 0 = obs_0)
     executed: Tensor                    # (B, num_fs_actions, action_dim) view
+    observed: ObsDict                   # (B, num_fs_actions + 1, ...) view — what
+                                        #   history-conditioned agents read
+    last_obs: ObsDict                   # (B, 1, ...) view: the latest frame
     done: np.ndarray                    # (B,) cumulative success
     fs_actions_to_success: np.ndarray   # (B,) frameskip actions until first success,
                                         #   derived from done flips (np.inf if never)
     num_replans: int                    # decisions taken (= blocks executed) so far
     num_fs_actions: int                 # frameskip actions executed so far
-    last_obs: ObsDict                   # (B, 1, ...) latest env observation
     logs: list[dict]                    # one dict per replan
     def record(self, feedback) -> None  # append one executed block
 
@@ -109,8 +114,9 @@ def run_episode(agent, executor, obs_0, goal, *,
 ```
 
 Everything in the episode is data the agent produced or already saw, so the
-privilege boundary is unchanged. Obs retention is minimal (the last frame);
-env-stride visual history belongs to executor-side recording.
+privilege boundary is unchanged. Observations are retained at the frameskip
+stride (`record` subsamples the env-stride feedback segment); env-stride
+history belongs to executor-side recording.
 
 Batched lockstep: episodes in a batch finish at different times, and finished
 rows keep executing the env's no-op so shapes stay aligned. Under momentum

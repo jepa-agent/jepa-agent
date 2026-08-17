@@ -67,8 +67,8 @@ class BaseAgent(ABC):
         ``(B, n_taken_fs_actions, action_dim)`` frameskip actions, detached.
 
         The episode exposes ``last_obs`` (reactive agents read only this) and
-        the executed ground truth (``executed``/``done``) for
-        history-conditioned agents — each agent should be explicit about what
+        the ground truth for history-conditioned agents (``observed`` /
+        ``executed`` / ``done``) — each agent should be explicit about what
         it reads. The 'plan' step for planner-backed agents; a forward pass
         for policies."""
 

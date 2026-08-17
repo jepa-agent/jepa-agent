@@ -67,15 +67,16 @@ class Feedback:
 
 
 class BatchEpisode:
-    """The loop's state, agent-visible: executed actions at the model stride,
-    done flags, and the latest observation.
+    """The loop's state, agent-visible: executed actions and observed frames
+    at the frameskip stride, plus done flags.
 
     Everything here is data the agent produced or already saw — the privilege
-    boundary is unchanged. The action buffer is preallocated at
-    ``(B, max_replans * n_taken_fs_actions, action_dim)`` and index-written per
-    replan; :attr:`executed` hands out views. Obs retention is deliberately
-    minimal: the last frame only — env-stride visual history is expensive and
-    belongs to executor-side recording, not the episode.
+    boundary is unchanged. Both buffers are preallocated and index-written per
+    replan: actions at ``(B, max_replans * n_taken_fs_actions, action_dim)``,
+    observations at ``(B, max_replans * n_taken_fs_actions + 1, ...)`` per key
+    (frame ``t`` is the observation after ``t`` executed frameskip actions;
+    frame 0 is ``obs_0``). :attr:`executed`, :attr:`observed`, and
+    :attr:`last_obs` hand out views. Env-stride history stays executor-side.
     """
 
     def __init__(
@@ -85,11 +86,24 @@ class BatchEpisode:
         max_replans: int,
         n_taken_fs_actions: int,
         action_dim: int,
+        frameskip: int,
     ) -> None:
         batch = next(iter(obs_0.values())).shape[0]
         #: frameskip actions executed per replan
         self.n_taken_fs_actions = n_taken_fs_actions
+        #: env steps per frameskip action (subsamples env-stride feedback obs)
+        self.frameskip = frameskip
         self.actions = torch.zeros(batch, max_replans * n_taken_fs_actions, action_dim)
+        total_fs_actions = max_replans * n_taken_fs_actions
+        self.obs: ObsDict = {
+            key: np.zeros((batch, total_fs_actions + 1, *val.shape[2:]), dtype=val.dtype)
+            for key, val in obs_0.items()
+        }
+        """Frameskip-stride observation buffer, ``(B, total_fs_actions + 1, ...)``
+        per key: frame ``t`` is the observation after ``t`` executed frameskip
+        actions (frame 0 is ``obs_0``)."""
+        for key, val in obs_0.items():
+            self.obs[key][:, :1] = val
         self.done = np.zeros(batch, dtype=bool)
         self.fs_actions_to_success = np.full(batch, np.inf)
         """(B,) frameskip actions until first success, ``np.inf`` where not
@@ -97,8 +111,6 @@ class BatchEpisode:
         Env steps to success = ``fs_actions_to_success * frameskip``."""
         self.num_replans = 0
         """Replans executed so far."""
-        self.last_obs: ObsDict = obs_0
-        """(B, 1, ...) per key: the most recent env observation."""
         self.logs: list[dict[str, Any]] = []
         """One dict per executed replan (planning/adaptation metrics)."""
 
@@ -112,15 +124,31 @@ class BatchEpisode:
         """(B, num_fs_actions, action_dim) view of the executed action prefix."""
         return self.actions[:, : self.num_fs_actions]
 
+    @property
+    def observed(self) -> ObsDict:
+        """(B, num_fs_actions + 1, ...) per key: frames observed so far, at the
+        frameskip stride — history-conditioned agents read this."""
+        return {key: val[:, : self.num_fs_actions + 1] for key, val in self.obs.items()}
+
+    @property
+    def last_obs(self) -> ObsDict:
+        """(B, 1, ...) per key: the most recent env observation."""
+        end = self.num_fs_actions
+        return {key: val[:, end : end + 1] for key, val in self.obs.items()}
+
     def record(self, feedback: Feedback) -> None:
-        """Append one executed block: write the action buffer, update the
-        done / fs_actions_to_success bookkeeping, keep the segment's last frame."""
+        """Append one executed block: write the action and observation buffers,
+        update the done / fs_actions_to_success bookkeeping."""
         start = self.num_fs_actions
         self.actions[:, start : start + self.n_taken_fs_actions] = feedback.actions
+        for key, buf in self.obs.items():
+            # env-stride segment -> frameskip stride; frame 0 repeats buf[start]
+            buf[:, start + 1 : start + 1 + self.n_taken_fs_actions] = np.asarray(feedback.obs[key])[
+                :, self.frameskip :: self.frameskip
+            ]
         newly_done = feedback.done & ~self.done
         self.fs_actions_to_success[newly_done] = start + self.n_taken_fs_actions
         self.done = feedback.done.copy()
-        self.last_obs = {k: v[:, -1:] for k, v in feedback.obs.items()}
         self.num_replans += 1
 
 
@@ -167,6 +195,7 @@ def run_episode(
         max_replans=max_replans,
         n_taken_fs_actions=agent.n_taken_fs_actions,
         action_dim=executor.action_dim,
+        frameskip=executor.frameskip,
     )
     while episode.num_replans < max_replans and not executor.finished() and not agent.should_stop():
         actions = agent.act(episode)

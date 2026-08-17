@@ -51,8 +51,9 @@ class PointExecutor:
         actions[torch.as_tensor(self._done)] = 0.0
         frames = [self.state[:, None, :].copy()]
         for t in range(actions.shape[1]):
-            self.state = self.state + actions[:, t].numpy()
-            frames.append(self.state[:, None, :].copy())
+            for _ in range(self.frameskip):  # env-stride sub-steps
+                self.state = self.state + actions[:, t].numpy() / self.frameskip
+                frames.append(self.state[:, None, :].copy())
         self._done |= np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST
         proprio = np.concatenate(frames, axis=1)
         obs = {
@@ -134,6 +135,9 @@ def test_episode_runs_until_all_done():
     assert executor.seen_prefix_lens == [0, 1]
     # per-replan logs, counted after recording
     assert [entry["replan"] for entry in episode.logs] == [1, 2]
+    # obs buffer: one fs-stride frame per executed action, plus obs_0
+    assert episode.observed["proprio"].shape == (2, 3, 2)
+    assert np.allclose(episode.last_obs["proprio"][:, 0], executor.state)
 
 
 def test_empty_budget_returns_empty_episode():
@@ -187,6 +191,9 @@ def test_budget_in_env_steps_and_loud_validation():
 
     episode = run_episode(*args, max_replans=1, max_env_steps=2)  # consistent pair
     assert episode.num_replans == 1
+    # env-stride feedback (frameskip 2) subsampled to fs stride in the buffer
+    assert episode.observed["proprio"].shape == (2, 2, 2)
+    assert np.allclose(episode.last_obs["proprio"][:, 0], executor.state)
     agent, executor = make_setup()
     episode = run_episode(
         agent, executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)), max_env_steps=4
@@ -247,7 +254,9 @@ def test_planner_agent_warm_start_and_goals():
 
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(executor.goal)))
-    fresh = BatchEpisode(make_obs([[0.0, 0.0]]), max_replans=1, n_taken_fs_actions=1, action_dim=2)
+    fresh = BatchEpisode(
+        make_obs([[0.0, 0.0]]), max_replans=1, n_taken_fs_actions=1, action_dim=2, frameskip=1
+    )
     agent.act(fresh)
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0
 
