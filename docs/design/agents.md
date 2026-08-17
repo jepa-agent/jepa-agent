@@ -32,8 +32,9 @@ planning     planners/ = flat optimizers (no loop, no env)
    layer. MPC is not a planner class; it is a planner-backed agent driven by
    `run_episode`.
 2. **The episode is explicit.** Loop state — executed actions, done flags,
-   the latest observation — lives in a `BatchEpisode` the driver holds, the
-   executor replays from, and `act` reads.
+   the latest observation — lives in a `BatchEpisode` the driver holds and
+   `act` reads; replay executors re-simulate from an env-native mirror of it
+   (a pure function of the record).
 3. **Privilege lives in the executor.** Env, seeds, goal states, and success
    predicates stay inside it; the agent has the *authority* to execute but no
    *visibility* into env state. The protocol carries only universal verbs;
@@ -62,7 +63,24 @@ Units live in the names: scalar counts carry a unit tag (`*_fs_actions` /
 (`max_replans` vs. `max_env_steps`; `n_taken_fs_actions` vs. the env-step
 config key `n_taken_env_steps`). Tensors keep plain names (`actions`,
 `executed`) and are always frameskip actions; bare `frameskip` is always the
-integer ratio. Conversions divide exactly or raise.
+integer ratio. Each side speaks its native currency — the model side
+normalized fs actions, the executor raw env actions — and `ActionSpaceSpec`
+(`jepa_agent/action_space.py`) is the single converter, applied at the
+driver seam:
+
+```python
+@dataclass(frozen=True)
+class ActionSpaceSpec:              # world-shape facts + the conversions
+    frameskip: int                  # env steps per fs action
+    env_action_dim: int
+    action_mean, action_std         # (env_action_dim,), env stride
+    action_dim                      # = env_action_dim * frameskip
+    fs_noop                         # the env NO-OP in model currency:
+                                    #   normalize(0_env) tiled, NOT the zero tensor
+    def to_env(fs) / to_fs(env)     # (B,T,f*d) normalized <-> (B,T*f,d) raw
+    def to_fs_count(n_env_steps)    # exact divide or raise, never a silent floor
+    def mask_done(actions, done)    # done rows := fs_noop
+```
 
 This is *not* Atari-style action repeat: the `frameskip` env actions are
 distinct, not one action repeated. "Action chunk" is used informally only —
@@ -90,27 +108,25 @@ class BatchEpisode:                     # loop state, agent-visible
     num_replans: int                    # decisions taken (= blocks executed) so far
     num_fs_actions: int                 # frameskip actions executed so far
     logs: list[dict]                    # one dict per replan
-    def record(self, feedback) -> None  # append one executed block
+    def record(self, executed, feedback) -> None   # append one executed block
 
 @dataclass
-class Feedback:                         # transient, consumed by adapt
+class Feedback:                         # the env's response, consumed by adapt
     obs: ObsDict                        # env-stride segment, n_taken_fs_actions*frameskip+1
                                         #   frames incl. the frame acted on
-    actions: Tensor                     # actions actually executed — done rows
-                                        #   run the env NO-OP (env-space zero), stored
-                                        #   as normalize(0_env), NOT the normalized-
-                                        #   space zero tensor (replay must denormalize
-                                        #   back to exactly what the env ran)
     done: np.ndarray
     replan_idx: int                     # 0-based index of this replan
 
-def run_episode(agent, executor, obs_0, goal, *,
+def run_episode(agent, executor, obs_0, goal, spec, *,
                 max_replans=None, max_env_steps=None) -> BatchEpisode:
-    # reset(goal); then act -> execute -> record -> adapt, until the executor
-    # reports all episodes done, the agent stops itself, or the budget runs out.
-    # The budget is the caller's, in either unit: max_env_steps must be a whole
-    # number of replans (1 replan = n_taken_fs_actions * frameskip env steps),
-    # and if both are given they must agree exactly — anything else raises.
+    # reset(goal); then per replan: proposed = act(episode);
+    # executed = spec.mask_done(proposed, episode.done);   # done rows -> env no-op
+    # feedback = executor.execute(spec.to_env(executed));  # env currency
+    # record(executed, feedback); adapt(proposed, executed, feedback) —
+    # until all episodes are done, the agent stops itself, or the budget runs
+    # out. The budget is the caller's, in either unit: max_env_steps must be a
+    # whole number of replans (1 replan = n_taken_fs_actions * frameskip env
+    # steps), and if both are given they must agree exactly — else it raises.
 ```
 
 Everything in the episode is data the agent produced or already saw, so the
@@ -142,8 +158,10 @@ class BaseAgent(ABC):
     def reset(self, goal) -> None       # fresh episodes; default body begins the
                                         #   adaptation's episode scope; subclasses
                                         #   raise TypeError on unsupported goals
-    def adapt(self, proposed, feedback) -> dict | None
-                                        # default: adaptation.on_feedback(...)
+    def adapt(self, proposed, executed, feedback) -> dict | None
+                                        # what act returned / what ran (done rows
+                                        #   masked) / the env's response; default:
+                                        #   adaptation.on_feedback(...)
     def should_stop(self) -> bool       # optional self-termination
 ```
 
@@ -193,7 +211,7 @@ recurrent belief stays private to the agent, like the warm-start memo.
 class Adaptation(Protocol):
     def begin_episode(self) -> None     # restore weights + clear buffers;
                                         #   continual learners keep state here
-    def on_feedback(self, proposed, feedback) -> dict | None
+    def on_feedback(self, proposed, executed, feedback) -> dict | None
 
 class NullAdaptation: ...               # both no-ops; the default
 ```
@@ -208,19 +226,19 @@ migration.
 
 ```python
 class Executor(Protocol):
-    frameskip: int
-    action_dim: int
-    def execute(self, episode, proposed) -> Feedback
-        # execute one replan's actions: mask done rows to the env no-op
-        # (normalize(0_env) in the record), denormalize, unflatten the
-        # frameskip, step the env — or replay episode.executed plus the new
-        # actions from the episode start — score success, record
+    def execute(self, env_actions) -> Feedback
+        # one replan's (B, n_taken_fs_actions*frameskip, env_action_dim) RAW
+        # env actions — masked and converted upstream by the driver; step the
+        # env (or replay from the episode start), score success, record
     def finished(self) -> bool
 ```
 
-Implementations are evaluation-protocol specific: a replay executor for the
-paper protocol, an incremental executor for online control later. Agents
-never change across them.
+The executor speaks env currency, numpy at the boundary — a pure env proxy
+with success scoring, nothing model-flavored. Implementations are
+evaluation-protocol specific: a replay executor for the paper protocol
+(re-simulating its env-native mirror of the episode record — deterministic,
+since `spec.to_env` of the same stored values is), an incremental executor
+for online control later. Agents never change across them.
 
 ## Assembly
 
@@ -235,11 +253,8 @@ loop over batch-1 executors: fresh weights per trajectory fall out of
 Config: an `agent` group (`agent=planner|adajepa`, later `agent=gcbc`)
 composes the `planner` group (`planner=gd|cem`); `n_taken_fs_actions` lives
 there, and the env-step keys become `n_taken_env_steps` /
-`horizon_env_steps`. The world-shape facts — `frameskip`, env action dim, the
-`(f d)` flatten, normalization, and with them the normalized zero action and
-the `to_fs_actions(n_env_steps)` exact-divide conversion — consolidate into
-one shared `ActionSpaceSpec` node that executor, planner, and agent all
-derive from.
+`horizon_env_steps`. `ActionSpaceSpec` becomes one frozen hydra node — the
+config-side single source of the world-shape facts the class already owns.
 
 ## Status and migration
 

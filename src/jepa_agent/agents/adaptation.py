@@ -34,9 +34,13 @@ class Adaptation(Protocol):
         feedback state — or deliberately keep it (continual learning)."""
         ...
 
-    def on_feedback(self, proposed: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
-        """Learn from one replan's execution feedback (``feedback.actions`` /
-        ``feedback.obs`` are the executed ground truth); returns optional logs."""
+    def on_feedback(
+        self, proposed: torch.Tensor, executed: torch.Tensor, feedback: "Feedback"
+    ) -> dict[str, Any] | None:
+        """Learn from one replan: what the agent proposed, the fs actions
+        that actually ran (done rows masked), and the env's response
+        (``feedback.obs`` is the executed ground truth); returns optional
+        logs."""
         ...
 
 
@@ -46,5 +50,7 @@ class NullAdaptation:
     def begin_episode(self) -> None:
         pass
 
-    def on_feedback(self, proposed: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
+    def on_feedback(
+        self, proposed: torch.Tensor, executed: torch.Tensor, feedback: "Feedback"
+    ) -> dict[str, Any] | None:
         return None
