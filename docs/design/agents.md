@@ -234,7 +234,9 @@ class Executor(Protocol):
 ```
 
 The executor speaks env currency, numpy at the boundary — a pure env proxy
-with success scoring, nothing model-flavored. Implementations are
+with success scoring, nothing model-flavored. Env identity is constructor
+wiring: the eval layer builds one executor per episode around the sampled
+envs, seeds, and tasks — the protocol never carries it. Implementations are
 evaluation-protocol specific: a replay executor for the paper protocol
 (re-simulating its env-native mirror of the episode record — deterministic,
 since `spec.to_env` of the same stored values is), an incremental executor
