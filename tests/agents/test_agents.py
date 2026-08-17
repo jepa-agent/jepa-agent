@@ -8,10 +8,9 @@ pytest.importorskip("imageio")
 pytest.importorskip("tqdm")
 
 import numpy as np  # noqa: E402
-import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E402
-from jepa_agent.agents.base import BaseAgent, ObsGoal, TextGoal  # noqa: E402
+from jepa_agent.agents.base import BaseAgent, Context, ObsGoal, TextGoal  # noqa: E402
 from jepa_agent.agents.episode import BatchEpisode, Feedback, run_episode  # noqa: E402
 from jepa_agent.agents.executor import Executor  # noqa: E402
 from jepa_agent.agents.planner import PlannerAgent, PlannerLike  # noqa: E402
@@ -231,13 +230,41 @@ def test_history_conditioned_agent_sees_executed_ground_truth():
     assert torch.equal(agent.seen_history[1], episode.executed[:, :1])
 
 
+class ScriptedContextPlanner:
+    """PlannerLike stub: straight at the goal in the first planned action,
+    at most ``max_step`` per axis. Records every call."""
+
+    def __init__(self, horizon_fs_actions, max_step=10.0):
+        self.horizon_fs_actions = horizon_fs_actions
+        self.max_step = max_step
+        self.calls: list = []
+
+    def plan(self, context, goal, warm_start=None, step=None):
+        if not isinstance(goal, ObsGoal):
+            raise TypeError(type(goal).__name__)
+        self.calls.append(
+            {
+                "warm_start": None if warm_start is None else warm_start.clone(),
+                "step": step,
+                "context_frames": context.obs["proprio"].shape[1],
+                "context_actions": context.actions.shape[1],
+            }
+        )
+        cur = torch.as_tensor(np.asarray(context.obs["proprio"]), dtype=torch.float32)[:, -1]
+        goal_p = torch.as_tensor(np.asarray(goal.obs["proprio"]), dtype=torch.float32)[:, -1]
+        first = torch.clamp(goal_p - cur, -self.max_step, self.max_step)
+        acts = torch.zeros(cur.shape[0], self.horizon_fs_actions, cur.shape[-1])
+        acts[:, 0, :] = first
+        return acts, np.full(cur.shape[0], np.inf)
+
+
 def test_protocol_conformance():
     assert isinstance(PointExecutor([[0.0, 0.0]], [[1.0, 0.0]]), Executor)
-    assert isinstance(ph.ScriptedSubPlanner(horizon=3, wm=ph.LinearWorldModel()), PlannerLike)
+    assert isinstance(ScriptedContextPlanner(horizon_fs_actions=3), PlannerLike)
 
 
 def test_planner_agent_warm_start_and_goals():
-    sub = ph.ScriptedSubPlanner(horizon=3, max_step=0.6, wm=ph.LinearWorldModel())
+    sub = ScriptedContextPlanner(horizon_fs_actions=3, max_step=0.6)
     agent = PlannerAgent(sub, n_taken_fs_actions=1)
 
     with pytest.raises(TypeError, match="TextGoal"):
@@ -251,6 +278,8 @@ def test_planner_agent_warm_start_and_goals():
     assert [c["step"] for c in sub.calls] == [0, 1]
     assert sub.calls[0]["warm_start"] is None
     assert sub.calls[1]["warm_start"].shape == (1, 2, 2)
+    # default n_context_fs_actions=0: single-frame contexts throughout
+    assert [c["context_frames"] for c in sub.calls] == [1, 1]
 
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(executor.goal)))
@@ -262,6 +291,25 @@ def test_planner_agent_warm_start_and_goals():
 
 
 def test_planner_agent_n_taken_fs_actions_must_fit_horizon():
-    sub = ph.ScriptedSubPlanner(horizon=3, wm=ph.LinearWorldModel())
+    sub = ScriptedContextPlanner(horizon_fs_actions=3)
     with pytest.raises(ValueError, match="horizon"):
         PlannerAgent(sub, n_taken_fs_actions=4)
+
+
+def test_context_from_episode_history_and_truncation():
+    sub = ScriptedContextPlanner(horizon_fs_actions=3, max_step=0.6)
+    agent = PlannerAgent(sub, n_taken_fs_actions=1, n_context_fs_actions=2)
+    executor = PointExecutor([[0.0, 0.0]], [[1.5, 0.0]])
+    episode = drive(agent, executor)
+
+    # truncated at the episode start, then growing up to k+1 frames / k actions
+    assert [c["context_frames"] for c in sub.calls] == [1, 2, 3]
+    assert [c["context_actions"] for c in sub.calls] == [0, 1, 2]
+
+    # the builder returns the observed/executed tails
+    context = Context.from_episode(episode, 2)
+    assert np.array_equal(context.obs["proprio"], episode.observed["proprio"][:, -3:])
+    assert torch.equal(context.actions, episode.executed[:, -2:])
+    single = Context.from_episode(episode, 0)
+    assert np.array_equal(single.obs["proprio"], episode.last_obs["proprio"])
+    assert single.actions.shape == (1, 0, 2)

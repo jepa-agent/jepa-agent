@@ -52,6 +52,31 @@ class TextGoal(Goal):
     text: str
 
 
+@dataclass(frozen=True)
+class Context:
+    """What an agent conditions on: observable history at the fs stride.
+
+    Frames come with the actions between them because ``wm.rollout`` pairs
+    each seed frame with the action taken at it; ``k = 0`` is single-frame
+    conditioning. Latent or recurrent belief stays private to the agent."""
+
+    obs: ObsDict
+    """(B, k+1, ...) per key: frames, oldest first."""
+
+    actions: torch.Tensor
+    """(B, k, action_dim) executed fs actions between the frames."""
+
+    @classmethod
+    def from_episode(cls, episode: BatchEpisode, n_context_fs_actions: int) -> "Context":
+        """The current frame plus the last ``n_context_fs_actions`` of
+        history, truncated at the episode start."""
+        k = min(n_context_fs_actions, episode.num_fs_actions)
+        return cls(
+            obs={key: val[:, -(k + 1) :] for key, val in episode.observed.items()},
+            actions=episode.executed[:, episode.num_fs_actions - k :],
+        )
+
+
 class BaseAgent(ABC):
     """The verb surface every agent implements; the loop lives in
     :func:`~jepa_agent.agents.episode.run_episode`, never here."""

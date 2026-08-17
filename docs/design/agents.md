@@ -154,15 +154,38 @@ learning hook, not memory.
 
 Concrete agents:
 
-- `PlannerAgent(planner: PlannerLike, n_taken_fs_actions, reuse_actions, adaptation)`
-  — `act` replans from `episode.last_obs`, warm-started from the unexecuted
-  tail of the previous plan (a memo about the future, private to the agent).
-  `PlannerLike` is the typed seam: `plan(obs_0, obs_g, actions=None,
-  step=None)` plus `horizon_fs_actions`; GD/CEM satisfy it. Frozen MPC is
-  `PlannerAgent(gd)`; AdaJEPA is `PlannerAgent(gd, adaptation=...)` — the
-  experiment arm is a constructor argument, not a class.
+- `PlannerAgent(planner: PlannerLike, n_taken_fs_actions,
+  n_context_fs_actions=0, reuse_actions, adaptation)` — `act` builds the
+  `Context` from the episode (seam below) and replans toward the goal,
+  warm-started from the unexecuted tail of the previous plan (a memo about
+  the future, private to the agent). Frozen MPC is `PlannerAgent(gd)`;
+  AdaJEPA is `PlannerAgent(gd, adaptation=...)` — the experiment arm is a
+  constructor argument, not a class.
 - `PolicyAgent(policy, n_taken_fs_actions, adaptation)` — `act` is a forward
   pass (lands with goal-conditioned behavior cloning).
+
+### Context and goals: the planner seam
+
+```python
+@dataclass(frozen=True)
+class Context:                      # observable history, fs stride
+    obs: ObsDict                    # (B, k+1, ...) frames, oldest first
+    actions: Tensor                 # (B, k, action_dim) executed fs actions
+                                    #   between them
+
+class PlannerLike(Protocol):
+    horizon_fs_actions: int | None
+    def plan(self, context: Context, goal: Goal,
+             warm_start: Tensor | None = None,   # unexecuted previous tail
+             step: int | None = None) -> tuple[Tensor, np.ndarray]
+```
+
+Frames come with the actions between them because `wm.rollout` pairs each
+seed frame with the action taken at it; `k = 0` is single-frame planning.
+Planners accept the `Goal` variants they support (`TypeError` on the rest);
+objectives dispatch on the goal type. `PlannerAgent(n_context_fs_actions=k)`
+builds the context from `episode.observed`/`executed` each replan. Latent or
+recurrent belief stays private to the agent, like the warm-start memo.
 
 ## Adaptation (`agents/adaptation.py`)
 
@@ -223,7 +246,10 @@ derive from.
 This package currently defines the interfaces plus `PlannerAgent`; the
 existing MPC planner classes remain the production path (`BasePlanner`
 exposes `horizon_fs_actions` so they satisfy `PlannerLike` until renamed).
-The migration — executors, the session driving agents, retiring
+Planners consuming `k > 0` context (the multi-frame `wm.rollout` path and
+its parity test) and the `TextGoal` objective (with its scoring model) land
+in follow-up PRs; the legacy GD/CEM keep their `obs_0`/`obs_g` signature
+until the migration adapts them to `PlannerLike`. The migration — executors, the session driving agents, retiring
 `MPCPlanner`/`AdaJEPAMPCPlanner`, the `agent` config group, the config-key
 retagging — follows separately, gated on bitwise parity with the current
 planners (actions, `action_len`, adapted weights, per-iteration losses,
