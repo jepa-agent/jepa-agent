@@ -42,6 +42,16 @@ class PlanningSession:
         env: vectorized eval env with ``n_evals`` member envs.
     """
 
+    def _env_steps_to_fs_actions(self, n_env_steps: int, key: str) -> int:
+        """Convert an env-step config count to frameskip actions, exactly.
+        A remainder means the config is in the wrong unit (or incompatible
+        with this model's frameskip) — fail loudly, never silently floor."""
+        if n_env_steps % self.frameskip:
+            raise ValueError(
+                f"{key}={n_env_steps} env steps is not divisible by frameskip={self.frameskip}"
+            )
+        return n_env_steps // self.frameskip
+
     def __init__(
         self,
         cfg: Mapping[str, Any] | DictConfig,
@@ -122,13 +132,17 @@ class PlanningSession:
         self.log_filename = "logs.json"  # planner and final eval logs are dumped here
         planner_cfg = copy.deepcopy(self.cfg["planner"])
         if "n_taken_actions" in planner_cfg:
-            planner_cfg["n_taken_actions"] = planner_cfg["n_taken_actions"] // self.frameskip
+            planner_cfg["n_taken_actions"] = self._env_steps_to_fs_actions(
+                planner_cfg["n_taken_actions"], "planner.n_taken_actions"
+            )
         if "sub_planner" in planner_cfg and "horizon" in planner_cfg["sub_planner"]:
-            planner_cfg["sub_planner"]["horizon"] = (
-                planner_cfg["sub_planner"]["horizon"] // self.frameskip
+            planner_cfg["sub_planner"]["horizon"] = self._env_steps_to_fs_actions(
+                planner_cfg["sub_planner"]["horizon"], "planner.sub_planner.horizon"
             )
         elif "horizon" in planner_cfg:
-            planner_cfg["horizon"] = planner_cfg["horizon"] // self.frameskip
+            planner_cfg["horizon"] = self._env_steps_to_fs_actions(
+                planner_cfg["horizon"], "planner.horizon"
+            )
         # _recursive_=False: an MPC planner's sub_planner node must reach it as
         # config so it can inject the shared wm/evaluator wiring itself.
         self.planner = hydra.utils.instantiate(

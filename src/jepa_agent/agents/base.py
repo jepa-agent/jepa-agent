@@ -2,15 +2,16 @@
 
 An agent's behavior in the episode loop **observe -> plan (optional) ->
 execute -> adapt (optional)** is expressed through its verbs: ``reset``
-begins episodes toward a goal, ``act`` chooses the next action chunk (the
+begins episodes toward a goal, ``act`` chooses the next replan's actions (the
 plan step for planner-backed agents, a forward pass for policies), ``adapt``
 learns from execution feedback, and ``should_stop`` allows self-termination.
 The loop itself is :func:`~jepa_agent.agents.episode.run_episode` — a
 stateless driver the evaluation layer calls; agents never sequence it.
 
-Agents work at the model stride: one action is a frameskip-flattened block of
-env actions (``action_dim = raw_action_dim * frameskip``), normalized like
-the training data. Execution goes through an
+Agents act in frameskip actions (fs actions): ``frameskip`` consecutive env
+actions flattened into one normalized vector (``action_dim = env_action_dim *
+frameskip``) — see the time-scales and unit-naming glossary in
+docs/design/agents.md. Execution goes through an
 :class:`~jepa_agent.agents.executor.Executor`, which holds everything
 privileged (env, seeds, goal states, success predicates) — agents have the
 authority to execute but no visibility into env state.
@@ -55,14 +56,15 @@ class BaseAgent(ABC):
     """The verb surface every agent implements; the loop lives in
     :func:`~jepa_agent.agents.episode.run_episode`, never here."""
 
-    def __init__(self, n_taken_actions: int, adaptation: Adaptation | None = None) -> None:
-        #: actions executed per replan round (= per act() call), model stride
-        self.n_taken_actions = n_taken_actions
+    def __init__(self, n_taken_fs_actions: int, adaptation: Adaptation | None = None) -> None:
+        #: frameskip actions executed per replan (= per act() call)
+        self.n_taken_fs_actions = n_taken_fs_actions
         self.adaptation: Adaptation = adaptation if adaptation is not None else NullAdaptation()
 
     @abstractmethod
     def act(self, episode: BatchEpisode) -> torch.Tensor:
-        """One replan round: the next ``(B, n_taken_actions, action_dim)`` actions, detached.
+        """One replan's decision: the next
+        ``(B, n_taken_fs_actions, action_dim)`` frameskip actions, detached.
 
         The episode exposes ``last_obs`` (reactive agents read only this) and
         the executed ground truth (``executed``/``done``) for
@@ -77,14 +79,15 @@ class BaseAgent(ABC):
         formats they don't support."""
         self.adaptation.begin_episode()
 
-    def adapt(self, chunk: torch.Tensor, feedback: Feedback) -> dict[str, Any] | None:
-        """The agent's learning step, after each executed chunk. Default:
-        delegate to the composed adaptation strategy (no-op for
-        :class:`NullAdaptation`). Override for bespoke learning rules."""
-        return self.adaptation.on_feedback(chunk, feedback)
+    def adapt(self, proposed: torch.Tensor, feedback: Feedback) -> dict[str, Any] | None:
+        """The agent's learning step, after each replan. ``proposed`` is what
+        ``act`` returned; ``feedback.actions`` is what actually ran (done rows
+        masked). Default: delegate to the composed adaptation strategy (no-op
+        for :class:`NullAdaptation`). Override for bespoke learning rules."""
+        return self.adaptation.on_feedback(proposed, feedback)
 
     def should_stop(self) -> bool:
         """Optional self-termination (e.g. a policy's confidence); the loop
         also ends when the executor reports all episodes finished or the
-        caller's chunk budget runs out."""
+        caller's replan budget runs out."""
         return False

@@ -1,20 +1,19 @@
 # Agent design
 
-How `jepa_agent.agents` structures acting. An **agent** is the acting entity:
-its behavior in the episode loop **observe → plan (optional) → execute →
-adapt (optional)** is expressed through its verbs, and the loop itself is a
-stateless driver, `run_episode`, that alternates those verbs with the
-executor. Planners are optimizers an agent may use to choose actions;
-reactive policies choose actions directly; test-time adaptation is the
-agent's learning step. The evaluation layer calls the driver and summarizes
-the episode — it never rewrites the loop.
+An **agent** is the acting entity of `jepa_agent.agents`: the episode loop
+**observe → plan (optional) → execute → adapt (optional)**, expressed through
+verbs on the agent. The loop itself is a stateless driver, `run_episode`,
+that alternates those verbs with an executor. Planners are optimizers an
+agent may use to choose actions; policies choose actions directly; test-time
+adaptation is the agent's learning step. The evaluation layer calls the
+driver and summarizes the episode.
 
 Three words for three things: the world model **imagines** (`wm.rollout`,
-inside `act`), the executor **executes** one chunk, and **`run_episode`**
-alternates them.
+inside `act`), the executor **executes** one replan's actions, and
+**`run_episode`** alternates them.
 
 ```
-eval layer   tasks.py ──► session ──► run_episode(agent, executor, obs_0, goal, max_replans)
+eval layer   tasks.py ──► session ──► run_episode(agent, executor, obs_0, goal, budget)
                                           │
 agents          reset ─► [ act ─► execute ─► adapt ]* ─► BatchEpisode
                  verbs on the agent        │
@@ -26,88 +25,110 @@ planning     planners/ = flat optimizers (no loop, no env)
 ## Design rules
 
 1. **Agents are verbs; the loop is a driver.** `reset`, `act`, `adapt`,
-   `should_stop` are the agent's override surface — everything semantic about
-   plan/execute/adapt cadence lives in them (`n_taken_actions` = actions
-   executed per replan, the adaptation strategy sets the learning cadence). The loop has
-   no state of its own, so it is a module-level function next to the episode
-   object, not a method: giving it to the executor would invert authority,
-   giving it to the eval layer as bespoke code is how the old codebase
-   tangled. MPC is not a planner class — it is a planner-backed agent driven
-   by `run_episode`.
+   `should_stop` are the agent's override surface; everything semantic about
+   the cadence lives in them (`n_taken_fs_actions` per replan, the adaptation
+   strategy's learning schedule). The loop has no state of its own, so it is
+   a module-level function — owned by neither the executor nor the eval
+   layer. MPC is not a planner class; it is a planner-backed agent driven by
+   `run_episode`.
 2. **The episode is explicit.** Loop state — executed actions, done flags,
    the latest observation — lives in a `BatchEpisode` the driver holds, the
-   executor replays from, and `act` reads. No hidden cumulative prefix inside
-   the executor, no ad-hoc lists inside the loop.
-3. **Privilege lives in the executor.** Executing requires the env, seeds,
-   goal states, and success predicates. The agent holds the *authority* to
-   execute but no *visibility* into env state — "the policy sees only
-   observations" is structural, not a convention. Only universal verbs are on
-   the executor protocol; protocol metrics (steps-to-success) are derived in
-   the episode.
+   executor replays from, and `act` reads.
+3. **Privilege lives in the executor.** Env, seeds, goal states, and success
+   predicates stay inside it; the agent has the *authority* to execute but no
+   *visibility* into env state. The protocol carries only universal verbs;
+   metrics (`fs_actions_to_success`) are derived in the episode.
 4. **Goals are format-open.** `Goal` variants are frozen dataclasses
-   (`ObsGoal` now, `TextGoal` for language-conditioned agents). An agent
-   declares what it accepts by raising `TypeError` on the rest, mirroring
-   envs rejecting unsupported shift axes. New formats are new dataclasses,
-   never protocol changes.
+   (`ObsGoal`, `TextGoal`, ...). An agent raises `TypeError` on formats it
+   doesn't accept; new formats are new dataclasses, never protocol changes.
+
+## Time scales
+
+Three time scales, three words:
+
+| unit | meaning | conversions |
+| --- | --- | --- |
+| **env step** | one raw simulator step, consuming one **env action** | `frameskip` env steps = 1 fs action |
+| **frameskip action** (fs action) | `frameskip` consecutive env actions flattened into one normalized vector — the agent's atomic action, one predictor step | `action_dim = env_action_dim * frameskip` |
+| **replan** | the decision *event* between executed blocks | `replan_idx`, `num_replans`, `max_replans` |
+
+A replan is an event, not a duration: the planner imagines
+`horizon_fs_actions` ahead and the agent executes only the first
+`n_taken_fs_actions` — receding-horizon MPC's prediction horizon vs. applied
+moves.
+
+Units live in the names: scalar counts carry a unit tag (`*_fs_actions` /
+`*_env_steps`), so the same base name can exist at both strides
+(`max_replans` vs. `max_env_steps`; `n_taken_fs_actions` vs. the env-step
+config key `n_taken_env_steps`). Tensors keep plain names (`actions`,
+`executed`) and are always frameskip actions; bare `frameskip` is always the
+integer ratio. Conversions divide exactly or raise.
+
+This is *not* Atari-style action repeat: the `frameskip` env actions are
+distinct, not one action repeated. "Action chunk" is used informally only —
+ACT/RTC mean one inference's full output, the AdaJEPA paper the executed
+block — so no precise name uses it. `fs_actions_to_success` counts frameskip
+actions until first success; the planner API's `step=` is the 0-based replan
+index.
 
 ## The episode (`agents/episode.py`)
 
-An agent works at the model stride — one action is a frameskip-flattened
-block of env actions, normalized like the training data:
-
 ```python
 class BatchEpisode:                     # loop state, agent-visible
-    actions: Tensor                     # (B, max_replans*n_taken_actions, action_dim),
-                                        #   preallocated, index-written per chunk
-    executed: Tensor                    # (B, step*n_taken_actions, action_dim) view
+    actions: Tensor                     # (B, max_replans*n_taken_fs_actions, action_dim),
+                                        #   preallocated, index-written per replan
+    executed: Tensor                    # (B, num_fs_actions, action_dim) view
     done: np.ndarray                    # (B,) cumulative success
-    action_len: np.ndarray              # (B,) steps-to-success, derived from
-                                        #   the done flips (np.inf if never)
-    step: int                           # chunks executed
+    fs_actions_to_success: np.ndarray   # (B,) frameskip actions until first success,
+                                        #   derived from done flips (np.inf if never)
+    num_replans: int                    # decisions taken (= blocks executed) so far
+    num_fs_actions: int                 # frameskip actions executed so far
     last_obs: ObsDict                   # (B, 1, ...) latest env observation
-    logs: list[dict]                    # one dict per chunk
-    def record(self, feedback) -> None  # append one executed chunk
+    logs: list[dict]                    # one dict per replan
+    def record(self, feedback) -> None  # append one executed block
 
 @dataclass
 class Feedback:                         # transient, consumed by adapt
-    obs: ObsDict                        # env-stride segment, n_taken_actions*frameskip+1
+    obs: ObsDict                        # env-stride segment, n_taken_fs_actions*frameskip+1
                                         #   frames incl. the frame acted on
-    actions: Tensor                     # the chunk actually executed — done rows
+    actions: Tensor                     # actions actually executed — done rows
                                         #   run the env NO-OP (env-space zero), stored
                                         #   as normalize(0_env), NOT the normalized-
                                         #   space zero tensor (replay must denormalize
                                         #   back to exactly what the env ran)
     done: np.ndarray
-    step: int
+    replan_idx: int                     # 0-based index of this replan
 
-def run_episode(agent, executor, obs_0, goal, max_replans) -> BatchEpisode:
+def run_episode(agent, executor, obs_0, goal, *,
+                max_replans=None, max_env_steps=None) -> BatchEpisode:
     # reset(goal); then act -> execute -> record -> adapt, until the executor
     # reports all episodes done, the agent stops itself, or the budget runs out.
-    # max_replans is the caller's evaluation budget, not an agent property.
+    # The budget is the caller's, in either unit: max_env_steps must be a whole
+    # number of replans (1 replan = n_taken_fs_actions * frameskip env steps),
+    # and if both are given they must agree exactly — anything else raises.
 ```
 
-Everything in the episode is data the agent produced or already saw — the
-privilege boundary is unchanged. Obs retention is deliberately minimal (the
-last frame); env-stride visual history belongs to executor-side recording.
+Everything in the episode is data the agent produced or already saw, so the
+privilege boundary is unchanged. Obs retention is minimal (the last frame);
+env-stride visual history belongs to executor-side recording.
 
-Batched lockstep and momentum: episodes in a batch finish at different times,
-and finished rows keep executing the zero action so shapes stay aligned. The
-padding is the env's no-op (its zero action) — least-perturbing, **not a
-freeze**: under momentum the state keeps evolving. This is sound because success is *sticky* (`done` is
-cumulative) and scored at first reach: `action_len` freezes the success step
-and all metrics slice there, so post-success drift appears in videos but in no
-number. Envs defining success as reach-*and-stay* would need a different
-`eval_state` criterion, not a different loop. Padded steps also never reach
-adaptation under the paper protocol, which runs batch-1 episodes per task.
+Batched lockstep: episodes in a batch finish at different times, and finished
+rows keep executing the env's no-op so shapes stay aligned. Under momentum
+the state keeps drifting, but success is *sticky* (`done` is cumulative) and
+scored at first reach — `fs_actions_to_success` freezes the point every
+metric slices at, so post-success drift appears in videos but in no number.
+Reach-*and-stay* success would be a different `eval_state` criterion, not a
+different loop. The paper protocol runs batch-1 episodes, so padded steps
+never reach adaptation.
 
 ## The agent (`agents/base.py`, `agents/planner.py`)
 
 ```python
 class BaseAgent(ABC):
-    n_taken_actions: int                # actions executed PER REPLAN (one act() call)
+    n_taken_fs_actions: int             # frameskip actions executed PER REPLAN
     adaptation: Adaptation              # NullAdaptation when not learning
 
-    def act(self, episode) -> Tensor    # (B, n_taken_actions, action_dim); abstract.
+    def act(self, episode) -> Tensor    # (B, n_taken_fs_actions, action_dim); abstract.
                                         #   Reactive agents read episode.last_obs;
                                         #   history-conditioned agents read the
                                         #   executed ground truth — each agent is
@@ -115,28 +136,27 @@ class BaseAgent(ABC):
     def reset(self, goal) -> None       # fresh episodes; default body begins the
                                         #   adaptation's episode scope; subclasses
                                         #   raise TypeError on unsupported goals
-    def adapt(self, chunk, feedback) -> dict | None
+    def adapt(self, proposed, feedback) -> dict | None
                                         # default: adaptation.on_feedback(...)
     def should_stop(self) -> bool       # optional self-termination
 ```
 
-`act(episode)` rather than `act(obs)` for a correctness reason: what the
-agent proposed and what was executed differ (done rows are masked), and the
-executed ground truth must reach the next `act` for history-conditioned
-policies (transformer BC, VLA-style) — not be stashed inside `adapt`, which
-is a learning hook, not memory.
+`act(episode)` rather than `act(obs)`: proposed and executed actions differ
+(done rows are masked), and history-conditioned policies (transformer BC,
+VLA-style) need the executed ground truth at the next `act` — `adapt` is a
+learning hook, not memory.
 
 Concrete agents:
 
-- `PlannerAgent(planner: PlannerLike, n_taken_actions, reuse_actions, adaptation)`
+- `PlannerAgent(planner: PlannerLike, n_taken_fs_actions, reuse_actions, adaptation)`
   — `act` replans from `episode.last_obs`, warm-started from the unexecuted
-  tail of the previous plan (the memo is about the future, so it stays
-  private to the agent). `PlannerLike` is the typed seam: `plan(obs_0, obs_g,
-  actions=None, step=None)` plus `horizon`; GD/CEM satisfy it. Frozen MPC is
+  tail of the previous plan (a memo about the future, private to the agent).
+  `PlannerLike` is the typed seam: `plan(obs_0, obs_g, actions=None,
+  step=None)` plus `horizon_fs_actions`; GD/CEM satisfy it. Frozen MPC is
   `PlannerAgent(gd)`; AdaJEPA is `PlannerAgent(gd, adaptation=...)` — the
   experiment arm is a constructor argument, not a class.
-- `PolicyAgent(policy, n_taken_actions, adaptation)` — `act` is a forward pass
-  (lands with goal-conditioned behavior cloning).
+- `PolicyAgent(policy, n_taken_fs_actions, adaptation)` — `act` is a forward
+  pass (lands with goal-conditioned behavior cloning).
 
 ## Adaptation (`agents/adaptation.py`)
 
@@ -144,16 +164,16 @@ Concrete agents:
 class Adaptation(Protocol):
     def begin_episode(self) -> None     # restore weights + clear buffers;
                                         #   continual learners keep state here
-    def on_feedback(self, chunk, feedback) -> dict | None
+    def on_feedback(self, proposed, feedback) -> dict | None
 
 class NullAdaptation: ...               # both no-ops; the default
 ```
 
-Batch semantics, decided here: a strategy sees the episode's **pooled** batch
-feedback. The AdaJEPA paper protocol adapts each trajectory independently —
-that is a *driver-level* choice (batch-1 episodes per task), not a strategy
-feature. The AdaJEPA implementation (the existing `AdaJEPATrainer` mechanics
-behind a replay-buffer/cadence strategy) lands with the migration.
+A strategy sees the episode's **pooled** batch feedback. Per-trajectory
+adaptation (the AdaJEPA paper protocol) is a driver-level choice — batch-1
+episodes per task — not a strategy feature. The AdaJEPA strategy (a replay
+buffer and cadence around the shared prediction loss) lands with the
+migration.
 
 ## Executor (`agents/executor.py`)
 
@@ -161,42 +181,45 @@ behind a replay-buffer/cadence strategy) lands with the migration.
 class Executor(Protocol):
     frameskip: int
     action_dim: int
-    def execute(self, episode, chunk) -> Feedback
-        # mask done rows to the normalized env zero action, denormalize,
-        # unflatten the frameskip, step the env — or replay episode.executed
-        # plus the chunk from the episode start — score success, record
+    def execute(self, episode, proposed) -> Feedback
+        # execute one replan's actions: mask done rows to the env no-op
+        # (normalize(0_env) in the record), denormalize, unflatten the
+        # frameskip, step the env — or replay episode.executed plus the new
+        # actions from the episode start — score success, record
     def finished(self) -> bool
 ```
 
 Implementations are evaluation-protocol specific: a replay executor for the
-paper protocol, an incremental executor for online control (robot,
-continual-learning streams) later. Agents never change across them.
+paper protocol, an incremental executor for online control later. Agents
+never change across them.
 
 ## Assembly
 
-Batched evaluation: sample tasks (`planning/tasks.py` — sources `dset`,
-`random_action`, `random_state`, `file`, `segments`; planning objectives
-`last`/`all`/`staged` — both registries, a new entry is a function plus a
-config), build one executor, call `run_episode` once, summarize the returned
-episode (`final_eval/*` metrics, videos). The per-sample AdaJEPA protocol is
-a plain loop building a fresh batch-1 executor per task — fresh weights per
-trajectory fall out of `reset(goal)`; reports assemble from
-`BatchEpisode.logs`.
+Batched evaluation: sample tasks (`planning/tasks.py`; sources `dset`,
+`random_action`, `random_state`, `file`, `segments`; objectives
+`last`/`all`/`staged` — registries where a new entry is a function plus a
+config), build one executor, call `run_episode` once, summarize the episode
+(`final_eval/*` metrics, videos). The per-sample AdaJEPA protocol is a plain
+loop over batch-1 executors: fresh weights per trajectory fall out of
+`reset(goal)`, and reports assemble from `BatchEpisode.logs`.
 
 Config: an `agent` group (`agent=planner|adajepa`, later `agent=gcbc`)
-composes the `planner` group (`planner=gd|cem`), replacing the composite
-`planner=adajepa_gd`-style names; `n_taken_actions` lives there. Follow-up, agreed
-in review: the world-shape facts (`frameskip`, raw action dim, the `(f d)`
-flatten, action normalization — and with them "the zero action, normalized")
-consolidate into one shared `ActionSpaceSpec` config node that executor,
-planner, and agent all derive from.
+composes the `planner` group (`planner=gd|cem`); `n_taken_fs_actions` lives
+there, and the env-step keys become `n_taken_env_steps` /
+`horizon_env_steps`. The world-shape facts — `frameskip`, env action dim, the
+`(f d)` flatten, normalization, and with them the normalized zero action and
+the `to_fs_actions(n_env_steps)` exact-divide conversion — consolidate into
+one shared `ActionSpaceSpec` node that executor, planner, and agent all
+derive from.
 
 ## Status and migration
 
 This package currently defines the interfaces plus `PlannerAgent`; the
-existing MPC planner classes remain the production path. The migration —
-executors, the session driving agents, retiring `MPCPlanner`/
-`AdaJEPAMPCPlanner`, and the `agent` config group — follows separately,
-gated on bitwise parity with the current planners (actions, `action_len`,
-adapted weights, per-iteration losses; including a nonzero-action-mean case
-for the zero-action masking) plus one cluster eval-cell re-run.
+existing MPC planner classes remain the production path (`BasePlanner`
+exposes `horizon_fs_actions` so they satisfy `PlannerLike` until renamed).
+The migration — executors, the session driving agents, retiring
+`MPCPlanner`/`AdaJEPAMPCPlanner`, the `agent` config group, the config-key
+retagging — follows separately, gated on bitwise parity with the current
+planners (actions, `action_len`, adapted weights, per-iteration losses,
+including a nonzero-action-mean case for the zero-action masking) plus one
+cluster eval-cell re-run.

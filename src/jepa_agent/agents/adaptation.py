@@ -27,15 +27,16 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class Adaptation(Protocol):
-    """Consumes executed-chunk feedback; may update model weights in place."""
+    """Consumes per-replan execution feedback; may update model weights in place."""
 
     def begin_episode(self) -> None:
         """Episode boundary: restore pre-adaptation weights and clear
         feedback state — or deliberately keep it (continual learning)."""
         ...
 
-    def on_feedback(self, chunk: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
-        """Learn from the executed segment; returns optional logs."""
+    def on_feedback(self, proposed: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
+        """Learn from one replan's execution feedback (``feedback.actions`` /
+        ``feedback.obs`` are the executed ground truth); returns optional logs."""
         ...
 
 
@@ -45,5 +46,5 @@ class NullAdaptation:
     def begin_episode(self) -> None:
         pass
 
-    def on_feedback(self, chunk: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
+    def on_feedback(self, proposed: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
         return None

@@ -17,7 +17,7 @@ from jepa_agent.agents.executor import Executor  # noqa: E402
 from jepa_agent.agents.planner import PlannerAgent, PlannerLike  # noqa: E402
 
 SUCCESS_DIST = 0.1
-MAX_CHUNKS = 8
+MAX_REPLANS = 8
 
 
 def make_obs(positions):
@@ -45,13 +45,13 @@ class PointExecutor:
         self._done = np.zeros(len(self.state), dtype=bool)
         self.seen_prefix_lens: list = []  # executed-prefix length visible per call
 
-    def execute(self, episode: BatchEpisode, chunk) -> Feedback:
+    def execute(self, episode: BatchEpisode, proposed) -> Feedback:
         self.seen_prefix_lens.append(episode.executed.shape[1])
-        chunk = chunk.detach().clone()
-        chunk[torch.as_tensor(self._done)] = 0.0
+        actions = proposed.detach().clone()
+        actions[torch.as_tensor(self._done)] = 0.0
         frames = [self.state[:, None, :].copy()]
-        for t in range(chunk.shape[1]):
-            self.state = self.state + chunk[:, t].numpy()
+        for t in range(actions.shape[1]):
+            self.state = self.state + actions[:, t].numpy()
             frames.append(self.state[:, None, :].copy())
         self._done |= np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST
         proprio = np.concatenate(frames, axis=1)
@@ -59,7 +59,9 @@ class PointExecutor:
             "visual": np.zeros((*proprio.shape[:2], 4, 4, 3), dtype=np.uint8),
             "proprio": proprio,
         }
-        return Feedback(obs=obs, actions=chunk, done=self._done.copy(), step=episode.step)
+        return Feedback(
+            obs=obs, actions=actions, done=self._done.copy(), replan_idx=episode.num_replans
+        )
 
     def finished(self) -> bool:
         return bool(np.all(self._done))
@@ -69,7 +71,7 @@ class GreedyAgent(BaseAgent):
     """Steps straight at the goal, at most 0.6 per axis; reads only last_obs."""
 
     def __init__(self, **kwargs):
-        super().__init__(n_taken_actions=1, **kwargs)
+        super().__init__(n_taken_fs_actions=1, **kwargs)
         self.seen_obs = []
 
     def reset(self, goal):
@@ -92,9 +94,9 @@ class RecordingAdaptation:
     def begin_episode(self):
         self.episodes += 1
 
-    def on_feedback(self, chunk, feedback):
-        self.feedbacks.append((chunk.clone(), feedback))
-        return {"adapt_metric": float(feedback.step)}
+    def on_feedback(self, proposed, feedback):
+        self.feedbacks.append((proposed.clone(), feedback))
+        return {"adapt_metric": float(feedback.replan_idx)}
 
 
 def make_setup(**agent_kwargs):
@@ -103,9 +105,13 @@ def make_setup(**agent_kwargs):
     return agent, executor
 
 
-def drive(agent, executor, max_replans=MAX_CHUNKS):
+def drive(agent, executor, max_replans=MAX_REPLANS):
     return run_episode(
-        agent, executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)), max_replans
+        agent,
+        executor,
+        make_obs(executor.state),
+        ObsGoal(make_obs(executor.goal)),
+        max_replans=max_replans,
     )
 
 
@@ -113,10 +119,10 @@ def test_episode_runs_until_all_done():
     agent, executor = make_setup()
     episode = drive(agent, executor)
 
-    # sample 0 succeeds after 1 chunk, sample 1 after 2
-    assert episode.step == 2
+    # sample 0 succeeds after 1 replan, sample 1 after 2
+    assert episode.num_replans == 2
     assert episode.executed.shape == (2, 2, 2)
-    assert np.array_equal(episode.action_len, [1.0, 2.0])  # derived from done flips
+    assert np.array_equal(episode.fs_actions_to_success, [1.0, 2.0])  # derived from done flips
     assert episode.done.all() and executor.finished()
     # done rows are masked by the executor: sample 0's second action is zero
     assert torch.all(episode.executed[0, 1] == 0)
@@ -126,16 +132,16 @@ def test_episode_runs_until_all_done():
     assert np.allclose(agent.seen_obs[1]["proprio"][1, -1], [0.6, 0.0])
     # the executor saw the growing executed prefix through the episode
     assert executor.seen_prefix_lens == [0, 1]
-    # per-chunk logs, steps counted after recording
-    assert [entry["step"] for entry in episode.logs] == [1, 2]
+    # per-replan logs, counted after recording
+    assert [entry["replan"] for entry in episode.logs] == [1, 2]
 
 
 def test_empty_budget_returns_empty_episode():
     agent, executor = make_setup()
     episode = drive(agent, executor, max_replans=0)
-    assert episode.step == 0
+    assert episode.num_replans == 0
     assert episode.executed.shape == (2, 0, 2)
-    assert np.all(episode.action_len == np.inf)
+    assert np.all(episode.fs_actions_to_success == np.inf)
 
 
 def test_adaptation_events_and_logs():
@@ -144,10 +150,10 @@ def test_adaptation_events_and_logs():
     episode = drive(agent, executor)
 
     assert adaptation.episodes == 1  # begin_episode at reset, once per episode
-    assert len(adaptation.feedbacks) == 2  # on_feedback once per executed chunk
+    assert len(adaptation.feedbacks) == 2  # on_feedback once per replan
     _chunk0, feedback0 = adaptation.feedbacks[0]
     assert isinstance(feedback0, Feedback)
-    assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_actions * frameskip + 1 frames
+    assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_fs_actions * frameskip + 1 frames
     assert feedback0.done.tolist() == [True, False]
     assert all("adapt_metric" in entry for entry in episode.logs)
     assert isinstance(adaptation, Adaptation)
@@ -157,14 +163,35 @@ def test_null_adaptation_is_default():
     agent, executor = make_setup()
     assert isinstance(agent.adaptation, NullAdaptation)
     episode = drive(agent, executor)
-    assert list(episode.logs[0]) == ["step"]  # no adaptation logs
+    assert list(episode.logs[0]) == ["replan"]  # no adaptation logs
 
 
 def test_max_replans_is_the_drivers_budget():
     agent, executor = make_setup()
     episode = drive(agent, executor, max_replans=1)
-    assert episode.step == 1
-    assert episode.action_len[0] == 1.0 and episode.action_len[1] == np.inf
+    assert episode.num_replans == 1
+    assert episode.fs_actions_to_success[0] == 1.0 and episode.fs_actions_to_success[1] == np.inf
+
+
+def test_budget_in_env_steps_and_loud_validation():
+    agent, executor = make_setup()
+    executor.frameskip = 2  # 1 replan = n_taken_fs_actions(1) * frameskip(2) = 2 env steps
+    args = (agent, executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)))
+
+    with pytest.raises(ValueError, match="max_replans or max_env_steps"):
+        run_episode(*args)  # no budget at all
+    with pytest.raises(ValueError, match="whole number of replans"):
+        run_episode(*args, max_env_steps=3)
+    with pytest.raises(ValueError, match="disagree"):
+        run_episode(*args, max_replans=2, max_env_steps=2)  # 2 env steps = 1 replan
+
+    episode = run_episode(*args, max_replans=1, max_env_steps=2)  # consistent pair
+    assert episode.num_replans == 1
+    agent, executor = make_setup()
+    episode = run_episode(
+        agent, executor, make_obs(executor.state), ObsGoal(make_obs(executor.goal)), max_env_steps=4
+    )
+    assert episode.num_replans == 2  # frameskip 1: 4 env steps = 4 replans, done after 2
 
 
 def test_should_stop_self_terminates():
@@ -174,7 +201,7 @@ def test_should_stop_self_terminates():
 
     agent, executor = OneShot(), PointExecutor([[0.0, 0.0]], [[5.0, 0.0]])
     episode = drive(agent, executor)
-    assert episode.step == 1
+    assert episode.num_replans == 1
 
 
 def test_history_conditioned_agent_sees_executed_ground_truth():
@@ -192,7 +219,7 @@ def test_history_conditioned_agent_sees_executed_ground_truth():
         PointExecutor([[0.7, 0.0], [0.0, 0.0]], [[1.0, 0.0], [1.2, 0.0]]),
     )
     episode = drive(agent, executor)
-    # the second act sees chunk 1 as EXECUTED (sample 0 not yet masked there)
+    # the second act sees replan 0's block as EXECUTED (sample 0 not yet masked there)
     assert agent.seen_history[0].shape == (2, 0, 2)
     assert torch.equal(agent.seen_history[1], episode.executed[:, :1])
 
@@ -204,7 +231,7 @@ def test_protocol_conformance():
 
 def test_planner_agent_warm_start_and_goals():
     sub = ph.ScriptedSubPlanner(horizon=3, max_step=0.6, wm=ph.LinearWorldModel())
-    agent = PlannerAgent(sub, n_taken_actions=1)
+    agent = PlannerAgent(sub, n_taken_fs_actions=1)
 
     with pytest.raises(TypeError, match="TextGoal"):
         agent.reset(TextGoal("push the block"))
@@ -212,7 +239,7 @@ def test_planner_agent_warm_start_and_goals():
     executor = PointExecutor([[0.0, 0.0]], [[1.2, 0.0]])
     episode = drive(agent, executor)
 
-    assert np.array_equal(episode.action_len, [2.0])
+    assert np.array_equal(episode.fs_actions_to_success, [2.0])
     # warm start: replan k+1 receives the unexecuted tail; step counter threads through
     assert [c["step"] for c in sub.calls] == [0, 1]
     assert sub.calls[0]["warm_start"] is None
@@ -220,12 +247,12 @@ def test_planner_agent_warm_start_and_goals():
 
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(executor.goal)))
-    fresh = BatchEpisode(make_obs([[0.0, 0.0]]), max_replans=1, n_taken_actions=1, action_dim=2)
+    fresh = BatchEpisode(make_obs([[0.0, 0.0]]), max_replans=1, n_taken_fs_actions=1, action_dim=2)
     agent.act(fresh)
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0
 
 
-def test_planner_agent_n_taken_actions_must_fit_horizon():
+def test_planner_agent_n_taken_fs_actions_must_fit_horizon():
     sub = ph.ScriptedSubPlanner(horizon=3, wm=ph.LinearWorldModel())
     with pytest.raises(ValueError, match="horizon"):
-        PlannerAgent(sub, n_taken_actions=4)
+        PlannerAgent(sub, n_taken_fs_actions=4)
