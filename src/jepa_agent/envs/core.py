@@ -29,20 +29,57 @@ class EvalResult:
     metrics: dict[str, float]
 
 
+@dataclass
+class Feedback:
+    """The env's response to one :meth:`AgentEnv.step` call.
+
+    Agent-visible (it feeds the agent's ``adapt`` and the episode record), so
+    only agent-legitimate signals may ride on it: sensor obs channels, the
+    task's ``success`` verdict, and — should a protocol ever grant them —
+    rewards. States and infos NEVER; ``step`` exists to strip them.
+    """
+
+    obs: ObsDict
+    """Env-stride frames for the executed actions: ``T + 1`` frames per key for
+    ``T`` env actions, INCLUDING the frame acted on (the env caches its last
+    frame across ``step`` calls; ``prepare`` seeds the cache)."""
+
+    success: bool | np.ndarray
+    """Instantaneous verdict against the goal bound at ``prepare`` — the
+    episode owns stickiness. Always ``False`` when no goal is bound
+    (goal-free episodes run to their budget)."""
+
+
 @runtime_checkable
 class AgentEnv(Protocol):
     """Structural interface every evaluation environment satisfies.
 
-    External implementations (e.g. a future real-robot interface) only need these
-    six methods; in-repo envs get most of them from :class:`BaseEnvWrapper`.
+    The env is world + task: it holds the sim, defines the task distribution
+    (``sample_random_init_goal_states``), and owns success end to end — the
+    criterion (``eval_state``, a pure function) and its episode-time
+    evaluation against the env's own live state (``step``). External
+    implementations (e.g. a future real-robot interface) only need these
+    methods; in-repo envs get most of them from :class:`BaseEnvWrapper`.
     """
 
     def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
         """Return a random (init_state, goal_state) pair for episode construction."""
         ...
 
-    def prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        """Reset to a controlled state; return the initial (obs, state)."""
+    def prepare(
+        self, seed: int, init_state: np.ndarray, goal: Any = None
+    ) -> tuple[ObsDict, np.ndarray]:
+        """Define the episode: reset to a controlled state, bind the goal, and
+        return the initial (obs, state). ``goal`` is format-open — a privileged
+        state vector for state-predicate envs, an instruction or image for
+        future task envs; each env accepts what it can score (``TypeError``
+        otherwise). ``None`` is legal: the episode runs goal-free."""
+        ...
+
+    def step(self, actions: np.ndarray) -> Feedback:
+        """Execute actions (T, action_dim) INCREMENTALLY, continuing from the
+        current sim state; return the env's :class:`Feedback` (obs frames incl.
+        the acted-on one + the success verdict). States never leave the env."""
         ...
 
     def step_multiple(
@@ -81,8 +118,9 @@ def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
 class BaseEnvWrapper(ABC):
     """Shared implementation for in-repo envs satisfying :class:`AgentEnv`.
 
-    Centralizes shift validation, ``rollout`` composition, and initial-frame
-    prepending.
+    Centralizes shift validation, episode definition (goal binding + the
+    step-frame cache), incremental ``step``, ``rollout`` composition, and
+    initial-frame prepending.
     """
 
     SUPPORTED_SHIFT_AXES: ClassVar[frozenset[str]] = frozenset()
@@ -96,12 +134,45 @@ class BaseEnvWrapper(ABC):
                 f"supported: {sorted(self.SUPPORTED_SHIFT_AXES) or 'none'}"
             )
         self.shift = shift
+        self._goal: Any = None
+        self._last_frame: ObsDict | None = None
 
     @abstractmethod
     def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]: ...
 
+    def prepare(
+        self, seed: int, init_state: np.ndarray, goal: Any = None
+    ) -> tuple[ObsDict, np.ndarray]:
+        """Define the episode: bind the goal, reset the sim, seed the step cache."""
+        self._goal = self._validate_goal(goal)
+        obs, state = self._prepare(seed, init_state)
+        self._last_frame = {key: np.asarray(value) for key, value in obs.items()}
+        return obs, state
+
+    def _validate_goal(self, goal: Any) -> Any:
+        """Accept the goal formats this env can score; state vectors by default."""
+        if goal is None or isinstance(goal, np.ndarray):
+            return goal
+        raise TypeError(f"{type(self).__name__} cannot score goal format {type(goal).__name__}")
+
     @abstractmethod
-    def prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]: ...
+    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        """Reset the sim to a controlled state; return the initial (obs, state)."""
+
+    def step(self, actions: np.ndarray) -> Feedback:
+        """Step incrementally from the current sim state; states/rewards/infos
+        never leave the env — only frames and the success verdict do."""
+        if self._last_frame is None:
+            raise RuntimeError(f"{type(self).__name__}.step() called before prepare()")
+        obses, _rewards, _dones, infos = self.step_multiple(actions)
+        final_state = np.asarray(infos["state"])[-1]
+        stacked = {
+            key: np.concatenate([self._last_frame[key][None], np.asarray(value)], axis=0)
+            for key, value in obses.items()
+        }
+        self._last_frame = {key: value[-1] for key, value in stacked.items()}
+        success = False if self._goal is None else self.eval_state(self._goal, final_state).success
+        return Feedback(obs=stacked, success=success)
 
     @abstractmethod
     def step_multiple(

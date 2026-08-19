@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 import torch
 
 if TYPE_CHECKING:
-    from jepa_agent.agents.episode import Feedback
+    from jepa_agent.envs.core import Feedback
 
 
 @runtime_checkable
@@ -34,13 +34,11 @@ class Adaptation(Protocol):
         feedback state — or deliberately keep it (continual learning)."""
         ...
 
-    def on_feedback(
-        self, proposed: torch.Tensor, executed: torch.Tensor, feedback: "Feedback"
-    ) -> dict[str, Any] | None:
-        """Learn from one replan: what the agent proposed, the fs actions
-        that actually ran (done rows masked), and the env's response
-        (``feedback.obs`` is the executed ground truth); returns optional
-        logs."""
+    def on_feedback(self, executed: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
+        """Learn from one replan: the fs actions that actually ran (done rows
+        masked) and the env's response (``feedback.obs`` is the executed
+        ground truth). Strategies count their own replans for cadence,
+        reset in ``begin_episode``. Returns optional logs."""
         ...
 
 
@@ -50,7 +48,5 @@ class NullAdaptation:
     def begin_episode(self) -> None:
         pass
 
-    def on_feedback(
-        self, proposed: torch.Tensor, executed: torch.Tensor, feedback: "Feedback"
-    ) -> dict[str, Any] | None:
+    def on_feedback(self, executed: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
         return None

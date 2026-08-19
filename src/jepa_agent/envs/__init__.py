@@ -10,6 +10,7 @@ from jepa_agent.envs.core import (
     AgentEnv,
     BaseEnvWrapper,
     EvalResult,
+    Feedback,
     ObsDict,
     stack_obs_dicts,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "BaseEnvWrapper",
     "DynamicsShift",
     "EvalResult",
+    "Feedback",
     "LayoutShift",
     "ObsDict",
     "ShapeShift",

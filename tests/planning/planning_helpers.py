@@ -51,7 +51,7 @@ class DummyAgentEnv(BaseEnvWrapper):
         rng = np.random.RandomState(seed)
         return rng.uniform(-1, 1, STATE_DIM), rng.uniform(-1, 1, STATE_DIM)
 
-    def prepare(self, seed, init_state):
+    def _prepare(self, seed, init_state):
         self._pos = np.asarray(init_state, dtype=np.float64).copy()
         return self._obs(), self._pos.copy()
 

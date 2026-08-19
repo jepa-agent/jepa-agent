@@ -11,10 +11,10 @@ stateless driver the evaluation layer calls; agents never sequence it.
 Agents act in frameskip actions (fs actions): ``frameskip`` consecutive env
 actions flattened into one normalized vector (``action_dim = env_action_dim *
 frameskip``) — see the time-scales and unit-naming glossary in
-docs/design/agents.md. Execution goes through an
-:class:`~jepa_agent.agents.executor.Executor`, which holds everything
-privileged (env, seeds, goal states, success predicates) — agents have the
-authority to execute but no visibility into env state.
+docs/design/agents.md. Execution goes through a goal-conditioned env
+(:class:`~jepa_agent.envs.core.AgentEnv`), which holds everything privileged
+(sim state, seeds, the goal, the success scorer) — agents have the authority
+to act but no visibility into env state.
 
 Design: docs/design/agents.md.
 """
@@ -26,8 +26,8 @@ from typing import Any
 import torch
 
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation
-from jepa_agent.agents.episode import BatchEpisode, Feedback
-from jepa_agent.envs.core import ObsDict
+from jepa_agent.agents.episode import BatchEpisode
+from jepa_agent.envs.core import Feedback, ObsDict
 
 
 class Goal:
@@ -93,9 +93,10 @@ class BaseAgent(ABC):
 
         The episode exposes ``last_obs`` (reactive agents read only this) and
         the ground truth for history-conditioned agents (``observed`` /
-        ``executed`` / ``done``) — each agent should be explicit about what
-        it reads. The 'plan' step for planner-backed agents; a forward pass
-        for policies."""
+        ``executed``) — each agent should be explicit about what it reads.
+        Convention: ``done``, ``fs_actions_to_success``, and ``logs`` are eval
+        bookkeeping — never condition behavior on them. The 'plan' step for
+        planner-backed agents; a forward pass for policies."""
 
     def reset(self, goal: Goal) -> None:
         """Begin fresh episodes: store the goal and reset episode state.
@@ -104,18 +105,15 @@ class BaseAgent(ABC):
         formats they don't support."""
         self.adaptation.begin_episode()
 
-    def adapt(
-        self, proposed: torch.Tensor, executed: torch.Tensor, feedback: Feedback
-    ) -> dict[str, Any] | None:
-        """The agent's learning step, after each replan. ``proposed`` is what
-        ``act`` returned; ``executed`` is what actually ran (done rows masked);
-        ``feedback`` is the env's response. Default: delegate to the composed
-        adaptation strategy (no-op for :class:`NullAdaptation`). Override for
-        bespoke learning rules."""
-        return self.adaptation.on_feedback(proposed, executed, feedback)
+    def adapt(self, executed: torch.Tensor, feedback: Feedback) -> dict[str, Any] | None:
+        """The agent's learning step, after each replan. ``executed`` is what
+        actually ran (done rows masked); ``feedback`` is the env's response.
+        Default: delegate to the composed adaptation strategy (no-op for
+        :class:`NullAdaptation`). Override for bespoke learning rules."""
+        return self.adaptation.on_feedback(executed, feedback)
 
     def should_stop(self) -> bool:
         """Optional self-termination (e.g. a policy's confidence); the loop
-        also ends when the executor reports all episodes finished or the
-        caller's replan budget runs out."""
+        also ends when every episode has succeeded or the caller's replan
+        budget runs out."""
         return False

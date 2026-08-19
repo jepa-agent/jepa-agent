@@ -90,18 +90,23 @@ class PushTAgentEnv(PushTEnv, BaseEnvWrapper):
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
-    def prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.seed(seed)
         self.reset_to_state = init_state
         obs, info = self.reset()
         return obs, info["state"]
+
+    # PushTEnv (gymnasium-style) also defines ``step``; the episode-facing
+    # step from BaseEnvWrapper must win the MRO. The sim's single-action step
+    # stays reachable as ``PushTEnv.step`` (used by step_multiple below).
+    step = BaseEnvWrapper.step  # type: ignore[assignment]
 
     def step_multiple(
         self, actions: np.ndarray
     ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
         obses, rewards, dones, infos = [], [], [], []
         for action in actions:
-            obs, reward, terminated, truncated, info = self.step(action)
+            obs, reward, terminated, truncated, info = PushTEnv.step(self, action)
             obses.append(obs)
             rewards.append(reward)
             dones.append(terminated or truncated)

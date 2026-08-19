@@ -64,7 +64,7 @@ class TwoRoomAgentEnv(BaseEnvWrapper):
         """(start, goal) on opposite sides of the wall — the cross-wall task."""
         return self.env.generate_random_state(seed)
 
-    def prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.seed(seed)
         self.env.set_init_state(init_state)
         obs, state = self.env.reset()

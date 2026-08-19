@@ -9,6 +9,7 @@ from jepa_agent.envs import (
     BaseEnvWrapper,
     DynamicsShift,
     EvalResult,
+    Feedback,
     ShiftSpec,
     VisualShift,
     stack_obs_dicts,
@@ -27,7 +28,7 @@ class ScriptedEnv(BaseEnvWrapper):
         rs = np.random.RandomState(seed)
         return rs.rand(STATE_DIM), rs.rand(STATE_DIM)
 
-    def prepare(
+    def _prepare(
         self, seed: int, init_state: np.ndarray
     ) -> tuple[dict[str, np.ndarray], np.ndarray]:
         self._state = init_state.astype(np.float64)
@@ -110,6 +111,44 @@ def test_eval_result() -> None:
     assert result.success
     assert result.metrics["state_dist"] == 0.0
     assert not env.eval_state(goal, np.ones(STATE_DIM)).success
+
+
+def test_step_is_incremental_and_goal_conditioned() -> None:
+    env = ScriptedEnv()
+    goal = np.full(STATE_DIM, 2.0)
+    env.prepare(seed=0, init_state=np.zeros(STATE_DIM), goal=goal)
+
+    fb = env.step(np.ones((1, STATE_DIM)))  # state 0 -> 1
+    assert isinstance(fb, Feedback)
+    # T+1 frames incl. the acted-on frame (prepare's zeros, then step's ones)
+    assert fb.obs["visual"].shape == (2, *OBS_SHAPE)
+    assert fb.obs["visual"][0].sum() == 0 and fb.obs["visual"][1].min() == 1
+    assert not fb.success
+
+    fb = env.step(np.ones((1, STATE_DIM)))  # continues: state 1 -> 2 == goal
+    assert fb.success
+    # incremental == re-simulating the full prefix from scratch
+    replay = ScriptedEnv()
+    replay.prepare(seed=0, init_state=np.zeros(STATE_DIM), goal=goal)
+    replayed = replay.step(np.ones((2, STATE_DIM)))
+    assert replayed.success
+    np.testing.assert_array_equal(replay._state, env._state)
+
+
+def test_step_without_goal_runs_to_budget() -> None:
+    env = ScriptedEnv()
+    env.prepare(seed=0, init_state=np.zeros(STATE_DIM))  # goal-free episode
+    assert not env.step(np.ones((3, STATE_DIM))).success
+
+
+def test_step_before_prepare_raises() -> None:
+    with pytest.raises(RuntimeError, match="before prepare"):
+        ScriptedEnv().step(np.ones((1, STATE_DIM)))
+
+
+def test_prepare_rejects_unscorable_goal_format() -> None:
+    with pytest.raises(TypeError, match="cannot score goal format"):
+        ScriptedEnv().prepare(seed=0, init_state=np.zeros(STATE_DIM), goal="reach the corner")
 
 
 def test_stack_obs_dicts() -> None:

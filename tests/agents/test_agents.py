@@ -12,9 +12,9 @@ import numpy as np  # noqa: E402
 from jepa_agent.action_space import ActionSpaceSpec  # noqa: E402
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E402
 from jepa_agent.agents.base import BaseAgent, Context, ObsGoal, TextGoal  # noqa: E402
-from jepa_agent.agents.episode import BatchEpisode, Feedback, run_episode  # noqa: E402
-from jepa_agent.agents.executor import Executor  # noqa: E402
+from jepa_agent.agents.episode import BatchEpisode, EnvLike, run_episode  # noqa: E402
 from jepa_agent.agents.planner import PlannerAgent, PlannerLike  # noqa: E402
+from jepa_agent.envs.core import Feedback  # noqa: E402
 
 SUCCESS_DIST = 0.1
 MAX_REPLANS = 8
@@ -35,33 +35,32 @@ def make_obs(positions):
     }
 
 
-class PointExecutor:
-    """Point-mass execution: state += env action; success within SUCCESS_DIST
-    of goal. Env-native and replays nothing — an incremental executor is
-    enough to pin the contract."""
+class PointEnv:
+    """Batched point mass satisfying ``EnvLike``: state += env action (+ drift);
+    success within SUCCESS_DIST of goal, INSTANTANEOUS — the episode owns
+    stickiness. Steps incrementally and caches its last frame."""
 
-    def __init__(self, init_states, goal_states):
+    def __init__(self, init_states, goal_states, drift=0.0):
         self.state = np.asarray(init_states, dtype=np.float32)
         self.goal = np.asarray(goal_states, dtype=np.float32)
-        self._done = np.zeros(len(self.state), dtype=bool)
-        self._replans = 0
+        self.drift = np.asarray(drift, dtype=np.float32)
+        self._last = self._frame()
 
-    def execute(self, env_actions: np.ndarray) -> Feedback:
-        frames = [self.state[:, None, :].copy()]
-        for t in range(env_actions.shape[1]):
-            self.state = self.state + env_actions[:, t]
-            frames.append(self.state[:, None, :].copy())
-        self._done |= np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST
-        proprio = np.concatenate(frames, axis=1)
-        obs = {
-            "visual": np.zeros((*proprio.shape[:2], 4, 4, 3), dtype=np.uint8),
-            "proprio": proprio,
+    def _frame(self):
+        return {
+            "visual": np.zeros((len(self.state), 1, 4, 4, 3), dtype=np.uint8),
+            "proprio": self.state[:, None, :].copy(),
         }
-        self._replans += 1
-        return Feedback(obs=obs, done=self._done.copy(), replan_idx=self._replans - 1)
 
-    def finished(self) -> bool:
-        return bool(np.all(self._done))
+    def step(self, env_actions: np.ndarray) -> Feedback:
+        frames = [self._last]
+        for t in range(env_actions.shape[1]):
+            self.state = self.state + env_actions[:, t] + self.drift
+            frames.append(self._frame())
+        obs = {key: np.concatenate([f[key] for f in frames], axis=1) for key in frames[0]}
+        self._last = {key: val[:, -1:] for key, val in obs.items()}
+        success = np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST
+        return Feedback(obs=obs, success=success)
 
 
 class GreedyAgent(BaseAgent):
@@ -91,85 +90,103 @@ class RecordingAdaptation:
     def begin_episode(self):
         self.episodes += 1
 
-    def on_feedback(self, proposed, executed, feedback):
-        self.feedbacks.append((proposed.clone(), executed.clone(), feedback))
-        return {"adapt_metric": float(feedback.replan_idx)}
+    def on_feedback(self, executed, feedback):
+        self.feedbacks.append((executed.clone(), feedback))
+        return {"adapt_metric": float(len(self.feedbacks))}
 
 
 def make_setup(**agent_kwargs):
-    executor = PointExecutor([[0.7, 0.0], [0.0, 0.0]], [[1.0, 0.0], [1.2, 0.0]])
+    env = PointEnv([[0.7, 0.0], [0.0, 0.0]], [[1.0, 0.0], [1.2, 0.0]])
     agent = GreedyAgent(**agent_kwargs)
-    return agent, executor
+    return agent, env
 
 
-def drive(agent, executor, max_replans=MAX_REPLANS):
+def drive(agent, env, max_replans=MAX_REPLANS):
     return run_episode(
         agent,
-        executor,
-        make_obs(executor.state),
-        ObsGoal(make_obs(executor.goal)),
+        env,
+        make_obs(env.state),
+        ObsGoal(make_obs(env.goal)),
         SPEC,
         max_replans=max_replans,
     )
 
 
 def test_episode_runs_until_all_done():
-    agent, executor = make_setup()
-    episode = drive(agent, executor)
+    agent, env = make_setup()
+    episode = drive(agent, env)
 
     # sample 0 succeeds after 1 replan, sample 1 after 2
     assert episode.num_replans == 2
     assert episode.executed.shape == (2, 2, 2)
     assert np.array_equal(episode.fs_actions_to_success, [1.0, 2.0])  # derived from done flips
-    assert episode.done.all() and executor.finished()
+    assert episode.done.all()
     # done rows are masked by the driver: sample 0's second action is the
     # env no-op (identity normalization: literal zero)
     assert torch.all(episode.executed[0, 1] == 0)
     assert not torch.all(episode.executed[1, 1] == 0)
-    # observe step: the agent saw the executor's feedback, not its own plan
+    # observe step: the agent saw the env's feedback, not its own plan
     assert len(agent.seen_obs) == 2
     assert np.allclose(agent.seen_obs[1]["proprio"][1, -1], [0.6, 0.0])
     # per-replan logs, counted after recording
     assert [entry["replan"] for entry in episode.logs] == [1, 2]
     # obs buffer: one fs-stride frame per executed action, plus obs_0
     assert episode.observed["proprio"].shape == (2, 3, 2)
-    assert np.allclose(episode.last_obs["proprio"][:, 0], executor.state)
+    assert np.allclose(episode.last_obs["proprio"][:, 0], env.state)
 
 
 def test_empty_budget_returns_empty_episode():
-    agent, executor = make_setup()
-    episode = drive(agent, executor, max_replans=0)
+    agent, env = make_setup()
+    episode = drive(agent, env, max_replans=0)
     assert episode.num_replans == 0
     assert episode.executed.shape == (2, 0, 2)
     assert np.all(episode.fs_actions_to_success == np.inf)
 
 
+def test_done_is_sticky_under_drift():
+    # Sample 0 reaches the goal, then no-op padding + drift carries it OUT of
+    # the success region: the env's instantaneous verdict flips back off, but
+    # the episode's done must stay sticky and the metric frozen at first reach.
+    env = PointEnv(
+        [[0.9, 0.0], [0.0, 0.0]],
+        [[1.0, 0.0], [5.0, 0.0]],
+        drift=np.array([[0.05, 0.0], [0.0, 0.0]], dtype=np.float32),
+    )
+    agent = GreedyAgent()
+    episode = drive(agent, env, max_replans=3)
+
+    assert episode.done[0] and not episode.done[1]
+    assert episode.fs_actions_to_success[0] == 1.0  # frozen at first reach
+    # the env itself no longer considers sample 0 successful (it drifted out)
+    assert np.linalg.norm(env.state[0] - env.goal[0]) >= SUCCESS_DIST
+
+
 def test_adaptation_events_and_logs():
     adaptation = RecordingAdaptation()
-    agent, executor = make_setup(adaptation=adaptation)
-    episode = drive(agent, executor)
+    agent, env = make_setup(adaptation=adaptation)
+    episode = drive(agent, env)
 
     assert adaptation.episodes == 1  # begin_episode at reset, once per episode
     assert len(adaptation.feedbacks) == 2  # on_feedback once per replan
-    _proposed0, executed0, feedback0 = adaptation.feedbacks[0]
+    executed0, feedback0 = adaptation.feedbacks[0]
     assert isinstance(feedback0, Feedback)
     assert executed0.shape == (2, 1, 2)  # what actually ran, fs currency
     assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_fs_actions * frameskip + 1 frames
-    assert feedback0.done.tolist() == [True, False]
+    assert np.asarray(feedback0.success).tolist() == [True, False]  # instantaneous verdict
     assert all("adapt_metric" in entry for entry in episode.logs)
     assert isinstance(adaptation, Adaptation)
 
 
 def test_null_adaptation_is_default():
-    agent, executor = make_setup()
+    agent, env = make_setup()
     assert isinstance(agent.adaptation, NullAdaptation)
-    episode = drive(agent, executor)
+    episode = drive(agent, env)
     assert list(episode.logs[0]) == ["replan"]  # no adaptation logs
 
 
 def test_max_replans_is_the_drivers_budget():
-    agent, executor = make_setup()
-    episode = drive(agent, executor, max_replans=1)
+    agent, env = make_setup()
+    episode = drive(agent, env, max_replans=1)
     assert episode.num_replans == 1
     assert episode.fs_actions_to_success[0] == 1.0 and episode.fs_actions_to_success[1] == np.inf
 
@@ -186,24 +203,15 @@ def test_budget_in_env_steps_and_loud_validation():
         def act(self, episode):
             return torch.zeros(1, self.n_taken_fs_actions, episode.spec.action_dim)
 
-    class StubExecutor:
-        def __init__(self):
-            self._replans = 0
-
-        def execute(self, env_actions):
+    class StubEnv:
+        def step(self, env_actions):
             t_env = env_actions.shape[1]
             proprio = np.arange(t_env + 1, dtype=np.float32).reshape(1, -1, 1)
-            self._replans += 1
-            return Feedback(
-                obs={"proprio": proprio}, done=np.zeros(1, dtype=bool), replan_idx=self._replans - 1
-            )
-
-        def finished(self):
-            return False
+            return Feedback(obs={"proprio": proprio}, success=np.zeros(1, dtype=bool))
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
     goal = ObsGoal({"proprio": np.ones((1, 1, 1), dtype=np.float32)})
-    args = (StubAgent(n_taken_fs_actions=1), StubExecutor(), obs_0, goal, spec)
+    args = (StubAgent(n_taken_fs_actions=1), StubEnv(), obs_0, goal, spec)
 
     with pytest.raises(ValueError, match="max_replans or max_env_steps"):
         run_episode(*args)  # no budget at all
@@ -227,8 +235,8 @@ def test_should_stop_self_terminates():
         def should_stop(self):
             return len(self.seen_obs) >= 1
 
-    agent, executor = OneShot(), PointExecutor([[0.0, 0.0]], [[5.0, 0.0]])
-    episode = drive(agent, executor)
+    agent, env = OneShot(), PointEnv([[0.0, 0.0]], [[5.0, 0.0]])
+    episode = drive(agent, env)
     assert episode.num_replans == 1
 
 
@@ -242,11 +250,11 @@ def test_history_conditioned_agent_sees_executed_ground_truth():
             self.seen_history.append(episode.executed.clone())
             return super().act(episode)
 
-    agent, executor = (
+    agent, env = (
         HistoryAgent(),
-        PointExecutor([[0.7, 0.0], [0.0, 0.0]], [[1.0, 0.0], [1.2, 0.0]]),
+        PointEnv([[0.7, 0.0], [0.0, 0.0]], [[1.0, 0.0], [1.2, 0.0]]),
     )
-    episode = drive(agent, executor)
+    episode = drive(agent, env)
     # the second act sees replan 0's block as EXECUTED (sample 0 not yet masked there)
     assert agent.seen_history[0].shape == (2, 0, 2)
     assert torch.equal(agent.seen_history[1], episode.executed[:, :1])
@@ -281,7 +289,7 @@ class ScriptedContextPlanner:
 
 
 def test_protocol_conformance():
-    assert isinstance(PointExecutor([[0.0, 0.0]], [[1.0, 0.0]]), Executor)
+    assert isinstance(PointEnv([[0.0, 0.0]], [[1.0, 0.0]]), EnvLike)
     assert isinstance(ScriptedContextPlanner(horizon_fs_actions=3), PlannerLike)
 
 
@@ -292,8 +300,8 @@ def test_planner_agent_warm_start_and_goals():
     with pytest.raises(TypeError, match="TextGoal"):
         agent.reset(TextGoal("push the block"))
 
-    executor = PointExecutor([[0.0, 0.0]], [[1.2, 0.0]])
-    episode = drive(agent, executor)
+    env = PointEnv([[0.0, 0.0]], [[1.2, 0.0]])
+    episode = drive(agent, env)
 
     assert np.array_equal(episode.fs_actions_to_success, [2.0])
     # warm start: replan k+1 receives the unexecuted tail; step counter threads through
@@ -304,8 +312,8 @@ def test_planner_agent_warm_start_and_goals():
     assert [c["context_frames"] for c in sub.calls] == [1, 1]
 
     # reset clears the memo and counter
-    agent.reset(ObsGoal(make_obs(executor.goal)))
-    fresh = BatchEpisode(make_obs([[0.0, 0.0]]), max_replans=1, n_taken_fs_actions=1, spec=SPEC)
+    agent.reset(ObsGoal(make_obs(env.goal)))
+    fresh = BatchEpisode(make_obs([[0.0, 0.0]]), capacity_fs_actions=1, spec=SPEC)
     agent.act(fresh)
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0
 
@@ -319,8 +327,8 @@ def test_planner_agent_n_taken_fs_actions_must_fit_horizon():
 def test_context_from_episode_history_and_truncation():
     sub = ScriptedContextPlanner(horizon_fs_actions=3, max_step=0.6)
     agent = PlannerAgent(sub, n_taken_fs_actions=1, n_context_fs_actions=2)
-    executor = PointExecutor([[0.0, 0.0]], [[1.5, 0.0]])
-    episode = drive(agent, executor)
+    env = PointEnv([[0.0, 0.0]], [[1.5, 0.0]])
+    episode = drive(agent, env)
 
     # truncated at the episode start, then growing up to k+1 frames / k actions
     assert [c["context_frames"] for c in sub.calls] == [1, 2, 3]

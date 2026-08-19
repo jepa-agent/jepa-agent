@@ -17,7 +17,7 @@ from typing import Any, Protocol, runtime_checkable
 import gymnasium
 import numpy as np
 
-from jepa_agent.envs.core import AgentEnv, ObsDict
+from jepa_agent.envs.core import AgentEnv, Feedback, ObsDict
 
 
 @runtime_checkable
@@ -32,8 +32,10 @@ class VectorAgentEnv(Protocol):
     ) -> tuple[np.ndarray, np.ndarray]: ...
 
     def prepare(
-        self, seeds: Sequence[int], init_states: np.ndarray
+        self, seeds: Sequence[int], init_states: np.ndarray, goals: np.ndarray | None = None
     ) -> tuple[ObsDict, np.ndarray]: ...
+
+    def step(self, actions: np.ndarray) -> Feedback: ...
 
     def step_multiple(
         self, actions: np.ndarray
@@ -90,8 +92,13 @@ class _SubEnvView:
     def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
         return self.env.sample_random_init_goal_states(seed)
 
-    def prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        return self.env.prepare(seed, init_state)
+    def prepare(
+        self, seed: int, init_state: np.ndarray, goal: Any = None
+    ) -> tuple[ObsDict, np.ndarray]:
+        return self.env.prepare(seed, init_state, goal)
+
+    def step(self, actions: np.ndarray) -> Feedback:
+        return self.env.step(actions)
 
     def step_multiple(
         self, actions: np.ndarray
@@ -129,11 +136,22 @@ class SyncVectorAgentEnv:
         ]
         return np.stack([p[0] for p in pairs]), np.stack([p[1] for p in pairs])
 
-    def prepare(self, seeds: Sequence[int], init_states: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def prepare(
+        self, seeds: Sequence[int], init_states: np.ndarray, goals: np.ndarray | None = None
+    ) -> tuple[ObsDict, np.ndarray]:
+        goal_rows = goals if goals is not None else [None] * len(self.envs)
         results = [
-            env.prepare(s, st) for env, s, st in zip(self.envs, seeds, init_states, strict=True)
+            env.prepare(s, st, g)
+            for env, s, st, g in zip(self.envs, seeds, init_states, goal_rows, strict=True)
         ]
         return _stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
+
+    def step(self, actions: np.ndarray) -> Feedback:
+        feedbacks = [env.step(a) for env, a in zip(self.envs, actions, strict=True)]
+        return Feedback(
+            obs=_stack_tree([fb.obs for fb in feedbacks]),
+            success=np.array([fb.success for fb in feedbacks]),
+        )
 
     def step_multiple(
         self, actions: np.ndarray
@@ -191,9 +209,13 @@ class _IndexedCalls(gymnasium.Wrapper):
         return self._me().sample_random_init_goal_states(seeds[self._index])
 
     def prepare_batched(
-        self, seeds: Sequence[int], init_states: np.ndarray
+        self, seeds: Sequence[int], init_states: np.ndarray, goals: np.ndarray | None = None
     ) -> tuple[ObsDict, np.ndarray]:
-        return self._me().prepare(seeds[self._index], init_states[self._index])
+        goal = None if goals is None else goals[self._index]
+        return self._me().prepare(seeds[self._index], init_states[self._index], goal)
+
+    def step_batched(self, actions: np.ndarray) -> Feedback:
+        return self._me().step(actions[self._index])
 
     def step_multiple_batched(
         self, actions: np.ndarray
@@ -244,9 +266,18 @@ class AsyncVectorAgentEnv:
         pairs = self._call("sample_random_init_goal_states_batched", list(seeds))
         return np.stack([p[0] for p in pairs]), np.stack([p[1] for p in pairs])
 
-    def prepare(self, seeds: Sequence[int], init_states: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        results = self._call("prepare_batched", list(seeds), init_states)
+    def prepare(
+        self, seeds: Sequence[int], init_states: np.ndarray, goals: np.ndarray | None = None
+    ) -> tuple[ObsDict, np.ndarray]:
+        results = self._call("prepare_batched", list(seeds), init_states, goals)
         return _stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
+
+    def step(self, actions: np.ndarray) -> Feedback:
+        feedbacks = self._call("step_batched", actions)
+        return Feedback(
+            obs=_stack_tree([fb.obs for fb in feedbacks]),
+            success=np.array([fb.success for fb in feedbacks]),
+        )
 
     def step_multiple(
         self, actions: np.ndarray
