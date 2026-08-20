@@ -102,7 +102,7 @@ class PointMazeAgentEnv(BaseEnvWrapper):
 
         return loc_to_state(init_loc), loc_to_state(goal_loc)
 
-    def prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.prepare_for_render()
         self.env.seed(seed)
         self.env.set_init_state(init_state)

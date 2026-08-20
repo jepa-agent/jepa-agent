@@ -20,6 +20,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `jepa_agent.agents`: the agent interface (design PR — interfaces only, the
+  existing planners remain the production path). Agents are verbs
+  (`reset`/`act`/`adapt`/`should_stop`); `run_episode` is the stateless driver
+  alternating them with the executor, holding loop state in an explicit
+  `BatchEpisode` (preallocated action buffer, done flags, last obs) that
+  `act(episode)` reads and executors replay from; format-open `Goal` types
+  (`ObsGoal`, `TextGoal`); the `Executor` protocol as the privileged execution
+  boundary; `Adaptation` as the composable test-time-learning strategy behind
+  the `adapt` verb; and `PlannerAgent` (typed `PlannerLike` seam) driving any
+  flat planner. Design: `docs/design/agents.md`.
 - `jepa_agent.metrics`: image-quality metrics (`eval_images` — l1/mse/psnr/ssim/
   lpips) on `[-1, 1]` frame batches, replacing the never-copied vendored
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and

@@ -55,6 +55,15 @@ class BasePlanner(ABC):
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
         self.log_filename = log_filename  # do not log if None
 
+    @property
+    def horizon_fs_actions(self) -> int | None:
+        """Planning horizon counted in frameskip actions — the unit-tagged
+        name :class:`~jepa_agent.agents.planner.PlannerLike` requires. Alias
+        of ``horizon`` (already at the frameskip stride: the session divides
+        the env-step config value by ``frameskip`` before construction) until
+        the agent migration renames the attribute itself."""
+        return getattr(self, "horizon", None)
+
     def dump_logs(self, logs: dict[str, Any]) -> None:
         logs_entry = {
             key: (value.item() if isinstance(value, np.float32 | np.int32 | np.int64) else value)
@@ -70,8 +79,12 @@ class BasePlanner(ABC):
         obs_0: dict[str, np.ndarray],
         obs_g: dict[str, np.ndarray],
         actions: torch.Tensor | None = None,
+        step: int | None = None,
     ) -> tuple[torch.Tensor, np.ndarray]:
         """Plan actions from ``obs_0`` toward ``obs_g``.
+
+        ``step`` is the 0-based replan index (staged objectives dispatch on it);
+        open-loop planners may ignore it.
 
         Returns (actions (B, T, action_dim), action_len (B,) — steps until success,
         ``np.inf`` where undetermined).

@@ -4,7 +4,9 @@
 _target_: jepa_agent.planning.planners.mpc.MPCPlanner
 name: mpc_gd
 max_iter: null # unlimited if null
-n_taken_actions: 1
+# Env steps, like horizon (session divides by frameskip): 5 -> 1 fs action per
+# replan at frameskip 5. Was 1, which floor-divided to 0 executed actions.
+n_taken_actions: 5
 reuse_actions: true
 sub_planner:
   _target_: jepa_agent.planning.planners.gd.GDPlanner

@@ -60,6 +60,19 @@ def test_sync_batched_shapes(sync_env):
     assert result["state_dist"].shape == (N,)
 
 
+def test_sync_goal_conditioned_step(sync_env):
+    inits, goals = sync_env.sample_random_init_goal_states(SEEDS)
+    sync_env.prepare(SEEDS, inits, goals)
+
+    feedback = sync_env.step(np.zeros((N, 4, 2)))
+    # T+1 frames incl. the acted-on frame; success is the env's own verdict
+    assert feedback.obs["visual"].shape == (N, 5, RENDER, RENDER, 3)
+    assert feedback.success.shape == (N,) and feedback.success.dtype == bool
+    # incremental: a second call continues without re-preparing
+    feedback = sync_env.step(np.zeros((N, 2, 2)))
+    assert feedback.obs["visual"].shape == (N, 3, RENDER, RENDER, 3)
+
+
 def test_sub_env_is_agent_env(sync_env):
     sub = sync_env.sub_env(1)
     assert isinstance(sub, AgentEnv)

@@ -100,7 +100,7 @@ class MPCPlanner(BasePlanner):
         Returns an optional dict of extra logs for this iteration."""
         return None
 
-    def plan(self, obs_0, obs_g, actions=None):
+    def plan(self, obs_0, obs_g, actions=None, step=None):
         """
         actions is NOT used
         Returns:

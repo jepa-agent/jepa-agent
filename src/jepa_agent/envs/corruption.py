@@ -13,7 +13,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
+from jepa_agent.envs.core import AgentEnv, EvalResult, Feedback, ObsDict
 
 
 def apply_salt_pepper(frame: np.ndarray, density: float, rng: np.random.RandomState) -> np.ndarray:
@@ -121,6 +121,7 @@ class CorruptionWrapper:
         self.corruption = corruption
         self.level = level
         self.seed = seed
+        self._last_frame: ObsDict | None = None
 
     def _corrupt(self, obs: Mapping[str, np.ndarray]) -> ObsDict:
         return corrupt_obs_dict(obs, self.corruption, self.level, self.seed)
@@ -128,9 +129,27 @@ class CorruptionWrapper:
     def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
         return self.env.sample_random_init_goal_states(seed)
 
-    def prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        obs, state = self.env.prepare(seed, init_state)
-        return self._corrupt(obs), state
+    def prepare(
+        self, seed: int, init_state: np.ndarray, goal: Any = None
+    ) -> tuple[ObsDict, np.ndarray]:
+        obs, state = self.env.prepare(seed, init_state, goal)
+        corrupted = self._corrupt(obs)
+        self._last_frame = {key: np.asarray(value) for key, value in corrupted.items()}
+        return corrupted, state
+
+    def step(self, actions: np.ndarray) -> Feedback:
+        """Corrupt each frame exactly once: new frames get fresh noise, the
+        boundary (acted-on) frame is the cached one the agent already saw."""
+        if self._last_frame is None:
+            raise RuntimeError("CorruptionWrapper.step() called before prepare()")
+        inner = self.env.step(actions)
+        new_frames = self._corrupt({key: np.asarray(value)[1:] for key, value in inner.obs.items()})
+        obs = {
+            key: np.concatenate([self._last_frame[key][None], value], axis=0)
+            for key, value in new_frames.items()
+        }
+        self._last_frame = {key: value[-1] for key, value in obs.items()}
+        return Feedback(obs=obs, success=inner.success)
 
     def step_multiple(
         self, actions: np.ndarray
