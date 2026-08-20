@@ -135,6 +135,15 @@ def test_step_is_incremental_and_goal_conditioned() -> None:
     np.testing.assert_array_equal(replay._state, env._state)
 
 
+def test_step_success_checks_every_state_in_the_block() -> None:
+    # reach-then-leave inside one block still counts: the block passes through
+    # the goal at its first state and ends far away.
+    env = ScriptedEnv()
+    goal = np.ones(STATE_DIM)
+    env.prepare(seed=0, init_state=np.zeros(STATE_DIM), goal=goal)
+    assert env.step(np.ones((3, STATE_DIM))).success  # states 1, 2, 3; goal hit at 1
+
+
 def test_step_without_goal_runs_to_budget() -> None:
     env = ScriptedEnv()
     env.prepare(seed=0, init_state=np.zeros(STATE_DIM))  # goal-free episode

@@ -248,7 +248,8 @@ class Feedback:                         # the env's response — agent-visible, 
     obs: ObsDict                        # env-stride, n_taken_fs_actions*frameskip + 1
                                         #   frames incl. the acted-on frame (the env
                                         #   caches its last frame; prepare seeds it)
-    success: bool | np.ndarray          # instantaneous verdict vs the bound goal;
+    success: bool | np.ndarray          # verdict vs the bound goal, checked at EVERY
+                                        #   state of the block (reach-then-leave counts);
                                         #   all-False when no goal is bound
 ```
 
@@ -261,7 +262,9 @@ since task sampling may park the sim elsewhere) before calling `run_episode`.
 episode start on every replan; the env now steps forward once — identical
 trajectories on deterministic sims (only `snp*` corruption is
 protocol-sensitive, and it is already non-reproducible) — and the eval layer
-re-simulates a single time at the end (`env.rollout`) for videos and metrics.
+re-simulates a single time at the end (`env.rollout`) for videos and metrics,
+scoring success at the same per-frame grain as `step` (one source of truth;
+legacy scored block ends only, a boundary case the parity gate notes).
 Plotting follows: the final comparison plot/video comes from that one rollout
 through the existing evaluator path; per-replan env videos are prefix slices
 of it; cost drops from O(T²) env steps per episode to O(T). One caveat:
@@ -299,7 +302,9 @@ keep their `obs_0`/`obs_g` signature until the migration adapts them to
 `PlannerLike`. The migration — the session driving `run_episode` directly
 (goal-conditioned `prepare`, one closing `env.rollout` for plots/metrics),
 retiring `MPCPlanner`/`AdaJEPAMPCPlanner`, the `agent` config group, the
-config-key retagging — follows separately, gated on bitwise parity with the
+config-key retagging, and moving `PushTAgentEnv` from gym-class inheritance
+to composition (retiring its `step = BaseEnvWrapper.step` MRO pin) — follows
+separately, gated on bitwise parity with the
 current planners (actions, `action_len`, adapted weights, per-iteration
 losses, including a nonzero-action-mean case for the zero-action masking) on
 uncorrupted cells, plus one cluster eval-cell re-run.

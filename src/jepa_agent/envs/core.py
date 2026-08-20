@@ -45,9 +45,13 @@ class Feedback:
     frame across ``step`` calls; ``prepare`` seeds the cache)."""
 
     success: bool | np.ndarray
-    """Instantaneous verdict against the goal bound at ``prepare`` — the
-    episode owns stickiness. Always ``False`` when no goal is bound
-    (goal-free episodes run to their budget)."""
+    """Verdict against the goal bound at ``prepare``, checked at EVERY state
+    of the block: first reach counts even if the block passes through the
+    goal region and leaves again (block-end-only scoring would silently turn
+    the criterion into reach-and-stay-until-block-end, and disagree with any
+    per-frame re-scoring of the closing ``env.rollout`` on WHICH episodes
+    succeeded). The episode owns stickiness across blocks. Always ``False``
+    when no goal is bound (goal-free episodes run to their budget)."""
 
 
 @runtime_checkable
@@ -161,17 +165,25 @@ class BaseEnvWrapper(ABC):
 
     def step(self, actions: np.ndarray) -> Feedback:
         """Step incrementally from the current sim state; states/rewards/infos
-        never leave the env — only frames and the success verdict do."""
+        never leave the env — only frames and the success verdict do. Success
+        is checked at EVERY state in the block (a reach-then-leave inside a
+        block still counts), so it agrees with any per-frame re-scoring of an
+        ``env.rollout`` re-simulation — one source of truth. Note: the legacy
+        replay eval scored block ends only, so on pass-through cases this can
+        flip a legacy failure into a success (a known, intended boundary
+        difference for the migration parity gates)."""
         if self._last_frame is None:
             raise RuntimeError(f"{type(self).__name__}.step() called before prepare()")
         obses, _rewards, _dones, infos = self.step_multiple(actions)
-        final_state = np.asarray(infos["state"])[-1]
+        states = np.asarray(infos["state"])
         stacked = {
             key: np.concatenate([self._last_frame[key][None], np.asarray(value)], axis=0)
             for key, value in obses.items()
         }
         self._last_frame = {key: value[-1] for key, value in stacked.items()}
-        success = False if self._goal is None else self.eval_state(self._goal, final_state).success
+        success = self._goal is not None and any(
+            self.eval_state(self._goal, state).success for state in states
+        )
         return Feedback(obs=stacked, success=success)
 
     @abstractmethod

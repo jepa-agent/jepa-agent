@@ -90,6 +90,9 @@ class BatchEpisode:
         self.fs_actions_to_success = np.full(batch, np.inf)
         """(B,) frameskip actions until first success, ``np.inf`` where not
         reached — derived here from the done flips, not an env concern.
+        Detection is per env step (the env checks every state in a block) but
+        the metric records at block resolution: success is attributed to the
+        end of the block containing the reach, like legacy ``action_len``.
         Env steps to success = ``fs_actions_to_success * frameskip``."""
         self.num_replans = 0
         """Replans executed so far."""
