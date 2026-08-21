@@ -5,8 +5,6 @@ import torch.nn.functional as F
 import torchvision
 from torch import nn
 
-from jepa_agent.models.encoders.base import last_child_parameters
-
 
 class ResNet18Encoder(nn.Module):
     """Pretrained torchvision resnet18 pooled into a single global token."""
@@ -27,9 +25,6 @@ class ResNet18Encoder(nn.Module):
         self.emb_dim = 512
         self.patch_size: int | None = None
         self.name = "resnet"
-
-    def tta_parameters(self, last_layer_only: bool = True) -> list[nn.Parameter]:
-        return last_child_parameters(self, last_layer_only)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dims = len(x.shape)
@@ -136,9 +131,6 @@ class SmallResNet(nn.Module):
             nn.LayerNorm(dim),
         )
 
-    def tta_parameters(self, last_layer_only: bool = True) -> list[nn.Parameter]:
-        return last_child_parameters(self, last_layer_only)
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dims = len(x.shape)
         orig_shape = x.shape
@@ -224,9 +216,6 @@ class ResNetSpatial(nn.Module):
             x = self.agg_mlp(x)
             return self.agg_post_norm(x)
         return x
-
-    def tta_parameters(self, last_layer_only: bool = True) -> list[nn.Parameter]:
-        return last_child_parameters(self, last_layer_only)
 
     def forward(self, x: torch.Tensor, return_agg: bool = False) -> torch.Tensor:
         dims = len(x.shape)
@@ -362,9 +351,6 @@ class SmallResNetGeM(nn.Module):
             nn.Linear(dim, dim),
             nn.LayerNorm(dim),
         )
-
-    def tta_parameters(self, last_layer_only: bool = True) -> list[nn.Parameter]:
-        return last_child_parameters(self, last_layer_only)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         dims = len(x.shape)

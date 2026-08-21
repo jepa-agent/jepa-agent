@@ -1,6 +1,6 @@
 """Visual encoders satisfying the :class:`~jepa_agent.models.encoders.base.Encoder` contract."""
 
-from jepa_agent.models.encoders.base import Encoder, last_child_parameters
+from jepa_agent.models.encoders.base import Encoder
 from jepa_agent.models.encoders.dino import DinoV2Encoder
 from jepa_agent.models.encoders.dummy import DummyEncoder
 from jepa_agent.models.encoders.projectors import ChannelProjector, GlobalProjector
@@ -21,5 +21,4 @@ __all__ = [
     "ResNetSpatial",
     "SmallResNet",
     "SmallResNetGeM",
-    "last_child_parameters",
 ]

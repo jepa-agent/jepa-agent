@@ -120,9 +120,6 @@ class TinyEncoder(nn.Module):
         self.patch_size: int | None = None
         self.conv = nn.Conv2d(3, self.EMB, kernel_size=RENDER // 2, stride=RENDER // 2)
 
-    def tta_parameters(self, last_layer_only: bool = True):
-        return list(self.conv.parameters())
-
     def forward(self, x):
         out = self.conv(x)  # (b, EMB, 2, 2)
         return out.flatten(2).transpose(1, 2)  # (b, 4, EMB)

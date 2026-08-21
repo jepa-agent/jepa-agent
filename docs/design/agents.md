@@ -229,8 +229,12 @@ replans for cadence (reset in `begin_episode`).
 
 The AdaJEPA strategy is `AdaJEPAAdaptation`: the paper's replay buffer
 (`recent<N>`/`hard<N>`) and finetune cadence around `AdaJEPATrainer`, which
-owns the weight-update mechanics (parameter subsets via the components'
-`tta_parameters()`, snapshot/restore, the shared training `prediction_loss`).
+owns the weight-update mechanics (snapshot/restore, the shared training
+`prediction_loss`). Which parameters adaptation may touch is an experiment
+config choice, never a component method: `adapt.predictor_params` /
+`adapt.encoder_params` name `select_params` modes (`all`, `last_block`,
+`last_child`, `non_backbone`, `projector`) resolved adaptation-side —
+encoders and predictors carry no TTA knowledge.
 Two layers on purpose — the trainer is the reusable optimizer core, the
 strategy is the protocol state: the planned continual-learning variants (a
 never-reset learner, a cross-episode buffer) are new strategies over the

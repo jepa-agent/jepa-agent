@@ -3,7 +3,6 @@
 from typing import Protocol, runtime_checkable
 
 import torch
-from torch import nn
 
 
 @runtime_checkable
@@ -25,17 +24,3 @@ class Encoder(Protocol):
     def __call__(self, x: torch.Tensor) -> torch.Tensor:
         """(B, 3, H, W) -> (B, P, emb_dim)."""
         ...
-
-    def tta_parameters(self, last_layer_only: bool = True) -> list[nn.Parameter]:
-        """Parameters test-time adaptation may update (never a frozen backbone)."""
-        ...
-
-
-def last_child_parameters(module: nn.Module, last_layer_only: bool = True) -> list[nn.Parameter]:
-    """Default ``tta_parameters`` for encoders without a frozen backbone:
-    the last registered submodule (typically the projection head), or everything."""
-    if last_layer_only:
-        children = list(module.named_children())
-        if children:
-            return list(children[-1][1].parameters())
-    return list(module.parameters())

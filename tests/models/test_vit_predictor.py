@@ -60,9 +60,13 @@ def test_mask_not_in_state_dict():
     assert not any("causal_mask" in k for k in predictor.state_dict())
 
 
-def test_tta_parameters_last_layer():
+def test_select_params_last_block():
+    """The predictor carries no TTA knowledge; the adaptation-side selector
+    resolves 'last_block' to the last transformer block plus the final norm."""
+    from jepa_agent.agents.adajepa import select_params
+
     predictor = make_predictor()
-    tta = predictor.tta_parameters(last_layer_only=True)
+    selected = select_params(predictor, "last_block")
     expected = {
         id(p)
         for p in [
@@ -70,5 +74,5 @@ def test_tta_parameters_last_layer():
             *predictor.transformer.norm.parameters(),
         ]
     }
-    assert {id(p) for p in tta} == expected
-    assert len(predictor.tta_parameters(last_layer_only=False)) == len(list(predictor.parameters()))
+    assert {id(p) for p in selected} == expected
+    assert len(select_params(predictor, "all")) == len(list(predictor.parameters()))

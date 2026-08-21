@@ -59,6 +59,35 @@ def test_satisfies_the_adaptation_protocol():
     assert isinstance(make_adaptation(), Adaptation)
 
 
+def test_select_params_modes_and_errors():
+    """Parameter selection is adaptation-side config, not a component method:
+    modes resolve structurally, unsupported structures fail loudly."""
+    from jepa_agent.agents.adajepa import select_params
+
+    torch.manual_seed(0)
+    encoder = ph.TinyEncoder()
+    assert {id(p) for p in select_params(encoder, "last_child")} == {
+        id(p) for p in encoder.conv.parameters()
+    }
+    assert len(select_params(encoder, "all")) == len(list(encoder.parameters()))
+    # no frozen .base_model on the tiny encoder -> everything is non-backbone
+    assert len(select_params(encoder, "non_backbone")) == len(list(encoder.parameters()))
+    with pytest.raises(ValueError, match="projector"):
+        select_params(encoder, "projector")
+    with pytest.raises(ValueError, match="last_block"):
+        select_params(encoder, "last_block")
+    with pytest.raises(ValueError, match="Unknown parameter-selection"):
+        select_params(encoder, "head")
+
+
+def test_selection_modes_pass_through_the_strategy():
+    torch.manual_seed(0)
+    adaptation = make_adaptation(predictor_params="all", encoder_params="all")
+    trainer = adaptation.trainer
+    assert len(trainer._ada_predictor_params) == len(list(trainer.wm.predictor.parameters()))
+    assert len(trainer._ada_encoder_params) == len(list(trainer.wm.encoder.parameters()))
+
+
 def test_extract_segment_subsamples_to_fs_stride():
     torch.manual_seed(0)
     adaptation = make_adaptation()

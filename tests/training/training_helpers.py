@@ -23,9 +23,6 @@ class SmokeEncoder(nn.Module):
         self.patch_size: int | None = None
         self.conv = nn.Conv2d(3, emb_dim, kernel_size=IMG // 2, stride=IMG // 2)
 
-    def tta_parameters(self, last_layer_only: bool = True):
-        return list(self.conv.parameters())
-
     def forward(self, x):
         return self.conv(x).flatten(2).transpose(1, 2)  # (b, 4, emb_dim)
 

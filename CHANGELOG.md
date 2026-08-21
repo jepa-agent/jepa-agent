@@ -133,10 +133,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   (side-by-side world-model/env rollouts, plots, videos), goal sources
   (`dset`/`random_action`/`random_state`/`file`/`segments` registry), and
   `PlanningSession` wiring it all together (roadmap phase 3).
-- `jepa_agent.planning.adajepa`: test-time adaptation (`AdaJEPATrainer`, sharing
-  `prediction_loss` with training and selecting parameters via the components'
-  `tta_parameters()` accessors) and the per-sample `AdaJEPAMPCPlanner` with
-  `recent<N>`/`hard<N>` replay buffers.
+- `jepa_agent.agents.adajepa`: test-time adaptation — `AdaJEPATrainer` (sharing
+  `prediction_loss` with training; the adapted parameter subsets are an
+  adaptation-side config choice, `select_params` modes, never a component
+  method) and the `AdaJEPAAdaptation` strategy with `recent<N>`/`hard<N>`
+  replay buffers and the `finetune_every` cadence.
 - `jepa_agent.checkpoint`: state-dict-only checkpoint schema v1
   (`torch.load(weights_only=True)`-safe) with per-component payloads, optimizer
   states, and a config snapshot for rebuild-on-load.

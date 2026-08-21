@@ -155,16 +155,6 @@ class ViTPredictor(nn.Module):
             dropout=dropout,
         )
 
-    def tta_parameters(self, last_layer_only: bool = True) -> list[nn.Parameter]:
-        """Parameters test-time adaptation may update: the last transformer block
-        plus the final norm, or everything."""
-        if not last_layer_only:
-            return list(self.parameters())
-        return [
-            *self.transformer.layers[-1].parameters(),
-            *self.transformer.norm.parameters(),
-        ]
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """x: (b, num_frames * num_patches, dim), causally predicted in place."""
         _, n, _ = x.shape

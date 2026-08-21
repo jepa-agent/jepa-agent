@@ -90,12 +90,6 @@ class DinoV2Encoder(nn.Module):
         )
         return x
 
-    def tta_parameters(self, last_layer_only: bool = True) -> list[nn.Parameter]:
-        """Adapt the projector when present, else every non-backbone parameter."""
-        if self.projector is not None and self.projector_name in ("channel", "global"):
-            return list(self.projector.parameters())
-        return [p for name, p in self.named_parameters() if not name.startswith("base_model.")]
-
     def forward(self, x: torch.Tensor, return_agg: bool = False) -> torch.Tensor:
         emb = self.base_model.forward_features(x)[self.feature_key]
         if self.projector is not None:

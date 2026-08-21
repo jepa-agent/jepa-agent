@@ -124,8 +124,9 @@ per-component `state_dicts`, the resolved `model` config node as YAML,
 ## Consumers
 
 Planners and agents consume the model only through `encode_obs` / `rollout` /
-the conditioner accessors, and adapt it at test time only through the
-components' `tta_parameters()` accessors — acting and adaptation are designed
+the conditioner accessors; test-time adaptation selects its parameter subsets
+adaptation-side (`select_params` modes in `agents/adajepa.py` — components
+carry no TTA knowledge) — acting and adaptation are designed
 in [agents.md](agents.md). Everything env-side — the `AgentEnv` interface,
 shift axes, vectorization, sensor corruption — is covered in
 [envs.md](envs.md); nothing in models/planning/training imports a concrete

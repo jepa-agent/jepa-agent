@@ -2,16 +2,20 @@
 
 Two layers on purpose (docs/design/agents.md, "Adaptation"):
 
-- :class:`AdaJEPATrainer` — the weight-update mechanics: parameter subsets via
-  the components' ``tta_parameters()`` accessors, snapshot/restore, and the
-  same 1-step latent prediction loss as training
+- :class:`AdaJEPATrainer` — the weight-update mechanics: the adapted parameter
+  subsets (passed in, resolved from :func:`select_params` modes),
+  snapshot/restore, and the same 1-step latent prediction loss as training
   (:func:`jepa_agent.losses.prediction.prediction_loss`) in a sliding window.
   Defaults follow the paper: one adaptation step on the predictor's last
-  transformer layer and the encoder's head.
+  transformer block and the encoder's head.
 - :class:`AdaJEPAAdaptation` — the episode-scoped protocol behind the agent's
   ``adapt`` verb (:class:`~jepa_agent.agents.adaptation.Adaptation`): a replay
   buffer of executed segments (``recent<N>``/``hard<N>`` trimming), a finetune
   cadence counted in replans, and weight restoration at episode boundaries.
+
+Which parameters adaptation may touch is an experiment config choice
+(``adapt.predictor_params`` / ``adapt.encoder_params``, resolved here by
+:func:`select_params`) — model components carry no TTA knowledge.
 
 The variation axis for continual learning is the strategy: a never-reset
 learner or a cross-episode buffer is a new ``Adaptation`` over the same
@@ -22,10 +26,12 @@ batch-1 protocol, not logic here.
 import logging
 import re
 import time
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 import torch
+from torch import nn
 
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
@@ -36,24 +42,79 @@ from jepa_agent.losses.targets import OnlineTarget
 log = logging.getLogger(__name__)
 
 
+def select_params(module: nn.Module, mode: str) -> list[nn.Parameter]:
+    """Resolve a parameter-selection mode to the parameters test-time
+    adaptation may update.
+
+    Modes:
+
+    - ``"all"`` — every parameter of the module.
+    - ``"last_child"`` — the last registered submodule (typically a projection
+      head): the paper's encoder adaptation.
+    - ``"last_block"`` — the last transformer block plus the final norm
+      (modules exposing ``.transformer.layers`` / ``.transformer.norm``, e.g.
+      ``ViTPredictor``): the paper's predictor adaptation.
+    - ``"non_backbone"`` — every parameter not under a frozen ``.base_model``
+      backbone (DINO-style encoders without a dedicated projector).
+    - ``"projector"`` — the ``.projector`` submodule (DINO channel/global
+      projectors).
+    """
+    if mode == "all":
+        return list(module.parameters())
+    if mode == "last_child":
+        children = list(module.named_children())
+        if not children:
+            raise ValueError(f"{type(module).__name__} has no submodules for mode 'last_child'")
+        return list(children[-1][1].parameters())
+    if mode == "last_block":
+        transformer = getattr(module, "transformer", None)
+        if transformer is None or not hasattr(transformer, "layers"):
+            raise ValueError(
+                f"{type(module).__name__} exposes no .transformer.layers for mode 'last_block'"
+            )
+        return [
+            *transformer.layers[-1].parameters(),
+            *transformer.norm.parameters(),
+        ]
+    if mode == "non_backbone":
+        return [p for name, p in module.named_parameters() if not name.startswith("base_model.")]
+    if mode == "projector":
+        projector = getattr(module, "projector", None)
+        if projector is None:
+            raise ValueError(f"{type(module).__name__} has no .projector for mode 'projector'")
+        return list(projector.parameters())
+    raise ValueError(
+        f"Unknown parameter-selection mode {mode!r}; expected one of: "
+        "all, last_child, last_block, non_backbone, projector"
+    )
+
+
+def _resolve_params(
+    module: nn.Module, selection: "str | Sequence[nn.Parameter]", role: str
+) -> list[nn.Parameter]:
+    params = select_params(module, selection) if isinstance(selection, str) else list(selection)
+    log.info("AdaJEPA %s adaptation: %d tensors (selection=%s).", role, len(params), selection)
+    return params
+
+
 class AdaJEPATrainer:
     """Adapts the predictor (and optionally the encoder) between replans.
 
-    Parameter subsets come from the components' ``tta_parameters()`` accessors,
-    so any encoder/predictor implementing them is adaptable without this class
-    knowing its internals.
+    The adapted parameter subsets are passed in — as :func:`select_params`
+    mode names or explicit parameter sequences — so any encoder/predictor is
+    adaptable without this class (or the components) hard-coding a selection.
     """
 
     def __init__(
         self,
-        wm: Any,  # a WorldModel whose encoder/predictor implement tta_parameters()
+        wm: Any,  # a WorldModel (encode/predict/conditioner/target)
         lr: float,
         steps: int = 1,
         optimizer_name: str = "adam",
         finetune_encoder: bool = True,
-        last_layer_only: bool = True,
         encoder_lr: float | None = None,
-        encoder_last_layer_only: bool = True,
+        predictor_params: "str | Sequence[nn.Parameter]" = "last_block",
+        encoder_params: "str | Sequence[nn.Parameter]" = "last_child",
     ) -> None:
         self.wm = wm
         self.lr = lr
@@ -61,11 +122,11 @@ class AdaJEPATrainer:
         self.steps = steps
         self.optimizer_name = optimizer_name.lower()
         self.finetune_encoder = finetune_encoder
-        self.last_layer_only = last_layer_only
-        self.encoder_last_layer_only = encoder_last_layer_only
         self.device = next(wm.parameters()).device
-        self._ada_predictor_params = self._select_predictor_params()
-        self._ada_encoder_params = self._select_encoder_params() if self.finetune_encoder else []
+        self._ada_predictor_params = _resolve_params(wm.predictor, predictor_params, "predictor")
+        self._ada_encoder_params = (
+            _resolve_params(wm.encoder, encoder_params, "encoder") if finetune_encoder else []
+        )
         self._snapshot = self._take_snapshot()
 
     def _take_snapshot(self):
@@ -148,24 +209,6 @@ class AdaJEPATrainer:
             float(self._prediction_loss(self.wm.encode(*self._prepare_segment(o, a))))
             for o, a in zip(obs_seqs, act_seqs, strict=True)
         ]
-
-    def _select_predictor_params(self):
-        params = list(self.wm.predictor.tta_parameters(self.last_layer_only))
-        log.info(
-            "AdaJEPA predictor adaptation: %d tensors (last_layer_only=%s).",
-            len(params),
-            self.last_layer_only,
-        )
-        return params
-
-    def _select_encoder_params(self):
-        params = list(self.wm.encoder.tta_parameters(self.encoder_last_layer_only))
-        log.info(
-            "AdaJEPA encoder adaptation: %d tensors (last_layer_only=%s).",
-            len(params),
-            self.encoder_last_layer_only,
-        )
-        return params
 
     @staticmethod
     def _set_requires_grad(module, ada_params, enabled: bool):
@@ -273,7 +316,7 @@ class AdaJEPAAdaptation:
 
     def __init__(
         self,
-        wm: Any,  # a WorldModel whose encoder/predictor implement tta_parameters()
+        wm: Any,  # a WorldModel (encode/predict/conditioner/target)
         preprocessor: Preprocessor,
         frameskip: int,
         *,
@@ -283,9 +326,9 @@ class AdaJEPAAdaptation:
         finetune_every: int = 1,
         replay_buffer: Any = False,
         finetune_encoder: bool = True,
-        last_layer_only: bool = True,
         encoder_lr: float | None = None,
-        encoder_last_layer_only: bool = True,
+        predictor_params: "str | Sequence[nn.Parameter]" = "last_block",
+        encoder_params: "str | Sequence[nn.Parameter]" = "last_child",
     ) -> None:
         if finetune_every < 1:
             raise ValueError(f"finetune_every must be >= 1, got {finetune_every}")
@@ -299,9 +342,9 @@ class AdaJEPAAdaptation:
             steps=steps,
             optimizer_name=optimizer,
             finetune_encoder=finetune_encoder,
-            last_layer_only=last_layer_only,
             encoder_lr=encoder_lr,
-            encoder_last_layer_only=encoder_last_layer_only,
+            predictor_params=predictor_params,
+            encoder_params=encoder_params,
         )
         self._obs_buffer: list[dict[str, torch.Tensor]] = []
         self._act_buffer: list[torch.Tensor] = []

@@ -12,7 +12,9 @@ adapt:
   optimizer: adam
   finetune_every: 1 # adapt every N replans
   replay_buffer: recent5 # false | 'recent<N>' | 'hard<N>'
-  finetune_encoder: true # adapt the encoder head too
+  finetune_encoder: true # adapt the encoder too
   encoder_lr: 1e-5 # separate encoder LR (defaults to lr if null)
-  last_layer_only: true # predictor's last transformer layer only
-  encoder_last_layer_only: true # encoder's last submodule only
+  # Which parameters adaptation may touch (select_params modes; the components
+  # carry no TTA knowledge): all | last_block | last_child | non_backbone | projector
+  predictor_params: last_block # last transformer block + final norm (paper)
+  encoder_params: last_child # last registered submodule = the head (paper)
