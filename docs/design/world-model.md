@@ -2,8 +2,8 @@
 
 How `jepa_agent` composes JEPA world models, and where to plug in new research
 ideas. The guiding rule: **techniques are swappable components selected by
-config, not flags threaded through a monolith.** Every extension point below is
-"implement one interface + add one yaml".
+config.** Every extension point below is "implement one interface + add one
+yaml".
 
 ## Composition
 
@@ -31,8 +31,8 @@ submodules plus three strategy objects:
 `build_world_model(cfg, action_dim, proprio_dim)`
 (`jepa_agent/models/build.py`) derives every dependent quantity (predictor
 token count and width, tokenizer input channels) from the config and the raw
-data dims. It never takes a dataset object, so the same factory serves
-training, planning, and checkpoint loading.
+data dims alone, so the same factory serves training, planning, and
+checkpoint loading.
 
 Submodule attribute names (`encoder`, `proprio_encoder`, `action_encoder`,
 `predictor`, `decoder`) are a stable contract: checkpoint keys map onto them
@@ -47,7 +47,7 @@ object (`jepa_agent/models/conditioning.py`): `concat`, `separate`, `visual`,
 `proprio`, `visual_proprio`, `replace_actions`, plus `num_tokens` /
 `predictor_dim` so the factory can size the predictor. Two implementations
 exist — `TokenConcat` (extra tokens per frame) and `FeatureConcat` (tiled
-feature concat) — matching the legacy `concat_dim` 0/1.
+feature concat) — the original `concat_dim` 0/1.
 
 *Add a new scheme* (cross-attention, FiLM, ...): subclass `ActionConditioner`,
 add `configs/model/conditioning/<name>.yaml`. `WorldModel.forward` does not
@@ -92,7 +92,7 @@ Ablating one is a CLI delete: `'~model/regularizer@model.regularizers.vicreg'`.
 (decoder-only runs are unregularized), mirroring the original training code —
 changing this would alter decoder-only baselines.
 
-## Proprio is an ablation, not a fork
+## Proprio ablates cleanly
 
 `model/proprio_encoder=none` sets `proprio_emb_dim=0`; both conditioners, the
 prediction loss, objectives, and the evaluator degrade gracefully (proprio
@@ -119,15 +119,16 @@ per-component `state_dicts`, the resolved `model` config node as YAML,
 `action_dim`/`proprio_dim`, optional per-optimizer states, and free-form
 `meta` (epoch, frameskip, wandb run id). `load_world_model(path)` rebuilds via
 `build_world_model` from the stored config and loads every component with
-`strict=True`. Pickled modules are never written and never loaded.
+`strict=True`. Checkpoints contain state dicts and config only, no pickled
+modules.
 
 ## Consumers
 
 Planners and agents consume the model only through `encode_obs` / `rollout` /
-the conditioner accessors; test-time adaptation selects its parameter subsets
-adaptation-side (`select_params` modes in `agents/adajepa.py` — components
-carry no TTA knowledge) — acting and adaptation are designed
-in [agents.md](agents.md). Everything env-side — the `AgentEnv` interface,
+the conditioner accessors. Test-time adaptation selects its parameter subsets
+adaptation-side (`select_params` modes in `agents/adajepa.py`); components
+carry no TTA knowledge. Acting and adaptation are designed in
+[agents.md](agents.md). Everything env-side — the `AgentEnv` interface,
 shift axes, vectorization, sensor corruption — is covered in
 [envs.md](envs.md); nothing in models/planning/training imports a concrete
 env.
@@ -135,11 +136,11 @@ env.
 ## wandb conventions
 
 All logging is config-driven through `wandb.*` keys (`entity`, `project`,
-`mode`) and `jepa_agent.training.init_wandb` — project names never appear in
-code. The default `mode: disabled` returns a no-op logger without importing
-wandb, so tests and CI never touch the network. Training logs per-epoch means
-of `loss_components` plus open-loop rollout errors; planning logs per-MPC-iter
-success rates and `adajepa/pred_loss`. Resume reuses the run id stored in
+`mode`) and `jepa_agent.training.init_wandb`; project names live only in
+config. The default `mode: disabled` returns a no-op logger without importing
+wandb, so tests and CI run offline. Training logs per-epoch means
+of `loss_components` plus open-loop rollout errors; planning logs per-replan
+success rates (`mpc/success_rate`) and `adajepa/pred_loss`. Resume reuses the run id stored in
 checkpoint meta.
 
 ## Reproducibility notes
