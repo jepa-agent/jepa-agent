@@ -1,14 +1,14 @@
 """Training objectives: prediction loss, target strategies, and regularizers."""
 
-from jepa_agent.losses.prediction import PredictionLosses, prediction_loss
-from jepa_agent.losses.regularizers import (
+from jepa_agent.training.losses.prediction import PredictionLosses, prediction_loss
+from jepa_agent.training.losses.regularizers import (
     Curvature,
     LossContext,
     Regularizer,
     RegularizerOutput,
     VICReg,
 )
-from jepa_agent.losses.targets import OnlineTarget, StopGradTarget, TargetStrategy
+from jepa_agent.training.losses.targets import OnlineTarget, StopGradTarget, TargetStrategy
 
 __all__ = [
     "Curvature",

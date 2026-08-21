@@ -56,7 +56,7 @@ change; neither do planners or TTA, which only slice `z` through the interface.
 ### Prediction targets — `TargetStrategy`
 
 The collapse-relevant decision of whether gradients flow into the target branch
-(`jepa_agent/losses/targets.py`): `build_targets(model, obs, act, z) → z_tgt`
+(`jepa_agent/training/losses/targets.py`): `build_targets(model, obs, act, z) → z_tgt`
 plus `post_optim_step(model)`, which the trainer contractually calls after
 every optimizer step. `StopGradTarget` and `OnlineTarget` exist; an EMA target
 encoder plugs in here later — it gets the raw inputs to re-encode, may register
@@ -67,7 +67,7 @@ default**.
 ### Anti-collapse regularizers — `Regularizer`
 
 `nn.Module`s mapping a `LossContext(z, z_pred, z_tgt, conditioner, model)` to
-`RegularizerOutput(loss, logs)` (`jepa_agent/losses/regularizers.py`). Two are
+`RegularizerOutput(loss, logs)` (`jepa_agent/training/losses/regularizers.py`). Two are
 supported:
 
 - `VICReg(std_coeff, cov_coeff)` — variance + covariance terms on the
@@ -102,7 +102,7 @@ to run vision-only ablations.
 ## Loss structure (parity-critical)
 
 - The prediction MSE lives in one place —
-  `jepa_agent/losses/prediction.py:prediction_loss` — shared verbatim by
+  `jepa_agent/training/losses/prediction.py:prediction_loss` — shared verbatim by
   training and AdaJEPA test-time adaptation, sliced per modality through the
   conditioner.
 - The decoder always decodes **detached** latents: reconstruction never shapes

@@ -2,7 +2,7 @@
 
 A thin orchestration layer — model composition lives in
 :func:`~jepa_agent.models.build.build_world_model`, loss math in the model and
-:mod:`jepa_agent.losses`, and checkpoints in :mod:`jepa_agent.checkpoint`.
+:mod:`jepa_agent.training.losses`, and checkpoints in :mod:`jepa_agent.checkpoint`.
 This module also owns the training-adjacent utilities: the per-component
 optimizers, the epoch metric accumulator, and config-driven wandb setup.
 

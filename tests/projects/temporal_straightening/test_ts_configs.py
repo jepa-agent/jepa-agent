@@ -28,7 +28,7 @@ def test_straighten_arm_composes_curvature():
     cfg = make_cfg("straighten")
     assert set(cfg.model.regularizers) == {"curvature"}
     curvature = cfg.model.regularizers.curvature
-    assert curvature._target_ == "jepa_agent.losses.Curvature"
+    assert curvature._target_ == "jepa_agent.training.losses.Curvature"
     assert curvature.mode == "cos"
     assert curvature.weight == 0.1
     # the per-encoder pooled variant is a one-line override

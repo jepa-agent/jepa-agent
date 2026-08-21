@@ -1,1 +1,1 @@
-_target_: jepa_agent.losses.OnlineTarget
+_target_: jepa_agent.training.losses.OnlineTarget

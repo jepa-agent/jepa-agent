@@ -163,9 +163,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `jepa_agent.models.conditioning`: swappable `ActionConditioner` strategies
   (`TokenConcat`/`FeatureConcat`, the legacy `concat_dim` 0/1); proprio is
   optional end to end.
-- `jepa_agent.losses`: shared `prediction_loss`, swappable target strategies
-  (`StopGradTarget`/`OnlineTarget`; EMA-ready interface), and pluggable
-  regularizers (`VICReg`, `Curvature`) composed as a config-driven dict.
+- `jepa_agent.training.losses`: shared `prediction_loss`, swappable target
+  strategies (`StopGradTarget`/`OnlineTarget`; EMA-ready interface), and
+  pluggable regularizers (`VICReg`, `Curvature`) composed as a config-driven
+  dict — under `training` because they are the training objectives (test-time
+  adaptation shares them: TTA is training at test time); the `training`
+  package imports its trainer lazily so the losses stay light for models and
+  eval-time imports.
 - `jepa_agent.data`: `Preprocessor` and `default_transform`.
 - `jepa_agent.utils`: trajectory-dict helpers, `seed_everything`, `cfg_to_dict`.
 - Packaging extras `envs-pusht`, `train`, `eval`, `all`; new `test-extras` CI job

@@ -3,7 +3,7 @@ import pytest
 torch = pytest.importorskip("torch")
 from torch import nn  # noqa: E402
 
-from jepa_agent.losses import OnlineTarget, StopGradTarget, VICReg  # noqa: E402
+from jepa_agent.training.losses import OnlineTarget, StopGradTarget, VICReg  # noqa: E402
 from jepa_agent.models import FeatureConcat, WorldModel  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
 

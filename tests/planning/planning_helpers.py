@@ -9,7 +9,7 @@ from torch import nn
 from jepa_agent.action_space import ActionSpaceSpec
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, stack_obs_dicts
-from jepa_agent.losses import StopGradTarget
+from jepa_agent.training.losses import StopGradTarget
 from jepa_agent.models import FeatureConcat, WorldModel
 from jepa_agent.models.predictors.vit import ViTPredictor
 from jepa_agent.planning.planners.base import BasePlanner
