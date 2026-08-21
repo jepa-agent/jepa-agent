@@ -32,23 +32,24 @@ are one-line overrides (`model/encoder=...`, `model/target=online`,
 ## Planning evaluation
 
 ```bash
-# AdaJEPA arm on pre-sampled segments (paper protocol)
-uv run python projects/adajepa/plan.py --config-name=pushobj_eval planner=adajepa_gd \
+# AdaJEPA arm on pre-sampled segments (paper protocol; agent=adajepa is the config default)
+uv run python projects/adajepa/plan.py --config-name=pushobj_eval \
     ckpt_path=... segments_path=$DATASET_DIR/pushobj/val_T/plan_targets.pkl
 
 # frozen baseline under the identical protocol (batched)
-uv run python projects/adajepa/plan.py --config-name=pushobj_eval planner=adajepa_gd \
-    planner._target_=jepa_agent.planning.planners.mpc.MPCPlanner ckpt_path=... segments_path=...
+uv run python projects/adajepa/plan.py --config-name=pushobj_eval agent=planner \
+    ckpt_path=... segments_path=...
 
 # distribution shifts at the env boundary
 uv run python projects/adajepa/plan.py ... 'shift.visual={corruption: blur}' 'shift.shape={shape: L}'
 ```
 
-The planner group (`planner=gd|cem|mpc_gd|mpc_cem|adajepa_gd|adajepa_cem`) and
-objective group (`objective=last|all|staged`) swap strategies — adaptation is
-orthogonal to the sub-planner. AdaJEPA planners run on an in-process vector
-env (per-sample adaptation), batched planners on subprocess workers — the
-entry point picks automatically.
+The agent group (`agent=adajepa|planner`) carries the replan cadence and the
+test-time-adaptation block (`agent.adapt.*`); the planner group
+(`planner=gd|cem`) and objective group (`objective=last|all|staged`) swap
+strategies — adaptation is orthogonal to the planner. The AdaJEPA protocol
+runs on an in-process vector env (per-sample adaptation), batched runs on
+subprocess workers — the entry point picks automatically.
 
 [reproduction.md](reproduction.md): the full PushObj shape-shift protocol,
 config details, and results.

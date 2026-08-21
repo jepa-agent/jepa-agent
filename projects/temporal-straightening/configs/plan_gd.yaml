@@ -16,16 +16,15 @@ hydra:
     dir: outputs/plan_gd/${env.name}_${goal_source}_gH${goal_H}_seed${seed}
     subdir: ${hydra.job.num}
 
+max_replans: 1
+agent:
+  n_taken_env_steps: 25 # execute the full planned horizon
 planner:
-  max_iter: 1
-  n_taken_actions: 25
-  sub_planner:
-    horizon: 25
-    action_noise: 0
-    sample_type: zero
-    lr: 0.1
-    opt_steps: 100
-    eval_every: -1
+  horizon_env_steps: 25
+  action_noise: 0
+  sample_type: zero
+  lr: 0.1
+  opt_steps: 100
 
 wandb:
   project: temporal-straightening-plan

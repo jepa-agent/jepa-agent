@@ -38,27 +38,27 @@ def test_straighten_arm_composes_curvature():
 
 def test_plan_gd_is_single_replan_open_loop():
     cfg = make_cfg("plan_gd", ["ckpt_path=/tmp/x.pt"])
-    assert cfg.planner.max_iter == 1
-    assert cfg.planner.n_taken_actions == 25
-    sub = cfg.planner.sub_planner
-    assert sub._target_.endswith("GDPlanner")
-    assert sub.horizon == 25 and sub.sample_type == "zero" and sub.lr == 0.1
+    assert cfg.max_replans == 1
+    assert cfg.agent.n_taken_env_steps == 25
+    assert cfg.planner._target_.endswith("GDPlanner")
+    assert cfg.planner.horizon_env_steps == 25
+    assert cfg.planner.sample_type == "zero" and cfg.planner.lr == 0.1
     assert cfg.env.sync_only is True  # point maze vectorizes in-process
 
 
-def test_plan_cem_swaps_sub_planner():
+def test_plan_cem_swaps_planner():
     cfg = make_cfg("plan_cem", ["ckpt_path=/tmp/x.pt"])
-    assert cfg.planner.max_iter == 1
-    sub = cfg.planner.sub_planner
-    assert sub._target_.endswith("CEMPlanner")
-    assert sub.num_samples == 200 and sub.opt_steps == 10
+    assert cfg.max_replans == 1
+    assert cfg.planner._target_.endswith("CEMPlanner")
+    assert cfg.planner.num_samples == 200 and cfg.planner.opt_steps == 10
 
 
 def test_plan_mpc_is_closed_loop():
     cfg = make_cfg("plan_mpc", ["ckpt_path=/tmp/x.pt"])
-    assert cfg.planner.max_iter == 20
-    assert cfg.planner.n_taken_actions == 5
-    assert cfg.planner.sub_planner._target_.endswith("GDPlanner")
+    assert cfg.max_replans == 20
+    assert cfg.agent.n_taken_env_steps == 5
+    assert cfg.planner._target_.endswith("GDPlanner")
+    assert cfg.planner.horizon_env_steps == 25
 
 
 @pytest.mark.parametrize(

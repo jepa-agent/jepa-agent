@@ -8,6 +8,41 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- Planning evaluation runs through the agent loop; the MPC planner classes
+  are retired. `PlanningSession` binds each episode on the goal-conditioned
+  env (`prepare`) and drives `run_episode` directly — the env steps forward
+  incrementally instead of being re-simulated from the start every replan
+  (O(T) env steps instead of O(T²)), and one closing `env.rollout` inside
+  the evaluator produces the final metrics, plots, and videos.
+  `MPCPlanner`/`AdaJEPAMPCPlanner` are gone (MPC is the agent loop, not a
+  planner class; retirement gated on bitwise parity with the legacy loop —
+  actions, adapted weights, per-iteration losses — on uncorrupted cells,
+  including a cluster re-run of a real eval cell). GD/CEM implement the
+  `PlannerLike` seam natively (`plan(context, goal, warm_start, step)`) as
+  pure optimizers — world model + objective + `ActionSpaceSpec`, no
+  evaluator, no env access; `planner.eval_every` is removed (per-opt-step
+  env evals and their early termination are gone; open-loop protocols that
+  used it now run their full `opt_steps` — a deliberate protocol change,
+  noted in the temporal-straightening `plan_cem` config). AdaJEPA's
+  test-time adaptation is the composable `AdaJEPAAdaptation` strategy in
+  `jepa_agent.agents.adajepa` (with `AdaJEPATrainer`, which moves there from
+  `planning/adajepa/`). Config surface: a new `agent` group
+  (`agent=planner|adajepa`) carries the loop cadence and the adaptation
+  block (`agent.adapt.*`, formerly `planner.adapt.*`); the `planner` group
+  is flat GD/CEM only (`mpc_gd`/`mpc_cem`/`adajepa_gd`/`adajepa_cem` configs
+  are gone — closed-loop = `agent` + `max_replans`, the AdaJEPA arm =
+  `agent=adajepa`); env-step config keys are unit-tagged (`planner.horizon`
+  -> `planner.horizon_env_steps`, null = plan the full `goal_H`;
+  `planner.n_taken_actions` -> `agent.n_taken_env_steps`, null = execute the
+  full planned horizon; `planner.max_iter` -> the plan-level `max_replans`,
+  1 = open-loop). Behavioral notes: success is now detected at every env
+  step within an executed block (legacy replay scored block ends only, so a
+  reach-then-leave inside a block now counts); per-replan comparison videos
+  are no longer rendered (the final video covers the episode; per-replan
+  decoder frames under evolving adapted weights are not post-hoc
+  recoverable); per-iteration records keep their legacy file formats and key
+  names (`per_iter_logs.json`, `adajepa_losses.csv`, `mpc/success_rate` —
+  kept deliberately) minus the `t_plan_s` field.
 - `PushTAgentEnv` composes its gymnasium sim (`.sim`) instead of inheriting
   it, retiring the `step = BaseEnvWrapper.step` MRO pin; the gymnasium ids
   (`jepa_agent/PushT-v0`, `jepa_agent/PushObj-v0`) now expose the raw

@@ -1,12 +1,12 @@
-# PushObj shape-shift evaluation: AdaJEPA per-sample MPC on pre-sampled
+# PushObj shape-shift evaluation: AdaJEPA per-sample replanning on pre-sampled
 # segments (paper protocol), planning videos on.
 #   ... ckpt_path=<ckpt> segments_path=$DATASET_DIR/pushobj/val_<shape>/plan_targets.pkl
-#   planner=adajepa_gd|adajepa_cem
-# Frozen baseline arm: planner.adapt.lr=0 planner.adapt.steps=0
+#   planner=gd|cem
+# Frozen baseline arm: agent.adapt.lr=0 agent.adapt.steps=0
 defaults:
   - base/plan
   - override /env: pushobj
-  - override /planner: adajepa_gd
+  - override /agent: adajepa
   - override /objective: staged
   - _self_
 

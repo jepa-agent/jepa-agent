@@ -203,6 +203,14 @@ objectives dispatch on the goal type. `PlannerAgent(n_context_fs_actions=k)`
 builds the context from `episode.observed`/`executed` each replan. Latent or
 recurrent belief stays private to the agent, like the warm-start memo.
 
+A planner holds the world model, the objective, and the `ActionSpaceSpec` —
+nothing else. No evaluator, no env handle, no early stopping on simulator
+feedback: evaluating actions in the env is the eval layer's job, once per
+episode (ruled 2026-08-20 — no env evals inside planners). The legacy
+`eval_every` per-optimization-step env evals leave with the native
+`PlannerLike` adoption; open-loop protocols that used them for early
+termination now run their full `opt_steps`.
+
 ## Adaptation (`agents/adaptation.py`)
 
 ```python
@@ -217,9 +225,18 @@ class NullAdaptation: ...               # both no-ops; the default
 A strategy sees the episode's **pooled** batch feedback. Per-trajectory
 adaptation (the AdaJEPA paper protocol) is a driver-level choice — batch-1
 episodes per task — not a strategy feature. Strategies count their own
-replans for cadence (reset in `begin_episode`). The AdaJEPA strategy (a
-replay buffer and cadence around the shared prediction loss) lands with the
-migration.
+replans for cadence (reset in `begin_episode`).
+
+The AdaJEPA strategy is `AdaJEPAAdaptation`: the paper's replay buffer
+(`recent<N>`/`hard<N>`) and finetune cadence around `AdaJEPATrainer`, which
+owns the weight-update mechanics (parameter subsets via the components'
+`tta_parameters()`, snapshot/restore, the shared training `prediction_loss`).
+Two layers on purpose — the trainer is the reusable optimizer core, the
+strategy is the protocol state: the planned continual-learning variants (a
+never-reset learner, a cross-episode buffer) are new strategies over the
+same trainer. Home: `agents/adajepa.py` — adaptation is an agent concern, not
+planning (the module pulls `data`/`losses` into the agents package; acyclic,
+and honest for a strategy that trains the model).
 
 ## The env (`envs/core.py`, `envs/vector.py`)
 
@@ -284,27 +301,42 @@ per-sample AdaJEPA protocol is a plain loop over batch-1 envs (`sub_env`):
 fresh weights per trajectory fall out of `reset(goal)`, and reports assemble
 from `BatchEpisode.logs`.
 
-Config: an `agent` group (`agent=planner|adajepa`, later `agent=gcbc`)
-composes the `planner` group (`planner=gd|cem`); `n_taken_fs_actions` lives
-there, and the env-step keys become `n_taken_env_steps` /
-`horizon_env_steps`. `ActionSpaceSpec` becomes one frozen hydra node — the
-config-side single source of the world-shape facts the class already owns.
+Config: the `agent` group (`agent=planner|adajepa`, later `agent=gcbc`)
+composes the flat `planner` group (`planner=gd|cem`) and carries the loop
+cadence (`n_taken_env_steps`; null = execute the full planned horizon) and
+the adaptation block (`agent.adapt.*`); the planner group's horizon is
+`horizon_env_steps` (null = `goal_H`), and the episode budget is the
+plan-level `max_replans` (1 = open-loop). Per-replan reports keep their
+legacy names — `mpc/success_rate` stays `mpc/` deliberately (ruled
+2026-08-20): the metric describes the receding-horizon protocol, and the
+name stays continuous with existing runs and dashboards. `ActionSpaceSpec`
+becomes one frozen hydra node — the config-side single source of the
+world-shape facts the class already owns.
 
 ## Status and migration
 
-This package currently defines the interfaces plus `PlannerAgent`, and the
-envs implement the goal-conditioned surface; the existing MPC planner classes
-remain the production path (`BasePlanner` exposes `horizon_fs_actions` so
-they satisfy `PlannerLike` until renamed). Planners consuming `k > 0` context
-(the multi-frame `wm.rollout` path and its parity test) and the `TextGoal`
-objective (with its scoring model) land in follow-up PRs; the legacy GD/CEM
-keep their `obs_0`/`obs_g` signature until the migration adapts them to
-`PlannerLike`. The migration — the session driving `run_episode` directly
-(goal-conditioned `prepare`, one closing `env.rollout` for plots/metrics),
-retiring `MPCPlanner`/`AdaJEPAMPCPlanner`, the `agent` config group, the
-config-key retagging, and moving `PushTAgentEnv` from gym-class inheritance
-to composition (retiring its `step = BaseEnvWrapper.step` MRO pin) — follows
-separately, gated on bitwise parity with the
-current planners (actions, `action_len`, adapted weights, per-iteration
-losses, including a nonzero-action-mean case for the zero-action masking) on
-uncorrupted cells, plus one cluster eval-cell re-run.
+The migration has landed: `PlanningSession` drives `run_episode` directly
+(goal-conditioned `prepare` after goal prep, one closing `env.rollout` for
+plots/metrics; the per-sample paper protocol runs batch-1 episodes over
+`sub_env` views), the `agent` config group composes the flat `planner` group
+with the env-step keys retagged (`horizon_env_steps`, `n_taken_env_steps`,
+`max_replans`), AdaJEPA's test-time adaptation is the composable
+`AdaJEPAAdaptation` strategy (`agents/adajepa.py`), and `PushTAgentEnv`
+composes its gymnasium sim (`.sim`) instead of inheriting it (the
+`step = BaseEnvWrapper.step` MRO pin is gone; the async vectorizer's shim
+adapts the wrapper back to the gymnasium surface). The MPC planner classes
+are retired — MPC is the agent loop, not a planner class — and GD/CEM
+implement `PlannerLike` natively (`plan(context, goal, warm_start, step)`,
+`k = 0` conditioning) with the evaluator and `eval_every` removed (the
+planner-seam rule above). Retirement was gated on bitwise parity with the
+legacy loop — actions, `action_len`, adapted weights, per-iteration losses,
+including a nonzero-action-mean masking case — on uncorrupted cells, plus a
+cluster re-run of a real eval cell whose trajectory-level artifacts matched
+the legacy run exactly.
+
+Follow-ups: `k > 0` conditioning via multi-frame `wm.rollout` seeding (plus
+its parity test: a `k > 0` seed must match encoding the full sequence); the
+`TextGoal` objective with its scoring model; the `ActionSpaceSpec` hydra
+node. Direction only: `session`/`tasks`/`evaluator`/`runner` are the
+evaluation layer for agents generally, so when `PolicyAgent`/GCBC lands they
+may become an `evaluation/` package, leaving `planning/` as pure optimizers.

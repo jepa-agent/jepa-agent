@@ -89,9 +89,17 @@ class PlanEvaluator:
                 result[i, int(length[i]) :] = 0
         return result
 
-    def eval_actions(self, actions, action_len=None, filename="output", save_video=False):
+    def eval_actions(
+        self, actions, action_len=None, filename="output", save_video=False, successes=None
+    ):
         """
         actions: detached torch tensors on the model device.
+        successes: episode-level success verdicts to report instead of
+            re-scoring the final state — the agent loop detects success at
+            every env step (sticky), and re-scoring only the frame at
+            ``action_len`` would contradict it on reach-then-leave episodes.
+            None -> score the final state against the goal (open-loop replay
+            semantics).
         Returns:
             metrics, and feedback from env
         """
@@ -122,6 +130,7 @@ class PlanEvaluator:
             e_state=e_final_state,
             e_obs=e_final_obs,
             i_z_obs=i_final_z_obs,
+            successes=successes,
         )
 
         # plot trajs
@@ -141,13 +150,17 @@ class PlanEvaluator:
 
         return logs, successes, e_obses, e_states
 
-    def _compute_rollout_metrics(self, e_state, e_obs, i_z_obs):
+    def _compute_rollout_metrics(self, e_state, e_obs, i_z_obs, successes=None):
         """
         Returns:
             logs, successes
         """
-        eval_results = self.env.eval_state(self.state_g, e_state)
-        successes = eval_results["success"]
+        eval_results = dict(self.env.eval_state(self.state_g, e_state))
+        if successes is None:
+            successes = eval_results["success"]
+        else:
+            successes = np.asarray(successes)
+            eval_results["success"] = successes
 
         logs = {
             "success_rate" if key == "success" else f"mean_{key}": (

@@ -1,8 +1,8 @@
 """End-to-end planning entry point on the real PushT env with a smoke model.
 
 Slow tier: exercises checkpoint save/load -> env construction (Async vector) ->
-goal preparation -> MPC planning -> final evaluation with decoder viz output
-(PNG grid + per-sample mp4)."""
+goal preparation -> the agent loop (open-loop GD) -> final evaluation with
+decoder viz output (PNG grid + per-sample mp4)."""
 
 import importlib.util
 from pathlib import Path
@@ -83,12 +83,10 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
                 "goal_source=random_state",
                 "goal_H=4",
                 "n_plot_samples=1",
-                "planner=mpc_gd",
-                "planner.max_iter=1",
-                "planner.n_taken_actions=4",
-                "planner.sub_planner.horizon=4",
-                "planner.sub_planner.opt_steps=2",
-                "planner.sub_planner.eval_every=-1",
+                "max_replans=1",
+                "agent.n_taken_env_steps=4",
+                "planner.horizon_env_steps=4",
+                "planner.opt_steps=2",
                 "env.kwargs.with_velocity=false",
                 "+env.kwargs.render_size=32",
             ],

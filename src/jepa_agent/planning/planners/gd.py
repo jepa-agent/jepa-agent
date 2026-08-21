@@ -3,7 +3,6 @@ world model with backprop, from noise or a warm start."""
 
 import numpy as np
 import torch
-from einops import rearrange
 from tqdm import tqdm
 
 from jepa_agent.data.trajdict import move_to_device
@@ -13,67 +12,46 @@ from jepa_agent.planning.planners.base import BasePlanner
 class GDPlanner(BasePlanner):
     def __init__(
         self,
-        horizon,
+        horizon_fs_actions,
         action_noise,
         sample_type,
         lr,
         opt_steps,
-        eval_every,
         wm,
-        action_dim,
         objective_fn,
         preprocessor,
-        evaluator,
+        spec,
         wandb_run=None,
-        logging_prefix="plan_0",
-        log_filename="logs.json",
         optimizer="adam",
         use_cosine_scheduler=True,
         scheduler_eta_min=0.0,
         adamw_weight_decay=0.01,
-        **kwargs,
     ):
-        super().__init__(
-            wm,
-            action_dim,
-            objective_fn,
-            preprocessor,
-            evaluator,
-            wandb_run,
-            log_filename,
-        )
-        self.horizon = horizon
+        super().__init__(wm, objective_fn, preprocessor, spec, wandb_run)
+        self.horizon_fs_actions = horizon_fs_actions
         self.action_noise = action_noise
         self.sample_type = sample_type
         self.lr = lr
         self.opt_steps = opt_steps
-        self.eval_every = eval_every
-        self.logging_prefix = logging_prefix
         self.optimizer_name = str(optimizer).lower()
         self.use_cosine_scheduler = use_cosine_scheduler
         self.scheduler_eta_min = scheduler_eta_min
         self.adamw_weight_decay = adamw_weight_decay
 
-    def init_actions(self, obs_0, actions=None):
-        """Initialize or append actions so the output shape is (b, horizon, action_dim)."""
-        n_evals = obs_0["visual"].shape[0]
-        if actions is None:
-            actions = torch.zeros(n_evals, 0, self.action_dim)
-        device = actions.device
-        t = actions.shape[1]
-        remaining_t = self.horizon - t
-
+    def init_actions(self, n_evals, warm_start=None):
+        """Initialize or extend actions to (b, horizon_fs_actions, action_dim)."""
+        actions = warm_start if warm_start is not None else torch.zeros(n_evals, 0, self.action_dim)
+        remaining_t = self.horizon_fs_actions - actions.shape[1]
         if remaining_t > 0:
             if self.sample_type == "randn":
                 new_actions = torch.randn(n_evals, remaining_t, self.action_dim)
-            elif self.sample_type == "zero":  # zero action of env
-                new_actions = torch.zeros(n_evals, remaining_t, self.action_dim)
-                new_actions = rearrange(
-                    new_actions, "... (f d) -> ... f d", f=self.evaluator.frameskip
+            elif self.sample_type == "zero":  # the env NO-OP in model currency
+                new_actions = self.spec.fs_noop.repeat(n_evals, remaining_t, 1)
+            else:
+                raise ValueError(
+                    f"Invalid sample_type: {self.sample_type!r}. Expected 'zero' or 'randn'."
                 )
-                new_actions = self.preprocessor.normalize_actions(new_actions)
-                new_actions = rearrange(new_actions, "... f d -> ... (f d)")
-            actions = torch.cat([actions, new_actions.to(device)], dim=1)
+            actions = torch.cat([actions, new_actions.to(actions.device)], dim=1)
         return actions
 
     def get_action_optimizer(self, actions):
@@ -96,23 +74,21 @@ class GDPlanner(BasePlanner):
             )
         return None
 
-    def plan(self, obs_0, obs_g, actions=None, step=None):
-        """
-        Args:
-            actions: normalized warm-start actions, or None.
-        Returns:
-            actions: (B, T, action_dim) torch.Tensor
-        """
+    def plan(self, context, goal, warm_start=None, step=None):
+        self._begin_plan(step)
+        obs_0 = self._context_obs(context)
         trans_obs_0 = move_to_device(self.preprocessor.transform_obs(obs_0), self.device)
-        trans_obs_g = move_to_device(self.preprocessor.transform_obs(obs_g), self.device)
+        trans_obs_g = move_to_device(
+            self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
+        )
         with torch.no_grad():
             z_obs_g = self.wm.encode_obs(trans_obs_g)
 
-        actions = self.init_actions(obs_0, actions).to(self.device)
+        n_evals = next(iter(obs_0.values())).shape[0]
+        actions = self.init_actions(n_evals, warm_start).to(self.device)
         actions.requires_grad = True
         optimizer = self.get_action_optimizer(actions)
         scheduler = self.get_scheduler(optimizer)
-        n_evals = actions.shape[0]
 
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
@@ -130,14 +106,4 @@ class GDPlanner(BasePlanner):
                 actions += torch.randn_like(actions) * self.action_noise  # Add Gaussian noise
 
             self.wandb_run.log({f"{self.logging_prefix}/loss": total_loss.item(), "step": i + 1})
-            if self.evaluator is not None and self.eval_every != -1 and i % self.eval_every == 0:
-                logs, successes, _, _ = self.evaluator.eval_actions(
-                    actions.detach(), filename=f"{self.logging_prefix}_output_{i + 1}"
-                )
-                logs = {f"{self.logging_prefix}/{k}": v for k, v in logs.items()}
-                logs.update({"step": i + 1})
-                self.wandb_run.log(logs)
-                self.dump_logs(logs)
-                if np.all(successes):
-                    break  # terminate planning if all success
-        return actions, np.full(n_evals, np.inf)  # all actions are valid
+        return actions, np.full(n_evals, np.inf)

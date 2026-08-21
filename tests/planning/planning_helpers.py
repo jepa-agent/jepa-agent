@@ -6,6 +6,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from jepa_agent.action_space import ActionSpaceSpec
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, stack_obs_dicts
 from jepa_agent.losses import StopGradTarget
@@ -163,50 +164,64 @@ def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> WorldModel:
     )
 
 
+def make_spec(frameskip: int = 1) -> ActionSpaceSpec:
+    """Identity-normalization spec over the dummy env's 2-D actions."""
+    return ActionSpaceSpec(
+        frameskip=frameskip,
+        env_action_dim=STATE_DIM,
+        action_mean=np.zeros(STATE_DIM, dtype=np.float32),
+        action_std=np.ones(STATE_DIM, dtype=np.float32),
+    )
+
+
 class ScriptedSubPlanner(BasePlanner):
-    """Moves straight at the goal, at most ``max_step`` per axis, all in the
-    first action of the horizon. Records every call for warm-start assertions."""
+    """PlannerLike scripted planner: moves straight at the goal, at most
+    ``max_step`` per axis, all in the first action of the horizon. Records
+    every call for warm-start assertions."""
 
     def __init__(
         self,
-        horizon,
+        horizon_fs_actions,
         max_step=10.0,
         push_when_done=False,
         wm=None,
-        action_dim=STATE_DIM,
         objective_fn=None,
         preprocessor=None,
-        evaluator=None,
+        spec=None,
         wandb_run=None,
-        log_filename=None,
-        **kwargs,
     ):
         super().__init__(
-            wm, action_dim, objective_fn, preprocessor, evaluator, wandb_run, log_filename
+            wm if wm is not None else LinearWorldModel(),
+            objective_fn,
+            preprocessor if preprocessor is not None else make_preprocessor(),
+            spec if spec is not None else make_spec(),
+            wandb_run,
         )
-        self.horizon = horizon
+        self.horizon_fs_actions = horizon_fs_actions
         self.max_step = max_step
         # When already at the goal, push anyway — planned actions for successful
-        # samples must be neutralized by MPC's success mask, not by this planner.
+        # samples must be neutralized by the driver's done mask, never by this planner.
         self.push_when_done = push_when_done
-        self.logging_prefix = ""
         self.calls: list[dict] = []
 
-    def plan(self, obs_0, obs_g, actions=None, step=None):
+    def plan(self, context, goal, warm_start=None, step=None):
+        self._begin_plan(step)
+        obs_0 = self._context_obs(context)
+        obs_g = self._goal_obs(goal)
         self.calls.append(
             {
-                "warm_start": None if actions is None else actions.clone(),
+                "warm_start": None if warm_start is None else warm_start.clone(),
                 "step": step,
             }
         )
         cur = torch.as_tensor(np.asarray(obs_0["proprio"]), dtype=torch.float32)[:, -1]
-        goal = torch.as_tensor(np.asarray(obs_g["proprio"]), dtype=torch.float32)[:, -1]
-        delta = goal - cur
+        goal_p = torch.as_tensor(np.asarray(obs_g["proprio"]), dtype=torch.float32)[:, -1]
+        delta = goal_p - cur
         first = torch.clamp(delta, -self.max_step, self.max_step)
         if self.push_when_done:
             done = delta.abs().sum(dim=-1, keepdim=True) < 1e-6
             first = torch.where(done, torch.full_like(first, self.max_step), first)
-        acts = torch.zeros(cur.shape[0], self.horizon, self.action_dim)
+        acts = torch.zeros(cur.shape[0], self.horizon_fs_actions, first.shape[-1])
         acts[:, 0, :] = first
         return acts, np.full(cur.shape[0], np.inf)
 

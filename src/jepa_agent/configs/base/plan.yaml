@@ -6,7 +6,8 @@ defaults:
   - /config
   - /env: pusht
   - /dataset: pusht
-  - /planner: mpc_gd
+  - /agent: planner
+  - /planner: gd
   - /objective: last
   - _self_
 
@@ -17,6 +18,7 @@ seed: 100
 n_evals: 50
 goal_source: dset # dset | random_action | random_state | file | segments
 goal_H: 25
+max_replans: 20 # replan budget per episode (1 = open-loop)
 n_plot_samples: 10
 decode_for_viz: true
 debug_dset_init: false

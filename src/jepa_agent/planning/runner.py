@@ -53,8 +53,9 @@ def build_vector_env(cfg: DictConfig, use_sync: bool) -> VectorAgentEnv:
         return make_env(cfg.env.name, shift=shift, **kwargs)  # type: ignore[arg-type]
 
     env_fns = [env_fn for _ in range(cfg.n_evals)]
-    # Per-sample planners (AdaJEPA) need sub_env views; envs without a gymnasium
-    # surface (env.sync_only) cannot run in subprocess workers.
+    # The per-sample protocol (agent.per_sample) needs sub_env views; envs
+    # without a gymnasium surface (env.sync_only) cannot run in subprocess
+    # workers.
     return SyncVectorAgentEnv(env_fns) if use_sync else AsyncVectorAgentEnv(env_fns)
 
 
@@ -84,7 +85,7 @@ def run_planning(cfg: DictConfig) -> dict:
     # deferred: jepa_agent.training's package import pulls the accelerate stack
     from jepa_agent.training import init_wandb
 
-    use_sync = bool(cfg.env.get("sync_only", False)) or "adajepa" in cfg.planner._target_
+    use_sync = bool(cfg.env.get("sync_only", False)) or bool(cfg.agent.get("per_sample", False))
     env = build_vector_env(cfg, use_sync)
     try:
         session = PlanningSession(

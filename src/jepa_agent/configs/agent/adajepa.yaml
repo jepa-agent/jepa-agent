@@ -1,0 +1,18 @@
+# AdaJEPA arm: per-sample episodes (independent adaptation per trajectory)
+# with test-time adaptation between replans. Adaptation is orthogonal to the
+# planner: swap the sub-planner with planner=gd|cem.
+# Frozen baseline arm of the same protocol: agent.adapt.lr=0 agent.adapt.steps=0
+name: adajepa
+n_taken_env_steps: 5 # env steps executed per replan (divided by frameskip)
+per_sample: true # batch-1 episodes per task (paper evaluation protocol)
+reuse_actions: true # warm-start each replan from the unexecuted tail of the previous plan
+adapt:
+  lr: 5e-4
+  steps: 1
+  optimizer: adam
+  finetune_every: 1 # adapt every N replans
+  replay_buffer: recent5 # false | 'recent<N>' | 'hard<N>'
+  finetune_encoder: true # adapt the encoder head too
+  encoder_lr: 1e-5 # separate encoder LR (defaults to lr if null)
+  last_layer_only: true # predictor's last transformer layer only
+  encoder_last_layer_only: true # encoder's last submodule only

@@ -3,7 +3,7 @@ defaults:
   - base/plan
   - override /env: point_maze
   - override /dataset: point_maze
-  - override /planner: mpc_cem
+  - override /planner: cem
   - _self_
 
 hydra:
@@ -17,16 +17,19 @@ hydra:
     dir: outputs/plan_cem/${env.name}_${goal_source}_gH${goal_H}_seed${seed}
     subdir: ${hydra.job.num}
 
+max_replans: 1
+agent:
+  n_taken_env_steps: 25 # execute the full planned horizon
 planner:
-  max_iter: 1
-  n_taken_actions: 25
-  sub_planner:
-    horizon: 25
-    topk: 30
-    num_samples: 200
-    var_scale: 1
-    opt_steps: 10
-    eval_every: 1
+  horizon_env_steps: 25
+  topk: 30
+  num_samples: 200
+  var_scale: 1
+  opt_steps: 10
+  # Protocol change with the agent-loop migration: planners no longer touch
+  # the env, so the legacy eval_every=1 per-CEM-iteration env check (and its
+  # early termination on first full success) is gone — CEM always runs the
+  # full opt_steps now.
 
 wandb:
   project: temporal-straightening-plan

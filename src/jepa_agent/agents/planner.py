@@ -61,6 +61,10 @@ class PlannerAgent(BaseAgent):
         #: fs actions of history in the Context (0 = single-frame planning)
         self.n_context_fs_actions = n_context_fs_actions
         self.reuse_actions = reuse_actions
+        #: debug seam (``debug_dset_init``): normalized actions seeding the
+        #: FIRST replan of an episode when there is no memo; the eval layer
+        #: sets it before the driver runs (``reset`` leaves it untouched)
+        self.initial_warm_start: torch.Tensor | None = None
         self._goal: Goal | None = None
         self._memo: torch.Tensor | None = None
         self._replan_idx = 0
@@ -76,10 +80,13 @@ class PlannerAgent(BaseAgent):
     def act(self, episode: BatchEpisode) -> torch.Tensor:
         if self._goal is None:
             raise RuntimeError("PlannerAgent.act() called before reset()")
+        warm_start = self._memo
+        if warm_start is None and self._replan_idx == 0:
+            warm_start = self.initial_warm_start
         actions, _ = self.planner.plan(
             Context.from_episode(episode, self.n_context_fs_actions),
             self._goal,
-            warm_start=self._memo,
+            warm_start=warm_start,
             step=self._replan_idx,
         )
         actions = actions.detach()

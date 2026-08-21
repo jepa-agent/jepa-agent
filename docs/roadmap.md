@@ -70,10 +70,16 @@ upstream and ported — `envs-tworoom` extra]
 - [x] `BasePlanner` ABC; GD, CEM, and MPC planners; objectives
       [plus goal-source/objective registries, eval-task sampling
       (`planning/tasks.py`), and `PlanningSession`; planners live under
-      `planning/planners/`]
+      `planning/planners/` as pure optimizers behind the `PlannerLike` seam
+      (wm + objective + spec — no env access); MPC is no longer a planner
+      class — the session drives the agent loop (`run_episode`,
+      docs/design/agents.md); the legacy MPC classes were retired after the
+      migration's bitwise parity gates (in-repo + cluster re-run) passed]
 - [x] Test-time adaptation (AdaJEPA) as a planner component
       [shares the training `prediction_loss`; parameter subsets via the
-      components' `tta_parameters()` accessors]
+      components' `tta_parameters()` accessors; now composed into agents as
+      the `AdaJEPAAdaptation` strategy (`agent.adapt.*`), not welded to a
+      planner]
 - [x] `PlanEvaluator`: world-model vs. simulator rollouts, success metrics,
       comparison videos; `[eval]` extra
 

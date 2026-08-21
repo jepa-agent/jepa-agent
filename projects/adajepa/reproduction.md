@@ -46,24 +46,24 @@ Checkpoints land in `outputs/train/<wandb.name>/checkpoints/model_latest.pt`
 
 Config: [`configs/pushobj_eval.yaml`](configs/pushobj_eval.yaml) — segments
 goal source, staged objective (`alpha=1`, `base=2`), 50 episodes per cell,
-planning videos on. Planners come from the packaged configs
-`planner=adajepa_gd|adajepa_cem`: per-sample MPC (`n_taken_actions` 5,
-warm-started replans) with test-time adaptation — Adam, 1 step per MPC
-iteration, lr 5e-4 (predictor last transformer layer) / 1e-5 (encoder last
-submodule = the GeM projection head), `recent5` replay. Sub-planners: GD
-(horizon 25, lr 0.1, 100 opt steps, zero init) and CEM (horizon 25, 200
-samples, top-k 30, 10 opt steps). All runs here override `planner.max_iter=30`
+planning videos on. The protocol comes from the packaged `agent=adajepa`
+group: per-sample replanning (`n_taken_env_steps` 5, warm-started replans)
+with test-time adaptation — Adam, 1 step per replan, lr 5e-4 (predictor last
+transformer layer) / 1e-5 (encoder last submodule = the GeM projection head),
+`recent5` replay. Planners (`planner=gd|cem`): GD (`horizon_env_steps` 25,
+lr 0.1, 100 opt steps, zero init) and CEM (`horizon_env_steps` 25, 200
+samples, top-k 30, 10 opt steps). All runs here override `max_replans=30`
 (config default is 20, the original paper setting).
 
-The **frozen** arm swaps only the planner class and keeps every other setting,
+The **frozen** arm swaps only the agent group and keeps every other setting,
 which also enables batched evaluation:
 
 ```bash
 python projects/adajepa/plan.py --config-name=pushobj_eval \
-    planner=adajepa_gd planner.max_iter=30 seed=42 \
+    max_replans=30 seed=42 \
     ckpt_path=outputs/train/pushobj_str1e-2/checkpoints/model_latest.pt \
     segments_path=$DATASET_DIR/pushobj/val_T/plan_targets.pkl \
-    planner._target_=jepa_agent.planning.planners.mpc.MPCPlanner   # frozen arm only
+    agent=planner   # frozen arm only
 ```
 
 Seed split: **validation = seeds 42, 43** (frozen models only, used to select

@@ -1,8 +1,8 @@
+# Cross-entropy-method planner (paper MPC sub-planner settings).
 _target_: jepa_agent.planning.planners.cem.CEMPlanner
 name: cem
-horizon: 5
+horizon_env_steps: 25 # imagined horizon per replan, env steps (null -> goal_H)
 topk: 30
-num_samples: 300
+num_samples: 200
 var_scale: 1
-opt_steps: 30
-eval_every: 1
+opt_steps: 10

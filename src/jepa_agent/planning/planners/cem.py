@@ -13,74 +13,48 @@ from jepa_agent.planning.planners.base import BasePlanner
 class CEMPlanner(BasePlanner):
     def __init__(
         self,
-        horizon,
+        horizon_fs_actions,
         topk,
         num_samples,
         var_scale,
         opt_steps,
-        eval_every,
         wm,
-        action_dim,
         objective_fn,
         preprocessor,
-        evaluator,
+        spec,
         wandb_run=None,
-        logging_prefix="plan_0",
-        log_filename="logs.json",
-        **kwargs,
     ):
-        super().__init__(
-            wm,
-            action_dim,
-            objective_fn,
-            preprocessor,
-            evaluator,
-            wandb_run,
-            log_filename,
-        )
-        self.horizon = horizon
+        super().__init__(wm, objective_fn, preprocessor, spec, wandb_run)
+        self.horizon_fs_actions = horizon_fs_actions
         self.topk = topk
         self.num_samples = num_samples
         self.var_scale = var_scale
         self.opt_steps = opt_steps
-        self.eval_every = eval_every
-        self.logging_prefix = logging_prefix
 
-    def init_mu_sigma(self, obs_0, actions=None):
-        """
-        actions: (B, T, action_dim) torch.Tensor, T <= self.horizon
-        mu, sigma could depend on current obs, but obs_0 is only used for providing n_evals for now
-        """
-        n_evals = obs_0["visual"].shape[0]
-        sigma = self.var_scale * torch.ones([n_evals, self.horizon, self.action_dim])
-        if actions is None:
-            mu = torch.zeros(n_evals, 0, self.action_dim)
-        else:
-            mu = actions
-        device = mu.device
-        t = mu.shape[1]
-        remaining_t = self.horizon - t
-
+    def init_mu_sigma(self, n_evals, warm_start=None):
+        """warm_start: (B, T, action_dim), T <= horizon_fs_actions. mu/sigma
+        could depend on the current obs; for now only the batch size does."""
+        sigma = self.var_scale * torch.ones([n_evals, self.horizon_fs_actions, self.action_dim])
+        mu = warm_start if warm_start is not None else torch.zeros(n_evals, 0, self.action_dim)
+        remaining_t = self.horizon_fs_actions - mu.shape[1]
         if remaining_t > 0:
             new_mu = torch.zeros(n_evals, remaining_t, self.action_dim)
-            mu = torch.cat([mu, new_mu.to(device)], dim=1)
+            mu = torch.cat([mu, new_mu.to(mu.device)], dim=1)
         return mu, sigma
 
-    def plan(self, obs_0, obs_g, actions=None, step=None):
-        """
-        Args:
-            actions: normalized warm-start actions, or None.
-        Returns:
-            actions: (B, T, action_dim) torch.Tensor, T <= self.horizon
-        """
+    def plan(self, context, goal, warm_start=None, step=None):
+        self._begin_plan(step)
+        obs_0 = self._context_obs(context)
         trans_obs_0 = move_to_device(self.preprocessor.transform_obs(obs_0), self.device)
-        trans_obs_g = move_to_device(self.preprocessor.transform_obs(obs_g), self.device)
+        trans_obs_g = move_to_device(
+            self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
+        )
         with torch.no_grad():
             z_obs_g = self.wm.encode_obs(trans_obs_g)
 
-        mu, sigma = self.init_mu_sigma(obs_0, actions)
+        n_evals = next(iter(obs_0.values())).shape[0]
+        mu, sigma = self.init_mu_sigma(n_evals, warm_start)
         mu, sigma = mu.to(self.device), sigma.to(self.device)
-        n_evals = mu.shape[0]
 
         for i in tqdm(range(self.opt_steps)):
             # optimize individual instances
@@ -99,7 +73,9 @@ class CEMPlanner(BasePlanner):
                     for key, arr in z_obs_g.items()
                 }
                 action = (
-                    torch.randn(self.num_samples, self.horizon, self.action_dim).to(self.device)
+                    torch.randn(self.num_samples, self.horizon_fs_actions, self.action_dim).to(
+                        self.device
+                    )
                     * sigma[traj]
                     + mu[traj]
                 )
@@ -118,15 +94,5 @@ class CEMPlanner(BasePlanner):
                 sigma[traj] = topk_action.std(dim=0)
 
             self.wandb_run.log({f"{self.logging_prefix}/loss": np.mean(losses), "step": i + 1})
-            if self.evaluator is not None and self.eval_every != -1 and i % self.eval_every == 0:
-                logs, successes, _, _ = self.evaluator.eval_actions(
-                    mu, filename=f"{self.logging_prefix}_output_{i + 1}"
-                )
-                logs = {f"{self.logging_prefix}/{k}": v for k, v in logs.items()}
-                logs.update({"step": i + 1})
-                self.wandb_run.log(logs)
-                self.dump_logs(logs)
-                if np.all(successes):
-                    break  # terminate planning if all success
 
-        return mu, np.full(n_evals, np.inf)  # all actions are valid
+        return mu, np.full(n_evals, np.inf)

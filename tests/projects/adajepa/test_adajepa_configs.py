@@ -27,15 +27,18 @@ def test_train_config_composes():
 
 def test_plan_config_composes():
     cfg = make_cfg("plan", ["ckpt_path=/tmp/x.pt"])
-    assert cfg.planner.name == "mpc_gd"
+    assert cfg.planner.name == "gd"
+    assert cfg.agent.name == "planner"
     assert cfg.objective.mode == "last"
     assert cfg.wandb.project == "adajepa-plan"
 
 
 def test_adajepa_config_composes():
     cfg = make_cfg("adajepa", ["ckpt_path=/tmp/x.pt", "segments_path=/tmp/segments.pkl"])
-    assert cfg.planner._target_.endswith("AdaJEPAMPCPlanner")
-    assert cfg.planner.name == "adajepa_gd"
+    assert cfg.agent.name == "adajepa"
+    assert cfg.agent.per_sample is True
+    assert cfg.agent.adapt.replay_buffer == "recent5"
+    assert cfg.planner._target_.endswith("GDPlanner")
     assert cfg.objective.mode == "staged"
     assert cfg.goal_source == "segments"
     assert cfg.decode_for_viz is False
@@ -44,11 +47,12 @@ def test_adajepa_config_composes():
 def test_adajepa_config_swaps_to_cem_arm():
     cfg = make_cfg(
         "adajepa",
-        ["ckpt_path=/tmp/x.pt", "segments_path=/tmp/s.pkl", "planner=adajepa_cem"],
+        ["ckpt_path=/tmp/x.pt", "segments_path=/tmp/s.pkl", "planner=cem"],
     )
-    assert cfg.planner.name == "adajepa_cem"
-    assert cfg.planner.sub_planner._target_.endswith("CEMPlanner")
+    assert cfg.planner.name == "cem"
+    assert cfg.planner._target_.endswith("CEMPlanner")
     # the paper protocol from the primary config survives the group swap
+    assert cfg.agent.name == "adajepa"
     assert cfg.goal_source == "segments" and cfg.objective.mode == "staged"
 
 
@@ -58,11 +62,11 @@ def test_frozen_baseline_arm_override():
         [
             "ckpt_path=/tmp/x.pt",
             "segments_path=/tmp/s.pkl",
-            "planner.adapt.lr=0",
-            "planner.adapt.steps=0",
+            "agent.adapt.lr=0",
+            "agent.adapt.steps=0",
         ],
     )
-    assert cfg.planner.adapt.lr == 0 and cfg.planner.adapt.steps == 0
+    assert cfg.agent.adapt.lr == 0 and cfg.agent.adapt.steps == 0
 
 
 @pytest.mark.parametrize("name", ["train", "plan", "adajepa"])
