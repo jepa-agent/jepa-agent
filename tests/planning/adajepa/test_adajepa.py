@@ -15,7 +15,7 @@ import planning_helpers as ph  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
 from jepa_agent.planning.adajepa.mpc import AdaJEPAMPCPlanner  # noqa: E402
-from jepa_agent.planning.adajepa.tta import AdaJEPATrainer  # noqa: E402
+from jepa_agent.agents.adajepa import AdaJEPATrainer  # noqa: E402
 from jepa_agent.planning.evaluator import PlanEvaluator  # noqa: E402
 
 T = 3  # actions per segment

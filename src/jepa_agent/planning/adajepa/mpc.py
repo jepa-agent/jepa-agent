@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
-from jepa_agent.planning.adajepa.tta import AdaJEPATrainer
+from jepa_agent.agents.adajepa import AdaJEPATrainer
 from jepa_agent.planning.planners.mpc import MPCPlanner, _cuda_sync
 
 

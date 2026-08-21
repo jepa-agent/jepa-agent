@@ -11,10 +11,9 @@ Batch semantics: a strategy sees the episode's *pooled* batch feedback. The
 AdaJEPA paper protocol adapts each trajectory independently — that is a
 driver-level choice (batch-1 episodes per task), not a strategy feature.
 
-The AdaJEPA implementation (wrapping the existing
-:class:`~jepa_agent.planning.adajepa.tta.AdaJEPATrainer` with its replay
-buffer and finetune cadence) lands with the migration that moves the MPC
-planners onto agents.
+The AdaJEPA implementation is :class:`~jepa_agent.agents.adajepa.AdaJEPAAdaptation`
+(a replay buffer and finetune cadence around
+:class:`~jepa_agent.agents.adajepa.AdaJEPATrainer`).
 """
 
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable

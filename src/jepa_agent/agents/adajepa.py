@@ -1,17 +1,35 @@
-"""Test-time adaptation of the world model on observed trajectory segments.
+"""Test-time adaptation of the world model on executed trajectory segments.
 
-Uses the same 1-step latent prediction loss as training
-(:func:`jepa_agent.losses.prediction.prediction_loss`), applied in a sliding
-window over segments the planner has executed. Defaults follow the paper: one
-adaptation step on the predictor's last transformer layer and the encoder's head.
+Two layers on purpose (docs/design/agents.md, "Adaptation"):
+
+- :class:`AdaJEPATrainer` — the weight-update mechanics: parameter subsets via
+  the components' ``tta_parameters()`` accessors, snapshot/restore, and the
+  same 1-step latent prediction loss as training
+  (:func:`jepa_agent.losses.prediction.prediction_loss`) in a sliding window.
+  Defaults follow the paper: one adaptation step on the predictor's last
+  transformer layer and the encoder's head.
+- :class:`AdaJEPAAdaptation` — the episode-scoped protocol behind the agent's
+  ``adapt`` verb (:class:`~jepa_agent.agents.adaptation.Adaptation`): a replay
+  buffer of executed segments (``recent<N>``/``hard<N>`` trimming), a finetune
+  cadence counted in replans, and weight restoration at episode boundaries.
+
+The variation axis for continual learning is the strategy: a never-reset
+learner or a cross-episode buffer is a new ``Adaptation`` over the same
+trainer. The paper's per-trajectory independent adaptation is the driver-level
+batch-1 protocol, not logic here.
 """
 
 import logging
+import re
+import time
 from typing import Any
 
+import numpy as np
 import torch
 
+from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
+from jepa_agent.envs.core import Feedback
 from jepa_agent.losses.prediction import prediction_loss
 from jepa_agent.losses.targets import OnlineTarget
 
@@ -222,3 +240,143 @@ class AdaJEPATrainer:
             z_pred = self.wm.predict(z_src)
             losses.append(prediction_loss(z_pred, z_tgt, self.wm.conditioner).total)
         return torch.stack(losses).mean()
+
+
+def _parse_replay_buffer(cfg: Any) -> tuple[str | None, int]:
+    """false -> keep all segments; 'recent<N>' keeps the last N;
+    'hard<N>' keeps the N with the highest prediction loss."""
+    if not cfg:
+        return None, 0
+    m = re.match(r"(recent|hard)(\d+)$", str(cfg))
+    if not m:
+        raise ValueError(
+            f"Invalid replay_buffer: {cfg!r}; expected false, 'recent<N>', or 'hard<N>'"
+        )
+    return m.group(1), int(m.group(2))
+
+
+def _cuda_sync() -> None:
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+
+
+class AdaJEPAAdaptation:
+    """Finetune the world model on executed segments between replans.
+
+    ``on_feedback`` turns each executed block into a training segment (the
+    env-stride feedback frames subsampled to the frameskip stride, aligned
+    with the executed fs actions), maintains the replay buffer, and runs the
+    trainer every ``finetune_every`` replans. ``begin_episode`` restores the
+    pre-adaptation weights and clears all protocol state, so every episode
+    adapts independently from the same snapshot.
+    """
+
+    def __init__(
+        self,
+        wm: Any,  # a WorldModel whose encoder/predictor implement tta_parameters()
+        preprocessor: Preprocessor,
+        frameskip: int,
+        *,
+        lr: float = 5e-4,
+        steps: int = 1,
+        optimizer: str = "adam",
+        finetune_every: int = 1,
+        replay_buffer: Any = False,
+        finetune_encoder: bool = True,
+        last_layer_only: bool = True,
+        encoder_lr: float | None = None,
+        encoder_last_layer_only: bool = True,
+    ) -> None:
+        if finetune_every < 1:
+            raise ValueError(f"finetune_every must be >= 1, got {finetune_every}")
+        self.preprocessor = preprocessor
+        self.frameskip = frameskip
+        self.finetune_every = finetune_every
+        self.replay_mode, self.replay_size = _parse_replay_buffer(replay_buffer)
+        self.trainer = AdaJEPATrainer(
+            wm=wm,
+            lr=lr,
+            steps=steps,
+            optimizer_name=optimizer,
+            finetune_encoder=finetune_encoder,
+            last_layer_only=last_layer_only,
+            encoder_lr=encoder_lr,
+            encoder_last_layer_only=encoder_last_layer_only,
+        )
+        self._obs_buffer: list[dict[str, torch.Tensor]] = []
+        self._act_buffer: list[torch.Tensor] = []
+        self._segment_scores: list[float] = []
+        self._num_replans = 0
+
+    def begin_episode(self) -> None:
+        """Episode boundary: restore the pre-adaptation weights and clear the
+        replay buffer and cadence counter (independent adaptation)."""
+        self.trainer.reset()
+        self._obs_buffer, self._act_buffer, self._segment_scores = [], [], []
+        self._num_replans = 0
+
+    def restore(self) -> None:
+        """Restore the pre-adaptation weights without touching protocol state.
+        The evaluation layer calls this after the last episode so final
+        metrics come from the model exactly as it entered planning."""
+        self.trainer.reset()
+
+    def on_feedback(self, executed: torch.Tensor, feedback: Feedback) -> dict[str, Any] | None:
+        obs_seq, act_seq = self._extract_segment(executed, feedback)
+        self._obs_buffer.append(obs_seq)
+        self._act_buffer.append(act_seq)
+        self._trim_buffer()
+        self._num_replans += 1
+        if self._num_replans % self.finetune_every:
+            return None
+        _cuda_sync()
+        t0 = time.perf_counter()
+        # hard-buffer segments are non-contiguous, so they cannot be merged.
+        merge = self.replay_mode != "hard"
+        step_losses = self.trainer.finetune(self._obs_buffer, self._act_buffer, merge=merge)
+        if self.replay_mode == "hard":
+            self._segment_scores = self.trainer.score_segments(self._obs_buffer, self._act_buffer)
+        _cuda_sync()
+        return {
+            "adajepa/pred_loss": step_losses[-1] if step_losses else 0.0,
+            "adajepa/step_losses": step_losses,
+            "t_adajepa_s": time.perf_counter() - t0,
+        }
+
+    def _extract_segment(
+        self, executed: torch.Tensor, feedback: Feedback
+    ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
+        """Env-stride feedback frames -> frameskip stride: T + 1 frames aligned
+        with the T executed fs actions."""
+        num_frames = next(iter(feedback.obs.values())).shape[1]
+        expected = executed.shape[1] * self.frameskip + 1
+        if num_frames != expected:
+            raise ValueError(
+                f"feedback has {num_frames} env-stride frames for {executed.shape[1]} executed "
+                f"fs actions at frameskip={self.frameskip}; expected {expected}"
+            )
+        obs_chunk = {
+            key: np.asarray(value)[:, :: self.frameskip] for key, value in feedback.obs.items()
+        }
+        return self.preprocessor.transform_obs(obs_chunk), executed.detach().cpu()
+
+    def _trim_buffer(self) -> None:
+        """Prune the replay buffer in place, mirroring the trim the paper's
+        planning loop applied before each finetune."""
+        obs_buffer, act_buffer = self._obs_buffer, self._act_buffer
+        scores = self._segment_scores
+        if not self.replay_mode or len(obs_buffer) <= self.replay_size:
+            return
+        if self.replay_mode == "recent" or not scores:
+            del obs_buffer[: -self.replay_size]
+            del act_buffer[: -self.replay_size]
+            self._segment_scores = scores[-self.replay_size :]
+            return
+        # hard: keep top-N by previous scores; newest (unscored) segments always kept.
+        scores = scores + [float("inf")] * (len(obs_buffer) - len(scores))
+        top_idx = sorted(
+            sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[: self.replay_size]
+        )
+        obs_buffer[:] = [obs_buffer[i] for i in top_idx]
+        act_buffer[:] = [act_buffer[i] for i in top_idx]
+        self._segment_scores = [scores[i] for i in top_idx]
