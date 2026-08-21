@@ -27,7 +27,7 @@ import numpy as np
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from jepa_agent.action_space import ActionSpaceSpec
+from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.agents.adajepa import AdaJEPAAdaptation
 from jepa_agent.agents.base import ObsGoal
 from jepa_agent.agents.episode import BatchEpisode, run_episode

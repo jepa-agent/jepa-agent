@@ -2,7 +2,7 @@
 
 A thin orchestration layer — model composition lives in
 :func:`~jepa_agent.models.build.build_world_model`, loss math in the model and
-:mod:`jepa_agent.training.losses`, and checkpoints in :mod:`jepa_agent.checkpoint`.
+:mod:`jepa_agent.training.losses`, and checkpoints in :mod:`jepa_agent.models.checkpoint`.
 This module also owns the training-adjacent utilities: the per-component
 optimizers, the epoch metric accumulator, and config-driven wandb setup.
 
@@ -34,9 +34,9 @@ from accelerate import Accelerator
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
-from jepa_agent.checkpoint import load_checkpoint, save_checkpoint
 from jepa_agent.data.trajdict import slice_trajdict_with_t
 from jepa_agent.models.build import build_world_model
+from jepa_agent.models.checkpoint import load_checkpoint, save_checkpoint
 from jepa_agent.models.world_model import WorldModel
 from jepa_agent.planning.planners.base import NullRun, RunLogger
 from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples

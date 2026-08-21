@@ -2,7 +2,7 @@
 
 A flat planner is a pure optimizer over one plan (docs/design/agents.md,
 "Context and goals"): it holds the world model (with its preprocessor), the
-objective, and the :class:`~jepa_agent.action_space.ActionSpaceSpec` — no
+objective, and the :class:`~jepa_agent.agents.action_space.ActionSpaceSpec` — no
 loop, no env, no evaluator. Env feedback reaches a planner only through the
 :class:`~jepa_agent.agents.base.Context` the agent builds; actions are
 evaluated in the env by the eval layer, once per episode.
@@ -14,7 +14,7 @@ from typing import Any, Protocol, runtime_checkable
 import numpy as np
 import torch
 
-from jepa_agent.action_space import ActionSpaceSpec
+from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.agents.base import Context, Goal, ObsGoal
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict

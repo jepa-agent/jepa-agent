@@ -20,7 +20,7 @@ silently floor. Tensors keep plain names (``actions``, ``executed``) and are
 always frameskip actions; bare ``frameskip`` is always the integer ratio.
 Each side speaks its native currency — the model side normalized fs actions,
 the env raw env actions — and the
-:class:`~jepa_agent.action_space.ActionSpaceSpec` is the single converter,
+:class:`~jepa_agent.agents.action_space.ActionSpaceSpec` is the single converter,
 applied here at the driver seam.
 
 Three verbs for three things: the world model *imagines* (``wm.rollout``,
@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 import numpy as np
 import torch
 
-from jepa_agent.action_space import ActionSpaceSpec
+from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.envs.core import Feedback, ObsDict
 
 if TYPE_CHECKING:

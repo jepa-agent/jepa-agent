@@ -5,7 +5,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from jepa_agent.action_space import ActionSpaceSpec  # noqa: E402
+from jepa_agent.agents.action_space import ActionSpaceSpec  # noqa: E402
 
 
 def make_spec():

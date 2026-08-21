@@ -81,7 +81,7 @@ def test_gd_warm_start_keeps_prefix():
 def test_gd_zero_init_is_the_env_noop():
     """sample_type=zero seeds with normalize(0_env) = spec.fs_noop, matching
     the legacy zeros -> normalize -> flatten path bitwise."""
-    from jepa_agent.action_space import ActionSpaceSpec
+    from jepa_agent.agents.action_space import ActionSpaceSpec
 
     spec = ActionSpaceSpec(
         frameskip=1,

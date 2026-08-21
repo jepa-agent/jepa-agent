@@ -114,7 +114,7 @@ to run vision-only ablations.
 
 ## Checkpoints (format v1)
 
-`jepa_agent/checkpoint.py` — `torch.load(weights_only=True)`-safe payloads:
+`jepa_agent/models/checkpoint.py` — `torch.load(weights_only=True)`-safe payloads:
 per-component `state_dicts`, the resolved `model` config node as YAML,
 `action_dim`/`proprio_dim`, optional per-optimizer states, and free-form
 `meta` (epoch, frameskip, wandb run id). `load_world_model(path)` rebuilds via

@@ -4,8 +4,12 @@ torch = pytest.importorskip("torch")
 
 from hydra import compose, initialize_config_module  # noqa: E402
 
-from jepa_agent.checkpoint import load_checkpoint, load_world_model, save_checkpoint  # noqa: E402
 from jepa_agent.models import build_world_model  # noqa: E402
+from jepa_agent.models.checkpoint import (  # noqa: E402
+    load_checkpoint,
+    load_world_model,
+    save_checkpoint,
+)
 
 ACTION_DIM, PROPRIO_DIM = 2, 7
 

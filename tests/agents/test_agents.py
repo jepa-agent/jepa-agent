@@ -9,7 +9,7 @@ pytest.importorskip("tqdm")
 
 import numpy as np  # noqa: E402
 
-from jepa_agent.action_space import ActionSpaceSpec  # noqa: E402
+from jepa_agent.agents.action_space import ActionSpaceSpec  # noqa: E402
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E402
 from jepa_agent.agents.base import BaseAgent, Context, ObsGoal, TextGoal  # noqa: E402
 from jepa_agent.agents.episode import BatchEpisode, EnvLike, run_episode  # noqa: E402

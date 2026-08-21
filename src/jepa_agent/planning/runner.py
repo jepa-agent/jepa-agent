@@ -11,7 +11,6 @@ import hydra
 import torch
 from omegaconf import DictConfig, OmegaConf
 
-from jepa_agent.checkpoint import load_world_model
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub
 from jepa_agent.data.transforms import default_transform
 from jepa_agent.envs.registration import make_env
@@ -23,6 +22,7 @@ from jepa_agent.envs.shifts import (
     VisualShift,
 )
 from jepa_agent.envs.vector import AsyncVectorAgentEnv, SyncVectorAgentEnv, VectorAgentEnv
+from jepa_agent.models.checkpoint import load_world_model
 from jepa_agent.planning.session import PlanningSession
 
 log = logging.getLogger(__name__)

@@ -11,7 +11,7 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
-from jepa_agent.checkpoint import load_world_model  # noqa: E402
+from jepa_agent.models.checkpoint import load_world_model  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
 
 SMOKE_OVERRIDES = [

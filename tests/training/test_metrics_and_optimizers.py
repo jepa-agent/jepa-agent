@@ -6,10 +6,10 @@ from types import SimpleNamespace  # noqa: E402
 
 import training_helpers as th  # noqa: E402
 
-from jepa_agent.training.losses import StopGradTarget  # noqa: E402
 from jepa_agent.models import FeatureConcat, WorldModel  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
 from jepa_agent.planning.planners.base import NullRun  # noqa: E402
+from jepa_agent.training.losses import StopGradTarget  # noqa: E402
 from jepa_agent.training.trainer import (  # noqa: E402
     MetricAccumulator,
     build_optimizers,

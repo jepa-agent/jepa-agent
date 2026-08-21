@@ -12,6 +12,7 @@ import pytest
 torch = pytest.importorskip("torch")
 import torch.nn.functional as F  # noqa: E402
 
+from jepa_agent.models.conditioning import FeatureConcat, TokenConcat  # noqa: E402
 from jepa_agent.training.losses import (  # noqa: E402
     Curvature,
     LossContext,
@@ -20,7 +21,6 @@ from jepa_agent.training.losses import (  # noqa: E402
     VICReg,
     prediction_loss,
 )
-from jepa_agent.models.conditioning import FeatureConcat, TokenConcat  # noqa: E402
 
 B, T, P, D = 2, 5, 4, 6
 

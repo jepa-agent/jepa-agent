@@ -70,14 +70,14 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   (`ObsGoal`, `TextGoal`); `Adaptation` as the composable test-time-learning
   strategy behind the `adapt` verb; `PlannerAgent` (typed `PlannerLike` seam,
   `Context` conditioning) driving any flat planner; and
-  `jepa_agent.action_space.ActionSpaceSpec` as the single model↔env action
+  `jepa_agent.agents.action_space.ActionSpaceSpec` as the single model↔env action
   converter. Design: `docs/design/agents.md`.
 - `jepa_agent.envs`: the goal-conditioned episode surface — `prepare(seed,
   init_state, goal=None)` binds the episode triple (env-side goal is
   format-open) and `step(env_actions) -> Feedback` steps incrementally,
   returning obs frames plus a success verdict checked at every state of the
   block; states, rewards, and infos never leave the env.
-- `jepa_agent.metrics`: image-quality metrics (`eval_images` — l1/mse/psnr/ssim/
+- `jepa_agent.training.metrics`: image-quality metrics (`eval_images` — l1/mse/psnr/ssim/
   lpips) on `[-1, 1]` frame batches, replacing the never-copied vendored
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
   scikit-image PSNR/SSIM. Requires the `[eval]` extra.
@@ -138,7 +138,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   adaptation-side config choice, `select_params` modes, never a component
   method) and the `AdaJEPAAdaptation` strategy with `recent<N>`/`hard<N>`
   replay buffers and the `finetune_every` cadence.
-- `jepa_agent.checkpoint`: state-dict-only checkpoint schema v1
+- `jepa_agent.models.checkpoint`: state-dict-only checkpoint schema v1
   (`torch.load(weights_only=True)`-safe) with per-component payloads, optimizer
   states, and a config snapshot for rebuild-on-load.
 - `jepa_agent.envs.pusht`: the PushT/PushObj environment (physics preserved

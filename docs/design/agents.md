@@ -65,7 +65,7 @@ config key `n_taken_env_steps`). Tensors keep plain names (`actions`,
 `executed`) and are always frameskip actions; bare `frameskip` is always the
 integer ratio. Each side speaks its native currency — the model side
 normalized fs actions, the env raw env actions — and `ActionSpaceSpec`
-(`jepa_agent/action_space.py`) is the single converter, applied at the
+(`jepa_agent/agents/action_space.py`) is the single converter, applied at the
 driver seam:
 
 ```python

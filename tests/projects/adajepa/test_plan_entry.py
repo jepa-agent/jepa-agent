@@ -21,8 +21,8 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
-from jepa_agent.checkpoint import save_checkpoint  # noqa: E402
 from jepa_agent.models.build import build_world_model  # noqa: E402
+from jepa_agent.models.checkpoint import save_checkpoint  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.env]
 

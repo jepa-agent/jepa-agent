@@ -2,8 +2,9 @@
 
 Loss structure (see ``forward``):
 
-- 1-step latent prediction MSE on visual+proprio dims (:mod:`jepa_agent.training.losses.prediction`),
-  with targets built by a swappable :class:`~jepa_agent.training.losses.targets.TargetStrategy`.
+- 1-step latent prediction MSE on visual+proprio dims
+  (:mod:`jepa_agent.training.losses.prediction`), with targets built by a
+  swappable :class:`~jepa_agent.training.losses.targets.TargetStrategy`.
 - A dict of :class:`~jepa_agent.training.losses.regularizers.Regularizer` terms.
 - Decoder reconstruction on **detached** latents, so reconstruction never shapes
   the representation. The prediction-branch decoder loss is logged but NOT part
@@ -19,10 +20,10 @@ from einops import rearrange
 from torch import nn
 from torchvision import transforms
 
+from jepa_agent.models.conditioning import ActionConditioner
 from jepa_agent.training.losses.prediction import prediction_loss
 from jepa_agent.training.losses.regularizers import LossContext, Regularizer
 from jepa_agent.training.losses.targets import TargetStrategy
-from jepa_agent.models.conditioning import ActionConditioner
 
 log = logging.getLogger(__name__)
 

@@ -3,7 +3,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("skimage")
 
-from jepa_agent import metrics  # noqa: E402
+from jepa_agent.training import metrics  # noqa: E402
 
 
 def make_pair(seed=0, b=2, hw=64):
