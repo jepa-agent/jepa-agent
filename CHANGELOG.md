@@ -8,6 +8,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- `PushTAgentEnv` composes its gymnasium sim (`.sim`) instead of inheriting
+  it, retiring the `step = BaseEnvWrapper.step` MRO pin; the gymnasium ids
+  (`jepa_agent/PushT-v0`, `jepa_agent/PushObj-v0`) now expose the raw
+  `PushTEnv`, and the async vectorizer's worker shim adapts `AgentEnv`s to
+  the gymnasium surface (spaces read from the composed sim). Sim attributes
+  move accordingly (`env.shape` -> `env.sim.shape`, etc.).
 - Package layout consolidation: planners move to `jepa_agent.planning.planners`
   (`base`/`gd`/`cem`/`mpc` + `adajepa/`, config `_target_`s updated);
   `planning/goals.py` is renamed `planning/tasks.py` (it samples the eval task

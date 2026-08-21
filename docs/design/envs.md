@@ -44,8 +44,13 @@ ShiftSpec(
 
 ## Gymnasium integration
 
-- Register under a namespace: `jepa_agent/PushT-v0` via `gymnasium.register`.
-- Wrappers layer above `gymnasium.Env` (5-tuple `step`, `reset(seed=...)`).
+- Register under a namespace: `jepa_agent/PushT-v0` via `gymnasium.register`
+  (the id exposes the raw sim, e.g. `PushTEnv`).
+- Agent-env wrappers COMPOSE their gymnasium-style sim (`.sim`), never inherit
+  it: the episode-facing `step` (Feedback semantics) and the sim's 5-tuple
+  gym `step` must not share a class. The async vectorizer's worker shim
+  adapts the wrapper back to the gymnasium surface, reading the composed
+  sim's spaces.
 - Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`; runtime MJCF
   generation uses `mujoco.MjSpec` (dynamics-shift knobs live there).
 

@@ -114,4 +114,4 @@ def test_envs_actually_differ_across_indices(sync_env):
 
 def test_update_env_per_index(sync_env):
     sync_env.update_env([{"shape": "L"}, {"shape": "Z"}, {"shape": "T"}])
-    assert [e.shape for e in sync_env.envs] == ["L", "Z", "T"]
+    assert [e.sim.shape for e in sync_env.envs] == ["L", "Z", "T"]

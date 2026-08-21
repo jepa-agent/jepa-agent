@@ -8,7 +8,7 @@ dataset/goal segments and the shape shifts exercised at eval time.
 
 | | |
 |---|---|
-| registry names | `pusht`, `pushobj` (gymnasium: `jepa_agent/PushT-v0`, `jepa_agent/PushObj-v0`) |
+| registry names | `pusht`, `pushobj` (gymnasium ids for the raw sim: `jepa_agent/PushT-v0`, `jepa_agent/PushObj-v0`) |
 | state | `[agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]` — velocities with `with_velocity=true` |
 | action | 2-D agent target position (PD-controlled), pixel space |
 | observation | `visual` uint8 HWC (`render_size`, default 224), `proprio` = agent position (+velocity) |

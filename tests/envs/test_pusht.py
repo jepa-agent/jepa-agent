@@ -55,7 +55,7 @@ def test_physics_moves_the_agent():
 def test_shape_shift_changes_block():
     base = make()
     shifted = make(shift=ShiftSpec(shape=ShapeShift(shape="L")))
-    assert shifted.shape == "L"
+    assert shifted.sim.shape == "L"
     init, _ = base.sample_random_init_goal_states(seed=5)
     obs_t, _ = base.prepare(seed=5, init_state=init)
     obs_l, _ = shifted.prepare(seed=5, init_state=init)
@@ -82,7 +82,7 @@ def test_update_env_applies_at_next_prepare():
     env.update_env({"shape": "square", "color": "Crimson"})
     init, _ = env.sample_random_init_goal_states(seed=2)
     env.prepare(seed=2, init_state=init)
-    assert env.shape == "square"
+    assert env.sim.shape == "square"
 
 
 class TestSuccessCriterion:

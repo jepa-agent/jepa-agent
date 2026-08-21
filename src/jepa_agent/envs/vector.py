@@ -189,19 +189,31 @@ class SyncVectorAgentEnv:
                 close()
 
 
-class _IndexedCalls(gymnasium.Wrapper):
+class _IndexedCalls(gymnasium.Env):
     """Worker-side shim: batched args come in, this env's row goes through.
 
     ``AsyncVectorEnv.call`` broadcasts identical arguments to every worker;
     without this slicing every worker would run env 0's seed and actions.
+    Adapts an ``AgentEnv`` (which composes its gymnasium sim rather than
+    inheriting it) to the surface ``AsyncVectorEnv`` requires: the spaces come
+    from the composed sim, and only the ``*_batched`` methods below are ever
+    called through the worker pipe.
     """
 
-    def __init__(self, env: gymnasium.Env, index: int) -> None:
-        super().__init__(env)
+    def __init__(self, env: AgentEnv, index: int) -> None:
+        self._agent_env = env
         self._index = index
+        sim: Any = getattr(env, "sim", env)
+        self.observation_space = sim.observation_space
+        self.action_space = sim.action_space
 
     def _me(self) -> Any:
-        return self.env
+        return self._agent_env
+
+    def close(self) -> None:
+        close = getattr(self._agent_env, "close", None)
+        if close is not None:
+            close()
 
     def sample_random_init_goal_states_batched(
         self, seeds: Sequence[int]
@@ -239,11 +251,10 @@ class _IndexedCalls(gymnasium.Wrapper):
 class AsyncVectorAgentEnv:
     """Subprocess vectorization built on ``gymnasium.vector.AsyncVectorEnv``.
 
-    ``env_fns`` must build gymnasium-compatible envs that also satisfy
-    ``AgentEnv`` (e.g. :class:`PushTAgentEnv`). Batched planners (GD/CEM,
-    non-adaptive MPC) roll out all episodes concurrently through this class.
-    ``sub_env`` is not supported — per-sample planners should use
-    :class:`SyncVectorAgentEnv`.
+    ``env_fns`` must build ``AgentEnv``s whose composed sim exposes gymnasium
+    spaces (e.g. :class:`PushTAgentEnv`). Batched protocols roll out all
+    episodes concurrently through this class. ``sub_env`` is not supported —
+    the per-sample protocol should use :class:`SyncVectorAgentEnv`.
     """
 
     def __init__(self, env_fns: Sequence[Callable[[], Any]]) -> None:

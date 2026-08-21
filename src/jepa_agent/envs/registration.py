@@ -83,9 +83,11 @@ register_env("tworoom", _tworoom_factory)
 register_env("point_maze", _point_maze_factory)
 register_env("point_maze_medium", _point_maze_medium_factory)
 
+# The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
+# is not itself a gymnasium.Env).
 for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
     gymnasium.register(
         id=_gym_id,
-        entry_point="jepa_agent.envs.pusht.wrapper:PushTAgentEnv",
+        entry_point="jepa_agent.envs.pusht.env:PushTEnv",
         disable_env_checker=True,
     )
