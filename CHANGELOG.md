@@ -23,13 +23,19 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `jepa_agent.agents`: the agent interface (design PR — interfaces only, the
   existing planners remain the production path). Agents are verbs
   (`reset`/`act`/`adapt`/`should_stop`); `run_episode` is the stateless driver
-  alternating them with the executor, holding loop state in an explicit
-  `BatchEpisode` (preallocated action buffer, done flags, last obs) that
-  `act(episode)` reads and executors replay from; format-open `Goal` types
-  (`ObsGoal`, `TextGoal`); the `Executor` protocol as the privileged execution
-  boundary; `Adaptation` as the composable test-time-learning strategy behind
-  the `adapt` verb; and `PlannerAgent` (typed `PlannerLike` seam) driving any
-  flat planner. Design: `docs/design/agents.md`.
+  alternating them with a goal-conditioned env, holding loop state in an
+  explicit `BatchEpisode` (cursor-written preallocated buffers, fs-stride obs
+  retention, sticky done) that `act(episode)` reads; format-open `Goal` types
+  (`ObsGoal`, `TextGoal`); `Adaptation` as the composable test-time-learning
+  strategy behind the `adapt` verb; `PlannerAgent` (typed `PlannerLike` seam,
+  `Context` conditioning) driving any flat planner; and
+  `jepa_agent.action_space.ActionSpaceSpec` as the single model↔env action
+  converter. Design: `docs/design/agents.md`.
+- `jepa_agent.envs`: the goal-conditioned episode surface — `prepare(seed,
+  init_state, goal=None)` binds the episode triple (env-side goal is
+  format-open) and `step(env_actions) -> Feedback` steps incrementally,
+  returning obs frames plus a success verdict checked at every state of the
+  block; states, rewards, and infos never leave the env.
 - `jepa_agent.metrics`: image-quality metrics (`eval_images` — l1/mse/psnr/ssim/
   lpips) on `[-1, 1]` frame batches, replacing the never-copied vendored
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and

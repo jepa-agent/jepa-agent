@@ -48,10 +48,12 @@ class ActionSpaceSpec:
 
     def to_env(self, actions: torch.Tensor) -> np.ndarray:
         """(B, T_fs, action_dim) normalized fs actions -> (B, T_fs * frameskip,
-        env_action_dim) raw env actions."""
+        env_action_dim) raw env actions. Device-agnostic: the stats follow
+        ``actions`` (a GPU planner's output lands here directly)."""
         env = rearrange(actions, "b t (f d) -> b (t f) d", f=self.frameskip)
-        env = env * torch.as_tensor(self.action_std) + torch.as_tensor(self.action_mean)
-        return env.cpu().numpy()
+        std = torch.as_tensor(self.action_std, dtype=env.dtype, device=env.device)
+        mean = torch.as_tensor(self.action_mean, dtype=env.dtype, device=env.device)
+        return (env * std + mean).cpu().numpy()
 
     def to_fs(self, env_actions: np.ndarray) -> torch.Tensor:
         """Inverse of :meth:`to_env`."""

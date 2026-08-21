@@ -152,14 +152,14 @@ class BaseAgent(ABC):
     def act(self, episode) -> Tensor    # (B, n_taken_fs_actions, action_dim); abstract.
                                         #   Reactive agents read episode.last_obs;
                                         #   history-conditioned agents read the
-                                        #   executed ground truth — each agent is
-                                        #   explicit about what it reads
+                                        #   executed ground truth. Convention: never
+                                        #   condition on done / metrics / logs
     def reset(self, goal) -> None       # fresh episodes; default body begins the
                                         #   adaptation's episode scope; subclasses
                                         #   raise TypeError on unsupported goals
-    def adapt(self, proposed, executed, feedback) -> dict | None
-                                        # what act returned / what ran (done rows
-                                        #   masked) / the env's response; default:
+    def adapt(self, executed, feedback) -> dict | None
+                                        # what ran (done rows masked) + the env's
+                                        #   response; default:
                                         #   adaptation.on_feedback(...)
     def should_stop(self) -> bool       # optional self-termination
 ```

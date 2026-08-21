@@ -318,6 +318,11 @@ def test_planner_agent_warm_start_and_goals():
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0
 
 
+def test_n_taken_fs_actions_must_be_positive():
+    with pytest.raises(ValueError, match="must be >= 1"):
+        PlannerAgent(ScriptedContextPlanner(horizon_fs_actions=3), n_taken_fs_actions=0)
+
+
 def test_planner_agent_n_taken_fs_actions_must_fit_horizon():
     sub = ScriptedContextPlanner(horizon_fs_actions=3)
     with pytest.raises(ValueError, match="horizon"):

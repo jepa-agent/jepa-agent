@@ -82,6 +82,8 @@ class BaseAgent(ABC):
     :func:`~jepa_agent.agents.episode.run_episode`, never here."""
 
     def __init__(self, n_taken_fs_actions: int, adaptation: Adaptation | None = None) -> None:
+        if n_taken_fs_actions < 1:
+            raise ValueError(f"n_taken_fs_actions must be >= 1, got {n_taken_fs_actions}")
         #: frameskip actions executed per replan (= per act() call)
         self.n_taken_fs_actions = n_taken_fs_actions
         self.adaptation: Adaptation = adaptation if adaptation is not None else NullAdaptation()
