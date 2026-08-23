@@ -40,9 +40,12 @@ envs-maze = [
     "mujoco>=3.2",
 ]
 # ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering — GPU nodes only).
+# cv2 comes as opencv-python-headless: the GUI build mani_skill declares is
+# excluded below so `import cv2` never needs libGL (CI, login nodes).
 envs-maniskill = [
     "gymnasium>=1.0",
     "mani_skill>=3.0.0b21",
+    "opencv-python-headless>=4.10",
 ]
 train = [
     "torch>=2.6",
@@ -75,6 +78,10 @@ dev = [
 # The lockfile was resolved with pre-releases allowed (mani_skill ships as 3.0.0bN);
 # pinning the mode here keeps `uv sync`/`uv lock` from re-resolving under the default.
 prerelease = "allow"
+# mani_skill depends on GUI opencv-python, which shadows the headless build and
+# makes every `import cv2` require libGL. The impossible marker drops it from the
+# resolution; opencv-python-headless (envs-pusht / envs-maniskill) provides cv2.
+override-dependencies = ["opencv-python; sys_platform == 'never'"]
 
 [tool.hatch.version]
 path = "src/jepa_agent/__init__.py"
