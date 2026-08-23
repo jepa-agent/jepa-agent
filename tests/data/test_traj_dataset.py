@@ -102,6 +102,40 @@ def test_split_and_subset_passthrough():
         random_split_traj(base, [5, 3])
 
 
+class FastPathTrajDataset(SyntheticTrajDataset):
+    """Adds the ``get_frames`` capability so slicers take the fast path —
+    the path that reads the dataset by ATTRIBUTE access, which TrajSubset
+    forwards to its parent unmapped."""
+
+    def get_frames(self, idx, frames):
+        obs, act, state, info = self[idx]
+        frames = list(frames)
+        return (
+            {key: val[frames] for key, val in obs.items()},
+            act[frames],
+            state[frames],
+            info,
+        )
+
+
+def test_subset_slicer_reads_its_own_episodes():
+    # Regression: with a random split, each slicer must read only the parent
+    # episodes belonging to ITS subset — the fast path used to read parent
+    # episodes 0..len(subset)-1, overlapping train and val.
+    np.random.seed(0)  # noqa: NPY002 -- slicer permutation reads the global RNG
+    dset = FastPathTrajDataset(n_traj=10, length=10)
+    train, val = split_traj_datasets(dset, train_fraction=0.5, random_seed=42)
+    for subset in (train, val):
+        allowed = {int(i) for i in subset.indices}
+        slicer = TrajSlicerDataset(subset, num_frames=2, frameskip=1)
+        seen = set()
+        for k in range(len(slicer)):
+            obs, _act, _state = slicer[k]
+            seen.add(int(obs["proprio"][0, 0].item()) // 100)  # value encodes traj id
+        assert seen == allowed
+    assert set(map(int, train.indices)).isdisjoint(map(int, val.indices))
+
+
 def test_get_train_val_sliced():
     np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
     _train, _val, train_slices, val_slices = get_train_val_sliced(

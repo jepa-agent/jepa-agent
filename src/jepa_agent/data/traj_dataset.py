@@ -87,6 +87,15 @@ class TrajSlicerDataset(TrajDataset):
     def __getitem__(self, idx: int):
         i, start, end = self.slices[idx]
         ds: Any = self.dataset  # capability dispatch below is structural, not typed
+        # The fast paths below reach the dataset through ATTRIBUTE access, which
+        # TrajSubset forwards to its parent unmapped (only item access maps
+        # through Subset.__getitem__) — so resolve split indices once here and
+        # read the parent directly. Without this, train/val slicers over a
+        # random split both read parent episodes 0..len(subset)-1: overlapping
+        # splits with window bounds from a different episode.
+        while isinstance(ds, TrajSubset):
+            i = ds.indices[i]
+            ds = ds.dataset
         if hasattr(ds, "load_visual_frames"):
             frame_idx = list(range(start, end, self.frameskip))
             visual = ds.load_visual_frames(i, frame_idx)
