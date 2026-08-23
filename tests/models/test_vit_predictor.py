@@ -40,7 +40,10 @@ def test_causality():
     x = torch.randn(1, 12, 16)
     y1 = predictor(x)
     x2 = x.clone()
-    x2[:, 8:, :] += 10.0  # perturb the last frame's patches
+    # Perturb one feature dim of the last frame's patches. A uniform shift
+    # across all dims would be cancelled exactly by the first LayerNorm,
+    # leaving only float noise to trip the inequality below.
+    x2[:, 8:, 0] += 10.0
     y2 = predictor(x2)
     assert torch.allclose(y1[:, :8], y2[:, :8], atol=1e-6)
     assert not torch.allclose(y1[:, 8:], y2[:, 8:], atol=1e-6)

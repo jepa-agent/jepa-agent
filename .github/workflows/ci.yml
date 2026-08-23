@@ -34,7 +34,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - run: uv sync --locked
+      # mypy needs the real dependency types: with base deps only, torch/pygame
+      # degrade to Any/object, which flips warn_unused_ignores and breaks
+      # arithmetic on env attributes. Shares the uv cache with test-extras.
+      - run: uv sync --locked --all-extras
       - run: uv run mypy
 
   test:
