@@ -14,7 +14,7 @@ cosmetic.
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import torch
@@ -23,11 +23,24 @@ from einops import rearrange
 from jepa_agent.data.traj_dataset import (
     TrajDataset,
     TrajSlicerDataset,
+    TrajSubset,
     get_train_val_sliced,
 )
 from jepa_agent.envs.maniskill.state import TASKS
 
 log = logging.getLogger(__name__)
+
+
+def _split_episode_indices(manifest: dict, names: Sequence[str]) -> list[int]:
+    """Global episode indices of the named mmbench2 splits, per the manifest."""
+    ranges = {entry["split"]: entry["global_range"] for entry in manifest["episode_index_map"]}
+    indices: list[int] = []
+    for name in names:
+        if name not in ranges:
+            raise ValueError(f"Split {name!r} not in this collection; known: {sorted(ranges)}")
+        lo, hi = ranges[name]
+        indices.extend(range(lo, hi + 1))
+    return indices
 
 
 def _mean_std_guarded(data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -53,6 +66,7 @@ class ManiSkillDataset(TrajDataset):
         self.transform = transform
 
         manifest = json.loads((self.data_path / "manifest.json").read_text())
+        self.manifest = manifest
         conventions = manifest["conventions"]
         if conventions["action"] != "outgoing":
             raise ValueError(
@@ -136,10 +150,16 @@ def load_maniskill_slice_train_val(
     n_rollout: int | None = None,
     normalize_action: bool = True,
     split_ratio: float = 0.9,
+    train_splits: Sequence[str] | None = None,
+    val_splits: Sequence[str] | None = None,
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
+    """Two split modes: named mmbench2 splits (``train_splits``/``val_splits``,
+    resolved through the collection's manifest) or, when both are null, an
+    episode-level random split (ratio 0.9 @ seed 42 reproduces
+    temporal-straightening's 252/28 partition)."""
     dset = ManiSkillDataset(
         env_name=env_name,
         data_path=data_path,
@@ -147,14 +167,24 @@ def load_maniskill_slice_train_val(
         transform=transform,
         normalize_action=normalize_action,
     )
-    # The default split seed (42) with ratio 0.9 reproduces temporal-straightening's
-    # 252/28 partition on the 280-episode "-full" collections.
-    dset_train, dset_val, train_slices, val_slices = get_train_val_sliced(
-        traj_dataset=dset,
-        train_fraction=split_ratio,
-        num_frames=num_hist + num_pred,
-        frameskip=frameskip,
-    )
+    if train_splits or val_splits:
+        if not (train_splits and val_splits):
+            raise ValueError("set both train_splits and val_splits, or neither")
+        if n_rollout is not None:
+            raise ValueError("n_rollout does not compose with named splits")
+        dset_train: TrajDataset = TrajSubset(
+            dset, _split_episode_indices(dset.manifest, train_splits)
+        )
+        dset_val: TrajDataset = TrajSubset(dset, _split_episode_indices(dset.manifest, val_splits))
+        train_slices = TrajSlicerDataset(dset_train, num_hist + num_pred, frameskip)
+        val_slices = TrajSlicerDataset(dset_val, num_hist + num_pred, frameskip)
+    else:
+        dset_train, dset_val, train_slices, val_slices = get_train_val_sliced(
+            traj_dataset=dset,
+            train_fraction=split_ratio,
+            num_frames=num_hist + num_pred,
+            frameskip=frameskip,
+        )
     datasets = {"train": train_slices, "valid": val_slices}
     traj_dset: dict[str, TrajDataset] = {"train": dset_train, "valid": dset_val}
     return datasets, traj_dset

@@ -4,7 +4,10 @@ n_rollout: null
 normalize_action: true
 # The 280-episode mmbench2 "-full" collection in the temporal-straightening layout.
 data_path: ${oc.env:DATASET_DIR,data}/maniskill/ms-pick-cube-full
-# 0.9 @ seed 42 reproduces temporal-straightening's 252/28 episode partition.
+# Named mmbench2 splits (via the manifest); null both to fall back to the
+# episode-level random split (0.9 @ seed 42 = temporal-straightening's 252/28).
+train_splits: [mixed-large]
+val_splits: [val]
 split_ratio: 0.9
 transform:
   _target_: jepa_agent.data.transforms.default_transform

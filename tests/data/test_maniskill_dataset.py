@@ -38,7 +38,11 @@ def write_collection(root, action_convention="outgoing"):
             "action_dims_on_disk": 16,
             "action_dims_real": SPEC.action_dim,
             "state_dims_on_disk": 128,
-        }
+        },
+        "episode_index_map": [
+            {"split": "mixed-large", "n_episodes": 4, "global_range": [0, 3]},
+            {"split": "val", "n_episodes": 2, "global_range": [4, 5]},
+        ],
     }
     (root / "manifest.json").write_text(json.dumps(manifest))
 
@@ -88,3 +92,36 @@ def test_loader_entry_point_slices(collection):
     assert act.shape == (3, SPEC.action_dim * 2)
     assert state.shape == (3, SPEC.state_dim)
     assert traj["train"].get_seq_length(0) == T
+
+
+def test_named_splits_resolve_through_manifest(collection):
+    slicers, traj = load_maniskill_slice_train_val(
+        transform=None,
+        env_name="maniskill_pushcube",
+        data_path=str(collection),
+        train_splits=["mixed-large"],
+        val_splits=["val"],
+        num_hist=2,
+        num_pred=1,
+    )
+    assert len(traj["train"]) == 4 and len(traj["valid"]) == 2  # type: ignore[arg-type]
+    # val subset episode 0 is global episode 4
+    obs, _act, state, _ = traj["valid"][0]
+    base = ManiSkillDataset("maniskill_pushcube", str(collection))
+    assert torch.equal(state, base.states[4])
+    with pytest.raises(ValueError, match="both"):
+        load_maniskill_slice_train_val(
+            transform=None,
+            env_name="maniskill_pushcube",
+            data_path=str(collection),
+            train_splits=["mixed-large"],
+            val_splits=None,
+        )
+    with pytest.raises(ValueError, match="not in this collection"):
+        load_maniskill_slice_train_val(
+            transform=None,
+            env_name="maniskill_pushcube",
+            data_path=str(collection),
+            train_splits=["expert"],
+            val_splits=["val"],
+        )
