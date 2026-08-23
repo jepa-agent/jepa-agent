@@ -41,7 +41,6 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
         self,
         task: str,
         image_size: int = 224,
-        camera: str | None = None,
         max_episode_steps: int = 1000,
         shift: Any = None,
     ) -> None:
@@ -51,7 +50,6 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
         self.task = task
         self.spec: TaskSpec = TASKS[task]
         self.image_size = int(image_size)
-        self.camera = camera
         # Planning episodes outrun the task's 50-step RL budget; override it.
         self.max_episode_steps = int(max_episode_steps)
         self.action_dim = self.spec.action_dim
@@ -65,12 +63,15 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
             import gymnasium
             import mani_skill.envs  # noqa: F401  (registers the task ids)
 
+            # Frames come from the human render camera (side view, goal sites
+            # visible) — the mmbench2 collections were rendered this way, and
+            # sensor captures would hide the goal markers the models train on.
             self._env = gymnasium.make(
                 self.spec.env_id,
-                obs_mode="rgb",
+                obs_mode="none",
                 control_mode=self.spec.control_mode,
                 render_mode="rgb_array",
-                sensor_configs=dict(width=self.image_size, height=self.image_size),
+                human_render_camera_configs=dict(width=self.image_size, height=self.image_size),
                 sim_backend="cpu",
                 max_episode_steps=self.max_episode_steps,
             )
@@ -183,14 +184,12 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
 
     # -- observations -----------------------------------------------------------
 
-    def _frame_from_obs(self, obs: Mapping[str, Any]) -> np.ndarray:
-        sensors = obs["sensor_data"]
-        name = self.camera or sorted(sensors)[0]
-        return _np(sensors[name]["rgb"]).astype(np.uint8)
+    def _frame(self) -> np.ndarray:
+        return _np(self._base.render_rgb_array()).astype(np.uint8)
 
-    def _obs_dict(self, obs: Mapping[str, Any]) -> ObsDict:
+    def _obs_dict(self) -> ObsDict:
         # Proprio mirrors the dataset convention: a zero placeholder (ablated in models).
-        return {"visual": self._frame_from_obs(obs), "proprio": np.zeros(1, dtype=np.float32)}
+        return {"visual": self._frame(), "proprio": np.zeros(1, dtype=np.float32)}
 
     # -- AgentEnv surface ---------------------------------------------------------
 
@@ -204,8 +203,7 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
     def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.reset(seed=int(seed))
         self._restore_from_state(np.asarray(init_state))
-        obs = self._base.get_obs()
-        return self._obs_dict(obs), self._build_state()
+        return self._obs_dict(), self._build_state()
 
     def step_multiple(
         self, actions: np.ndarray
@@ -217,8 +215,8 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
             )
         frames, proprios, rewards, dones, states = [], [], [], [], []
         for action in actions:
-            obs, reward, terminated, truncated, _info = self.env.step(action)
-            frames.append(self._frame_from_obs(obs))
+            _obs, reward, terminated, truncated, _info = self.env.step(action)
+            frames.append(self._frame())
             proprios.append(np.zeros(1, dtype=np.float32))
             rewards.append(float(_np(reward)))
             dones.append(bool(_np(terminated)) or bool(_np(truncated)))
