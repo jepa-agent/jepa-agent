@@ -39,8 +39,11 @@ class GDPlanner(BasePlanner):
         self.adamw_weight_decay = adamw_weight_decay
 
     def init_actions(self, n_evals, warm_start=None):
-        """Initialize or extend actions to (b, horizon_fs_actions, action_dim)."""
+        """Initialize, extend, or truncate actions to (b, horizon_fs_actions,
+        action_dim) — an oversized warm start (e.g. debug_dset_init's
+        goal-length gt_actions) keeps its near-term prefix."""
         actions = warm_start if warm_start is not None else torch.zeros(n_evals, 0, self.action_dim)
+        actions = actions[:, : self.horizon_fs_actions]
         remaining_t = self.horizon_fs_actions - actions.shape[1]
         if remaining_t > 0:
             if self.sample_type == "randn":

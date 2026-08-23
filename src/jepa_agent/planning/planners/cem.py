@@ -32,10 +32,12 @@ class CEMPlanner(BasePlanner):
         self.opt_steps = opt_steps
 
     def init_mu_sigma(self, n_evals, warm_start=None):
-        """warm_start: (B, T, action_dim), T <= horizon_fs_actions. mu/sigma
-        could depend on the current obs; for now only the batch size does."""
+        """warm_start: (B, T, action_dim); truncated to horizon_fs_actions when
+        longer (e.g. debug_dset_init's goal-length gt_actions). mu/sigma could
+        depend on the current obs; for now only the batch size does."""
         sigma = self.var_scale * torch.ones([n_evals, self.horizon_fs_actions, self.action_dim])
         mu = warm_start if warm_start is not None else torch.zeros(n_evals, 0, self.action_dim)
+        mu = mu[:, : self.horizon_fs_actions]
         remaining_t = self.horizon_fs_actions - mu.shape[1]
         if remaining_t > 0:
             new_mu = torch.zeros(n_evals, remaining_t, self.action_dim)

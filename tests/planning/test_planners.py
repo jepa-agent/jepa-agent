@@ -78,6 +78,34 @@ def test_gd_warm_start_keeps_prefix():
     assert torch.equal(actions[:, :2], warm)
 
 
+def test_gd_warm_start_is_clamped_to_horizon():
+    # debug_dset_init feeds goal-length gt_actions; the plan must not exceed
+    # the configured horizon — the near-term prefix is kept.
+    planner = make_gd()
+    warm = torch.arange(6, dtype=torch.float32)[None, :, None].expand(1, 6, 2)
+    actions = planner.init_actions(1, warm)
+    assert actions.shape == (1, 4, 2)
+    assert torch.equal(actions, warm[:, :4])
+
+
+def test_cem_warm_start_is_clamped_to_horizon():
+    planner = CEMPlanner(
+        horizon_fs_actions=3,
+        topk=5,
+        num_samples=40,
+        var_scale=1.0,
+        opt_steps=20,
+        wm=ph.LinearWorldModel(),
+        objective_fn=create_objective_fn(alpha=1.0, base=1.0, mode="last"),
+        preprocessor=ph.make_preprocessor(),
+        spec=ph.make_spec(),
+    )
+    warm = torch.arange(5, dtype=torch.float32)[None, :, None].expand(1, 5, 2)
+    mu, sigma = planner.init_mu_sigma(1, warm)
+    assert mu.shape == (1, 3, 2) and sigma.shape == (1, 3, 2)
+    assert torch.equal(mu, warm[:, :3])
+
+
 def test_gd_zero_init_is_the_env_noop():
     """sample_type=zero seeds with normalize(0_env) = spec.fs_noop, matching
     the legacy zeros -> normalize -> flatten path bitwise."""
