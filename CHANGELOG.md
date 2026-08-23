@@ -62,6 +62,23 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   move to `jepa_agent.data.trajdict`, `seed_everything` to
   `jepa_agent.training` (dead `cfg_to_dict` removed).
 
+### Fixed
+
+- Train/val split integrity: `TrajSlicerDataset`'s fast frame/proprio paths
+  reached a `TrajSubset`'s parent dataset with unmapped indices, so under a
+  random split the val slicer silently read training episodes. Fixed by
+  mapping through subset indices before any fast path; val losses on
+  affected datasets (point_maze, tworoom) will rise honestly, and runs
+  trained before the fix saw a different effective train split.
+- Resuming a training run now completes `training.epochs` as a total budget
+  instead of training that many more epochs per resume (a requeued job
+  previously overshot its budget on every preemption).
+- Oversized planner warm starts (e.g. `debug_dset_init` goal-length
+  gt_actions) are clamped to the planner horizon instead of stretching the
+  GD plan / crashing CEM; short episodes in per-sample plan assembly are
+  padded with the env no-op action instead of normalized zeros (which
+  denormalize to the mean action).
+
 ### Added
 
 - `jepa_agent.agents`: the agent interface (design PR — interfaces only, the
