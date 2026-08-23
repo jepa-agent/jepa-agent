@@ -3,6 +3,9 @@ defaults:
   - base/plan
   - override /env: point_maze
   - override /dataset: point_maze
+  # The paper's MPC objective matches every rollout frame (frame-weighted),
+  # unlike the open-loop protocols' terminal-only match (pusht: objective=staged).
+  - override /objective: all
   - _self_
 
 hydra:
