@@ -24,6 +24,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `run_planning` no longer crashes loading non-JEPA checkpoints (e.g.
   tdmpc2): the dataset call falls back to `num_hist=1`/`num_pred=0` when the
   stored model config has no history window.
+- The ManiSkill wrapper reproduces the mmbench2 collections exactly: frames
+  come from the human render camera (bitwise-identical pixels, goal markers
+  visible) and each wrapper step applies the action for 2 control steps —
+  dataset episodes replay with bitwise-equal robot trajectories, so the env's
+  time base matches the frames the world models train on.
 - AdaJEPA's merged (contiguous) finetune aligns buffered segments to the rows
   they share before concatenating along time — under active-set planning a
   later segment covers only the still-live rows, which previously made a

@@ -41,6 +41,7 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
         self,
         task: str,
         image_size: int = 224,
+        action_repeat: int = 2,
         max_episode_steps: int = 1000,
         shift: Any = None,
     ) -> None:
@@ -50,6 +51,11 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
         self.task = task
         self.spec: TaskSpec = TASKS[task]
         self.image_size = int(image_size)
+        # The mmbench2 collections apply each action for 2 control steps (26
+        # frames = the 50-step budget / 2); one wrapper step = one dataset
+        # frame. Verified by exact replay: dataset actions reproduce the
+        # recorded qpos bitwise at repeat 2 (and diverge ~0.1 rad at 1).
+        self.action_repeat = int(action_repeat)
         # Planning episodes outrun the task's 50-step RL budget; override it.
         self.max_episode_steps = int(max_episode_steps)
         self.action_dim = self.spec.action_dim
@@ -215,11 +221,15 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
             )
         frames, proprios, rewards, dones, states = [], [], [], [], []
         for action in actions:
-            _obs, reward, terminated, truncated, _info = self.env.step(action)
+            reward_sum, done = 0.0, False
+            for _ in range(self.action_repeat):
+                _obs, reward, terminated, truncated, _info = self.env.step(action)
+                reward_sum += float(_np(reward))
+                done = done or bool(_np(terminated)) or bool(_np(truncated))
             frames.append(self._frame())
             proprios.append(np.zeros(1, dtype=np.float32))
-            rewards.append(float(_np(reward)))
-            dones.append(bool(_np(terminated)) or bool(_np(truncated)))
+            rewards.append(reward_sum)
+            dones.append(done)
             states.append(self._build_state())
         obses: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
         infos = {"state": np.stack(states)}
