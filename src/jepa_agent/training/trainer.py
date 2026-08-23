@@ -279,7 +279,9 @@ class Trainer:
 
     def run(self) -> None:
         init_epoch = self.epoch + 1  # epoch starts from 1
-        for epoch in range(init_epoch, init_epoch + self.total_epochs):
+        # training.epochs is the TOTAL budget: a resumed run completes it
+        # rather than training that many more epochs.
+        for epoch in range(init_epoch, self.total_epochs + 1):
             self.epoch = epoch
             if self.accelerator.is_main_process:
                 log.info(

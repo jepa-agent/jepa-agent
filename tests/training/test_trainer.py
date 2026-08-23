@@ -62,11 +62,18 @@ def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
     # epoch metrics were flushed (accumulator empty between epochs)
     assert trainer.metrics.means() == {}
 
-    # resume: a fresh Trainer picks up model_latest.pt and continues at epoch 2
-    resumed = Trainer(make_cfg())
+    # resume: a fresh Trainer picks up model_latest.pt; training.epochs is the
+    # TOTAL budget, so epochs=2 trains exactly the missing epoch 2
+    resumed = Trainer(make_cfg(["training.epochs=2"]))
     assert resumed.epoch == 1
     resumed.run()
     assert Path("checkpoints/model_2.pt").exists()
+
+    # a completed budget resumes to a no-op instead of training more
+    completed = Trainer(make_cfg(["training.epochs=2"]))
+    assert completed.epoch == 2
+    completed.run()
+    assert not Path("checkpoints/model_3.pt").exists()
 
 
 def test_mid_epoch_logging_includes_val_probe(tmp_path, monkeypatch):
