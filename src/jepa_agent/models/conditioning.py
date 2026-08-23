@@ -3,7 +3,7 @@
 An :class:`ActionConditioner` decides how action and proprio embeddings enter the
 latent ``z`` and how to slice them back out. Adding a new conditioning scheme
 (cross-attention, FiLM, ...) means implementing this interface and adding one
-config under ``configs/model/conditioning/`` — ``WorldModel.forward`` does not
+config under ``configs/model/conditioning/`` — ``JEPAWorldModel.forward`` does not
 change.
 
 Proprio is optional: construct with ``proprio_emb_dim=0`` (config

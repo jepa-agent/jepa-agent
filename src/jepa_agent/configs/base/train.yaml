@@ -5,7 +5,7 @@
 # name resolution, so it would include itself).
 defaults:
   - /config
-  - /model: world_model
+  - /model: jepa_wm
   - /env: pusht
   - /dataset: pusht
   - /training: default

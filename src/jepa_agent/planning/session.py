@@ -31,7 +31,7 @@ from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.agents.adajepa import AdaJEPAAdaptation
 from jepa_agent.agents.base import ObsGoal
 from jepa_agent.agents.episode import BatchEpisode, run_episode
-from jepa_agent.agents.planner import PlannerAgent
+from jepa_agent.agents.planning_agent import PlannerAgent
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
@@ -69,7 +69,7 @@ class PlanningSession:
     def __init__(
         self,
         cfg: Mapping[str, Any] | DictConfig,
-        wm: Any,  # structurally a WorldModel; dummies allowed in tests
+        wm: Any,  # structurally a JEPAWorldModel; dummies allowed in tests
         dset: Any,
         env: VectorAgentEnv,
         env_name: str,

@@ -4,10 +4,10 @@ torch = pytest.importorskip("torch")
 
 from hydra import compose, initialize_config_module  # noqa: E402
 
-from jepa_agent.models import build_world_model  # noqa: E402
+from jepa_agent.models import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import (  # noqa: E402
     load_checkpoint,
-    load_world_model,
+    load_jepa_wm,
     save_checkpoint,
 )
 
@@ -15,7 +15,7 @@ ACTION_DIM, PROPRIO_DIM = 2, 7
 
 # dummy encoder + no decoder avoids network access (torch.hub / weight downloads)
 OVERRIDES = [
-    "+model=world_model",
+    "+model=jepa_wm",
     "model/encoder=dummy",
     "model/decoder=none",
     "model.image_size=32",
@@ -29,8 +29,8 @@ def cfg():
         return compose(config_name="config", overrides=OVERRIDES)
 
 
-def test_build_world_model_from_config(cfg):
-    model = build_world_model(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+def test_build_jepa_wm_from_config(cfg):
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
     assert model.predictor is not None
     assert model.decoder is None
     assert set(model.regularizers) == {"vicreg"}
@@ -39,7 +39,7 @@ def test_build_world_model_from_config(cfg):
 
 
 def test_checkpoint_round_trip(cfg, tmp_path):
-    model = build_world_model(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
     assert model.predictor is not None
     optimizers = {"predictor": torch.optim.AdamW(model.predictor.parameters(), lr=1e-3)}
     path = tmp_path / "ckpt" / "model.pt"
@@ -53,7 +53,7 @@ def test_checkpoint_round_trip(cfg, tmp_path):
         meta={"epoch": 3},
     )
 
-    reloaded, ckpt = load_world_model(path)
+    reloaded, ckpt = load_jepa_wm(path)
     assert ckpt.meta["epoch"] == 3
     assert ckpt.action_dim == ACTION_DIM
     assert ckpt.optim_state_dicts is not None and "predictor" in ckpt.optim_state_dicts
@@ -65,7 +65,7 @@ def test_checkpoint_round_trip(cfg, tmp_path):
 
 
 def test_load_checkpoint_rejects_unknown_version(cfg, tmp_path):
-    model = build_world_model(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
     path = tmp_path / "model.pt"
     save_checkpoint(path, model, config=cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
     payload = torch.load(path, weights_only=True)

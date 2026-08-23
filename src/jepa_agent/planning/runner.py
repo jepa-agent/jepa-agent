@@ -22,7 +22,7 @@ from jepa_agent.envs.shifts import (
     VisualShift,
 )
 from jepa_agent.envs.vector import AsyncVectorAgentEnv, SyncVectorAgentEnv, VectorAgentEnv
-from jepa_agent.models.checkpoint import load_world_model
+from jepa_agent.models.checkpoint import load_jepa_wm
 from jepa_agent.planning.session import PlanningSession
 
 log = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ def build_vector_env(cfg: DictConfig, use_sync: bool) -> VectorAgentEnv:
 
 def run_planning(cfg: DictConfig) -> dict:
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model, ckpt = load_world_model(cfg.ckpt_path, device=device)
+    model, ckpt = load_jepa_wm(cfg.ckpt_path, device=device)
     frameskip = cfg.frameskip or ckpt.meta.get("frameskip")
     if not frameskip:
         raise ValueError("frameskip not in checkpoint meta; pass frameskip=<int> explicitly")

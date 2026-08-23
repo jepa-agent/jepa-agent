@@ -107,7 +107,7 @@ class AdaJEPATrainer:
 
     def __init__(
         self,
-        wm: Any,  # a WorldModel (encode/predict/conditioner/target)
+        wm: Any,  # a JEPAWorldModel (encode/predict/conditioner/target)
         lr: float,
         steps: int = 1,
         optimizer_name: str = "adam",
@@ -316,7 +316,7 @@ class AdaJEPAAdaptation:
 
     def __init__(
         self,
-        wm: Any,  # a WorldModel (encode/predict/conditioner/target)
+        wm: Any,  # a JEPAWorldModel (encode/predict/conditioner/target)
         preprocessor: Preprocessor,
         frameskip: int,
         *,

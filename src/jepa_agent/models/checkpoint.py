@@ -14,12 +14,12 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 import jepa_agent
-from jepa_agent.models.build import build_world_model
-from jepa_agent.models.world_model import WorldModel
+from jepa_agent.models.build import build_jepa_wm
+from jepa_agent.models.jepa_wm import JEPAWorldModel
 
 FORMAT_VERSION = 1
 
-#: WorldModel submodules checkpointed by name, when present.
+#: JEPAWorldModel submodules checkpointed by name, when present.
 COMPONENTS = (
     "encoder",
     "predictor",
@@ -34,7 +34,7 @@ COMPONENTS = (
 @dataclass
 class Checkpoint:
     config: DictConfig
-    """Resolved ``model`` config node, sufficient for :func:`build_world_model`."""
+    """Resolved ``model`` config node, sufficient for :func:`build_jepa_wm`."""
 
     state_dicts: dict[str, dict[str, torch.Tensor]]
     action_dim: int
@@ -43,7 +43,7 @@ class Checkpoint:
     meta: dict[str, Any] = field(default_factory=dict)
 
 
-def _component_state_dicts(model: WorldModel) -> dict[str, dict[str, torch.Tensor]]:
+def _component_state_dicts(model: JEPAWorldModel) -> dict[str, dict[str, torch.Tensor]]:
     state_dicts = {}
     for name in COMPONENTS:
         module = getattr(model, name, None)
@@ -56,7 +56,7 @@ def _component_state_dicts(model: WorldModel) -> dict[str, dict[str, torch.Tenso
 
 def save_checkpoint(
     path: str | Path,
-    model: WorldModel,
+    model: JEPAWorldModel,
     *,
     config: DictConfig,
     action_dim: int,
@@ -108,12 +108,12 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
     )
 
 
-def load_world_model(
+def load_jepa_wm(
     path: str | Path, device: str | torch.device = "cpu"
-) -> tuple[WorldModel, Checkpoint]:
+) -> tuple[JEPAWorldModel, Checkpoint]:
     """Rebuild the model from the stored config and load every component strictly."""
     ckpt = load_checkpoint(path)
-    model = build_world_model(ckpt.config, action_dim=ckpt.action_dim, proprio_dim=ckpt.proprio_dim)
+    model = build_jepa_wm(ckpt.config, action_dim=ckpt.action_dim, proprio_dim=ckpt.proprio_dim)
     for name, state_dict in ckpt.state_dicts.items():
         module = getattr(model, name, None)
         if not isinstance(module, torch.nn.Module):

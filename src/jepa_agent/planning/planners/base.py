@@ -40,7 +40,7 @@ class BasePlanner(ABC):
 
     def __init__(
         self,
-        wm: Any,  # structurally a WorldModel (rollout/encode_obs/...); dummies allowed in tests
+        wm: Any,  # structurally a JEPAWorldModel (rollout/encode_obs/...); dummies allowed in tests
         objective_fn: ObjectiveFn,
         preprocessor: Preprocessor,
         spec: ActionSpaceSpec,

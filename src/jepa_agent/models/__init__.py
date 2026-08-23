@@ -1,17 +1,17 @@
 """World-model components: encoders, predictors, decoders, conditioning, composition."""
 
-from jepa_agent.models.build import build_world_model
+from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.conditioning import ActionConditioner, FeatureConcat, TokenConcat
-from jepa_agent.models.tokenizers import DummyRepeatActionEncoder, ProprioceptiveEmbedding
-from jepa_agent.models.world_model import WorldModel, WorldModelOutput
+from jepa_agent.models.encoders import DummyRepeatActionEncoder, ProprioceptiveEmbedding
+from jepa_agent.models.jepa_wm import JEPAWorldModel, JEPAWorldModelOutput
 
 __all__ = [
     "ActionConditioner",
     "DummyRepeatActionEncoder",
     "FeatureConcat",
+    "JEPAWorldModel",
+    "JEPAWorldModelOutput",
     "ProprioceptiveEmbedding",
     "TokenConcat",
-    "WorldModel",
-    "WorldModelOutput",
-    "build_world_model",
+    "build_jepa_wm",
 ]

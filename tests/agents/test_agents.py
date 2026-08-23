@@ -13,7 +13,7 @@ from jepa_agent.agents.action_space import ActionSpaceSpec  # noqa: E402
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E402
 from jepa_agent.agents.base import BaseAgent, Context, ObsGoal, TextGoal  # noqa: E402
 from jepa_agent.agents.episode import BatchEpisode, EnvLike, run_episode  # noqa: E402
-from jepa_agent.agents.planner import PlannerAgent, PlannerLike  # noqa: E402
+from jepa_agent.agents.planning_agent import PlannerAgent, PlannerLike  # noqa: E402
 from jepa_agent.envs.core import Feedback  # noqa: E402
 
 SUCCESS_DIST = 0.1

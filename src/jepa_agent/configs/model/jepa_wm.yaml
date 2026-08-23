@@ -1,4 +1,4 @@
-# The `model` group node consumed by jepa_agent.models.build.build_world_model.
+# The `model` group node consumed by jepa_agent.models.build.build_jepa_wm.
 defaults:
   - encoder: dino
   - predictor: vit

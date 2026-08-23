@@ -21,7 +21,7 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
-from jepa_agent.models.build import build_world_model  # noqa: E402
+from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import save_checkpoint  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.env]
@@ -58,7 +58,7 @@ def make_smoke_checkpoint(path):
         cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
         cfg.model.decoder = {"_target_": "training_helpers.SmokeDecoder"}
     # PushT without velocity: proprio is the 2-D agent position, actions are 2-D
-    model = build_world_model(cfg.model, action_dim=4, proprio_dim=2)  # frameskip 2 -> 4
+    model = build_jepa_wm(cfg.model, action_dim=4, proprio_dim=2)  # frameskip 2 -> 4
     save_checkpoint(
         path,
         model,

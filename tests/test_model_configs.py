@@ -18,7 +18,7 @@ ENCODERS = [
 
 def compose_model(overrides: list[str]):
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        return compose(config_name="config", overrides=["+model=world_model", *overrides])
+        return compose(config_name="config", overrides=["+model=jepa_wm", *overrides])
 
 
 def test_default_model_group():

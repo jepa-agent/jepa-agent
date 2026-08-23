@@ -9,7 +9,7 @@ from torch import nn
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, stack_obs_dicts
-from jepa_agent.models import FeatureConcat, WorldModel
+from jepa_agent.models import FeatureConcat, JEPAWorldModel
 from jepa_agent.models.predictors.vit import ViTPredictor
 from jepa_agent.planning.planners.base import BasePlanner
 from jepa_agent.training.losses import StopGradTarget
@@ -135,8 +135,8 @@ class TinyTokenizer(nn.Module):
         return self.linear(x)
 
 
-def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> WorldModel:
-    """A real (tiny) WorldModel over DummyAgentEnv observations, for TTA tests."""
+def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> JEPAWorldModel:
+    """A real (tiny) JEPAWorldModel over DummyAgentEnv observations, for TTA tests."""
     conditioner = FeatureConcat(proprio_emb_dim=3, action_emb_dim=2)
     predictor = ViTPredictor(
         num_patches=conditioner.num_tokens(4),
@@ -147,7 +147,7 @@ def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> WorldModel:
         mlp_dim=16,
         dim_head=4,
     )
-    return WorldModel(
+    return JEPAWorldModel(
         image_size=RENDER,
         num_hist=num_hist,
         num_pred=num_pred,

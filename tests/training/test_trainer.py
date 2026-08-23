@@ -11,7 +11,7 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
-from jepa_agent.models.checkpoint import load_world_model  # noqa: E402
+from jepa_agent.models.checkpoint import load_jepa_wm  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
 
 SMOKE_OVERRIDES = [
@@ -51,7 +51,7 @@ def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
     ckpt_path = Path("checkpoints/model_1.pt")
     assert ckpt_path.exists() and Path("checkpoints/model_latest.pt").exists()
 
-    model, ckpt = load_world_model(ckpt_path)
+    model, ckpt = load_jepa_wm(ckpt_path)
     assert ckpt.meta["epoch"] == 1
     assert ckpt.meta["frameskip"] == 1
     assert ckpt.action_dim == 2 and ckpt.proprio_dim == 2
@@ -108,7 +108,7 @@ def test_trainer_decoder_epoch_gating(tmp_path, monkeypatch):
         torch.equal(p, b)
         for p, b in zip(trainer.wm.decoder.parameters(), decoder_before, strict=True)
     )
-    _model, ckpt = load_world_model("checkpoints/model_1.pt")
+    _model, ckpt = load_jepa_wm("checkpoints/model_1.pt")
     assert ckpt.optim_state_dicts is not None and "decoder" in ckpt.optim_state_dicts
 
 

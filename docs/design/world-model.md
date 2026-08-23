@@ -7,7 +7,7 @@ yaml".
 
 ## Composition
 
-A `WorldModel` (`jepa_agent/models/world_model.py`) is assembled from five
+A `JEPAWorldModel` (`jepa_agent/models/jepa_wm.py`) is assembled from five
 submodules plus three strategy objects:
 
 ```
@@ -28,7 +28,7 @@ submodules plus three strategy objects:
                    + Σ regularizers  + decoder reconstruction
 ```
 
-`build_world_model(cfg, action_dim, proprio_dim)`
+`build_jepa_wm(cfg, action_dim, proprio_dim)`
 (`jepa_agent/models/build.py`) derives every dependent quantity (predictor
 token count and width, tokenizer input channels) from the config and the raw
 data dims alone, so the same factory serves training, planning, and
@@ -50,7 +50,7 @@ exist — `TokenConcat` (extra tokens per frame) and `FeatureConcat` (tiled
 feature concat) — the original `concat_dim` 0/1.
 
 *Add a new scheme* (cross-attention, FiLM, ...): subclass `ActionConditioner`,
-add `configs/model/conditioning/<name>.yaml`. `WorldModel.forward` does not
+add `configs/model/conditioning/<name>.yaml`. `JEPAWorldModel.forward` does not
 change; neither do planners or TTA, which only slice `z` through the interface.
 
 ### Prediction targets — `TargetStrategy`
@@ -117,8 +117,8 @@ to run vision-only ablations.
 `jepa_agent/models/checkpoint.py` — `torch.load(weights_only=True)`-safe payloads:
 per-component `state_dicts`, the resolved `model` config node as YAML,
 `action_dim`/`proprio_dim`, optional per-optimizer states, and free-form
-`meta` (epoch, frameskip, wandb run id). `load_world_model(path)` rebuilds via
-`build_world_model` from the stored config and loads every component with
+`meta` (epoch, frameskip, wandb run id). `load_jepa_wm(path)` rebuilds via
+`build_jepa_wm` from the stored config and loads every component with
 `strict=True`. Checkpoints contain state dicts and config only, no pickled
 modules.
 

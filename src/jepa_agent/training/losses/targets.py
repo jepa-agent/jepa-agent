@@ -13,14 +13,14 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import torch
 
 if TYPE_CHECKING:
-    from jepa_agent.models.world_model import WorldModel
+    from jepa_agent.models.jepa_wm import JEPAWorldModel
 
 
 @runtime_checkable
 class TargetStrategy(Protocol):
     def build_targets(
         self,
-        model: "WorldModel",
+        model: "JEPAWorldModel",
         obs: dict[str, torch.Tensor],
         act: torch.Tensor,
         z: torch.Tensor,
@@ -32,7 +32,7 @@ class TargetStrategy(Protocol):
         """
         ...
 
-    def post_optim_step(self, model: "WorldModel") -> None:
+    def post_optim_step(self, model: "JEPAWorldModel") -> None:
         """Hook called by the trainer after each optimizer step (no-op unless EMA)."""
         ...
 
@@ -42,14 +42,14 @@ class StopGradTarget:
 
     def build_targets(
         self,
-        model: "WorldModel",
+        model: "JEPAWorldModel",
         obs: dict[str, torch.Tensor],
         act: torch.Tensor,
         z: torch.Tensor,
     ) -> torch.Tensor:
         return z[:, model.num_pred :, :, :].detach()
 
-    def post_optim_step(self, model: "WorldModel") -> None:
+    def post_optim_step(self, model: "JEPAWorldModel") -> None:
         pass
 
 
@@ -59,12 +59,12 @@ class OnlineTarget:
 
     def build_targets(
         self,
-        model: "WorldModel",
+        model: "JEPAWorldModel",
         obs: dict[str, torch.Tensor],
         act: torch.Tensor,
         z: torch.Tensor,
     ) -> torch.Tensor:
         return z[:, model.num_pred :, :, :]
 
-    def post_optim_step(self, model: "WorldModel") -> None:
+    def post_optim_step(self, model: "JEPAWorldModel") -> None:
         pass

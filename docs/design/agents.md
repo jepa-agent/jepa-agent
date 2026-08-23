@@ -140,7 +140,7 @@ class BatchEpisode:                     # the driver's ledger, agent-readable
   the same. The paper protocol runs batch-1 episodes, so adaptation only
   ever sees live steps.
 
-## The agent (`agents/base.py`, `agents/planner.py`)
+## The agent (`agents/base.py`, `agents/planning_agent.py`)
 
 ```python
 class BaseAgent(ABC):

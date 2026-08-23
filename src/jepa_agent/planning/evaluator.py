@@ -32,7 +32,7 @@ class PlanEvaluator:
         state_0: np.ndarray,
         state_g: np.ndarray,
         env: VectorAgentEnv,
-        wm: Any,  # structurally a WorldModel; dummies allowed in tests
+        wm: Any,  # structurally a JEPAWorldModel; dummies allowed in tests
         frameskip: int,
         seed: list[int],
         preprocessor: Preprocessor,

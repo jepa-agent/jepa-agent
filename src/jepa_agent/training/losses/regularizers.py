@@ -16,7 +16,7 @@ from torch import nn
 
 if TYPE_CHECKING:
     from jepa_agent.models.conditioning import ActionConditioner
-    from jepa_agent.models.world_model import WorldModel
+    from jepa_agent.models.jepa_wm import JEPAWorldModel
 
 
 @dataclass
@@ -33,7 +33,7 @@ class LossContext:
     """Targets as built by the model's target strategy (detached or not)."""
 
     conditioner: "ActionConditioner"
-    model: "WorldModel"
+    model: "JEPAWorldModel"
     """Escape hatch for structural access (e.g. ``model.encoder.agg``)."""
 
 
@@ -122,7 +122,7 @@ class Curvature(Regularizer):
             loss = loss[mask]
         return loss.mean()
 
-    def total_curvature(self, features: torch.Tensor, model: "WorldModel") -> torch.Tensor:
+    def total_curvature(self, features: torch.Tensor, model: "JEPAWorldModel") -> torch.Tensor:
         if features.shape[1] < 3:
             raise ValueError(
                 "Features must have at least 3 frames for curvature calculation, "

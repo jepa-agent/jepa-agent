@@ -1,4 +1,4 @@
-"""World-model factory: config + data dims -> a ready :class:`WorldModel`.
+"""World-model factory: config + data dims -> a ready :class:`JEPAWorldModel`.
 
 Shared by training, planning, and checkpoint loading so derived quantities
 (predictor token count and width, tokenizer channels) have a single home. The
@@ -14,7 +14,7 @@ from omegaconf import DictConfig
 from torch import nn
 
 from jepa_agent.models.conditioning import ActionConditioner
-from jepa_agent.models.world_model import WorldModel
+from jepa_agent.models.jepa_wm import JEPAWorldModel
 
 log = logging.getLogger(__name__)
 
@@ -31,11 +31,11 @@ def _num_base_patches(encoder: Any, image_size: int) -> int:
     return num_side_patches**2
 
 
-def build_world_model(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> WorldModel:
+def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPAWorldModel:
     """Instantiate every component from the ``model`` config group.
 
     Args:
-        cfg: the resolved ``model`` node (encoder/predictor/decoder/tokenizers/
+        cfg: the resolved ``model`` node (encoder/predictor/decoder/action-proprio encoders/
             conditioning/target/regularizers plus scalar dims).
         action_dim: raw action dimensionality from the dataset/env.
         proprio_dim: raw proprio dimensionality (ignored when the proprio
@@ -91,7 +91,7 @@ def build_world_model(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> 
         name: hydra.utils.instantiate(reg_cfg) for name, reg_cfg in (cfg.regularizers or {}).items()
     }
 
-    return WorldModel(
+    return JEPAWorldModel(
         image_size=cfg.image_size,
         num_hist=cfg.num_hist,
         num_pred=cfg.num_pred,

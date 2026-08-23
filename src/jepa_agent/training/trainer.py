@@ -1,7 +1,7 @@
 """World-model trainer: epoch loop, per-component optimizer gating, checkpointing.
 
 A thin orchestration layer — model composition lives in
-:func:`~jepa_agent.models.build.build_world_model`, loss math in the model and
+:func:`~jepa_agent.models.build.build_jepa_wm`, loss math in the model and
 :mod:`jepa_agent.training.losses`, and checkpoints in :mod:`jepa_agent.models.checkpoint`.
 This module also owns the training-adjacent utilities: the per-component
 optimizers, the epoch metric accumulator, and config-driven wandb setup.
@@ -35,9 +35,9 @@ from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from jepa_agent.data.trajdict import slice_trajdict_with_t
-from jepa_agent.models.build import build_world_model
+from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.checkpoint import load_checkpoint, save_checkpoint
-from jepa_agent.models.world_model import WorldModel
+from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.planning.planners.base import NullRun, RunLogger
 from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
 
@@ -55,7 +55,7 @@ def seed_everything(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def build_optimizers(model: WorldModel, training_cfg: Any) -> dict[str, torch.optim.Optimizer]:
+def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torch.optim.Optimizer]:
     """Per-component optimizers: encoder Adam / predictor AdamW / action+proprio
     AdamW / decoder Adam. The trainer steps each one only when its component is
     trainable this epoch, and every state_dict is checkpointed."""
@@ -177,9 +177,7 @@ class Trainer:
             for split in ("train", "valid")
         }
 
-        model = build_world_model(
-            cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim
-        )
+        model = build_jepa_wm(cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim)
         self.train_decoder_cfg = bool(cfg.model.train_decoder)
 
         self.epoch = 0

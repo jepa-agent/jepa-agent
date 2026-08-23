@@ -61,6 +61,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `training/evals.py`; the `utils` package dissolves — trajectory-dict helpers
   move to `jepa_agent.data.trajdict`, `seed_everything` to
   `jepa_agent.training` (dead `cfg_to_dict` removed).
+- Naming: the JEPA world model is `jepa_wm` — "world model" is the category
+  once a second family exists. `models/world_model.py` -> `models/jepa_wm.py`
+  (`WorldModel` -> `JEPAWorldModel`, `build_world_model` -> `build_jepa_wm`,
+  `load_world_model` -> `load_jepa_wm`, config `model=world_model` ->
+  `model=jepa_wm`; checkpoints unaffected). The action/proprio tokenizers are
+  encoders and move to `models/encoders/vector.py` (package re-exports and
+  config `_target_`s unchanged). `agents/planner.py` ->
+  `agents/planning_agent.py` (it holds `PlannerAgent`/`PlannerLike`, not a
+  planner).
 
 ### Fixed
 

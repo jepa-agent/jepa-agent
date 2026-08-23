@@ -1,6 +1,6 @@
 """The 1-step latent prediction loss, sliced per modality.
 
-Shared by the trainer (``WorldModel.forward``) and test-time adaptation so both
+Shared by the trainer (``JEPAWorldModel.forward``) and test-time adaptation so both
 optimize the identical objective.
 """
 

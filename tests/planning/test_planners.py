@@ -12,7 +12,7 @@ import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.base import Context, ObsGoal, TextGoal  # noqa: E402
-from jepa_agent.agents.planner import PlannerLike  # noqa: E402
+from jepa_agent.agents.planning_agent import PlannerLike  # noqa: E402
 from jepa_agent.planning.objectives import create_objective_fn  # noqa: E402
 from jepa_agent.planning.planners.cem import CEMPlanner  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402

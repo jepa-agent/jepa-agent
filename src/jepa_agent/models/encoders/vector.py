@@ -1,4 +1,4 @@
-"""Action and proprioception tokenizers: (b, t, dim) -> (b, t, emb_dim)."""
+"""Vector encoders: actions and proprioception, (b, t, dim) -> (b, t, emb_dim)."""
 
 from typing import Any
 

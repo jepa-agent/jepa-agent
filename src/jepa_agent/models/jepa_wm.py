@@ -1,4 +1,4 @@
-"""Latent world model: encoder + tokenizers + predictor + decoder composition.
+"""Latent world model: visual/action/proprio encoders + predictor + decoder composition.
 
 Loss structure (see ``forward``):
 
@@ -31,7 +31,7 @@ _DECODER_SCALE = 16  # spatial stride of the VQVAE decoder's token grid
 
 
 @dataclass
-class WorldModelOutput:
+class JEPAWorldModelOutput:
     z_pred: torch.Tensor | None
     """(b, num_hist, p, d) predicted latents; None without a predictor."""
 
@@ -45,7 +45,7 @@ class WorldModelOutput:
     loss_components: dict[str, torch.Tensor]
 
 
-class WorldModel(nn.Module):
+class JEPAWorldModel(nn.Module):
     def __init__(
         self,
         *,
@@ -174,7 +174,7 @@ class WorldModel(nn.Module):
     def replace_actions_from_z(self, z: torch.Tensor, act: torch.Tensor) -> torch.Tensor:
         return self.conditioner.replace_actions(z, self.encode_act(act))
 
-    def forward(self, obs: dict[str, torch.Tensor], act: torch.Tensor) -> WorldModelOutput:
+    def forward(self, obs: dict[str, torch.Tensor], act: torch.Tensor) -> JEPAWorldModelOutput:
         """obs: (b, num_hist + num_pred, ...) frames; act aligned per frame."""
         components: dict[str, torch.Tensor] = {}
         decoder_enabled = self.decoder is not None and self.train_decoder
@@ -211,7 +211,7 @@ class WorldModel(nn.Module):
             loss = loss + components["decoder_loss_reconstructed"]
 
         components["loss"] = loss
-        return WorldModelOutput(
+        return JEPAWorldModelOutput(
             z_pred=z_pred,
             visual_pred=visual_pred,
             visual_recon=visual_recon,
