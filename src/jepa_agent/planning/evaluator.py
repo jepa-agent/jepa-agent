@@ -192,6 +192,11 @@ class PlanEvaluator:
         log.info("Success rate: %s", logs["success_rate"])
         log.info("%s", eval_results)
 
+        # axis=1 is the singleton frame axis, so despite the name these are
+        # elementwise |diff| means, not per-sample L2. Kept byte-identical to the
+        # reference implementation (dino_wm/planning evaluator): these diagnostics
+        # exist to compare old-vs-new runs, which only works if both sides
+        # compute the same quantity. Success metrics come from env.eval_state.
         visual_dists = np.linalg.norm(e_obs["visual"] - self.obs_g["visual"], axis=1)
         mean_visual_dist = np.mean(visual_dists)
         proprio_dists = np.linalg.norm(e_obs["proprio"] - self.obs_g["proprio"], axis=1)

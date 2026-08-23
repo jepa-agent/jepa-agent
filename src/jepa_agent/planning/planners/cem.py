@@ -1,5 +1,9 @@
 """Cross-entropy-method planner: samples action sequences around a running mean,
-refits the mean/std to the top-k under the objective."""
+refits the mean/std to the top-k under the objective.
+
+Sampled actions are deliberately NOT clamped to the env's bounds — the
+reference adajepa/DINO-WM planners don't clamp either, and matching their
+imagine-vs-execute behavior is part of the reproduction contract."""
 
 import numpy as np
 import torch

@@ -45,6 +45,16 @@ class DinoV2Encoder(nn.Module):
                     self.emb_dim = proj.conv_layers[-1].out_channels
                 elif hasattr(proj, "head"):
                     self.emb_dim = proj.head.out_channels
+                if projector == "global":
+                    # The global projector pools the token grid to pool_hw^2
+                    # tokens (one global token when pool_hw=1). latent_ndim must
+                    # be final HERE: build_jepa_wm reads it before any forward
+                    # to size the predictor's tokens-per-frame. Previously it
+                    # was only finalized inside forward, leaving a fresh
+                    # dino_global predictor sized for the full patch grid — its
+                    # causal mask then degenerates silently (see predict()'s
+                    # token-count check).
+                    self.latent_ndim = 2 if int(getattr(proj, "pool_hw", 1)) > 1 else 1
             elif projector != "none":
                 logger.warning(
                     "Unknown projector '%s' for patch tokens; proceeding without projector.",

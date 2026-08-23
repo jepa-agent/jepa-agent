@@ -10,7 +10,6 @@ collection) sees the corrupted world uniformly. ``make_env`` installs it when
 from collections.abc import Mapping
 from typing import Any
 
-import cv2
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, Feedback, ObsDict
@@ -32,6 +31,10 @@ def apply_salt_pepper(frame: np.ndarray, density: float, rng: np.random.RandomSt
 
 def apply_blur(frame: np.ndarray, sigma: float) -> np.ndarray:
     """Gaussian blur with the given sigma."""
+    # Deferred: cv2 ships with the envs-pusht extra, but this module is imported
+    # by make_env for every env — a maze-only install must not require it.
+    import cv2
+
     k = max(3, int(2 * round(3 * sigma) + 1))
     return cv2.GaussianBlur(frame, (k, k), sigmaX=sigma, sigmaY=sigma)
 

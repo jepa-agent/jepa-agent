@@ -140,6 +140,15 @@ class JEPAWorldModel(nn.Module):
         """(b, num_hist, p, d) -> (b, num_hist, p, d), causally shifted by one step."""
         assert self.predictor is not None
         T = z.shape[1]
+        sized_for = getattr(self.predictor, "num_patches", None)
+        if sized_for is not None and z.shape[2] != sized_for:
+            raise ValueError(
+                f"Predictor was sized for {sized_for} tokens/frame but received "
+                f"{z.shape[2]}: the encoder's build-time latent_ndim disagrees with "
+                "its runtime output, so the causal mask and positional embeddings "
+                "would silently degenerate (e.g. a pooling projector whose encoder "
+                "reports a full patch grid)."
+            )
         z = rearrange(z, "b t p d -> b (t p) d")
         z = self.predictor(z)
         return rearrange(z, "b (t p) d -> b t p d", t=T)

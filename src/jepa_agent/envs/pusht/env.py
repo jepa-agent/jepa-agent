@@ -577,6 +577,10 @@ class PushTEnv(gym.Env):
             (scale / 2, -scale / 2),
             (scale / 2, -3 * scale / 2),
         ]
+        # vertices1 for all three moments is preserved from the released adajepa
+        # env (like add_tee's upstream inertia quirk): the pushobj datasets and
+        # the paper's "+" results were produced under this rotational inertia,
+        # so "fixing" it would change dynamics relative to both.
         inertia2 = pymunk.moment_for_poly(mass, vertices=vertices1)
         inertia3 = pymunk.moment_for_poly(mass, vertices=vertices1)
         body = pymunk.Body(mass, inertia1 + inertia2 + inertia3)

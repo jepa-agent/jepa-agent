@@ -62,6 +62,9 @@ class PlanTargets:
 
     @classmethod
     def load(cls, path: str | Path) -> "PlanTargets":
+        # SECURITY: pickle executes arbitrary code on load. Only load target /
+        # segment files this codebase produced itself; migrate to npz or
+        # safetensors before distributing such files or fetching third-party ones.
         with open(path, "rb") as f:
             data = pickle.load(f)
         return cls(
@@ -214,6 +217,8 @@ def from_segments(ctx: GoalContext) -> PlanTargets:
     """Load pre-sampled segments (init state + actions), replay in env to get observations."""
     if ctx.segments_path is None:
         raise ValueError("goal_source='segments' requires segments_path")
+    # SECURITY: pickle executes code on load — self-produced files only
+    # (see PlanTargets.load).
     with open(ctx.segments_path, "rb") as f:
         data = pickle.load(f)
     segments = data["segments"]

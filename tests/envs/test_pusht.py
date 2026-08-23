@@ -121,6 +121,14 @@ class TestSuccessCriterion:
         # 2*pi - 0.1 apart on the raw values is only 0.1 apart on the circle
         assert env.eval_state(self.GOAL, self.at(angle_diff=2 * np.pi - 0.1)).success
 
+    def test_unwrapped_goal_angle_does_not_bypass_orientation(self, env):
+        # Goal angles can arrive unwrapped (sample_random_init_goal_states draws
+        # randn()*2pi - pi). A raw difference above 2pi made min(d, 2pi - d)
+        # negative, so any orientation passed the check vacuously.
+        assert not env.eval_state(self.GOAL, self.at(angle_diff=2 * np.pi + np.pi / 2)).success
+        # a genuinely aligned unwrapped angle still succeeds
+        assert env.eval_state(self.GOAL, self.at(angle_diff=-2 * np.pi + 0.05)).success
+
     def test_success_requires_both_conditions(self, env):
         assert not env.eval_state(
             self.GOAL, self.at(pos_diff=19.9, angle_diff=np.pi / 9 + 1e-3)

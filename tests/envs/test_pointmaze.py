@@ -212,18 +212,19 @@ def test_render_camera_matches_dataset_convention():
     """The datasets were rendered through mujoco_py's offscreen free camera:
     lookat = median geom position, distance = stat.extent, bottom-up image.
     The camera must also be independent of where the particle starts."""
-    frames = []
+    frames: list[tuple[np.ndarray, np.ndarray]] = []
     for init in (INIT, np.array([2.8, 0.9, 0.0, 0.0])):
         env = PointMazeEnv(render_size=64)
         env.prepare_for_render()
         env.set_init_state(init)
         env.reset()
-        cam = env._camera
+        cam, renderer = env._camera, env._renderer
+        assert cam is not None and renderer is not None
         assert np.allclose(cam.lookat[:2], [3.0, 3.0])  # static-geom median, both inits
         assert cam.distance == pytest.approx(env.model.stat.extent)
         assert (cam.azimuth, cam.elevation) == (90, -90)
-        env._renderer.update_scene(env.data, camera=cam)
-        raw = env._renderer.render()
+        renderer.update_scene(env.data, camera=cam)
+        raw = renderer.render()
         frames.append((env._render_frame(), raw))
         env.close()
     for flipped, raw in frames:

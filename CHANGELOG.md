@@ -8,6 +8,31 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Fixed
 
+- PushT `eval_state` normalizes the goal−current angle difference to [−π, π)
+  before the shortest-arc orientation check (a check inherited from upstream
+  dino_wm). This only matters for random goals: `goal_source=random_state`
+  draws unwrapped goal angles (`randn()*2π − π`), which previously made
+  `min(d, 2π − d)` negative and the orientation check vacuously true. Goals
+  were previously always sampled from the dataset (`goal_source=dset`), whose
+  stored angles are wrapped to [0, 2π), so the bug was never exposed in any
+  reported evaluation.
+- `TrajSlicerDataset` skips episodes shorter than `num_frames * frameskip`
+  with a warning (the guard previously compared against bare `num_frames`,
+  admitting episodes that contributed zero windows), and logs an error when
+  the dataset ends up with zero slices — training on one would run zero
+  iterations yet still save checkpoints.
+- `make_env` no longer requires `cv2` for non-PushT envs: the corruption
+  wrapper imports it lazily inside the blur function (`jepa-agent[envs-maze]`
+  installs previously failed at `make_env("point_maze")`).
+- `DinoV2Encoder` finalizes `latent_ndim` in `__init__` for the global
+  projector (1 when `pool_hw=1`), so `build_jepa_wm` sizes the predictor for
+  the encoder's real tokens-per-frame; `JEPAWorldModel.predict` now rejects a
+  runtime token count that disagrees with the predictor's sizing. Previously
+  `latent_ndim` was only finalized inside `forward`, after the predictor was
+  already sized: a fresh `dino_global` model got a predictor built for the
+  full 196-token grid while the encoder emitted one token per frame, and the
+  sliced causal mask silently degenerated to fully-visible attention (targets
+  of all but the last history frame leak into the input).
 - Point-maze rendering matches the dataset pixels (per-frame MSE ~25/255²,
   edge antialiasing only): the camera reproduces mujoco_py's offscreen
   convention (lookat = median static-geom position, distance = `stat.extent`,

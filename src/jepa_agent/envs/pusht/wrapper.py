@@ -100,8 +100,14 @@ class PushTAgentEnv(BaseEnvWrapper):
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
         """State layout: [agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]."""
         pos_diff = np.linalg.norm(goal_state[:4] - cur_state[:4])
-        angle_diff = np.abs(goal_state[4] - cur_state[4])
-        angle_diff = np.minimum(angle_diff, 2 * np.pi - angle_diff)
+        # Shortest arc between the two angles, normalizing the raw difference to
+        # [-pi, pi) first. Only random goals need this: goal_source=random_state
+        # draws unwrapped goal angles (randn()*2pi - pi), and the bare
+        # min(d, 2pi - d) previously went negative for d > 2pi, silently passing
+        # the orientation check (inherited from upstream dino_wm). Goals were
+        # previously always sampled from the dataset, whose stored angles are
+        # wrapped to [0, 2pi), so the bug was never exposed.
+        angle_diff = np.abs((goal_state[4] - cur_state[4] + np.pi) % (2 * np.pi) - np.pi)
         success = bool(pos_diff < 20 and angle_diff < np.pi / 9)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})

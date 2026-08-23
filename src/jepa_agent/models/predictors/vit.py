@@ -142,6 +142,9 @@ class ViTPredictor(nn.Module):
         emb_dropout: float = 0.0,
     ) -> None:
         super().__init__()
+        # Exposed so JEPAWorldModel.predict can verify the runtime tokens/frame
+        # against what the mask and positional embeddings were sized for.
+        self.num_patches = num_patches
         self.pos_embedding = nn.Parameter(torch.randn(1, num_frames * num_patches, dim))
         self.dropout = nn.Dropout(emb_dropout)
         self.transformer = Transformer(

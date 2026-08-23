@@ -164,3 +164,16 @@ def test_rollout_shapes():
         z_obses, z = wm.rollout(obs_0, act)
     assert z.shape[1] == n_init + extra + 1
     assert z_obses["visual"].shape[:2] == (B, n_init + extra + 1)
+
+
+def test_predict_rejects_token_count_mismatch():
+    # The predictor's causal mask and positional embeddings are sized from
+    # encoder.latent_ndim at build time; if the encoder emits a different
+    # tokens-per-frame at runtime (e.g. a pooling projector whose __init__
+    # reported a full patch grid), masking degenerates silently — predict
+    # must fail loud instead.
+    wm = make_world_model()
+    width = EMB + D_PROPRIO + D_ACTION
+    z_wrong = torch.randn(B, T_HIST, PATCHES + 1, width)
+    with pytest.raises(ValueError, match="tokens/frame"):
+        wm.predict(z_wrong)

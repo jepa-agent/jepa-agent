@@ -1,5 +1,9 @@
 """Gradient-descent planner: optimizes an action sequence through the frozen
-world model with backprop, from noise or a warm start."""
+world model with backprop, from noise or a warm start.
+
+Actions are deliberately NOT clamped to the env's bounds during optimization —
+the reference adajepa/DINO-WM planners don't clamp either, and matching their
+imagine-vs-execute behavior is part of the reproduction contract."""
 
 import numpy as np
 import torch

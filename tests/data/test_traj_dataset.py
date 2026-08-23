@@ -89,6 +89,19 @@ def test_short_sequences_are_skipped():
     assert len(ds) == 0
 
 
+def test_short_sequence_guard_accounts_for_frameskip(caplog):
+    # length 10 < num_frames * frameskip = 20: zero windows. The old guard
+    # compared against bare num_frames, admitting these episodes silently.
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="jepa_agent.data.traj_dataset"):
+        ds = make_slicer(num_frames=4, frameskip=5, length=10)
+    assert len(ds) == 0
+    assert any("num_frames*frameskip" in rec.message for rec in caplog.records)
+    # an all-short dataset raises the loud empty-dataset alarm
+    assert any(rec.levelno == logging.ERROR for rec in caplog.records)
+
+
 def test_split_and_subset_passthrough():
     base = SyntheticTrajDataset(n_traj=10)
     train, val = split_traj_datasets(base, train_fraction=0.8, random_seed=1)

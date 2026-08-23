@@ -61,13 +61,28 @@ class TrajSlicerDataset(TrajDataset):
         slices: list[tuple[int, int, int]] = []
         for i in range(len(self.dataset)):  # type: ignore[arg-type]
             T = self.dataset.get_seq_length(i)
-            if T - num_frames < 0:
-                log.warning("Ignored short sequence #%d: len=%d, num_frames=%d", i, T, num_frames)
+            # A window spans num_frames * frameskip raw steps; guarding on bare
+            # num_frames let shorter episodes pass and contribute zero windows.
+            if T - num_frames * frameskip < 0:
+                log.warning(
+                    "Ignored short sequence #%d: len=%d < num_frames*frameskip=%d",
+                    i,
+                    T,
+                    num_frames * frameskip,
+                )
             else:
                 slices += [
                     (i, start, start + num_frames * self.frameskip)
                     for start in range(T - num_frames * frameskip + 1)
                 ]  # slice indices follow convention [start, end)
+        if not slices:
+            log.error(
+                "TrajSlicerDataset is EMPTY: no episode of the %d given reaches "
+                "num_frames*frameskip=%d steps. Training on this dataset would run "
+                "zero iterations yet still save checkpoints.",
+                len(self.dataset),  # type: ignore[arg-type]
+                num_frames * frameskip,
+            )
         self.slices = np.random.permutation(slices)  # noqa: NPY002 -- see docstring
 
         self.proprio_dim: int = self.dataset.proprio_dim  # type: ignore[attr-defined]
