@@ -74,10 +74,11 @@ def run_planning(cfg: DictConfig) -> dict:
         # Segment targets carry states+actions; no training data needed at eval time.
         dset = make_pusht_stats_stub(default_transform(ckpt.config.image_size))
     else:
+        # Non-JEPA checkpoints (e.g. tdmpc2) have no history window in their config.
         _slicers, traj_dsets = hydra.utils.call(
             cfg.dataset,
-            num_hist=ckpt.config.num_hist,
-            num_pred=ckpt.config.num_pred,
+            num_hist=ckpt.config.get("num_hist", 1),
+            num_pred=ckpt.config.get("num_pred", 0),
             frameskip=frameskip,
         )
         dset = traj_dsets["valid"]

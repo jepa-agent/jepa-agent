@@ -6,8 +6,24 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Added
+
+- ManiSkill3 tabletop tasks (PickCube / PokeCube / PushCube) as evaluation
+  envs (`envs-maniskill` extra, `jepa_agent/envs/maniskill/`): lazy SAPIEN
+  construction, state restore from the mmbench2 state layouts, and pure
+  success criteria usable without a sim (docs/envs/maniskill.md). Dataset
+  loader `jepa_agent/data/envs/maniskill.py` reads the mmbench2 `-full`
+  collections in the temporal-straightening layout (outgoing actions;
+  zero/noise padding sliced to the real per-task widths), with `env/` and
+  `dataset/` config groups for all three tasks and
+  `projects/temporal-straightening` ManiSkill arm configs
+  (`maniskill`, `maniskill_straighten`).
+
 ### Fixed
 
+- `run_planning` no longer crashes loading non-JEPA checkpoints (e.g.
+  tdmpc2): the dataset call falls back to `num_hist=1`/`num_pred=0` when the
+  stored model config has no history window.
 - AdaJEPA's merged (contiguous) finetune aligns buffered segments to the rows
   they share before concatenating along time — under active-set planning a
   later segment covers only the still-live rows, which previously made a

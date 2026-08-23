@@ -39,6 +39,11 @@ envs-maze = [
     "gymnasium>=1.0",
     "mujoco>=3.2",
 ]
+# ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering — GPU nodes only).
+envs-maniskill = [
+    "gymnasium>=1.0",
+    "mani_skill>=3.0.0b21",
+]
 train = [
     "torch>=2.6",
     "torchvision>=0.21",
@@ -56,7 +61,7 @@ eval = [
     "imageio[ffmpeg]>=2.34",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,train,eval]"]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,train,eval]"]
 
 [dependency-groups]
 dev = [
@@ -65,6 +70,11 @@ dev = [
     "pytest>=8",
     "pre-commit>=4",
 ]
+
+[tool.uv]
+# The lockfile was resolved with pre-releases allowed (mani_skill ships as 3.0.0bN);
+# pinning the mode here keeps `uv sync`/`uv lock` from re-resolving under the default.
+prerelease = "allow"
 
 [tool.hatch.version]
 path = "src/jepa_agent/__init__.py"
