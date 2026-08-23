@@ -208,6 +208,29 @@ def test_wrapper_prepare_and_rollout_render():
 
 
 @needs_gl
+def test_render_camera_matches_dataset_convention():
+    """The datasets were rendered through mujoco_py's offscreen free camera:
+    lookat = median geom position, distance = stat.extent, bottom-up image.
+    The camera must also be independent of where the particle starts."""
+    frames = []
+    for init in (INIT, np.array([2.8, 0.9, 0.0, 0.0])):
+        env = PointMazeEnv(render_size=64)
+        env.prepare_for_render()
+        env.set_init_state(init)
+        env.reset()
+        cam = env._camera
+        assert np.allclose(cam.lookat[:2], [3.0, 3.0])  # static-geom median, both inits
+        assert cam.distance == pytest.approx(env.model.stat.extent)
+        assert (cam.azimuth, cam.elevation) == (90, -90)
+        env._renderer.update_scene(env.data, camera=cam)
+        raw = env._renderer.render()
+        frames.append((env._render_frame(), raw))
+        env.close()
+    for flipped, raw in frames:
+        assert np.array_equal(flipped, raw[::-1])  # mujoco_py bottom-up convention
+
+
+@needs_gl
 def test_make_env_and_sync_vectorization():
     venv = SyncVectorAgentEnv([lambda: make_env("point_maze", render_size=32) for _ in range(2)])
     try:

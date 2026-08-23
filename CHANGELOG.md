@@ -6,6 +6,24 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Fixed
+
+- Point-maze rendering matches the dataset pixels (per-frame MSE ~25/255²,
+  edge antialiasing only): the camera reproduces mujoco_py's offscreen
+  convention (lookat = median static-geom position, distance = `stat.extent`,
+  bottom-up image) instead of the default free camera (1.5× distance,
+  upright). Planning evals feed env renders to encoders trained on dataset
+  frames, so the mismatch silently cost point-maze evals ~40+ success points
+  and hit straightened models hardest.
+- `model/encoder=resnet_spatial` now encodes the temporal-straightening
+  paper's actual "ResNet (scratch) 14×14×8" runs (`dim=8`, mlp aggregation
+  head, `agg_out_dim=128`, per the released checkpoints' saved configs); the
+  upstream repo's released `scratch_resnet_spatial.yaml` (dim=384,
+  flatten/32) was a config-drift artifact and irreproducible.
+- The temporal-straightening MPC protocol optimizes `objective=all`
+  (upstream `plan_gd_mpc.yaml`); `plan_mpc.yaml` composed the open-loop
+  terminal-only default.
+
 ### Changed
 
 - Planning evaluation runs through the agent loop; the MPC planner classes

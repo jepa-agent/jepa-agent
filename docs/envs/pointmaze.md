@@ -4,9 +4,15 @@ A point mass on slide joints in a walled maze (D4RL's maze2d), driven by 2-D
 motor torques on `mujoco>=3.2`
 (`jepa_agent.envs.pointmaze.PointMazeAgentEnv`). Physics constants (timestep
 0.01, frame_skip 5, gear 100, velocity clip ±5) match the environment the
-lab's datasets were collected in; rendering moved from mujoco_py to
-`mujoco.Renderer` (top-down camera), so pixels may differ slightly from the
-old stack — physics does not.
+lab's datasets were collected in. Rendering moved from mujoco_py to
+`mujoco.Renderer` but keeps mujoco_py's offscreen-camera convention so eval
+frames match the dataset pixels (per-frame MSE ~25/255², edge antialiasing
+only): free camera with lookat = median static-geom position, distance =
+`stat.extent`, azimuth 90 / elevation −90, and the bottom-up image
+orientation of `mujoco_py`'s `sim.render`. Planning evals feed env renders to
+an encoder trained on dataset frames, so this parity is load-bearing:
+the default free camera (1.5× distance, upright orientation) costs point-maze
+planning ~40+ success points.
 
 Note the coordinate frame: `qpos` is **relative to the particle body origin at
 world (1.2, 1.2)** — maze cell `(w, h)` has its world center at

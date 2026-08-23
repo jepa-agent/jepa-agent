@@ -325,8 +325,20 @@ class PointMazeEnv:
         self._renderer = mujoco.Renderer(
             self.model, height=self.render_size, width=self.render_size
         )
+        # mujoco_py parity: the datasets were rendered through
+        # MjRenderContextOffscreen's free camera (lookat = median geom position,
+        # distance = stat.extent — not mjv_defaultFreeCamera's 1.5x). The median
+        # is taken over the static geoms (ground/walls) only, so the camera is
+        # identical no matter where the particle happens to be when the renderer
+        # is first created.
+        mujoco.mj_forward(self.model, self.data)
+        static = [
+            i for i in range(self.model.ngeom) if "particle" not in (self.model.geom(i).name or "")
+        ]
         camera = mujoco.MjvCamera()
         mujoco.mjv_defaultFreeCamera(self.model, camera)
+        camera.lookat[:] = np.median(self.data.geom_xpos[static], axis=0)
+        camera.distance = self.model.stat.extent
         camera.azimuth, camera.elevation = 90, -90  # top-down, as in the source env
         self._camera = camera
 
@@ -334,7 +346,9 @@ class PointMazeEnv:
         self._ensure_renderer()
         assert self._renderer is not None
         self._renderer.update_scene(self.data, camera=self._camera)
-        return self._renderer.render()
+        # [::-1]: mujoco_py returned bottom-up images and the datasets kept that
+        # orientation; mujoco.Renderer returns top-down.
+        return self._renderer.render()[::-1].copy()
 
     def close(self) -> None:
         if self._renderer is not None:
