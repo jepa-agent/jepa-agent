@@ -90,7 +90,13 @@ class PlanEvaluator:
         return result
 
     def eval_actions(
-        self, actions, action_len=None, filename="output", save_video=False, successes=None
+        self,
+        actions,
+        action_len=None,
+        filename="output",
+        save_video=False,
+        successes=None,
+        env_steps_to_success=None,
     ):
         """
         actions: detached torch tensors on the model device.
@@ -100,12 +106,20 @@ class PlanEvaluator:
             ``action_len`` would contradict it on reach-then-leave episodes.
             None -> score the final state against the goal (open-loop replay
             semantics).
+        env_steps_to_success: (B,) exact first-reach env steps; videos and
+            plots stop at the reached frame instead of the block end.
+            None -> stop at ``action_len`` blocks.
         Returns:
             metrics, and feedback from env
         """
         n_evals = actions.shape[0]
         if action_len is None:
             action_len = np.full(n_evals, np.inf)
+        video_len_env_steps = np.asarray(action_len) * self.frameskip
+        if env_steps_to_success is not None:
+            video_len_env_steps = np.where(
+                np.isfinite(env_steps_to_success), env_steps_to_success, video_len_env_steps
+            )
         # rollout in wm
         trans_obs_0 = move_to_device(self.preprocessor.transform_obs(self.obs_0), self.device)
         with torch.no_grad():
@@ -133,13 +147,19 @@ class PlanEvaluator:
             successes=successes,
         )
 
-        # plot trajs
+        # plot trajs, stopping at the reached frame
         if self.decode_for_viz and self.wm.decoder is not None:
             with torch.no_grad():
                 i_visuals = self.wm.decode_obs(i_z_obses)[0]["visual"]
-            i_visuals = self._mask_traj(i_visuals, action_len + 1)  # action_len + 1 states
+            # decoder frames exist at the fs stride: stop at the frame containing the reach
+            i_len = np.where(
+                np.isfinite(video_len_env_steps),
+                np.ceil(video_len_env_steps / self.frameskip),
+                np.inf,
+            )
+            i_visuals = self._mask_traj(i_visuals, i_len + 1)
             e_visuals_t = self.preprocessor.transform_obs_visual(e_visuals)
-            e_visuals_t = self._mask_traj(e_visuals_t, action_len * self.frameskip + 1)
+            e_visuals_t = self._mask_traj(e_visuals_t, video_len_env_steps + 1)
             self._plot_rollout_compare(
                 e_visuals=e_visuals_t,
                 i_visuals=i_visuals,

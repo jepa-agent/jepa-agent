@@ -51,9 +51,9 @@ of replans; given together, the two must agree exactly).
    off-limits to agents by convention.
 3. **Privilege lives in the env.** The episode triple — seed, init state,
    goal — binds at `prepare`; sim state, goal, and the success scorer stay
-   inside; `step` strips states and infos, and `success` is the task's
-   deliberate 1-bit disclosure. Metrics (`fs_actions_to_success`) are derived
-   in the episode.
+   inside; `step` strips states and infos, and the per-env-step `success`
+   verdicts are the task's only disclosure. Metrics are derived in the
+   episode.
 4. **Goals are format-open, at both seams.** Agent-side, `Goal` variants
    are frozen dataclasses (`ObsGoal`, `TextGoal`, ...) and an agent raises
    `TypeError` on formats it doesn't accept. Env-side, `prepare`'s goal is
@@ -111,8 +111,10 @@ class BatchEpisode:                     # the driver's ledger, agent-readable
     last_obs: ObsDict                   # (B, 1, ...) view: the latest frame
     done: np.ndarray                    # (B,) STICKY success — the episode ORs the
                                         #   env's instantaneous verdicts
-    fs_actions_to_success: np.ndarray   # (B,) frameskip actions until first success,
-                                        #   derived from done flips (np.inf if never)
+    fs_actions_to_success: np.ndarray   # (B,) fs actions until first success, attributed
+                                        #   to the reach block's end (np.inf if never)
+    env_steps_to_success: np.ndarray    # (B,) the exact first-reach env step —
+                                        #   plots stop here
     num_replans: int                    # decisions taken (= blocks executed) so far
     num_fs_actions: int                 # frameskip actions executed so far
     logs: list[dict]                    # one dict per replan
@@ -129,11 +131,14 @@ class BatchEpisode:                     # the driver's ledger, agent-readable
 - Obs are retained at the fs stride (`record` subsamples the env-stride
   feedback); env-stride history is transient in `Feedback.obs`.
 - Batches run in lockstep: finished rows keep executing the env no-op
-  (driver-masked). Success is sticky in the episode and every metric slices
-  at `fs_actions_to_success` (first reach), so post-success drift appears in
-  videos but in no number. A reach-*and-stay* notion of success would be a
-  new `eval_state` criterion; the loop stays the same. The paper protocol
-  runs batch-1 episodes, so adaptation only ever sees live steps.
+  (driver-masked); a reach mid-block still executes its block in full.
+  Success is sticky in the episode; metrics attribute it to the reach
+  block's end (`fs_actions_to_success`, comparable across protocols) while
+  plots and videos stop at the exact reach step (`env_steps_to_success`), so
+  post-success drift appears in no number and no frame. A reach-*and-stay*
+  notion of success would be a new `eval_state` criterion; the loop stays
+  the same. The paper protocol runs batch-1 episodes, so adaptation only
+  ever sees live steps.
 
 ## The agent (`agents/base.py`, `agents/planner.py`)
 
@@ -254,9 +259,9 @@ class Feedback:                         # the env's response — agent-visible, 
     obs: ObsDict                        # env-stride, n_taken_fs_actions*frameskip + 1
                                         #   frames incl. the acted-on frame (the env
                                         #   caches its last frame; prepare seeds it)
-    success: bool | np.ndarray          # verdict vs the bound goal, checked at EVERY
-                                        #   state of the block (reach-then-leave counts);
-                                        #   all-False when no goal is bound
+    success: np.ndarray                 # per-env-step verdicts vs the bound goal —
+                                        #   reach-then-leave counts, and the reach step
+                                        #   is exact; all-False when no goal is bound
 ```
 
 - The driver's typed surface (`EnvLike`, in `agents/episode.py`) is `step`
@@ -277,13 +282,14 @@ class Feedback:                         # the env's response — agent-visible, 
 
 ```python
 # eval layer (session): tasks.py samples the tasks, then defines the episode
-targets = prepare_targets(goal_source, ctx)   # obs_0, obs_g, state_0, state_g
+targets = prepare_targets(goal_source, ctx)  # obs_0, obs_g, state_0, state_g
 env.prepare(eval_seed, targets.state_0, goals=targets.state_g)
-                                              # the episode triple — AFTER goal prep
-                                              #   (task sampling may park the sim elsewhere)
-episode = run_episode(agent, env, targets.obs_0, ObsGoal(targets.obs_g),
-                      spec, max_replans=max_replans)  # eval budget (paper: 20) —
-                                                      #   may exceed goal_H env steps
+# the episode triple — AFTER goal prep
+#   (task sampling may park the sim elsewhere)
+episode = run_episode(
+    agent, env, targets.obs_0, ObsGoal(targets.obs_g), spec, max_replans=max_replans
+)  # eval budget (paper: 20) —
+#   may exceed goal_H env steps
 ```
 
 ## Assembly

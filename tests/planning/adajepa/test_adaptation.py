@@ -37,7 +37,7 @@ def make_feedback(seed=0, t_fs=T_FS, frameskip=FRAMESKIP, batch=1):
     # action dim matches the tiny world model's action encoder (2), not
     # env_dim * frameskip — the strategy never inspects the action dim
     executed = torch.rand(batch, t_fs, 2, generator=torch.Generator().manual_seed(seed))
-    return executed, Feedback(obs=obs, success=np.zeros(batch, dtype=bool))
+    return executed, Feedback(obs=obs, success=np.zeros((batch, t_env), dtype=bool))
 
 
 def make_adaptation(wm=None, **kwargs):

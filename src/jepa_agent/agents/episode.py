@@ -90,10 +90,13 @@ class BatchEpisode:
         self.fs_actions_to_success = np.full(batch, np.inf)
         """(B,) frameskip actions until first success, ``np.inf`` where not
         reached — derived here from the done flips, not an env concern.
-        Detection is per env step (the env checks every state in a block) but
-        the metric records at block resolution: success is attributed to the
-        end of the block containing the reach, like legacy ``action_len``.
-        Env steps to success = ``fs_actions_to_success * frameskip``."""
+        Attributed to the end of the block containing the reach, like legacy
+        ``action_len``, so protocol curves stay comparable."""
+        self.env_steps_to_success = np.full(batch, np.inf)
+        """(B,) exact env steps until the first success state, ``np.inf``
+        where not reached — the reach step at full resolution (plots stop
+        here); ``fs_actions_to_success`` is its block-attributed
+        counterpart."""
         self.num_replans = 0
         """Replans executed so far."""
         self.logs: list[dict[str, Any]] = []
@@ -123,7 +126,7 @@ class BatchEpisode:
 
     def record(self, executed: torch.Tensor, feedback: Feedback) -> None:
         """Append one executed block — the masked fs actions plus the env's
-        response — and update the done / fs_actions_to_success bookkeeping."""
+        response — and update the done / success bookkeeping."""
         num_taken = executed.shape[1]
         self.actions[:, self._cursor : self._cursor + num_taken] = executed
         for key, buf in self.obs.items():
@@ -131,10 +134,15 @@ class BatchEpisode:
             buf[:, self._cursor + 1 : self._cursor + 1 + num_taken] = np.asarray(feedback.obs[key])[
                 :, self.spec.frameskip :: self.spec.frameskip
             ]
-        success = np.asarray(feedback.success)
-        newly_done = success & ~self.done
+        success = np.asarray(feedback.success)  # (B, num_taken * frameskip) per env step
+        reached = success.any(axis=1)
+        newly_done = reached & ~self.done
+        first_reach = success.argmax(axis=1)  # index of the first True, valid where reached
+        self.env_steps_to_success[newly_done] = (
+            self._cursor * self.spec.frameskip + first_reach[newly_done] + 1
+        )
         self.fs_actions_to_success[newly_done] = self._cursor + num_taken
-        self.done |= success
+        self.done |= reached
         self._cursor += num_taken
         self.num_replans += 1
 

@@ -44,13 +44,12 @@ class Feedback:
     ``T`` env actions, INCLUDING the frame acted on (the env caches its last
     frame across ``step`` calls; ``prepare`` seeds the cache)."""
 
-    success: bool | np.ndarray
-    """Verdict against the goal bound at ``prepare``, checked at EVERY state
-    of the block: first reach counts even if the block passes through the
-    goal region and leaves again (block-end-only scoring would silently turn
-    the criterion into reach-and-stay-until-block-end, and disagree with any
-    per-frame re-scoring of the closing ``env.rollout`` on WHICH episodes
-    succeeded). The episode owns stickiness across blocks. Always ``False``
+    success: np.ndarray
+    """Per-env-step verdicts against the goal bound at ``prepare``: one bool
+    per executed env action (``T`` entries for ``T`` env actions), so first
+    reach counts even if the block passes through the goal region and leaves
+    again, and the exact reach step is known (metrics attribute it, plots
+    stop at it). The episode owns stickiness across blocks. All ``False``
     when no goal is bound (goal-free episodes run to their budget)."""
 
 
@@ -165,13 +164,10 @@ class BaseEnvWrapper(ABC):
 
     def step(self, actions: np.ndarray) -> Feedback:
         """Step incrementally from the current sim state; states/rewards/infos
-        never leave the env — only frames and the success verdict do. Success
-        is checked at EVERY state in the block (a reach-then-leave inside a
-        block still counts), so it agrees with any per-frame re-scoring of an
-        ``env.rollout`` re-simulation — one source of truth. Note: the legacy
-        replay eval scored block ends only, so on pass-through cases this can
-        flip a legacy failure into a success (a known, intended boundary
-        difference for the migration parity gates)."""
+        never leave the env — only frames and the success verdicts do. Success
+        is checked at EVERY state in the block and disclosed per env step, so
+        a reach-then-leave inside a block still counts and the reach step is
+        exact."""
         if self._last_frame is None:
             raise RuntimeError(f"{type(self).__name__}.step() called before prepare()")
         obses, _rewards, _dones, infos = self.step_multiple(actions)
@@ -181,9 +177,10 @@ class BaseEnvWrapper(ABC):
             for key, value in obses.items()
         }
         self._last_frame = {key: value[-1] for key, value in stacked.items()}
-        success = self._goal is not None and any(
-            self.eval_state(self._goal, state).success for state in states
-        )
+        if self._goal is None:
+            success = np.zeros(len(states), dtype=bool)
+        else:
+            success = np.array([self.eval_state(self._goal, state).success for state in states])
         return Feedback(obs=stacked, success=success)
 
     @abstractmethod

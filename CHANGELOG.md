@@ -35,9 +35,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   -> `planner.horizon_env_steps`, null = plan the full `goal_H`;
   `planner.n_taken_actions` -> `agent.n_taken_env_steps`, null = execute the
   full planned horizon; `planner.max_iter` -> the plan-level `max_replans`,
-  1 = open-loop). Behavioral notes: success is now detected at every env
-  step within an executed block (legacy replay scored block ends only, so a
-  reach-then-leave inside a block now counts); per-replan comparison videos
+  1 = open-loop). Behavioral notes: success is detected at every env
+  step within an executed block and disclosed per step (legacy replay scored
+  block ends only, so a reach-then-leave inside a block now counts);
+  `fs_actions_to_success` keeps the legacy block-end attribution while the
+  new `env_steps_to_success` records the exact reach step, and videos/plots
+  stop at the reached frame instead of the block end; per-replan comparison videos
   are no longer rendered (the final video covers the episode; per-replan
   decoder frames under evolving adapted weights are not post-hoc
   recoverable); per-iteration records keep their legacy file formats and key
@@ -75,8 +78,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `jepa_agent.envs`: the goal-conditioned episode surface — `prepare(seed,
   init_state, goal=None)` binds the episode triple (env-side goal is
   format-open) and `step(env_actions) -> Feedback` steps incrementally,
-  returning obs frames plus a success verdict checked at every state of the
-  block; states, rewards, and infos never leave the env.
+  returning obs frames plus per-env-step success verdicts; states, rewards,
+  and infos never leave the env.
 - `jepa_agent.training.metrics`: image-quality metrics (`eval_images` — l1/mse/psnr/ssim/
   lpips) on `[-1, 1]` frame batches, replacing the never-copied vendored
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and

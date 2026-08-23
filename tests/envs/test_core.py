@@ -123,15 +123,15 @@ def test_step_is_incremental_and_goal_conditioned() -> None:
     # T+1 frames incl. the acted-on frame (prepare's zeros, then step's ones)
     assert fb.obs["visual"].shape == (2, *OBS_SHAPE)
     assert fb.obs["visual"][0].sum() == 0 and fb.obs["visual"][1].min() == 1
-    assert not fb.success
+    assert not fb.success.any()
 
     fb = env.step(np.ones((1, STATE_DIM)))  # continues: state 1 -> 2 == goal
-    assert fb.success
+    assert fb.success.any()
     # incremental == re-simulating the full prefix from scratch
     replay = ScriptedEnv()
     replay.prepare(seed=0, init_state=np.zeros(STATE_DIM), goal=goal)
     replayed = replay.step(np.ones((2, STATE_DIM)))
-    assert replayed.success
+    assert replayed.success.tolist() == [False, True]
     np.testing.assert_array_equal(replay._state, env._state)
 
 
@@ -141,13 +141,15 @@ def test_step_success_checks_every_state_in_the_block() -> None:
     env = ScriptedEnv()
     goal = np.ones(STATE_DIM)
     env.prepare(seed=0, init_state=np.zeros(STATE_DIM), goal=goal)
-    assert env.step(np.ones((3, STATE_DIM))).success  # states 1, 2, 3; goal hit at 1
+    # states 1, 2, 3; the goal is hit at state 1 only — and the verdicts say where
+    assert env.step(np.ones((3, STATE_DIM))).success.tolist() == [True, False, False]
 
 
 def test_step_without_goal_runs_to_budget() -> None:
     env = ScriptedEnv()
     env.prepare(seed=0, init_state=np.zeros(STATE_DIM))  # goal-free episode
-    assert not env.step(np.ones((3, STATE_DIM))).success
+    success = env.step(np.ones((3, STATE_DIM))).success
+    assert success.shape == (3,) and not success.any()
 
 
 def test_step_before_prepare_raises() -> None:

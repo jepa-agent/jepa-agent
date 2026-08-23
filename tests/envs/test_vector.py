@@ -65,9 +65,9 @@ def test_sync_goal_conditioned_step(sync_env):
     sync_env.prepare(SEEDS, inits, goals)
 
     feedback = sync_env.step(np.zeros((N, 4, 2)))
-    # T+1 frames incl. the acted-on frame; success is the env's own verdict
+    # T+1 frames incl. the acted-on frame; per-env-step success verdicts
     assert feedback.obs["visual"].shape == (N, 5, RENDER, RENDER, 3)
-    assert feedback.success.shape == (N,) and feedback.success.dtype == bool
+    assert feedback.success.shape == (N, 4) and feedback.success.dtype == bool
     # incremental: a second call continues without re-preparing
     feedback = sync_env.step(np.zeros((N, 2, 2)))
     assert feedback.obs["visual"].shape == (N, 3, RENDER, RENDER, 3)

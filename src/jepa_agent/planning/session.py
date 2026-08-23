@@ -217,6 +217,9 @@ class PlanningSession:
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
             actions, action_len = self._assemble_per_sample(episodes)
+            env_steps_to_success = np.concatenate(
+                [episode.env_steps_to_success for episode in episodes]
+            )
             records = [
                 rec
                 for i, episode in enumerate(episodes)
@@ -227,6 +230,7 @@ class PlanningSession:
             episodes = [episode]
             actions = episode.executed
             action_len = episode.fs_actions_to_success.copy()
+            env_steps_to_success = episode.env_steps_to_success.copy()
             records = self._episode_records(episode, sample_idx=None)
         self.episodes = episodes
         if self.adaptation is not None:
@@ -245,6 +249,7 @@ class PlanningSession:
             save_video=True,
             filename="output_final",
             successes=np.isfinite(action_len),
+            env_steps_to_success=env_steps_to_success,
         )
         logs = {f"final_eval/{k}": v for k, v in logs.items()}
         self.wandb_run.log(logs)

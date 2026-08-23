@@ -54,13 +54,14 @@ class PointEnv:
 
     def step(self, env_actions: np.ndarray) -> Feedback:
         frames = [self._last]
+        success = []
         for t in range(env_actions.shape[1]):
             self.state = self.state + env_actions[:, t] + self.drift
             frames.append(self._frame())
+            success.append(np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST)
         obs = {key: np.concatenate([f[key] for f in frames], axis=1) for key in frames[0]}
         self._last = {key: val[:, -1:] for key, val in obs.items()}
-        success = np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST
-        return Feedback(obs=obs, success=success)
+        return Feedback(obs=obs, success=np.stack(success, axis=1))
 
 
 class GreedyAgent(BaseAgent):
@@ -120,6 +121,7 @@ def test_episode_runs_until_all_done():
     assert episode.num_replans == 2
     assert episode.executed.shape == (2, 2, 2)
     assert np.array_equal(episode.fs_actions_to_success, [1.0, 2.0])  # derived from done flips
+    assert np.array_equal(episode.env_steps_to_success, [1.0, 2.0])  # frameskip 1: same grain
     assert episode.done.all()
     # done rows are masked by the driver: sample 0's second action is the
     # env no-op (identity normalization: literal zero)
@@ -172,7 +174,7 @@ def test_adaptation_events_and_logs():
     assert isinstance(feedback0, Feedback)
     assert executed0.shape == (2, 1, 2)  # what actually ran, fs currency
     assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_fs_actions * frameskip + 1 frames
-    assert np.asarray(feedback0.success).tolist() == [True, False]  # instantaneous verdict
+    assert np.asarray(feedback0.success).ravel().tolist() == [True, False]  # per env step
     assert all("adapt_metric" in entry for entry in episode.logs)
     assert isinstance(adaptation, Adaptation)
 
@@ -207,7 +209,7 @@ def test_budget_in_env_steps_and_loud_validation():
         def step(self, env_actions):
             t_env = env_actions.shape[1]
             proprio = np.arange(t_env + 1, dtype=np.float32).reshape(1, -1, 1)
-            return Feedback(obs={"proprio": proprio}, success=np.zeros(1, dtype=bool))
+            return Feedback(obs={"proprio": proprio}, success=np.zeros((1, t_env), dtype=bool))
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
     goal = ObsGoal({"proprio": np.ones((1, 1, 1), dtype=np.float32)})
@@ -228,6 +230,52 @@ def test_budget_in_env_steps_and_loud_validation():
 
     episode = run_episode(*args, max_env_steps=4)
     assert episode.num_replans == 2
+
+
+def test_mid_block_success_attribution():
+    """Success at the 1st env step of a 2-env-step fs action: the block still
+    executes in full and the block-end metric matches legacy, while the exact
+    reach step is recorded at env-step grain (plots stop there)."""
+    spec = ActionSpaceSpec(
+        frameskip=2,
+        env_action_dim=1,
+        action_mean=np.zeros(1, dtype=np.float32),
+        action_std=np.ones(1, dtype=np.float32),
+    )
+
+    class ForwardAgent(BaseAgent):
+        def act(self, episode):
+            return torch.ones(1, self.n_taken_fs_actions, episode.spec.action_dim)
+
+    class LineEnv:
+        """state += 1 per env step; success once state >= 3."""
+
+        def __init__(self):
+            self.state = 0.0
+
+        def step(self, env_actions):
+            frames, success = [self.state], []
+            for t in range(env_actions.shape[1]):
+                self.state += float(env_actions[0, t, 0])
+                frames.append(self.state)
+                success.append(self.state >= 3.0)
+            proprio = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
+            return Feedback(obs={"proprio": proprio}, success=np.asarray(success).reshape(1, -1))
+
+    obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
+    episode = run_episode(
+        ForwardAgent(n_taken_fs_actions=1),
+        LineEnv(),
+        obs_0,
+        ObsGoal({"proprio": np.full((1, 1, 1), 3.0, dtype=np.float32)}),
+        spec,
+        max_replans=4,
+    )
+    # reach at env step 3 = the 1st env step of fs action 2 (block 2 of 2-step blocks)
+    assert np.array_equal(episode.env_steps_to_success, [3.0])
+    assert np.array_equal(episode.fs_actions_to_success, [2.0])  # block-end attribution
+    assert episode.num_fs_actions == 2  # the reach block executed in full
+    assert episode.last_obs["proprio"][0, 0, 0] == 4.0  # block end, past the goal
 
 
 def test_should_stop_self_terminates():
