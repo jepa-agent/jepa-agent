@@ -31,3 +31,5 @@ env_kwargs_override: null # e.g. {color: Red, goal_color: Green}
 shift:
   shape: null
   visual: null
+  layout: null
+  dynamics: null

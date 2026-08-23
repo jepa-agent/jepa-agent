@@ -296,11 +296,13 @@ class PlanningSession:
             self.planner.logging_suffix = ""
 
     def _assemble_per_sample(self, episodes: list[BatchEpisode]) -> tuple[torch.Tensor, np.ndarray]:
-        """Stack per-sample episodes: zero-pad executed prefixes to a common
-        length (successful episodes end early); the true per-sample extent
-        stays in ``fs_actions_to_success``."""
+        """Stack per-sample episodes: pad executed prefixes to a common length
+        with the env NO-OP (``spec.fs_noop`` — a normalized zero would
+        denormalize to the MEAN action and drift in the final re-roll's
+        videos); the true per-sample extent stays in
+        ``fs_actions_to_success``."""
         max_t = max(episode.num_fs_actions for episode in episodes)
-        actions = torch.zeros(len(episodes), max_t, self.action_dim)
+        actions = self.spec.fs_noop.expand(len(episodes), max_t, -1).clone()
         for i, episode in enumerate(episodes):
             actions[i, : episode.num_fs_actions] = episode.executed[0]
         action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])

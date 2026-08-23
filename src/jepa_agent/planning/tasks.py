@@ -79,6 +79,8 @@ class _TrajDatasetLike(Protocol):
 
     def __getitem__(self, idx: int) -> tuple[dict, torch.Tensor, torch.Tensor, dict]: ...
 
+    def get_seq_length(self, idx: int) -> int: ...
+
 
 @dataclass
 class GoalContext:
@@ -107,13 +109,9 @@ def _sample_traj_segment_from_dset(
     observations = []
     env_info = []
 
-    # Check if any trajectory is long enough
-    valid_traj = [
-        ctx.dset[i][0]["visual"].shape[0]
-        for i in range(len(ctx.dset))
-        if ctx.dset[i][0]["visual"].shape[0] >= traj_len
-    ]
-    if len(valid_traj) == 0:
+    # Check if any trajectory is long enough (get_seq_length answers without
+    # loading — indexing the dataset decodes every episode's video, twice)
+    if not any(ctx.dset.get_seq_length(i) >= traj_len for i in range(len(ctx.dset))):
         raise ValueError("No trajectory in the dataset is long enough.")
 
     # sample init_states from dset

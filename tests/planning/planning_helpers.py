@@ -225,7 +225,11 @@ class ScriptedSubPlanner(BasePlanner):
 
 class DummyDset:
     """Trajectory dataset matching the goals-module contract:
-    dset[i] -> (obs, act, state, env_info) with normalized torch actions."""
+    dset[i] -> (obs, act, state, env_info) with normalized torch actions,
+    plus get_seq_length (used for the cheap length check)."""
+
+    def get_seq_length(self, idx):
+        return self[idx][0]["visual"].shape[0]
 
     def __init__(self, n_traj=4, traj_len=10, seed=0):
         g = torch.Generator().manual_seed(seed)
