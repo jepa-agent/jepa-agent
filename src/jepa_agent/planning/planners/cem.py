@@ -2,8 +2,7 @@
 refits the mean/std to the top-k under the objective.
 
 Sampled actions are deliberately NOT clamped to the env's bounds — the
-reference adajepa/DINO-WM planners don't clamp either, and matching their
-imagine-vs-execute behavior is part of the reproduction contract."""
+reference planners don't clamp either (docs/tbd.md #2)."""
 
 import numpy as np
 import torch

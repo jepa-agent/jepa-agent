@@ -62,9 +62,8 @@ class PlanTargets:
 
     @classmethod
     def load(cls, path: str | Path) -> "PlanTargets":
-        # SECURITY: pickle executes arbitrary code on load. Only load target /
-        # segment files this codebase produced itself; migrate to npz or
-        # safetensors before distributing such files or fetching third-party ones.
+        # SECURITY: pickle executes arbitrary code on load — only load
+        # self-produced files (docs/tbd.md #4).
         with open(path, "rb") as f:
             data = pickle.load(f)
         return cls(

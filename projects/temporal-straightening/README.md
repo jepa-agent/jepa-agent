@@ -61,11 +61,6 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc ckp
 # other envs
 ... env=point_maze_medium dataset=point_maze_medium
 ... env=tworoom dataset=tworoom
-
-# distribution shifts at the env boundary
-... 'shift.layout={maze_spec: "${...}"}'            # point maze: swap the maze
-... 'shift.dynamics={damping_scale: 2.0}'           # point maze: heavier dynamics
-... 'shift.layout={wall_location: 40, door_location: 20}'  # tworoom: move the wall
 ```
 
 The point mazes and tworoom have no gymnasium surface, so they vectorize
