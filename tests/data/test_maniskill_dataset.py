@@ -95,7 +95,7 @@ def test_loader_entry_point_slices(collection):
 
 
 def test_named_splits_resolve_through_manifest(collection):
-    slicers, traj = load_maniskill_slice_train_val(
+    _slicers, traj = load_maniskill_slice_train_val(
         transform=None,
         env_name="maniskill_pushcube",
         data_path=str(collection),
@@ -106,7 +106,7 @@ def test_named_splits_resolve_through_manifest(collection):
     )
     assert len(traj["train"]) == 4 and len(traj["valid"]) == 2  # type: ignore[arg-type]
     # val subset episode 0 is global episode 4
-    obs, _act, state, _ = traj["valid"][0]
+    _obs, _act, state, _ = traj["valid"][0]
     base = ManiSkillDataset("maniskill_pushcube", str(collection))
     assert torch.equal(state, base.states[4])
     with pytest.raises(ValueError, match="both"):
