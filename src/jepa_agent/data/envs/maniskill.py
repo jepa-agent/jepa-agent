@@ -30,6 +30,39 @@ from jepa_agent.envs.maniskill.state import TASKS
 
 log = logging.getLogger(__name__)
 
+#: mmbench2 splits driven by a scripted policy. Their 16-dim actions are exactly
+#: zero past the controller's real width, which pins the real action dim; the
+#: mixed/val splits carry live noise in the padding and say nothing.
+_SCRIPTED_SPLITS = ("expert",)
+
+
+def _check_scripted_padding(
+    manifest: dict, actions: torch.Tensor, action_dim: int, env_name: str
+) -> None:
+    """Refuse a collection whose scripted split drives dims past ``action_dim``.
+
+    A live value there means the declared width is wrong, not that the data is
+    noisy — ms-push-cube shipped with ``action_dims_real: 4`` while its expert
+    split drives all 7 ``pd_ee_delta_pose`` dims.
+    """
+    ranges = {entry["split"]: entry["global_range"] for entry in manifest["episode_index_map"]}
+    for split in _SCRIPTED_SPLITS:
+        if split not in ranges:
+            continue
+        lo, hi = ranges[split]
+        tail = actions[lo : hi + 1, :, action_dim:]
+        if tail.numel() == 0:
+            continue
+        live = (tail.abs().amax(dim=(0, 1)) > 1e-8).nonzero().flatten()
+        if live.numel():
+            dims = (live + action_dim).tolist()
+            raise ValueError(
+                f"{env_name}: the {split!r} split drives action dims {dims} beyond the "
+                f"declared width {action_dim}; the real action dim is at least "
+                f"{dims[-1] + 1}. Fix the task's action_dim / control_mode (and the "
+                "collection's manifest) rather than slicing these dims off."
+            )
+
 
 def _split_episode_indices(manifest: dict, names: Sequence[str]) -> list[int]:
     """Global episode indices of the named mmbench2 splits, per the manifest."""
@@ -81,6 +114,7 @@ class ManiSkillDataset(TrajDataset):
 
         states = torch.load(self.data_path / "states.pth", weights_only=True).float()
         actions = torch.load(self.data_path / "actions.pth", weights_only=True).float()
+        _check_scripted_padding(manifest, actions, spec.action_dim, env_name)
         self.seq_lengths = torch.load(self.data_path / "seq_lengths.pth", weights_only=True)
         n = n_rollout or len(states)
         # Slice the zero/noise padding down to the task's real widths.

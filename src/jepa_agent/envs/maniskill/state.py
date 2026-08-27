@@ -174,9 +174,11 @@ class TaskSpec:
         self.eval_fn = eval_fn
 
 
-#: Keyed by registry env name. Control modes and action dims match the
-#: mmbench2 collection (padding past action_dim is exactly zero in its
-#: scripted splits, which is how the dims were verified).
+#: Keyed by registry env name. Control modes and action dims match mmbench2's
+#: ``MANISKILL_TASKS`` / ``tasks.json`` (pick: ``pd_ee_delta_pos`` 4d; poke and
+#: push: ``pd_ee_delta_pose`` 7d) and are pinned by the data: the expert split's
+#: 16-dim actions are exactly zero past the real width and saturate at ±1 within
+#: it. ``ManiSkillDataset`` re-checks that invariant on every load.
 TASKS: dict[str, TaskSpec] = {
     "maniskill_pickcube": TaskSpec(
         env_id="PickCube-v1",
@@ -194,8 +196,8 @@ TASKS: dict[str, TaskSpec] = {
     ),
     "maniskill_pushcube": TaskSpec(
         env_id="PushCube-v1",
-        control_mode="pd_ee_delta_pos",
-        action_dim=4,
+        control_mode="pd_ee_delta_pose",
+        action_dim=7,
         layout=PUSH_CUBE_LAYOUT,
         eval_fn=eval_push_cube,
     ),

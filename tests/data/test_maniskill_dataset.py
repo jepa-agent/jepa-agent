@@ -13,7 +13,7 @@ from jepa_agent.data.envs.maniskill import (  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
 E, T, H = 6, 8, 16
-SPEC = TASKS["maniskill_pushcube"]  # action_dim 4, state_dim 35
+SPEC = TASKS["maniskill_pushcube"]  # action_dim 7, state_dim 35
 
 
 def write_collection(root, action_convention="outgoing"):
@@ -67,6 +67,28 @@ def test_pads_are_sliced_and_stats_guarded(collection):
     assert act.shape == (T, SPEC.action_dim)
     assert state.shape == (T, SPEC.state_dim)
     assert info == {}
+
+
+def _relabel_val_as_expert(root):
+    manifest = json.loads((root / "manifest.json").read_text())
+    manifest["episode_index_map"][1]["split"] = "expert"
+    (root / "manifest.json").write_text(json.dumps(manifest))
+
+
+def test_expert_split_with_live_padding_is_refused(collection):
+    # The fixture's padding is live noise (7.0) in every episode; that is fine for
+    # mixed/val but proves a misdeclared action_dim once the split is scripted.
+    _relabel_val_as_expert(collection)
+    with pytest.raises(ValueError, match=r"drives action dims \[7"):
+        ManiSkillDataset("maniskill_pushcube", str(collection))
+
+
+def test_expert_split_with_zero_padding_loads(collection):
+    _relabel_val_as_expert(collection)
+    actions = torch.load(collection / "actions.pth", weights_only=True)
+    actions[4:6, :, SPEC.action_dim :] = 0.0
+    torch.save(actions, collection / "actions.pth")
+    assert ManiSkillDataset("maniskill_pushcube", str(collection)).action_dim == SPEC.action_dim
 
 
 def test_incoming_convention_is_refused(tmp_path):

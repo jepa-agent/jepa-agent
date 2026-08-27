@@ -72,6 +72,18 @@ class TestSuccessCriterion:
         assert ms.eval_push_cube(a, b).metrics["state_dist"] == pytest.approx(0.5)
 
 
+def test_controllers_match_mmbench2():
+    """mmbench2 ``MANISKILL_TASKS`` / ``tasks.json``: pick is 4d position control,
+    poke and push are 7d pose control (push was misdeclared 4d once; its expert
+    split drives all 7 dims)."""
+    expect = {
+        "maniskill_pickcube": ("pd_ee_delta_pos", 4),
+        "maniskill_pokecube": ("pd_ee_delta_pose", 7),
+        "maniskill_pushcube": ("pd_ee_delta_pose", 7),
+    }
+    assert {k: (v.control_mode, v.action_dim) for k, v in ms.TASKS.items()} == expect
+
+
 def test_layout_dims():
     assert ms.TASKS["maniskill_pickcube"].state_dim == 42
     assert ms.TASKS["maniskill_pokecube"].state_dim == 54

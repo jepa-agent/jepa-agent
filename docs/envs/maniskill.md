@@ -11,7 +11,7 @@ Vulkan-capable GPU node.
 |---|---|
 | registry names | `maniskill_pickcube`, `maniskill_pokecube`, `maniskill_pushcube` |
 | state | the task's ManiSkill state obs: `qpos(9) + qvel(9) + _get_obs_extra` in insertion order — 42 / 54 / 35 dims (layouts in `envs/maniskill/state.py`) |
-| action | `pd_ee_delta_pos` (4d: Δxyz + gripper) for pick/push; `pd_ee_delta_pose` (7d) for poke — the mmbench2 collection's controllers. Each wrapper step applies the action for `action_repeat=2` control steps, the collection's cadence (26 frames = 50-step budget / 2); verified by exact (bitwise qpos) replay of dataset episodes |
+| action | `pd_ee_delta_pos` (4d: Δxyz + gripper) for pick; `pd_ee_delta_pose` (7d: Δxyz + Δrotation + gripper) for poke and push — the controllers mmbench2 collected with (`MANISKILL_TASKS` / `tasks.json`), pinned by the expert split's exactly-zero padding past the real width. Each wrapper step applies the action for `action_repeat=2` control steps, the collection's cadence (26 frames = 50-step budget / 2); verified by exact (bitwise qpos) replay of dataset episodes |
 | observation | `visual` uint8 HWC from the task's **human render camera** at `image_size` (default 224²) — bitwise-identical to the mmbench2 frames, goal markers visible; `proprio` = zeros(1) placeholder (mmbench2 carries no proprio; models ablate it) |
 | shift axes | none |
 | per-sample `update_env` | none (raises on non-empty `env_info`) |

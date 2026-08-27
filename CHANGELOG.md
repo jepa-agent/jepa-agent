@@ -21,6 +21,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Fixed
 
+- ManiSkill PushCube uses the controller mmbench2 collected it with:
+  `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
+  all seven dims (saturating at ±1), so the loader had been slicing three real
+  rotation dims off every push-cube action and the wrapper drove a different
+  controller than the data. `ManiSkillDataset` now refuses a collection whose
+  scripted (`expert`) split drives dims past the declared width, which would
+  have caught this on first load; push-cube collections converted with
+  `action_dims_real: 4` are rejected until reconverted, and push-cube models
+  trained on sliced actions need retraining.
 - `run_planning` no longer crashes loading non-JEPA checkpoints (e.g.
   tdmpc2): the dataset call falls back to `num_hist=1`/`num_pred=0` when the
   stored model config has no history window.
