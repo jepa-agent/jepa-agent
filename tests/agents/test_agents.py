@@ -184,7 +184,7 @@ def test_null_adaptation_is_default():
     agent, env = make_setup()
     assert isinstance(agent.adaptation, NullAdaptation)
     episode = drive(agent, env)
-    assert list(episode.logs[0]) == ["replan"]  # no adaptation logs
+    assert list(episode.logs[0]) == ["replan", "t_act_s", "n_active"]  # no adaptation logs
 
 
 def test_max_replans_is_the_drivers_budget():

@@ -33,6 +33,7 @@ no state of its own — state lives in the :class:`BatchEpisode`, the agent
 seeds, goal, success scorer) — so the driver is a module-level function.
 """
 
+import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -231,7 +232,12 @@ def run_episode(
         n_taken_fs_actions=agent.n_taken_fs_actions,
     )
     while episode.replans_left and not episode.done.all() and not agent.should_stop():
+        n_active = int((~episode.done).sum())
+        t0 = time.perf_counter()
         actions = agent.act(episode)
+        t_act = time.perf_counter() - t0
         feedback = episode.step(actions)
-        episode.log(agent.adapt(feedback))
+        # timing diagnostics ride along with the adaptation logs: how long the
+        # decision took and how many rows were still live when it was made
+        episode.log({"t_act_s": t_act, "n_active": n_active, **(agent.adapt(feedback) or {})})
     return episode
