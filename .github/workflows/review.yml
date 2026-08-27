@@ -12,10 +12,6 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  # ceiling for the reusable workflow's provision job (the hermes cache
-  # save needs actions:write); the model-running session job downscopes
-  # itself to read-only, so the model's token gains nothing
-  actions: write
 jobs:
   advisory:
     # label events only run the review for the explicit re-request label
