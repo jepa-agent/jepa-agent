@@ -8,6 +8,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Fixed
 
+- AdaJEPA's merged (contiguous) finetune aligns buffered segments to the rows
+  they share before concatenating along time — under active-set planning a
+  later segment covers only the still-live rows, which previously made a
+  batched adaptive run with staggered success fail in `torch.cat`.
 - PushT `eval_state` normalizes the goal−current angle difference to [−π, π)
   before the shortest-arc orientation check (a check inherited from upstream
   dino_wm). This only matters for random goals: `goal_source=random_state`
@@ -59,7 +63,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   steps the env, and records, atomically — stepping without recording (or
   forgetting to mask) is no longer expressible. `Feedback` becomes the
   transition record: the env's response plus the `executed` block the episode
-  fills in (and a `reward` slot for tasks that provide one), so
+  fills in, so
   `BaseAgent.adapt` / `Adaptation.on_feedback` take just the feedback
   (`on_feedback(executed, feedback)` → `on_feedback(feedback)`); AdaJEPA reads
   `feedback.executed`. `run_episode`'s signature and every metric are

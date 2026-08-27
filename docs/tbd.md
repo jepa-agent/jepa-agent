@@ -57,7 +57,38 @@ Revisit when: the old-vs-new comparison is retired; then rename or fix the
 metric (`mean_visual_absdiff`, or a real per-sample L2) in one deliberate
 change.
 
-## 4. Planning task/segment files are pickles (`planning/tasks.py`)
+## 4. Two-room env: keep it at all? (`envs/tworoom/`)
+
+The two-room ("wall") env is a heavily simplified task — a point agent, one
+wall, one door, torch-rendered frames. It is in the port because the paper
+reports on it, but whether it belongs in the released suite is an open
+question. Known limitation while it stays: `update_env` applies a per-sample
+layout only when **both** `fix_wall_location` and `fix_door_location` are
+present — a partial update raises `KeyError` instead of moving just the
+wall or just the door (review finding; left as-is pending the inclusion
+decision).
+
+Revisit when: the released env suite is decided.
+
+## 5. No rewards on `Feedback` (`envs/core.py`)
+
+`Feedback` carries frames, success verdicts, the executed actions, and the
+rows they cover — not rewards. Every sim here computes a reward internally
+(`step_multiple` returns it) but `BaseEnvWrapper.step` strips it, and the
+vector envs / corruption wrapper never see it.
+
+Why: the JEPA world models are reward-free — planning optimizes latent
+distance to a goal, adaptation minimizes prediction error — so a reward slot
+would be dead weight on the agent seam (and, unplumbed, a false promise; a
+review caught exactly that).
+
+Revisit when: a task or model that consumes rewards lands (an RL baseline, a
+reward-shaped objective). Then add `reward: (rows, T)` to `Feedback`, forward
+it in `BaseEnvWrapper.step`, stack it in `_stack_feedback`, pass it through
+`CorruptionWrapper.step`, and restrict it to the live rows in
+`BatchEpisode.step` — one change, all layers.
+
+## 6. Planning task/segment files are pickles (`planning/tasks.py`)
 
 `PlanTargets.load` and the segments goal source `pickle.load` their inputs;
 pickle executes arbitrary code on load.

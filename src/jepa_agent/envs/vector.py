@@ -64,6 +64,14 @@ def _stack_tree(results: Sequence[Any]) -> Any:
     return np.stack([np.asarray(r) for r in results])
 
 
+def _stack_feedback(feedbacks: Sequence[Feedback]) -> Feedback:
+    """Stack per-env step responses along a new batch axis."""
+    return Feedback(
+        obs=_stack_tree([fb.obs for fb in feedbacks]),
+        success=np.array([fb.success for fb in feedbacks]),
+    )
+
+
 def _eval_states_batched(
     envs_eval: Sequence[Callable[[np.ndarray, np.ndarray], Any]],
     goal_states: np.ndarray,
@@ -148,10 +156,7 @@ class SyncVectorAgentEnv:
 
     def step(self, actions: np.ndarray) -> Feedback:
         feedbacks = [env.step(a) for env, a in zip(self.envs, actions, strict=True)]
-        return Feedback(
-            obs=_stack_tree([fb.obs for fb in feedbacks]),
-            success=np.array([fb.success for fb in feedbacks]),
-        )
+        return _stack_feedback(feedbacks)
 
     def step_multiple(
         self, actions: np.ndarray
@@ -285,10 +290,7 @@ class AsyncVectorAgentEnv:
 
     def step(self, actions: np.ndarray) -> Feedback:
         feedbacks = self._call("step_batched", actions)
-        return Feedback(
-            obs=_stack_tree([fb.obs for fb in feedbacks]),
-            success=np.array([fb.success for fb in feedbacks]),
-        )
+        return _stack_feedback(feedbacks)
 
     def step_multiple(
         self, actions: np.ndarray

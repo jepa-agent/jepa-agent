@@ -224,7 +224,6 @@ class BatchEpisode:
                 executed=actions,
                 obs={key: np.asarray(val)[rows] for key, val in response.obs.items()},
                 success=np.asarray(response.success)[rows],
-                reward=None if response.reward is None else np.asarray(response.reward)[rows],
                 rows=rows,
             )
             if len(rows)

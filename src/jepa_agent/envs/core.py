@@ -37,9 +37,10 @@ class Feedback:
 
     Agent-visible (it is what the agent's ``adapt`` consumes, and what the
     episode records), so only agent-legitimate signals may ride on it: the
-    executed actions, sensor obs channels, the task's ``success`` verdict, and
-    rewards where a task provides them. States and infos NEVER; ``step``
-    exists to strip them.
+    executed actions, sensor obs channels, and the task's ``success`` verdict.
+    States, rewards, and infos NEVER — the JEPA world models are reward-free,
+    so rewards stay inside the env until a task or model needs them
+    (docs/tbd.md); ``step`` exists to strip them.
     """
 
     obs: ObsDict
@@ -61,10 +62,6 @@ class Feedback:
     transition, in model currency. Envs return ``None``;
     :meth:`~jepa_agent.agents.episode.BatchEpisode.step` fills it. Typed
     ``Any`` because the env layer is torch-free by design."""
-
-    reward: np.ndarray | None = None
-    """(B, T) per-env-step rewards where the task provides them; ``None`` for
-    the goal-reaching envs."""
 
     rows: np.ndarray | None = None
     """(B,) episode rows this record covers. Envs return ``None`` (every row

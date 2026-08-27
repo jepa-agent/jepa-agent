@@ -300,8 +300,9 @@ class Feedback:                         # one executed block as a transition rec
                                         #   stepped; episode.step completes it with the
                                         #   actions that ran and restricts it to the live
                                         #   rows. Agent-visible, so only agent-legitimate
-                                        #   fields ride on it — states and infos NEVER;
-                                        #   step strips them.
+                                        #   fields ride on it — states, rewards (the JEPA
+                                        #   models are reward-free; docs/tbd.md), and infos
+                                        #   NEVER; step strips them.
     obs: ObsDict                        # env-stride, n_taken_fs_actions*frameskip + 1
                                         #   frames incl. the acted-on frame (the env
                                         #   caches its last frame; prepare seeds it)
@@ -310,8 +311,6 @@ class Feedback:                         # one executed block as a transition rec
                                         #   step is exact; all-False when no goal is bound
     executed: Tensor | None             # (rows, T_fs, action_dim) what ran, model
                                         #   currency; None from the env, filled by step
-    reward: np.ndarray | None           # (rows, T) per-env-step rewards where a task
-                                        #   has them; None for the goal-reaching envs
     rows: ndarray | None                # (B_live,) which episode rows this record covers;
                                         #   None from the env (= every row it stepped)
 ```
