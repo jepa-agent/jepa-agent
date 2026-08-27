@@ -51,6 +51,19 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- The agent loop is three verbs: `agent.act(episode)` → `episode.step(actions)`
+  → `agent.adapt(feedback)`. `BatchEpisode` now binds the prepared env, the
+  `ActionSpaceSpec`, and the replan budget (`budget_replans`,
+  `budget_fs_actions` — formerly `capacity_fs_actions`), and `step` is the
+  one way to advance: it masks done rows to the env no-op, converts currency,
+  steps the env, and records, atomically — stepping without recording (or
+  forgetting to mask) is no longer expressible. `Feedback` becomes the
+  transition record: the env's response plus the `executed` block the episode
+  fills in (and a `reward` slot for tasks that provide one), so
+  `BaseAgent.adapt` / `Adaptation.on_feedback` take just the feedback
+  (`on_feedback(executed, feedback)` → `on_feedback(feedback)`); AdaJEPA reads
+  `feedback.executed`. `run_episode`'s signature and every metric are
+  unchanged.
 - Planning evaluation runs through the agent loop; the MPC planner classes
   are retired. `PlanningSession` binds each episode on the goal-conditioned
   env (`prepare`) and drives `run_episode` directly — the env steps forward

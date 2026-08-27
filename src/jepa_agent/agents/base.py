@@ -107,12 +107,13 @@ class BaseAgent(ABC):
         formats they don't support."""
         self.adaptation.begin_episode()
 
-    def adapt(self, executed: torch.Tensor, feedback: Feedback) -> dict[str, Any] | None:
-        """The agent's learning step, after each replan. ``executed`` is what
-        actually ran (done rows masked); ``feedback`` is the env's response.
+    def adapt(self, feedback: Feedback) -> dict[str, Any] | None:
+        """The agent's learning step, after each replan, from the transition
+        record: ``feedback.executed`` is what actually ran (done rows masked),
+        ``feedback.obs`` / ``success`` / ``reward`` the env's response.
         Default: delegate to the composed adaptation strategy (no-op for
         :class:`NullAdaptation`). Override for bespoke learning rules."""
-        return self.adaptation.on_feedback(executed, feedback)
+        return self.adaptation.on_feedback(feedback)
 
     def should_stop(self) -> bool:
         """Optional self-termination (e.g. a policy's confidence); the loop

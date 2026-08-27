@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
+import torch
 
 from jepa_agent.envs.shifts import ShiftSpec
 
@@ -31,12 +32,15 @@ class EvalResult:
 
 @dataclass
 class Feedback:
-    """The env's response to one :meth:`AgentEnv.step` call.
+    """One executed block as a transition record: the env's response to one
+    :meth:`AgentEnv.step` call, completed by the episode with the actions that
+    ran.
 
-    Agent-visible (it feeds the agent's ``adapt`` and the episode record), so
-    only agent-legitimate signals may ride on it: sensor obs channels, the
-    task's ``success`` verdict, and — should a protocol ever grant them —
-    rewards. States and infos NEVER; ``step`` exists to strip them.
+    Agent-visible (it is what the agent's ``adapt`` consumes, and what the
+    episode records), so only agent-legitimate signals may ride on it: the
+    executed actions, sensor obs channels, the task's ``success`` verdict, and
+    rewards where a task provides them. States and infos NEVER; ``step``
+    exists to strip them.
     """
 
     obs: ObsDict
@@ -51,6 +55,15 @@ class Feedback:
     again, and the exact reach step is known (metrics attribute it, plots
     stop at it). The episode owns stickiness across blocks. All ``False``
     when no goal is bound (goal-free episodes run to their budget)."""
+
+    executed: torch.Tensor | None = None
+    """(B, T_fs, action_dim) the frameskip actions that actually ran (done rows
+    masked to the env no-op) — the agent's half of the transition. Envs return
+    ``None``; :meth:`~jepa_agent.agents.episode.BatchEpisode.step` fills it."""
+
+    reward: np.ndarray | None = None
+    """(B, T) per-env-step rewards where the task provides them; ``None`` for
+    the goal-reaching envs."""
 
 
 @runtime_checkable

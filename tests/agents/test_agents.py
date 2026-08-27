@@ -91,8 +91,8 @@ class RecordingAdaptation:
     def begin_episode(self):
         self.episodes += 1
 
-    def on_feedback(self, executed, feedback):
-        self.feedbacks.append((executed.clone(), feedback))
+    def on_feedback(self, feedback):
+        self.feedbacks.append(feedback)
         return {"adapt_metric": float(len(self.feedbacks))}
 
 
@@ -170,9 +170,10 @@ def test_adaptation_events_and_logs():
 
     assert adaptation.episodes == 1  # begin_episode at reset, once per episode
     assert len(adaptation.feedbacks) == 2  # on_feedback once per replan
-    executed0, feedback0 = adaptation.feedbacks[0]
+    feedback0 = adaptation.feedbacks[0]
     assert isinstance(feedback0, Feedback)
-    assert executed0.shape == (2, 1, 2)  # what actually ran, fs currency
+    assert feedback0.executed is not None
+    assert feedback0.executed.shape == (2, 1, 2)  # what actually ran, fs currency
     assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_fs_actions * frameskip + 1 frames
     assert np.asarray(feedback0.success).ravel().tolist() == [True, False]  # per env step
     assert all("adapt_metric" in entry for entry in episode.logs)
@@ -361,7 +362,7 @@ def test_planner_agent_warm_start_and_goals():
 
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(env.goal)))
-    fresh = BatchEpisode(make_obs([[0.0, 0.0]]), capacity_fs_actions=1, spec=SPEC)
+    fresh = BatchEpisode(env, make_obs([[0.0, 0.0]]), SPEC, budget_replans=1, n_taken_fs_actions=1)
     agent.act(fresh)
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0
 

@@ -18,8 +18,6 @@ The AdaJEPA implementation is :class:`~jepa_agent.agents.adajepa.AdaJEPAAdaptati
 
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-import torch
-
 if TYPE_CHECKING:
     from jepa_agent.envs.core import Feedback
 
@@ -33,11 +31,11 @@ class Adaptation(Protocol):
         feedback state — or deliberately keep it (continual learning)."""
         ...
 
-    def on_feedback(self, executed: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
-        """Learn from one replan: the fs actions that actually ran (done rows
-        masked) and the env's response (``feedback.obs`` is the executed
-        ground truth). Strategies count their own replans for cadence,
-        reset in ``begin_episode``. Returns optional logs."""
+    def on_feedback(self, feedback: "Feedback") -> dict[str, Any] | None:
+        """Learn from one replan's transition record: ``feedback.executed`` is
+        the fs actions that actually ran (done rows masked), ``feedback.obs``
+        the executed ground truth. Strategies count their own replans for
+        cadence, reset in ``begin_episode``. Returns optional logs."""
         ...
 
 
@@ -47,5 +45,5 @@ class NullAdaptation:
     def begin_episode(self) -> None:
         pass
 
-    def on_feedback(self, executed: torch.Tensor, feedback: "Feedback") -> dict[str, Any] | None:
+    def on_feedback(self, feedback: "Feedback") -> dict[str, Any] | None:
         return None

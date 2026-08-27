@@ -11,8 +11,8 @@ layer calls the driver and summarizes the episode.
 ```
 eval layer   tasks.py ──► env.prepare(seed, state_0, goal) ──► run_episode(agent, env, obs_0, goal, spec, budget)
                                           │
-agents          reset ─► [ act ─► mask·to_env ─► env.step ─► record ─► adapt ]* ─► BatchEpisode
-                 verbs on the agent                │
+agents          reset ─► [ agent.act ─► episode.step ─► agent.adapt ]* ─► BatchEpisode
+                                            │  mask done rows · to_env · env.step · record
                                        Env (sim state · seeds · goal · success scorer inside)
 
 planning     planners/ = flat optimizers (no loop, no env)
@@ -21,19 +21,19 @@ planning     planners/ = flat optimizers (no loop, no env)
 ```python
 def run_episode(agent, env, obs_0, goal, spec, *, budget) -> BatchEpisode:
     agent.reset(goal)
-    episode = BatchEpisode(obs_0, capacity, spec)
-    while budget left and not episode.done.all() and not agent.should_stop():
-        proposed = agent.act(episode)                       # plan or forward pass, fs actions
-        executed = spec.mask_done(proposed, episode.done)   # done rows -> env no-op
-        feedback = env.step(spec.to_env(executed))          # env currency in, Feedback out
-        episode.record(executed, feedback)                  # obs subsample; done |= success
-        episode.logs += agent.adapt(executed, feedback)
+    episode = BatchEpisode(env, obs_0, spec, budget_replans=..., n_taken_fs_actions=...)
+    while episode.replans_left and not episode.done.all() and not agent.should_stop():
+        actions  = agent.act(episode)       # plan or forward pass, fs actions
+        feedback = episode.step(actions)    # mask done rows -> to_env -> env.step -> record;
+                                            #   returns the transition record
+        episode.log(agent.adapt(feedback))  # learn from what ran and what happened
     return episode
 ```
 
-This loop is the whole system: the agent decides, the spec converts
-currencies and masks finished rows, the env executes and discloses success,
-the episode records, the agent learns. The caller prepares the env first and
+This loop is the whole system in three verbs: the agent decides, the
+episode executes (masking finished rows, converting currency, stepping the
+env, recording — atomically, so stepping without recording is impossible),
+the agent learns from the transition. The caller prepares the env first and
 supplies the budget as `max_replans` and/or `max_env_steps` (a whole number
 of replans; given together, the two must agree exactly).
 
@@ -97,12 +97,14 @@ class ActionSpaceSpec:              # world-shape facts + the conversions
 ## The episode (`agents/episode.py`)
 
 ```python
-class BatchEpisode:                     # the driver's ledger, agent-readable
-    actions: Tensor                     # (B, capacity_fs_actions, action_dim),
+class BatchEpisode:                     # the episode in progress: env + spec + budget + ledger
+    env, spec                           # the prepared env and the currency converter
+    budget_replans, budget_fs_actions   # the caller's budget; ledger size = replans * n_taken
+    actions: Tensor                     # (B, budget_fs_actions, action_dim),
                                         #   preallocated, cursor-written per replan —
                                         #   cadence-agnostic: record() appends whatever
                                         #   block length actually ran
-    obs: ObsDict                        # (B, capacity_fs_actions + 1, ...) per key,
+    obs: ObsDict                        # (B, budget_fs_actions + 1, ...) per key,
                                         #   preallocated; frame t = the observation
                                         #   after t executed fs actions (frame 0 = obs_0)
     executed: Tensor                    # (B, num_fs_actions, action_dim) view
@@ -118,9 +120,11 @@ class BatchEpisode:                     # the driver's ledger, agent-readable
     num_replans: int                    # decisions taken (= blocks executed) so far
     num_fs_actions: int                 # frameskip actions executed so far
     logs: list[dict]                    # one dict per replan
-    def record(self, executed, feedback) -> None
-                                        # append one executed block; obs subsampled
-                                        #   [::frameskip]; done |= feedback.success
+    replans_left: bool                  # num_replans < budget_replans
+    def step(self, actions) -> Feedback # THE execution verb: mask done rows -> to_env ->
+                                        #   env.step -> record (obs subsampled [::frameskip];
+                                        #   done |= success); returns the transition record
+    def log(self, entry) -> None        # per-replan metrics, stamped with the replan index
 ```
 
 - Everything model-facing in the episode is data the agent produced or
@@ -155,10 +159,10 @@ class BaseAgent(ABC):
     def reset(self, goal) -> None       # fresh episodes; default body begins the
                                         #   adaptation's episode scope; subclasses
                                         #   raise TypeError on unsupported goals
-    def adapt(self, executed, feedback) -> dict | None
-                                        # what ran (done rows masked) + the env's
-                                        #   response; default:
-                                        #   adaptation.on_feedback(...)
+    def adapt(self, feedback) -> dict | None
+                                        # the transition record: what ran (done rows
+                                        #   masked) + the env's response; default:
+                                        #   adaptation.on_feedback(feedback)
     def should_stop(self) -> bool       # optional self-termination
 ```
 
@@ -211,7 +215,7 @@ evaluates the chosen actions in the env, once per episode.
 class Adaptation(Protocol):
     def begin_episode(self) -> None     # restore weights + clear buffers;
                                         #   continual learners keep state here
-    def on_feedback(self, executed, feedback) -> dict | None
+    def on_feedback(self, feedback) -> dict | None
 
 class NullAdaptation: ...               # both no-ops; the default
 ```
@@ -252,10 +256,14 @@ class AgentEnv(Protocol):               # numpy in, numpy out
     ...                                 # task sampling, update_env — unchanged
 
 @dataclass
-class Feedback:                         # the env's response — agent-visible, so only
-                                        #   agent-legitimate fields ever ride on it:
-                                        #   obs channels, success, (future) rewards.
+class Feedback:                         # one executed block as a transition record:
+                                        #   the env's response, completed by the episode
+                                        #   with the actions that ran. Agent-visible, so
+                                        #   only agent-legitimate fields ride on it.
                                         #   States and infos NEVER; step strips them.
+    executed: Tensor | None             # (B, T_fs, action_dim) what ran, done rows masked;
+                                        #   None from the env, filled by episode.step
+    reward: np.ndarray | None           # (B, T) per-env-step rewards where a task has them
     obs: ObsDict                        # env-stride, n_taken_fs_actions*frameskip + 1
                                         #   frames incl. the acted-on frame (the env
                                         #   caches its last frame; prepare seeds it)

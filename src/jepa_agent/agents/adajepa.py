@@ -364,8 +364,8 @@ class AdaJEPAAdaptation:
         metrics come from the model exactly as it entered planning."""
         self.trainer.reset()
 
-    def on_feedback(self, executed: torch.Tensor, feedback: Feedback) -> dict[str, Any] | None:
-        obs_seq, act_seq = self._extract_segment(executed, feedback)
+    def on_feedback(self, feedback: Feedback) -> dict[str, Any] | None:
+        obs_seq, act_seq = self._extract_segment(feedback)
         self._obs_buffer.append(obs_seq)
         self._act_buffer.append(act_seq)
         self._trim_buffer()
@@ -386,11 +386,14 @@ class AdaJEPAAdaptation:
             "t_adajepa_s": time.perf_counter() - t0,
         }
 
-    def _extract_segment(
-        self, executed: torch.Tensor, feedback: Feedback
-    ) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
+    def _extract_segment(self, feedback: Feedback) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
         """Env-stride feedback frames -> frameskip stride: T + 1 frames aligned
         with the T executed fs actions."""
+        executed = feedback.executed
+        if executed is None:
+            raise ValueError(
+                "feedback.executed is required: adapt from an episode transition record"
+            )
         num_frames = next(iter(feedback.obs.values())).shape[1]
         expected = executed.shape[1] * self.frameskip + 1
         if num_frames != expected:
