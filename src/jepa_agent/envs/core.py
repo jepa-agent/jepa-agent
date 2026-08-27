@@ -66,6 +66,11 @@ class Feedback:
     """(B, T) per-env-step rewards where the task provides them; ``None`` for
     the goal-reaching envs."""
 
+    rows: np.ndarray | None = None
+    """(B,) episode rows this record covers. Envs return ``None`` (every row
+    they stepped); the episode restricts the record to the rows that were
+    still live — finished rows execute the no-op and produce no transition."""
+
 
 @runtime_checkable
 class AgentEnv(Protocol):

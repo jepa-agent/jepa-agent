@@ -69,10 +69,3 @@ class ActionSpaceSpec:
                 f"{name}={n_env_steps} env steps is not divisible by frameskip={self.frameskip}"
             )
         return n_env_steps // self.frameskip
-
-    def mask_done(self, actions: torch.Tensor, done: np.ndarray) -> torch.Tensor:
-        """Copy of ``actions`` with done rows overwritten by :attr:`fs_noop`,
-        so finished episodes keep running the env no-op."""
-        masked = actions.detach().clone()
-        masked[torch.as_tensor(done)] = self.fs_noop.to(masked.device, masked.dtype)
-        return masked

@@ -29,16 +29,6 @@ def test_round_trip_and_layout():
     assert torch.allclose(spec.to_fs(env), fs, atol=1e-6)
 
 
-def test_noop_and_masking():
-    spec = make_spec()
-    fs = torch.ones(2, 3, 4)
-    masked = spec.mask_done(fs, np.array([True, False]))
-    assert torch.equal(masked[1], fs[1])  # unmasked rows untouched
-    assert torch.allclose(masked[0], spec.fs_noop.expand(3, 4))
-    # the masked row runs the env no-op
-    assert np.allclose(spec.to_env(masked)[0], np.zeros((6, 2)), atol=1e-6)
-
-
 def test_count_conversion_is_exact():
     spec = make_spec()
     assert spec.to_fs_count(6) == 3

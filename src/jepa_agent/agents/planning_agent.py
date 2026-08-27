@@ -15,7 +15,7 @@ import torch
 
 from jepa_agent.agents.adaptation import Adaptation
 from jepa_agent.agents.base import BaseAgent, Context, Goal, ObsGoal
-from jepa_agent.agents.episode import BatchEpisode
+from jepa_agent.agents.episode import EpisodeLike
 
 
 @runtime_checkable
@@ -77,19 +77,39 @@ class PlannerAgent(BaseAgent):
         self._replan_idx = 0
         super().reset(goal)
 
-    def act(self, episode: BatchEpisode) -> torch.Tensor:
+    def act(self, episode: EpisodeLike) -> torch.Tensor:
         if self._goal is None:
             raise RuntimeError("PlannerAgent.act() called before reset()")
-        warm_start = self._memo
-        if warm_start is None and self._replan_idx == 0:
-            warm_start = self.initial_warm_start
+        rows = torch.as_tensor(episode.rows)
+        # The goal was bound for the full batch at reset; the planner sees the
+        # rows in view (skipping the copy when every row is live).
+        goal = (
+            self._goal
+            if len(episode.rows) == episode.batch_size
+            else self._goal.select(episode.rows)
+        )
+        # The memo is the unexecuted tail of the previous plan, kept for EVERY
+        # row of the full batch and indexed by the rows in view: replan 0 sees
+        # all rows (nothing is done yet) and done is sticky, so a live row
+        # always has a memo entry from the replan before.
+        warm_start: torch.Tensor | None = None
+        if self._memo is not None:
+            warm_start = self._memo[rows]
+        elif self._replan_idx == 0 and self.initial_warm_start is not None:
+            warm_start = self.initial_warm_start[rows]
         actions, _ = self.planner.plan(
             Context.from_episode(episode, self.n_context_fs_actions),
-            self._goal,
+            goal,
             warm_start=warm_start,
             step=self._replan_idx,
         )
         actions = actions.detach()
-        self._memo = actions[:, self.n_taken_fs_actions :] if self.reuse_actions else None
+        if self.reuse_actions:
+            tail = actions[:, self.n_taken_fs_actions :]
+            if self._memo is None:
+                self._memo = torch.zeros(
+                    episode.batch_size, *tail.shape[1:], dtype=tail.dtype, device=tail.device
+                )
+            self._memo[rows.to(self._memo.device)] = tail.to(self._memo.device)
         self._replan_idx += 1
         return actions[:, : self.n_taken_fs_actions]

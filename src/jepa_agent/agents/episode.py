@@ -23,11 +23,13 @@ the env raw env actions — and the
 :class:`~jepa_agent.agents.action_space.ActionSpaceSpec` is the single converter,
 applied inside :meth:`BatchEpisode.step`.
 
-Three verbs for three things: the agent *acts* (a plan or a forward pass),
-the episode *steps* (masks finished rows, converts currency, steps the
-goal-conditioned env, records — one atomic call that returns the
-:class:`~jepa_agent.envs.core.Feedback` transition record), and the agent
-*adapts* from that record. :func:`run_episode` alternates them. The loop has
+Three verbs for three things: the agent *acts* on the episode's live rows
+(:attr:`BatchEpisode.active` — finished rows are never planned for), the
+episode *steps* (scatters the live rows' actions into a full block whose
+finished rows hold the env no-op, converts currency, steps the
+goal-conditioned env in lockstep, records — one atomic call that returns the
+:class:`~jepa_agent.envs.core.Feedback` transition record for the live rows),
+and the agent *adapts* from that record. :func:`run_episode` alternates them. The loop has
 no state of its own — state lives in the :class:`BatchEpisode`, the agent
 (its verbs' internals), and the env (everything privileged: sim state,
 seeds, goal, success scorer) — so the driver is a module-level function.
@@ -45,6 +47,34 @@ from jepa_agent.envs.core import Feedback, ObsDict
 
 if TYPE_CHECKING:
     from jepa_agent.agents.base import BaseAgent, Goal
+
+
+@runtime_checkable
+class EpisodeLike(Protocol):
+    """What an agent reads at ``act`` time: the observable history at the fs
+    stride, for the rows it is deciding for. Both :class:`BatchEpisode` (all
+    rows) and :class:`EpisodeView` (the live rows) satisfy it."""
+
+    @property
+    def spec(self) -> ActionSpaceSpec: ...
+
+    @property
+    def batch_size(self) -> int: ...
+
+    @property
+    def rows(self) -> np.ndarray: ...
+
+    @property
+    def num_fs_actions(self) -> int: ...
+
+    @property
+    def executed(self) -> torch.Tensor: ...
+
+    @property
+    def observed(self) -> ObsDict: ...
+
+    @property
+    def last_obs(self) -> ObsDict: ...
 
 
 @runtime_checkable
@@ -122,6 +152,25 @@ class BatchEpisode:
         return self.num_replans < self.budget_replans
 
     @property
+    def batch_size(self) -> int:
+        return self.done.shape[0]
+
+    @property
+    def rows(self) -> np.ndarray:
+        """(B,) every row — the full-batch view of the ledger."""
+        return np.arange(self.batch_size)
+
+    @property
+    def any_active(self) -> bool:
+        return not self.done.all()
+
+    @property
+    def active(self) -> "EpisodeView":
+        """The live rows (``~done``) as the agent should see them: planning only
+        these is where the batched loop saves its compute."""
+        return EpisodeView(self, np.flatnonzero(~self.done))
+
+    @property
     def num_fs_actions(self) -> int:
         """Total frameskip actions executed so far."""
         return self._cursor
@@ -142,28 +191,53 @@ class BatchEpisode:
         """(B, 1, ...) per key: the most recent env observation."""
         return {key: val[:, self._cursor : self._cursor + 1] for key, val in self.obs.items()}
 
-    def step(self, actions: torch.Tensor) -> Feedback:
-        """Execute one replan's ``(B, n, action_dim)`` frameskip actions.
+    def step(self, actions: torch.Tensor, rows: np.ndarray | None = None) -> Feedback:
+        """Execute one replan: ``actions`` are ``(len(rows), n, action_dim)``
+        frameskip actions for ``rows`` (default: the live rows, as
+        :attr:`active` exposes them).
 
-        Done rows are masked to the env no-op (finished episodes stay in
-        lockstep), the block is converted to env currency and stepped, and the
-        result is recorded before anyone else sees it. Returns the transition
-        record — the masked ``executed`` block plus the env's response — which
-        the agent's ``adapt`` consumes.
+        The live rows' actions are scattered into a full ``(B, n, action_dim)``
+        block whose other rows — finished ones, and any done row among
+        ``rows`` — hold the env no-op, so the batch steps in lockstep and a
+        finished episode can never receive a planned action. The block is
+        converted to env currency, stepped, and recorded before anyone else
+        sees it. Returns the transition record for the rows that actually
+        ran a plan: their ``executed`` actions and the env's response, with
+        ``feedback.rows`` naming them.
         """
-        executed = self.spec.mask_done(actions, self.done)
-        feedback = replace(self.env.step(self.spec.to_env(executed)), executed=executed)
-        self._record(feedback)
-        return feedback
+        rows = np.flatnonzero(~self.done) if rows is None else np.asarray(rows)
+        if actions.shape[0] != len(rows):
+            raise ValueError(
+                f"actions cover {actions.shape[0]} rows but {len(rows)} rows were addressed"
+            )
+        live = ~self.done[rows]  # done rows among the addressed ones fall back to the no-op
+        rows = rows[live]
+        actions = actions.detach()[torch.as_tensor(live)]
+        num_taken = actions.shape[1]
+        full = self.spec.fs_noop.to(actions.dtype).expand(self.batch_size, num_taken, -1).clone()
+        full[torch.as_tensor(rows)] = actions.to(full.device)
+        response = self.env.step(self.spec.to_env(full))
+        self._record(full, response)
+        return (
+            replace(
+                response,
+                executed=actions,
+                obs={key: np.asarray(val)[rows] for key, val in response.obs.items()},
+                success=np.asarray(response.success)[rows],
+                reward=None if response.reward is None else np.asarray(response.reward)[rows],
+                rows=rows,
+            )
+            if len(rows)
+            else replace(response, executed=actions, rows=rows)
+        )
 
     def log(self, entry: dict[str, Any] | None) -> None:
         """Append one replan's metrics, stamped with the replan index."""
         self.logs.append({"replan": self.num_replans, **(entry or {})})
 
-    def _record(self, feedback: Feedback) -> None:
-        """Append one executed block and update the done / success bookkeeping."""
-        executed = feedback.executed
-        assert executed is not None
+    def _record(self, executed: torch.Tensor, feedback: Feedback) -> None:
+        """Append one full executed block (all rows) and update the done /
+        success bookkeeping from the env's full-batch response."""
         num_taken = executed.shape[1]
         self.actions[:, self._cursor : self._cursor + num_taken] = executed
         for key, buf in self.obs.items():
@@ -182,6 +256,46 @@ class BatchEpisode:
         self.done |= reached
         self._cursor += num_taken
         self.num_replans += 1
+
+
+class EpisodeView:
+    """The live rows of a :class:`BatchEpisode` at one replan — the read
+    surface ``act`` gets: the same history views as the episode, restricted to
+    ``rows``. Finished rows are simply absent, so a planner's batch shrinks as
+    episodes succeed (done is sticky, so ``rows`` only ever shrinks)."""
+
+    def __init__(self, episode: BatchEpisode, rows: np.ndarray) -> None:
+        self._episode = episode
+        self.rows = np.asarray(rows)
+        """(B_live,) indices into the episode's batch."""
+
+    @property
+    def spec(self) -> ActionSpaceSpec:
+        return self._episode.spec
+
+    @property
+    def batch_size(self) -> int:
+        """The FULL episode batch (rows index into it)."""
+        return self._episode.batch_size
+
+    @property
+    def num_fs_actions(self) -> int:
+        return self._episode.num_fs_actions
+
+    @property
+    def executed(self) -> torch.Tensor:
+        """(B_live, num_fs_actions, action_dim)."""
+        return self._episode.executed[torch.as_tensor(self.rows)]
+
+    @property
+    def observed(self) -> ObsDict:
+        """(B_live, num_fs_actions + 1, ...) per key."""
+        return {key: val[self.rows] for key, val in self._episode.observed.items()}
+
+    @property
+    def last_obs(self) -> ObsDict:
+        """(B_live, 1, ...) per key."""
+        return {key: val[self.rows] for key, val in self._episode.last_obs.items()}
 
 
 def run_episode(
@@ -231,13 +345,13 @@ def run_episode(
         budget_replans=max_replans,
         n_taken_fs_actions=agent.n_taken_fs_actions,
     )
-    while episode.replans_left and not episode.done.all() and not agent.should_stop():
-        n_active = int((~episode.done).sum())
+    while episode.replans_left and episode.any_active and not agent.should_stop():
+        view = episode.active
         t0 = time.perf_counter()
-        actions = agent.act(episode)
+        actions = agent.act(view)
         t_act = time.perf_counter() - t0
-        feedback = episode.step(actions)
+        feedback = episode.step(actions, rows=view.rows)
         # timing diagnostics ride along with the adaptation logs: how long the
-        # decision took and how many rows were still live when it was made
-        episode.log({"t_act_s": t_act, "n_active": n_active, **(agent.adapt(feedback) or {})})
+        # decision took and how many rows were live (= planned for)
+        episode.log({"t_act_s": t_act, "n_active": len(view.rows), **(agent.adapt(feedback) or {})})
     return episode

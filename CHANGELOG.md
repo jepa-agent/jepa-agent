@@ -64,6 +64,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   (`on_feedback(executed, feedback)` → `on_feedback(feedback)`); AdaJEPA reads
   `feedback.executed`. `run_episode`'s signature and every metric are
   unchanged.
+- Active-set planning: the driver hands `agent.act` the episode's live rows
+  (`episode.active`, an `EpisodeView` with the same read surface restricted
+  to `rows = where(~done)`), and `episode.step(actions, rows)` scatters those
+  rows' actions into the lockstep block with the env no-op elsewhere — a
+  finished row is never planned for, so per-replan planning cost tracks the
+  number of unfinished episodes instead of `max_replans × B`.
+  `ActionSpaceSpec.mask_done` is retired (the scatter is the mask).
+  `PlannerAgent`'s warm-start memo is kept for the full batch and indexed by
+  the rows in view, and the goal it plans toward is `Goal.select(rows)` (new:
+  `ObsGoal` indexes its obs, batch-free goals return themselves); `Feedback` carries `rows` and covers the live rows only,
+  so adaptation no longer trains on parked rows' no-op transitions (the
+  batch-1 paper protocol is unaffected). Each replan's log entry records
+  `t_act_s` and `n_active`. Executed actions and success metrics are
+  unchanged up to GPU float noise from the smaller planning batch.
 - Planning evaluation runs through the agent loop; the MPC planner classes
   are retired. `PlanningSession` binds each episode on the goal-conditioned
   env (`prepare`) and drives `run_episode` directly — the env steps forward

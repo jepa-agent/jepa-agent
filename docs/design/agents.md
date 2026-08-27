@@ -11,8 +11,8 @@ layer calls the driver and summarizes the episode.
 ```
 eval layer   tasks.py ──► env.prepare(seed, state_0, goal) ──► run_episode(agent, env, obs_0, goal, spec, budget)
                                           │
-agents          reset ─► [ agent.act ─► episode.step ─► agent.adapt ]* ─► BatchEpisode
-                                            │  mask done rows · to_env · env.step · record
+agents          reset ─► [ agent.act(episode.active) ─► episode.step ─► agent.adapt ]* ─► BatchEpisode
+                                                           │  scatter live rows (others: no-op) · to_env · env.step · record
                                        Env (sim state · seeds · goal · success scorer inside)
 
 planning     planners/ = flat optimizers (no loop, no env)
@@ -22,18 +22,24 @@ planning     planners/ = flat optimizers (no loop, no env)
 def run_episode(agent, env, obs_0, goal, spec, *, budget) -> BatchEpisode:
     agent.reset(goal)
     episode = BatchEpisode(env, obs_0, spec, budget_replans=..., n_taken_fs_actions=...)
-    while episode.replans_left and not episode.done.all() and not agent.should_stop():
-        actions = agent.act(episode)  # plan or forward pass, fs actions
-        feedback = episode.step(actions)  # mask done rows -> to_env -> env.step -> record;
-        #   returns the transition record
+    while episode.replans_left and episode.any_active and not agent.should_stop():
+        view = episode.active  # the live rows only (done is sticky, so it shrinks)
+        actions = agent.act(view)  # plan or forward pass for those rows, fs actions
+        feedback = episode.step(actions, view.rows)
+        # scatter into a full block (finished rows: env
+        #   no-op) -> to_env -> env.step -> record;
+        #   returns the live rows' transition record
         episode.log(agent.adapt(feedback))  # learn from what ran and what happened
     return episode
 ```
 
-This loop is the whole system in three verbs: the agent decides, the
-episode executes (masking finished rows, converting currency, stepping the
-env, recording — atomically, so stepping without recording is impossible),
-the agent learns from the transition. The caller prepares the env first and
+This loop is the whole system in three verbs: the agent decides for the rows
+still running, the episode executes (scattering those decisions into the
+lockstep batch with the env no-op for finished rows, converting currency,
+stepping the env, recording — atomically, so stepping without recording is
+impossible and a finished row can never receive a planned action), the agent
+learns from the transition. Planning cost is proportional to the number of
+live rows per replan rather than `max_replans × B`. The caller prepares the env first and
 supplies the budget as `max_replans` and/or `max_env_steps` (a whole number
 of replans; given together, the two must agree exactly).
 
@@ -56,7 +62,9 @@ of replans; given together, the two must agree exactly).
    episode.
 4. **Goals are format-open, at both seams.** Agent-side, `Goal` variants
    are frozen dataclasses (`ObsGoal`, `TextGoal`, ...) and an agent raises
-   `TypeError` on formats it doesn't accept. Env-side, `prepare`'s goal is
+   `TypeError` on formats it doesn't accept; `Goal.select(rows)` yields the
+   goal for the rows in view (batched formats index themselves, batch-free
+   ones are shared). Env-side, `prepare`'s goal is
    likewise open — a privileged state vector today, an instruction or image
    for future task envs — and each env accepts what it can score.
 
@@ -91,8 +99,10 @@ class ActionSpaceSpec:              # world-shape facts + the conversions
                                     #   normalize(0_env) tiled, NOT the zero tensor
     def to_env(fs) / to_fs(env)     # (B,T,f*d) normalized <-> (B,T*f,d) raw
     def to_fs_count(n_env_steps)    # exact divide or raise
-    def mask_done(actions, done)    # done rows := fs_noop
 ```
+
+(Finished rows get `fs_noop` by construction — `BatchEpisode.step` scatters
+only the live rows' actions — so there is no separate masking helper.)
 
 ## The episode (`agents/episode.py`)
 
@@ -119,12 +129,22 @@ class BatchEpisode:                     # the episode in progress: env + spec + 
                                         #   plots stop here
     num_replans: int                    # decisions taken (= blocks executed) so far
     num_fs_actions: int                 # frameskip actions executed so far
-    logs: list[dict]                    # one dict per replan
-    replans_left: bool                  # num_replans < budget_replans
-    def step(self, actions) -> Feedback # THE execution verb: mask done rows -> to_env ->
-                                        #   env.step -> record (obs subsampled [::frameskip];
-                                        #   done |= success); returns the transition record
+    logs: list[dict]                    # one dict per replan (incl. t_act_s, n_active)
+    replans_left, any_active: bool      # budget left / some row not done
+    batch_size: int; rows: ndarray      # B, and arange(B) — the full-batch view
+    active: EpisodeView                 # the live rows: same read surface, rows = where(~done)
+    def step(self, actions, rows=None) -> Feedback
+                                        # THE execution verb for (len(rows), n, d) actions
+                                        #   (default rows: the live ones): scatter into a full
+                                        #   block, other rows = fs_noop -> to_env -> env.step ->
+                                        #   record (obs subsampled [::frameskip]; done |=
+                                        #   success); returns the live rows' transition record
     def log(self, entry) -> None        # per-replan metrics, stamped with the replan index
+
+class EpisodeView:                      # what act() receives: EpisodeLike over the live rows
+    rows: ndarray                       # (B_live,) indices into the full batch
+    batch_size                          # the FULL batch (row-indexed agent state sizes by it)
+    spec, num_fs_actions, executed, observed, last_obs   # restricted to rows
 ```
 
 - Everything model-facing in the episode is data the agent produced or
@@ -134,8 +154,10 @@ class BatchEpisode:                     # the episode in progress: env + spec + 
   intent).
 - Obs are retained at the fs stride (`record` subsamples the env-stride
   feedback); env-stride history is transient in `Feedback.obs`.
-- Batches run in lockstep: finished rows keep executing the env no-op
-  (driver-masked); a reach mid-block still executes its block in full.
+- Batches run in lockstep: finished rows keep executing the env no-op (the
+  episode scatters only live rows' actions, so they are never planned for —
+  planning cost tracks the live count); a reach mid-block still executes its
+  block in full.
   Success is sticky in the episode; metrics attribute it to the reach
   block's end (`fs_actions_to_success`, comparable across protocols) while
   plots and videos stop at the exact reach step (`env_steps_to_success`), so
@@ -151,11 +173,13 @@ class BaseAgent(ABC):
     n_taken_fs_actions: int             # frameskip actions executed PER REPLAN
     adaptation: Adaptation              # NullAdaptation when not learning
 
-    def act(self, episode) -> Tensor    # (B, n_taken_fs_actions, action_dim); abstract.
-                                        #   Reactive agents read episode.last_obs;
-                                        #   history-conditioned agents read the
-                                        #   executed ground truth. Convention: never
-                                        #   condition on done / metrics / logs
+    def act(self, episode) -> Tensor    # (len(episode.rows), n_taken_fs_actions, action_dim);
+                                        #   abstract. The driver passes episode.active, so
+                                        #   finished rows are never planned for; row-indexed
+                                        #   agent state (a warm-start memo) indexes by
+                                        #   episode.rows. Reactive agents read last_obs;
+                                        #   history-conditioned agents the executed ground
+                                        #   truth. Eval bookkeeping is not in view
     def reset(self, goal) -> None       # fresh episodes; default body begins the
                                         #   adaptation's episode scope; subclasses
                                         #   raise TypeError on unsupported goals
@@ -261,8 +285,9 @@ class Feedback:                         # one executed block as a transition rec
                                         #   with the actions that ran. Agent-visible, so
                                         #   only agent-legitimate fields ride on it.
                                         #   States and infos NEVER; step strips them.
-    executed: Tensor | None             # (B, T_fs, action_dim) what ran, done rows masked;
-                                        #   None from the env, filled by episode.step
+    executed: Tensor | None             # (B_live, T_fs, action_dim) what ran on the live
+                                        #   rows; None from the env, filled by episode.step
+    rows: ndarray | None                # (B_live,) which episode rows; None from the env
     reward: np.ndarray | None           # (B, T) per-env-step rewards where a task has them
     obs: ObsDict                        # env-stride, n_taken_fs_actions*frameskip + 1
                                         #   frames incl. the acted-on frame (the env

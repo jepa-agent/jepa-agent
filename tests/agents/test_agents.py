@@ -12,7 +12,13 @@ import numpy as np  # noqa: E402
 from jepa_agent.agents.action_space import ActionSpaceSpec  # noqa: E402
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E402
 from jepa_agent.agents.base import BaseAgent, Context, ObsGoal, TextGoal  # noqa: E402
-from jepa_agent.agents.episode import BatchEpisode, EnvLike, run_episode  # noqa: E402
+from jepa_agent.agents.episode import (  # noqa: E402
+    BatchEpisode,
+    EnvLike,
+    EpisodeLike,
+    EpisodeView,
+    run_episode,
+)
 from jepa_agent.agents.planning_agent import PlannerAgent, PlannerLike  # noqa: E402
 from jepa_agent.envs.core import Feedback  # noqa: E402
 
@@ -80,7 +86,8 @@ class GreedyAgent(BaseAgent):
     def act(self, episode):
         self.seen_obs.append(episode.last_obs)
         cur = torch.as_tensor(episode.last_obs["proprio"][:, -1])
-        return torch.clamp(self._goal - cur, -0.6, 0.6).unsqueeze(1)
+        goal = self._goal[torch.as_tensor(episode.rows)]  # row-indexed agent state
+        return torch.clamp(goal - cur, -0.6, 0.6).unsqueeze(1)
 
 
 class RecordingAdaptation:
@@ -94,6 +101,16 @@ class RecordingAdaptation:
     def on_feedback(self, feedback):
         self.feedbacks.append(feedback)
         return {"adapt_metric": float(len(self.feedbacks))}
+
+
+def rows_of(feedback):
+    assert feedback.rows is not None
+    return feedback.rows.tolist()
+
+
+def executed_of(feedback):
+    assert feedback.executed is not None
+    return feedback.executed
 
 
 def make_setup(**agent_kwargs):
@@ -123,13 +140,16 @@ def test_episode_runs_until_all_done():
     assert np.array_equal(episode.fs_actions_to_success, [1.0, 2.0])  # derived from done flips
     assert np.array_equal(episode.env_steps_to_success, [1.0, 2.0])  # frameskip 1: same grain
     assert episode.done.all()
-    # done rows are masked by the driver: sample 0's second action is the
-    # env no-op (identity normalization: literal zero)
+    # finished rows are never planned for: sample 0's second action is the
+    # env no-op (identity normalization: literal zero) by construction
     assert torch.all(episode.executed[0, 1] == 0)
     assert not torch.all(episode.executed[1, 1] == 0)
-    # observe step: the agent saw the env's feedback, not its own plan
+    # observe step: the agent saw the env's feedback, not its own plan — and
+    # at replan 1 only the live row (sample 1) was in view
     assert len(agent.seen_obs) == 2
-    assert np.allclose(agent.seen_obs[1]["proprio"][1, -1], [0.6, 0.0])
+    assert agent.seen_obs[0]["proprio"].shape[0] == 2
+    assert agent.seen_obs[1]["proprio"].shape[0] == 1
+    assert np.allclose(agent.seen_obs[1]["proprio"][0, -1], [0.6, 0.0])
     # per-replan logs, counted after recording
     assert [entry["replan"] for entry in episode.logs] == [1, 2]
     # obs buffer: one fs-stride frame per executed action, plus obs_0
@@ -170,12 +190,17 @@ def test_adaptation_events_and_logs():
 
     assert adaptation.episodes == 1  # begin_episode at reset, once per episode
     assert len(adaptation.feedbacks) == 2  # on_feedback once per replan
-    feedback0 = adaptation.feedbacks[0]
+    feedback0, feedback1 = adaptation.feedbacks
     assert isinstance(feedback0, Feedback)
     assert feedback0.executed is not None
     assert feedback0.executed.shape == (2, 1, 2)  # what actually ran, fs currency
     assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_fs_actions * frameskip + 1 frames
     assert np.asarray(feedback0.success).ravel().tolist() == [True, False]  # per env step
+    assert rows_of(feedback0) == [0, 1]
+    # replan 1: sample 0 is done -> the transition covers the live row only
+    assert rows_of(feedback1) == [1]
+    assert executed_of(feedback1).shape == (1, 1, 2)
+    assert feedback1.obs["proprio"].shape[0] == 1
     assert all("adapt_metric" in entry for entry in episode.logs)
     assert isinstance(adaptation, Adaptation)
 
@@ -304,9 +329,9 @@ def test_history_conditioned_agent_sees_executed_ground_truth():
         PointEnv([[0.7, 0.0], [0.0, 0.0]], [[1.0, 0.0], [1.2, 0.0]]),
     )
     episode = drive(agent, env)
-    # the second act sees replan 0's block as EXECUTED (sample 0 not yet masked there)
+    # the second act sees replan 0's block as EXECUTED, for the live row (sample 1)
     assert agent.seen_history[0].shape == (2, 0, 2)
-    assert torch.equal(agent.seen_history[1], episode.executed[:, :1])
+    assert torch.equal(agent.seen_history[1], episode.executed[1:, :1])
 
 
 class ScriptedContextPlanner:
@@ -327,6 +352,7 @@ class ScriptedContextPlanner:
                 "step": step,
                 "context_frames": context.obs["proprio"].shape[1],
                 "context_actions": context.actions.shape[1],
+                "goal_rows": np.asarray(goal.obs["proprio"]).shape[0],
             }
         )
         cur = torch.as_tensor(np.asarray(context.obs["proprio"]), dtype=torch.float32)[:, -1]
@@ -340,6 +366,60 @@ class ScriptedContextPlanner:
 def test_protocol_conformance():
     assert isinstance(PointEnv([[0.0, 0.0]], [[1.0, 0.0]]), EnvLike)
     assert isinstance(ScriptedContextPlanner(horizon_fs_actions=3), PlannerLike)
+    env = PointEnv([[0.0, 0.0]], [[1.0, 0.0]])
+    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=1, n_taken_fs_actions=1)
+    assert isinstance(episode, EpisodeLike) and isinstance(episode.active, EpisodeLike)
+
+
+def test_active_view_shrinks_and_step_scatters_noop():
+    env = PointEnv([[0.7, 0.0], [0.0, 0.0], [0.9, 0.0]], [[1.0, 0.0], [1.2, 0.0], [1.0, 0.0]])
+    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=3, n_taken_fs_actions=1)
+    assert episode.active.rows.tolist() == [0, 1, 2] and episode.batch_size == 3
+    # rows 0 and 2 reach the goal in one step; row 1 does not
+    feedback = episode.step(torch.tensor([[[0.3, 0.0]], [[0.6, 0.0]], [[0.1, 0.0]]]))
+    assert episode.done.tolist() == [True, False, True]
+    assert rows_of(feedback) == [0, 1, 2]
+    view = episode.active
+    assert isinstance(view, EpisodeView) and view.rows.tolist() == [1]
+    assert view.last_obs["proprio"].shape == (1, 1, 2)
+    assert view.executed.shape == (1, 1, 2) and view.num_fs_actions == 1
+    # planning only the live row: the block still covers the full batch, done
+    # rows holding the env no-op, and the env steps all rows in lockstep
+    feedback = episode.step(torch.tensor([[[0.6, 0.0]]]))  # (1, n, d) for rows=[1]
+    assert rows_of(feedback) == [1] and executed_of(feedback).shape == (1, 1, 2)
+    assert torch.all(episode.executed[0, 1] == 0) and torch.all(episode.executed[2, 1] == 0)
+    assert torch.allclose(episode.executed[1, 1], torch.tensor([0.6, 0.0]))
+    assert episode.observed["proprio"].shape == (3, 3, 2)  # every row recorded every block
+
+
+def test_step_over_all_rows_masks_done_rows():
+    """Addressing the full batch (legacy full-batch planning) still never
+    executes a planned action on a finished row."""
+    env = PointEnv([[0.9, 0.0], [0.0, 0.0]], [[1.0, 0.0], [5.0, 0.0]])
+    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=2, n_taken_fs_actions=1)
+    episode.step(torch.tensor([[[0.1, 0.0]], [[0.5, 0.0]]]))
+    assert episode.done.tolist() == [True, False]
+    with pytest.raises(ValueError, match="rows were addressed"):
+        episode.step(torch.ones(2, 1, 2))  # 2 rows given, 1 live row implied
+    feedback = episode.step(torch.ones(2, 1, 2), rows=episode.rows)
+    assert rows_of(feedback) == [1]  # the done row fell back to the no-op
+    assert torch.all(episode.executed[0, 1] == 0) and torch.all(episode.executed[1, 1] == 1)
+
+
+def test_planner_memo_follows_the_live_rows():
+    """With two rows finishing at different times, each replan's warm start is
+    the previous plan's unexecuted tail FOR THE ROWS IN VIEW."""
+    sub = ScriptedContextPlanner(horizon_fs_actions=3, max_step=0.6)
+    agent = PlannerAgent(sub, n_taken_fs_actions=1)
+    env = PointEnv([[0.7, 0.0], [0.0, 0.0]], [[1.0, 0.0], [1.2, 0.0]])
+    episode = drive(agent, env)
+    assert np.array_equal(episode.fs_actions_to_success, [1.0, 2.0])
+    assert sub.calls[0]["warm_start"] is None
+    # replan 1 plans row 1 only, warm-started from ITS tail of the replan-0 plan
+    assert sub.calls[1]["warm_start"].shape == (1, 2, 2)
+    assert sub.calls[1]["context_frames"] == 1
+    assert sub.calls[1]["goal_rows"] == 1  # the goal was selected down to the live row
+    assert agent._memo is not None and agent._memo.shape[0] == 2  # memo kept for the full batch
 
 
 def test_planner_agent_warm_start_and_goals():

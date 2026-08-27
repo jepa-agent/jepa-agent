@@ -23,10 +23,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
 import torch
 
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation
-from jepa_agent.agents.episode import BatchEpisode
+from jepa_agent.agents.episode import EpisodeLike
 from jepa_agent.envs.core import Feedback, ObsDict
 
 
@@ -36,6 +37,12 @@ class Goal:
     formats they accept by raising ``TypeError`` on the rest (mirroring envs
     rejecting unsupported shift axes)."""
 
+    def select(self, rows: np.ndarray) -> "Goal":
+        """The goal for a subset of the batch (the rows in view at ``act``).
+        Batch-free goals — one instruction shared by every episode — are their
+        own selection; batched formats override to index themselves."""
+        return self
+
 
 @dataclass(frozen=True)
 class ObsGoal(Goal):
@@ -43,6 +50,9 @@ class ObsGoal(Goal):
     ``(B, 1, ...)`` per key."""
 
     obs: ObsDict
+
+    def select(self, rows: np.ndarray) -> "ObsGoal":
+        return ObsGoal({key: np.asarray(val)[rows] for key, val in self.obs.items()})
 
 
 @dataclass(frozen=True)
@@ -67,7 +77,7 @@ class Context:
     """(B, k, action_dim) executed fs actions between the frames."""
 
     @classmethod
-    def from_episode(cls, episode: BatchEpisode, n_context_fs_actions: int) -> "Context":
+    def from_episode(cls, episode: EpisodeLike, n_context_fs_actions: int) -> "Context":
         """The current frame plus the last ``n_context_fs_actions`` of
         history, truncated at the episode start."""
         k = min(n_context_fs_actions, episode.num_fs_actions)
@@ -89,16 +99,20 @@ class BaseAgent(ABC):
         self.adaptation: Adaptation = adaptation if adaptation is not None else NullAdaptation()
 
     @abstractmethod
-    def act(self, episode: BatchEpisode) -> torch.Tensor:
-        """One replan's decision: the next
-        ``(B, n_taken_fs_actions, action_dim)`` frameskip actions, detached.
+    def act(self, episode: EpisodeLike) -> torch.Tensor:
+        """One replan's decision for the rows in view: the next
+        ``(len(episode.rows), n_taken_fs_actions, action_dim)`` frameskip
+        actions, detached.
 
-        The episode exposes ``last_obs`` (reactive agents read only this) and
-        the ground truth for history-conditioned agents (``observed`` /
-        ``executed``) — each agent should be explicit about what it reads.
-        Convention: ``done``, ``fs_actions_to_success``, and ``logs`` are eval
-        bookkeeping — never condition behavior on them. The 'plan' step for
-        planner-backed agents; a forward pass for policies."""
+        The driver passes the episode's live rows (``episode.active``), so
+        finished episodes are never planned for; ``episode.rows`` says which
+        rows of the full batch these are (row-indexed agent state, like a
+        planner's warm-start memo, indexes by it). The view exposes
+        ``last_obs`` (reactive agents read only this) and the ground truth for
+        history-conditioned agents (``observed`` / ``executed``) — each agent
+        should be explicit about what it reads. Eval bookkeeping (``done``,
+        ``fs_actions_to_success``, ``logs``) is not in view. The 'plan' step
+        for planner-backed agents; a forward pass for policies."""
 
     def reset(self, goal: Goal) -> None:
         """Begin fresh episodes: store the goal and reset episode state.
