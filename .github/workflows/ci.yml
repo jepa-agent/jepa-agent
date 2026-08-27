@@ -1,5 +1,5 @@
-# Job names (lint, types, test, lock, gitleaks) are required-check contexts in
-# branch protection — renaming a job requires updating scripts/setup_branch_protection.sh.
+# Job names (lint, types, test, test-extras, lock, gitleaks) are required-check contexts
+# in branch protection — renaming a job requires updating scripts/setup_branch_protection.sh.
 name: ci
 
 on:
@@ -34,7 +34,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - run: uv sync --locked
+      # mypy needs the real dependency types: with base deps only, torch/pygame
+      # degrade to Any/object, which flips warn_unused_ignores and breaks
+      # arithmetic on env attributes. Shares the uv cache with test-extras.
+      - run: uv sync --locked --all-extras
       - run: uv run mypy
 
   test:
@@ -47,6 +50,25 @@ jobs:
       - run: uv sync --locked
       # addopts in pyproject.toml already excludes the slow/gpu tiers
       - run: uv run pytest
+
+  # Heavier tier: everything behind the extras (torch, pymunk, torchcodec, ...).
+  # Relies on the uv cache to keep the CUDA torch wheels from re-downloading each run.
+  test-extras:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      # torchcodec loads FFmpeg shared libraries at import time; mujoco renders
+      # headless through OSMesa.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libosmesa6
+      - run: uv sync --locked --all-extras
+      - run: uv run pytest
+        env:
+          SDL_VIDEODRIVER: dummy
+          MUJOCO_GL: osmesa
+          PYOPENGL_PLATFORM: osmesa
 
   lock:
     runs-on: ubuntu-latest

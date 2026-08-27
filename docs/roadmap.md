@@ -11,49 +11,91 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
 
 ## Phase 1 — Environments
 
-- [ ] `jepa_agent/envs/core.py`: `AgentEnv` Protocol, `BaseEnvWrapper` ABC, typed
+- [x] `jepa_agent/envs/core.py`: `AgentEnv` Protocol, `BaseEnvWrapper` ABC, typed
       `ShiftSpec` (design: [docs/design/envs.md](design/envs.md))
-- [ ] Port PushT/PushObj (pymunk — no MuJoCo, physics reproduces exactly);
+- [x] Port PushT/PushObj (pymunk — no MuJoCo, physics reproduces exactly);
       `[envs-pusht]` extra
+      [also: sensor-level `CorruptionWrapper` installed at the env boundary]
 - [ ] Port point_maze / point_maze_medium / diverse_maze from `mujoco_py`+`d4rl` to
       Gymnasium + `mujoco>=3.2`; runtime MJCF generation via `mujoco.MjSpec`;
       `[envs-maze]` extra
-- [ ] Replace the vendored tianshou vector env (~1k LOC) with
+      [point_maze and point_maze_medium done; diverse_maze (per-episode
+      layouts) still open]
+- [x] Replace the vendored tianshou vector env (~1k LOC) with
       `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
+      [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
+      `sub_env` views + `AsyncVectorAgentEnv` over gymnasium with an
+      index-slicing worker shim]
 - [ ] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
       `schedule:` workflow for the `slow` tier
+      [env tier runs in the `test-extras` CI job; the nightly `slow` workflow
+      is still open]
 - [ ] Port validation: run released adajepa checkpoints, compare planning success
       rates old vs. new envs
-- [ ] Preserve upstream MIT notices on ported files (DINO-WM lineage)
+      [checkpoint converter was descoped, so released-checkpoint parity is
+      out; validated instead by a fresh training + planning reproduction —
+      [projects/adajepa/reproduction.md](../projects/adajepa/reproduction.md)]
+- [x] Preserve upstream MIT notices on ported files (DINO-WM lineage)
 
 Out of scope: the wall env (upstream release is broken — missing data module;
 recover from PLDM only when someone needs it) and the deformable/FleX env
 (requires an unmaintained custom NVIDIA FleX build; revisit only with a concrete
 paper need).
+[update: the wall (two-room) env was since recovered complete from DINO-WM
+upstream and ported — `envs-tworoom` extra]
 
 ## Phase 2 — Models and data
 
-- [ ] Encoders (DINOv2 hub, ResNet variants, ViT), ViTPredictor, decoders
+- [x] Encoders (DINOv2 hub, ResNet variants, ViT), ViTPredictor, decoders
       (VQVAE, transposed-conv), world-model composition, proprio/action tokenizers
-- [ ] `TrajDataset` / `TrajSlicerDataset` and per-env loaders; replace `decord`
+      [done except the standalone ViT encoder — dead code in adajepa, dropped;
+      composition uses swappable conditioning/target/regularizer strategies,
+      see [docs/design/world-model.md](design/world-model.md); proprio fully
+      ablatable]
+- [x] `TrajDataset` / `TrajSlicerDataset` and per-env loaders; replace `decord`
       (unmaintained) with maintained video IO
-- [ ] Checkpoint policy: **state_dicts + config only — never pickled modules**
-- [ ] Replace vendored `transformations.py` with `scipy.spatial.transform` and
+      [torchcodec behind `data/video_io.py`; per-env loaders under
+      `data/envs/`]
+- [x] Checkpoint policy: **state_dicts + config only — never pickled modules**
+      [format v1 in `jepa_agent/models/checkpoint.py`]
+- [x] Replace vendored `transformations.py` with `scipy.spatial.transform` and
       vendored lpipsPyTorch with pip `lpips`; drop or isolate vendored R3M
+      [`transformations.py` became moot (deformable env descoped) and R3M was
+      dropped; `jepa_agent/training/metrics.py` provides `eval_images` (l1/mse/psnr/
+      ssim/lpips) via pip `lpips` with a cached model instance + scikit-image
+      PSNR/SSIM — the Inria-licensed vendored code was never copied]
 
 ## Phase 3 — Planning and evaluation
 
-- [ ] `BasePlanner` ABC; GD, CEM, and MPC planners; objectives
-- [ ] Test-time adaptation (AdaJEPA) as a planner component
-- [ ] `PlanEvaluator`: world-model vs. simulator rollouts, success metrics,
+- [x] `BasePlanner` ABC; GD, CEM, and MPC planners; objectives
+      [plus goal-source/objective registries, eval-task sampling
+      (`planning/tasks.py`), and `PlanningSession`; planners live under
+      `planning/planners/` as pure optimizers behind the `PlannerLike` seam
+      (wm + objective + spec — no env access); MPC is no longer a planner
+      class — the session drives the agent loop (`run_episode`,
+      docs/design/agents.md); the legacy MPC classes were retired after the
+      migration's bitwise parity gates (in-repo + cluster re-run) passed]
+- [x] Test-time adaptation (AdaJEPA) as a planner component
+      [shares the training `prediction_loss`; parameter subsets are an
+      adaptation-side config choice (`select_params` modes via
+      `agent.adapt.*`), never a component method; now composed into agents
+      as the `AdaJEPAAdaptation` strategy, not welded to a planner]
+- [x] `PlanEvaluator`: world-model vs. simulator rollouts, success metrics,
       comparison videos; `[eval]` extra
 
 ## Phase 4 — Training and cluster
 
 - [ ] Trainer (decomposed from the 900-LOC monolith), `accelerate` bf16,
       per-module optimizers, submitit eval-jobs-during-training
-- [ ] Committed launchers under `scripts/torch/` for the lab SLURM accounts and
+      [trainer/accelerate/per-module optimizers done; submitit
+      eval-jobs-during-training still open — in practice superseded by
+      dependency-gated SLURM eval arrays (`--dependency=afterok` +
+      `container_run_array.sbatch`)]
+- [x] Committed launchers under `scripts/torch/` for the lab SLURM accounts and
       the workstation
+      [`container_run.sbatch`, the array variant, `env.example.sh` /
+      `job.example.sbatch` templates; contract in
+      [docs/cluster.md](cluster.md)]
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 

@@ -1,8 +1,7 @@
 """Distribution-shift specifications.
 
-The four axes studied in the AdaJEPA line, as typed frozen dataclasses replacing
-adajepa's stringly ``++env_kwargs_override`` dicts. New shift axes get their own
-dataclass here and a field on :class:`ShiftSpec`.
+The four evaluation axes as typed frozen dataclasses. New shift axes get their
+own dataclass here and a field on :class:`ShiftSpec`.
 """
 
 from __future__ import annotations
@@ -37,9 +36,15 @@ class DynamicsShift:
 
 @dataclass(frozen=True)
 class LayoutShift:
-    """Per-episode maze layout, as a maze-spec string of the D4RL grid dialect."""
+    """World-layout shift; each env consumes the fields it understands.
 
-    maze_spec: str
+    Mazes take a maze-spec string of the D4RL grid dialect; the two-room env
+    takes wall/door pixel locations.
+    """
+
+    maze_spec: str | None = None
+    wall_location: int | None = None
+    door_location: int | None = None
 
 
 @dataclass(frozen=True)

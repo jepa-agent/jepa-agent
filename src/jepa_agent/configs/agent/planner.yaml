@@ -1,0 +1,8 @@
+# Planner-backed agent with a frozen world model (no test-time adaptation).
+# Composes with the /planner group (gd|cem); the episode budget is the plan
+# config's max_replans (1 = open-loop).
+name: planner
+n_taken_env_steps: 5 # env steps executed per replan (divided by frameskip; null -> the full planned horizon)
+per_sample: false # batch-1 episodes per task with sub_env views (the paper protocol)
+reuse_actions: true # warm-start each replan from the unexecuted tail of the previous plan
+adapt: null # test-time adaptation block (see agent=adajepa)

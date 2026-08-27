@@ -1,0 +1,4 @@
+# Proprio and action appended as extra tokens (legacy concat_dim=0).
+_target_: jepa_agent.models.TokenConcat
+num_proprio_repeat: 1
+num_action_repeat: 1

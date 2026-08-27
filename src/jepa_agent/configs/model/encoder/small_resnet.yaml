@@ -1,0 +1,2 @@
+_target_: jepa_agent.models.encoders.SmallResNet
+dim: 384

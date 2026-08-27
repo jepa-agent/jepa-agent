@@ -1,0 +1,4 @@
+# Direct-use alias of the planning base (projects extend base/plan instead).
+defaults:
+  - base/plan
+  - _self_

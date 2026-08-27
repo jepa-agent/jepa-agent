@@ -14,11 +14,16 @@ build/
 .ruff_cache/
 
 # Experiment outputs (hydra run dirs, logging, artifacts)
-outputs/
-multirun/
-wandb/
-checkpoints/
-data/
+# Root-anchored: package code lives in src/jepa_agent/data, tests in tests/data.
+/outputs/
+/multirun/
+/wandb/
+/checkpoints/
+/data/
+# Per-project hydra run dirs (entry points chdir into outputs/)
+/projects/*/outputs/
+/projects/*/multirun/
+/projects/*/wandb/
 
 # OS / editor
 .DS_Store
@@ -27,3 +32,7 @@ data/
 
 # NOTE: launch scripts (*.sh, *.slurm) are deliberately NOT ignored. They belong
 # in scripts/ and are committed — adajepa gitignored them and lost its launchers.
+wandb_export_*.csv
+
+# personal cluster environment (from scripts/torch/env.example.sh)
+/env.sh

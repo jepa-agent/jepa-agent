@@ -31,6 +31,7 @@ gh api --method PUT -H "Accept: application/vnd.github+json" \
       {"context": "lint"},
       {"context": "types"},
       {"context": "test"},
+      {"context": "test-extras"},
       {"context": "lock"},
       {"context": "gitleaks"}
     ]

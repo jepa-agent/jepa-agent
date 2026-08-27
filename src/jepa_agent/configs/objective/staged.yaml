@@ -1,0 +1,4 @@
+_target_: jepa_agent.planning.objectives.create_objective_fn
+alpha: 1
+base: 2
+mode: staged

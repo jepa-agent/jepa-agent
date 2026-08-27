@@ -1,0 +1,103 @@
+"""Cross-entropy-method planner: samples action sequences around a running mean,
+refits the mean/std to the top-k under the objective.
+
+Sampled actions are deliberately NOT clamped to the env's bounds — the
+reference planners don't clamp either (docs/tbd.md #2)."""
+
+import numpy as np
+import torch
+from einops import repeat
+from tqdm import tqdm
+
+from jepa_agent.data.trajdict import move_to_device
+from jepa_agent.planning.planners.base import BasePlanner
+
+
+class CEMPlanner(BasePlanner):
+    def __init__(
+        self,
+        horizon_fs_actions,
+        topk,
+        num_samples,
+        var_scale,
+        opt_steps,
+        wm,
+        objective_fn,
+        preprocessor,
+        spec,
+        wandb_run=None,
+    ):
+        super().__init__(wm, objective_fn, preprocessor, spec, wandb_run)
+        self.horizon_fs_actions = horizon_fs_actions
+        self.topk = topk
+        self.num_samples = num_samples
+        self.var_scale = var_scale
+        self.opt_steps = opt_steps
+
+    def init_mu_sigma(self, n_evals, warm_start=None):
+        """warm_start: (B, T, action_dim); truncated to horizon_fs_actions when
+        longer (e.g. debug_dset_init's goal-length gt_actions). mu/sigma could
+        depend on the current obs; for now only the batch size does."""
+        sigma = self.var_scale * torch.ones([n_evals, self.horizon_fs_actions, self.action_dim])
+        mu = warm_start if warm_start is not None else torch.zeros(n_evals, 0, self.action_dim)
+        mu = mu[:, : self.horizon_fs_actions]
+        remaining_t = self.horizon_fs_actions - mu.shape[1]
+        if remaining_t > 0:
+            new_mu = torch.zeros(n_evals, remaining_t, self.action_dim)
+            mu = torch.cat([mu, new_mu.to(mu.device)], dim=1)
+        return mu, sigma
+
+    def plan(self, context, goal, warm_start=None, step=None):
+        self._begin_plan(step)
+        obs_0 = self._context_obs(context)
+        trans_obs_0 = move_to_device(self.preprocessor.transform_obs(obs_0), self.device)
+        trans_obs_g = move_to_device(
+            self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
+        )
+        with torch.no_grad():
+            z_obs_g = self.wm.encode_obs(trans_obs_g)
+
+        n_evals = next(iter(obs_0.values())).shape[0]
+        mu, sigma = self.init_mu_sigma(n_evals, warm_start)
+        mu, sigma = mu.to(self.device), sigma.to(self.device)
+
+        for i in tqdm(range(self.opt_steps)):
+            # optimize individual instances
+            losses = []
+            for traj in range(n_evals):
+                cur_trans_obs_0 = {
+                    key: repeat(arr[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples)
+                    for key, arr in trans_obs_0.items()
+                }
+                cur_z_obs_g = {
+                    key: (
+                        repeat(arr[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples)
+                        if arr is not None
+                        else None
+                    )
+                    for key, arr in z_obs_g.items()
+                }
+                action = (
+                    torch.randn(self.num_samples, self.horizon_fs_actions, self.action_dim).to(
+                        self.device
+                    )
+                    * sigma[traj]
+                    + mu[traj]
+                )
+                action[0] = mu[traj]  # optional: make the first one mu itself
+                with torch.no_grad():
+                    i_z_obses, _i_zs = self.wm.rollout(
+                        obs_0=cur_trans_obs_0,
+                        act=action,
+                    )
+
+                loss = self.objective_fn(i_z_obses, cur_z_obs_g, step=step)
+                topk_idx = torch.argsort(loss)[: self.topk]
+                topk_action = action[topk_idx]
+                losses.append(loss[topk_idx[0]].item())
+                mu[traj] = topk_action.mean(dim=0)
+                sigma[traj] = topk_action.std(dim=0)
+
+            self.wandb_run.log({f"{self.logging_prefix}/loss": np.mean(losses), "step": i + 1})
+
+        return mu, np.full(n_evals, np.inf)

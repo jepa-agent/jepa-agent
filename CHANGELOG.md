@@ -6,8 +6,277 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Fixed
+
+- AdaJEPA's merged (contiguous) finetune aligns buffered segments to the rows
+  they share before concatenating along time — under active-set planning a
+  later segment covers only the still-live rows, which previously made a
+  batched adaptive run with staggered success fail in `torch.cat`.
+- PushT `eval_state` normalizes the goal−current angle difference to [−π, π)
+  before the shortest-arc orientation check (a check inherited from upstream
+  dino_wm). This only matters for random goals: `goal_source=random_state`
+  draws unwrapped goal angles (`randn()*2π − π`), which previously made
+  `min(d, 2π − d)` negative and the orientation check vacuously true. Goals
+  were previously always sampled from the dataset (`goal_source=dset`), whose
+  stored angles are wrapped to [0, 2π), so the bug was never exposed in any
+  reported evaluation.
+- `TrajSlicerDataset` skips episodes shorter than `num_frames * frameskip`
+  with a warning (the guard previously compared against bare `num_frames`,
+  admitting episodes that contributed zero windows), and logs an error when
+  the dataset ends up with zero slices — training on one would run zero
+  iterations yet still save checkpoints.
+- `make_env` no longer requires `cv2` for non-PushT envs: the corruption
+  wrapper imports it lazily inside the blur function (`jepa-agent[envs-maze]`
+  installs previously failed at `make_env("point_maze")`).
+- `DinoV2Encoder` finalizes `latent_ndim` in `__init__` for the global
+  projector (1 when `pool_hw=1`), so `build_jepa_wm` sizes the predictor for
+  the encoder's real tokens-per-frame; `JEPAWorldModel.predict` now rejects a
+  runtime token count that disagrees with the predictor's sizing. Previously
+  `latent_ndim` was only finalized inside `forward`, after the predictor was
+  already sized: a fresh `dino_global` model got a predictor built for the
+  full 196-token grid while the encoder emitted one token per frame, and the
+  sliced causal mask silently degenerated to fully-visible attention (targets
+  of all but the last history frame leak into the input).
+- Point-maze rendering matches the dataset pixels (per-frame MSE ~25/255²,
+  edge antialiasing only): the camera reproduces mujoco_py's offscreen
+  convention (lookat = median static-geom position, distance = `stat.extent`,
+  bottom-up image) instead of the default free camera (1.5× distance,
+  upright). Planning evals feed env renders to encoders trained on dataset
+  frames, so the mismatch silently cost point-maze evals ~40+ success points
+  and hit straightened models hardest.
+- `model/encoder=resnet_spatial` now encodes the temporal-straightening
+  paper's actual "ResNet (scratch) 14×14×8" runs (`dim=8`, mlp aggregation
+  head, `agg_out_dim=128`, per the released checkpoints' saved configs); the
+  upstream repo's released `scratch_resnet_spatial.yaml` (dim=384,
+  flatten/32) was a config-drift artifact and irreproducible.
+- The temporal-straightening MPC protocol optimizes `objective=all`
+  (upstream `plan_gd_mpc.yaml`); `plan_mpc.yaml` composed the open-loop
+  terminal-only default.
+
+### Changed
+
+- The agent loop is three verbs: `agent.act(episode)` → `episode.step(actions)`
+  → `agent.adapt(feedback)`. `BatchEpisode` now binds the prepared env, the
+  `ActionSpaceSpec`, and the replan budget (`budget_replans`,
+  `budget_fs_actions` — formerly `capacity_fs_actions`), and `step` is the
+  one way to advance: it masks done rows to the env no-op, converts currency,
+  steps the env, and records, atomically — stepping without recording (or
+  forgetting to mask) is no longer expressible. `Feedback` becomes the
+  transition record: the env's response plus the `executed` block the episode
+  fills in, so
+  `BaseAgent.adapt` / `Adaptation.on_feedback` take just the feedback
+  (`on_feedback(executed, feedback)` → `on_feedback(feedback)`); AdaJEPA reads
+  `feedback.executed`. `run_episode`'s signature and every metric are
+  unchanged.
+- Active-set planning: the driver hands `agent.act` the episode's live rows
+  (`episode.active`, an `EpisodeView` with the same read surface restricted
+  to `rows = where(~done)`), and `episode.step(actions, rows)` scatters those
+  rows' actions into the lockstep block with the env no-op elsewhere — a
+  finished row is never planned for, so per-replan planning cost tracks the
+  number of unfinished episodes instead of `max_replans × B`.
+  `ActionSpaceSpec.mask_done` is retired (the scatter is the mask).
+  `PlannerAgent`'s warm-start memo is kept for the full batch and indexed by
+  the rows in view, and the goal it plans toward is `Goal.select(rows)` (new:
+  `ObsGoal` indexes its obs, batch-free goals return themselves); `Feedback` carries `rows` and covers the live rows only,
+  so adaptation no longer trains on parked rows' no-op transitions (the
+  batch-1 paper protocol is unaffected). Each replan's log entry records
+  `t_act_s` and `n_active`. Executed actions and success metrics are
+  unchanged up to GPU float noise from the smaller planning batch.
+- Planning evaluation runs through the agent loop; the MPC planner classes
+  are retired. `PlanningSession` binds each episode on the goal-conditioned
+  env (`prepare`) and drives `run_episode` directly — the env steps forward
+  incrementally instead of being re-simulated from the start every replan
+  (O(T) env steps instead of O(T²)), and one closing `env.rollout` inside
+  the evaluator produces the final metrics, plots, and videos.
+  `MPCPlanner`/`AdaJEPAMPCPlanner` are gone (MPC is the agent loop, not a
+  planner class; retirement gated on bitwise parity with the legacy loop —
+  actions, adapted weights, per-iteration losses — on uncorrupted cells,
+  including a cluster re-run of a real eval cell). GD/CEM implement the
+  `PlannerLike` seam natively (`plan(context, goal, warm_start, step)`) as
+  pure optimizers — world model + objective + `ActionSpaceSpec`, no
+  evaluator, no env access; `planner.eval_every` is removed (per-opt-step
+  env evals and their early termination are gone; open-loop protocols that
+  used it now run their full `opt_steps` — a deliberate protocol change,
+  noted in the temporal-straightening `plan_cem` config). AdaJEPA's
+  test-time adaptation is the composable `AdaJEPAAdaptation` strategy in
+  `jepa_agent.agents.adajepa` (with `AdaJEPATrainer`, which moves there from
+  `planning/adajepa/`). Config surface: a new `agent` group
+  (`agent=planner|adajepa`) carries the loop cadence and the adaptation
+  block (`agent.adapt.*`, formerly `planner.adapt.*`); the `planner` group
+  is flat GD/CEM only (`mpc_gd`/`mpc_cem`/`adajepa_gd`/`adajepa_cem` configs
+  are gone — closed-loop = `agent` + `max_replans`, the AdaJEPA arm =
+  `agent=adajepa`); env-step config keys are unit-tagged (`planner.horizon`
+  -> `planner.horizon_env_steps`, null = plan the full `goal_H`;
+  `planner.n_taken_actions` -> `agent.n_taken_env_steps`, null = execute the
+  full planned horizon; `planner.max_iter` -> the plan-level `max_replans`,
+  1 = open-loop). Behavioral notes: success is detected at every env
+  step within an executed block and disclosed per step (legacy replay scored
+  block ends only, so a reach-then-leave inside a block now counts);
+  `fs_actions_to_success` keeps the legacy block-end attribution while the
+  new `env_steps_to_success` records the exact reach step, and videos/plots
+  stop at the reached frame instead of the block end; per-replan comparison videos
+  are no longer rendered (the final video covers the episode; per-replan
+  decoder frames under evolving adapted weights are not post-hoc
+  recoverable); per-iteration records keep their legacy file formats and key
+  names (`per_iter_logs.json`, `adajepa_losses.csv`, `mpc/success_rate` —
+  kept deliberately) minus the `t_plan_s` field.
+- `PushTAgentEnv` composes its gymnasium sim (`.sim`) instead of inheriting
+  it, retiring the `step = BaseEnvWrapper.step` MRO pin; the gymnasium ids
+  (`jepa_agent/PushT-v0`, `jepa_agent/PushObj-v0`) now expose the raw
+  `PushTEnv`, and the async vectorizer's worker shim adapts `AgentEnv`s to
+  the gymnasium surface (spaces read from the composed sim). Sim attributes
+  move accordingly (`env.shape` -> `env.sim.shape`, etc.).
+- Package layout consolidation: planners move to `jepa_agent.planning.planners`
+  (`base`/`gd`/`cem`/`mpc` + `adajepa/`, config `_target_`s updated);
+  `planning/goals.py` is renamed `planning/tasks.py` (it samples the eval task
+  set; public names unchanged) and `make_pusht_stats_stub` moves next to the
+  PushT stats in `data/envs/pusht.py`; `build_optimizers`, `MetricAccumulator`,
+  and `init_wandb` fold into `training/trainer.py`; the plot helpers fold into
+  `training/evals.py`; the `utils` package dissolves — trajectory-dict helpers
+  move to `jepa_agent.data.trajdict`, `seed_everything` to
+  `jepa_agent.training` (dead `cfg_to_dict` removed).
+- Naming: the JEPA world model is `jepa_wm` — "world model" is the category
+  once a second family exists. `models/world_model.py` -> `models/jepa_wm.py`
+  (`WorldModel` -> `JEPAWorldModel`, `build_world_model` -> `build_jepa_wm`,
+  `load_world_model` -> `load_jepa_wm`, config `model=world_model` ->
+  `model=jepa_wm`; checkpoints unaffected). The action/proprio tokenizers are
+  encoders and move to `models/encoders/vector.py` (package re-exports and
+  config `_target_`s unchanged). `agents/planner.py` ->
+  `agents/planning_agent.py` (it holds `PlannerAgent`/`PlannerLike`, not a
+  planner).
+
+### Fixed
+
+- Train/val split integrity: `TrajSlicerDataset`'s fast frame/proprio paths
+  reached a `TrajSubset`'s parent dataset with unmapped indices, so under a
+  random split the val slicer silently read training episodes. Fixed by
+  mapping through subset indices before any fast path; val losses on
+  affected datasets (point_maze, tworoom) will rise honestly, and runs
+  trained before the fix saw a different effective train split.
+- Resuming a training run now completes `training.epochs` as a total budget
+  instead of training that many more epochs per resume (a requeued job
+  previously overshot its budget on every preemption).
+- Oversized planner warm starts (e.g. `debug_dset_init` goal-length
+  gt_actions) are clamped to the planner horizon instead of stretching the
+  GD plan / crashing CEM; short episodes in per-sample plan assembly are
+  padded with the env no-op action instead of normalized zeros (which
+  denormalize to the mean action).
+
 ### Added
 
+- `jepa_agent.agents`: the agent interface (design PR — interfaces only, the
+  existing planners remain the production path). Agents are verbs
+  (`reset`/`act`/`adapt`/`should_stop`); `run_episode` is the stateless driver
+  alternating them with a goal-conditioned env, holding loop state in an
+  explicit `BatchEpisode` (cursor-written preallocated buffers, fs-stride obs
+  retention, sticky done) that `act(episode)` reads; format-open `Goal` types
+  (`ObsGoal`, `TextGoal`); `Adaptation` as the composable test-time-learning
+  strategy behind the `adapt` verb; `PlannerAgent` (typed `PlannerLike` seam,
+  `Context` conditioning) driving any flat planner; and
+  `jepa_agent.agents.action_space.ActionSpaceSpec` as the single model↔env action
+  converter. Design: `docs/design/agents.md`.
+- `jepa_agent.envs`: the goal-conditioned episode surface — `prepare(seed,
+  init_state, goal=None)` binds the episode triple (env-side goal is
+  format-open) and `step(env_actions) -> Feedback` steps incrementally,
+  returning obs frames plus per-env-step success verdicts; states, rewards,
+  and infos never leave the env.
+- `jepa_agent.training.metrics`: image-quality metrics (`eval_images` — l1/mse/psnr/ssim/
+  lpips) on `[-1, 1]` frame batches, replacing the never-copied vendored
+  lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
+  scikit-image PSNR/SSIM. Requires the `[eval]` extra.
+
+- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv
+  contract — setup, single/array submit examples, required variables with
+  failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
+  to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.
+
+- `jepa_agent.envs.tworoom`: the two-room dot env (DINO-WM "wall"), recovered
+  complete from upstream; layout shift moves the wall/door
+  (`LayoutShift.wall_location`/`door_location`), per-sample layouts via
+  `update_env`. `envs-tworoom` extra.
+- `jepa_agent.envs.pointmaze`: the D4RL maze2d point mass rebuilt on
+  `mujoco>=3.2` (no `mujoco_py`/`d4rl`/`gym`); maze presets by name, layout
+  shift swaps the maze spec, dynamics shift scales density/damping at MJCF
+  build time. `envs-maze` extra; CI renders through OSMesa.
+- `jepa_agent.data.envs`: per-environment dataset loaders grouped in a
+  subpackage (`pusht`, `tworoom`, `point_maze`); generic machinery stays at
+  `jepa_agent.data`.
+- `jepa_agent.planning.runner`: shared `run_planning` glue (checkpoint -> env
+  under shift -> session) behind every project's `plan.py`; builds all four
+  shift axes from config and honors `env.sync_only` for envs without a
+  gymnasium surface.
+- `projects/temporal-straightening`: entry points and paper configs — baseline
+  vs `--config-name=straighten` (curvature at 1e-1, `cos`/`aggcos` per
+  encoder), and the three planning protocols (open-loop GD/CEM, MPC+GD) over
+  point_maze/point_maze_medium/tworoom/pusht.
+- `docs/envs/`: one doc per environment (pusht, tworoom, pointmaze) — state
+  and action layout, shift axes, dataset, and the success criterion as a
+  science constant, pinned by `TestSuccessCriterion` boundary suites in each
+  env's test file.
+- `docs/design/world-model.md`: architecture design doc (component composition,
+  the three strategy interfaces and how to extend each, checkpoint schema,
+  env-suite adapter pattern, wandb conventions, reproducibility notes).
+- `jepa_agent.training`: `Trainer` (accelerate-based epoch loop with the
+  original per-component optimizer step gating and `decoder_start_epoch`;
+  DDP via `accelerate launch`, no SLURM plumbing in code), per-component
+  `build_optimizers`, latent error evals + open-loop rollout evaluation,
+  `MetricAccumulator`, and config-driven `init_wandb` (``wandb.mode: disabled``
+  never imports wandb). Checkpoints save/resume through the v1 schema,
+  including all four optimizer states.
+- Config groups `env/{pusht,pushobj}`, `dataset/pusht`,
+  `planner/{gd,cem,mpc_gd,mpc_cem,adajepa_gd,adajepa_cem}`,
+  `objective/{last,all,staged}`, `training/default`, and the `train`/`plan`
+  roots.
+- `projects/adajepa`: `train.py`/`plan.py` entry points and paper configs
+  (frozen and test-time-adaptation arms), composing the packaged config tree
+  via `pkg://jepa_agent.configs`.
+- `jepa_agent.planning`: planners (`GDPlanner`, `CEMPlanner`, `MPCPlanner` with a
+  clean `_target_`-based sub-planner config — no more in-place config mutation),
+  planning objectives (`last`/`all`/`staged` registry), `PlanEvaluator`
+  (side-by-side world-model/env rollouts, plots, videos), goal sources
+  (`dset`/`random_action`/`random_state`/`file`/`segments` registry), and
+  `PlanningSession` wiring it all together (roadmap phase 3).
+- `jepa_agent.agents.adajepa`: test-time adaptation — `AdaJEPATrainer` (sharing
+  `prediction_loss` with training; the adapted parameter subsets are an
+  adaptation-side config choice, `select_params` modes, never a component
+  method) and the `AdaJEPAAdaptation` strategy with `recent<N>`/`hard<N>`
+  replay buffers and the `finetune_every` cadence.
+- `jepa_agent.models.checkpoint`: state-dict-only checkpoint schema v1
+  (`torch.load(weights_only=True)`-safe) with per-component payloads, optimizer
+  states, and a config snapshot for rebuild-on-load.
+- `jepa_agent.envs.pusht`: the PushT/PushObj environment (physics preserved
+  verbatim) with shape/visual shift support; env-boundary `CorruptionWrapper`
+  (blur/salt-and-pepper/darken) driven by `ShiftSpec.visual.corruption`; env
+  registry with `make_env` plus gymnasium ids `jepa_agent/PushT-v0`,
+  `jepa_agent/PushObj-v0`.
+- `jepa_agent.envs.vector`: `VectorAgentEnv` protocol with `SyncVectorAgentEnv`
+  (per-sample `sub_env` views) and subprocess `AsyncVectorAgentEnv` built on
+  gymnasium.
+- `jepa_agent.data`: trajectory datasets (`TrajDataset`, `TrajSlicerDataset`,
+  train/val splitting), the PushT dataset with public normalization stats, and
+  torchcodec-backed `video_io.read_frames`.
+- Hydra config groups `model/**` (encoder, predictor, decoder, action/proprio
+  encoders, conditioning, target, regularizer) composed via
+  `build_world_model`; proprio and regularizers are ablatable from the CLI.
+- `jepa_agent.models`: world-model components (roadmap phase 2) — encoders
+  (DINOv2, resnet18, from-scratch resnets, dummy), causal `ViTPredictor`
+  (device-agnostic causal mask; multiple instances per process now work),
+  decoders (VQVAE, transposed-conv), action/proprio tokenizers, and the
+  `WorldModel` composition with a `build_world_model` factory.
+- `jepa_agent.models.conditioning`: swappable `ActionConditioner` strategies
+  (`TokenConcat`/`FeatureConcat`, the legacy `concat_dim` 0/1); proprio is
+  optional end to end.
+- `jepa_agent.training.losses`: shared `prediction_loss`, swappable target
+  strategies (`StopGradTarget`/`OnlineTarget`; EMA-ready interface), and
+  pluggable regularizers (`VICReg`, `Curvature`) composed as a config-driven
+  dict — under `training` because they are the training objectives (test-time
+  adaptation shares them: TTA is training at test time); the `training`
+  package imports its trainer lazily so the losses stay light for models and
+  eval-time imports.
+- `jepa_agent.data`: `Preprocessor` and `default_transform`.
+- `jepa_agent.utils`: trajectory-dict helpers, `seed_everything`, `cfg_to_dict`.
+- Packaging extras `envs-pusht`, `train`, `eval`, `all`; new `test-extras` CI job
+  running the full-dependency test tier.
 - `jepa_agent.envs.core`: the `AgentEnv` protocol, `ShiftSpec` distribution-shift
   API, `EvalResult`, `BaseEnvWrapper`, and `stack_obs_dicts` (roadmap phase 1).
 - Repository scaffold: src-layout package with packaged hydra configs, tiered test

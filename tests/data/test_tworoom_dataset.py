@@ -1,0 +1,72 @@
+import pytest
+
+torch = pytest.importorskip("torch")
+
+import numpy as np  # noqa: E402
+
+from jepa_agent.data.envs.tworoom import TwoRoomDataset, load_tworoom_slice_train_val  # noqa: E402
+
+N_TRAJ, T, H = 6, 8, 16
+
+
+@pytest.fixture
+def dataset_dir(tmp_path):
+    g = torch.Generator().manual_seed(0)
+    actions = torch.rand(N_TRAJ, T, 2, generator=g) - 0.5
+    states = torch.cumsum(actions, dim=1) + 30
+    torch.save(states, tmp_path / "states.pth")
+    torch.save(actions, tmp_path / "actions.pth")
+    torch.save(torch.full((N_TRAJ, T), 30), tmp_path / "door_locations.pth")
+    torch.save(torch.full((N_TRAJ, T), 32), tmp_path / "wall_locations.pth")
+    obs_dir = tmp_path / "obses"
+    obs_dir.mkdir()
+    for i in range(N_TRAJ):
+        frames = torch.randint(0, 256, (T, 3, H, H), dtype=torch.uint8, generator=g)
+        torch.save(frames, obs_dir / f"episode_{i:03d}.pth")
+    return tmp_path
+
+
+def test_dataset_shapes_and_env_info(dataset_dir):
+    ds = TwoRoomDataset(data_path=str(dataset_dir), normalize_action=False)
+    assert len(ds) == N_TRAJ
+    assert ds.action_dim == 2 and ds.state_dim == 2 and ds.proprio_dim == 2
+    assert ds.get_seq_length(0) == T
+
+    obs, act, state, info = ds[1]
+    assert obs["visual"].shape == (T, 3, H, H)
+    assert obs["visual"].max() <= 1.0  # frames stored uint8, served /255
+    assert obs["proprio"].shape == (T, 2)
+    assert act.shape == (T, 2) and state.shape == (T, 2)
+    # per-trajectory layout for env.update_env
+    assert info["fix_wall_location"].item() == 32
+    assert info["fix_door_location"].item() == 30
+
+
+def test_normalization_stats_from_data(dataset_dir):
+    ds = TwoRoomDataset(data_path=str(dataset_dir), normalize_action=True)
+    assert np.allclose(ds.actions.mean(dim=(0, 1)), 0.0, atol=1e-5)
+    assert np.allclose(ds.actions.std(dim=(0, 1)), 1.0, atol=1e-2)
+    assert ds.proprio_mean.shape == (2,)
+
+
+def test_loader_random_split(dataset_dir):
+    np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
+    slicers, traj = load_tworoom_slice_train_val(
+        transform=None,
+        n_rollout=None,
+        data_path=str(dataset_dir),
+        split_ratio=0.5,
+        num_hist=2,
+        num_pred=1,
+        frameskip=1,
+    )
+    assert set(slicers) == {"train", "valid"}
+    assert len(traj["train"]) + len(traj["valid"]) == N_TRAJ  # type: ignore[arg-type]
+    obs, act, _state = slicers["train"][0]
+    assert obs["visual"].shape == (3, 3, H, H)
+    assert act.shape == (3, 2)
+
+
+def test_loader_rejects_unknown_split_mode(dataset_dir):
+    with pytest.raises(ValueError, match="split_mode"):
+        load_tworoom_slice_train_val(transform=None, data_path=str(dataset_dir), split_mode="nope")

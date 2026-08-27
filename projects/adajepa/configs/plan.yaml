@@ -1,0 +1,18 @@
+# Frozen-model planning evaluation (MPC + GD sub-planner).
+defaults:
+  - base/plan
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/plan/${planner.name}_${goal_source}_gH${goal_H}_seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/plan/${planner.name}_${goal_source}_gH${goal_H}_seed${seed}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: adajepa-plan

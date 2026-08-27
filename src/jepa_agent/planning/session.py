@@ -1,0 +1,374 @@
+"""PlanningSession: wires model, dataset stats, env, goals, evaluator, and
+agent together and runs one planning evaluation.
+
+The session is the evaluation layer of docs/design/agents.md: it samples the
+task set, binds each episode on the goal-conditioned env (``prepare``), calls
+the stateless driver :func:`~jepa_agent.agents.episode.run_episode`, and
+summarizes the episodes — per-replan records on disk plus one closing
+``env.rollout`` (inside the evaluator) for final metrics, plots, and videos.
+The per-sample protocol (``agent.per_sample``, the AdaJEPA paper evaluation)
+runs batch-1 episodes over ``sub_env`` views so each trajectory adapts
+independently; the batched protocol runs one episode over the full vector env.
+
+Paths (``logs.json``, ``plan_targets.pkl``, plot/video files) are relative to
+the current working directory; entry points are expected to chdir into their
+run directory (hydra's default job behavior).
+"""
+
+import copy
+import csv
+import json
+import logging
+from collections.abc import Mapping
+from typing import Any
+
+import hydra
+import numpy as np
+import torch
+from omegaconf import DictConfig, OmegaConf
+
+from jepa_agent.agents.action_space import ActionSpaceSpec
+from jepa_agent.agents.adajepa import AdaJEPAAdaptation
+from jepa_agent.agents.base import ObsGoal
+from jepa_agent.agents.episode import BatchEpisode, run_episode
+from jepa_agent.agents.planning_agent import PlannerAgent
+from jepa_agent.data.preprocessor import Preprocessor
+from jepa_agent.envs.core import ObsDict
+from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
+from jepa_agent.planning.evaluator import PlanEvaluator
+from jepa_agent.planning.planners.base import NullRun, RunLogger
+from jepa_agent.planning.tasks import GoalContext, prepare_targets
+
+log = logging.getLogger(__name__)
+
+#: viz badge colors per agent arm
+_TAG_COLOR_ADAPTIVE = (214, 58, 46)  # red: test-time adaptation
+_TAG_COLOR_FROZEN = (44, 96, 206)  # blue: frozen model
+
+
+def _slice_obs(obs: ObsDict, index: int) -> ObsDict:
+    return {key: value[index : index + 1] for key, value in obs.items()}
+
+
+class PlanningSession:
+    """One planning evaluation: goals -> env.prepare -> run_episode -> metrics.
+
+    Args:
+        cfg: plan config mapping with keys ``seed``, ``n_evals``, ``goal_source``,
+            ``goal_H``, ``max_replans``, ``agent`` (mapping: ``n_taken_env_steps``,
+            ``per_sample``, ``reuse_actions``, ``adapt``), ``planner`` (flat GD/CEM
+            node with ``_target_`` and ``horizon_env_steps``), ``objective`` (node
+            with ``_target_``), ``n_plot_samples``, and optional ``decode_for_viz``,
+            ``debug_dset_init``, ``goal_file_path``, ``segments_path``,
+            ``env_kwargs_override``.
+        dset: dataset (or stats stub) providing normalization stats + transform.
+        env: vectorized eval env with ``n_evals`` member envs; the per-sample
+            protocol additionally needs ``sub_env`` (``SyncVectorAgentEnv``).
+    """
+
+    def __init__(
+        self,
+        cfg: Mapping[str, Any] | DictConfig,
+        wm: Any,  # structurally a JEPAWorldModel; dummies allowed in tests
+        dset: Any,
+        env: VectorAgentEnv,
+        env_name: str,
+        frameskip: int,
+        wandb_run: RunLogger | None = None,
+    ) -> None:
+        if isinstance(cfg, DictConfig):
+            cfg = OmegaConf.to_container(cfg, resolve=True)  # type: ignore[assignment]
+        self.cfg = dict(cfg)
+        self.wm = wm
+        self.dset = dset
+        self.env = env
+        self.env_name = env_name
+        self.frameskip = frameskip
+        self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
+        self.device = next(wm.parameters()).device
+
+        # have different seeds for each planning instance
+        self.eval_seed = [self.cfg["seed"] * n + 1 for n in range(self.cfg["n_evals"])]
+        log.info("eval_seed: %s", self.eval_seed)
+        self.n_evals = self.cfg["n_evals"]
+        self.goal_source = self.cfg["goal_source"]
+        self.debug_dset_init = bool(self.cfg.get("debug_dset_init", False))
+
+        # The single model <-> env action converter; also owns the exact
+        # env-step -> fs-action count conversions for the config keys below.
+        self.spec = ActionSpaceSpec(
+            frameskip=frameskip,
+            env_action_dim=int(self.dset.action_dim),
+            action_mean=np.asarray(self.dset.action_mean),
+            action_std=np.asarray(self.dset.action_std),
+        )
+        self.action_dim = self.spec.action_dim
+
+        objective_fn = hydra.utils.call(self.cfg["objective"])
+
+        self.preprocessor = Preprocessor(
+            action_mean=self.dset.action_mean,
+            action_std=self.dset.action_std,
+            state_mean=self.dset.state_mean,
+            state_std=self.dset.state_std,
+            proprio_mean=self.dset.proprio_mean,
+            proprio_std=self.dset.proprio_std,
+            transform=self.dset.transform,
+        )
+
+        self.targets = prepare_targets(
+            self.goal_source,
+            GoalContext(
+                dset=self.dset,
+                env=self.env,
+                env_name=self.env_name,
+                preprocessor=self.preprocessor,
+                eval_seed=self.eval_seed,
+                n_evals=self.n_evals,
+                goal_H=self.cfg["goal_H"],
+                frameskip=self.frameskip,
+                seed=self.cfg["seed"],
+                goal_file_path=self.cfg.get("goal_file_path"),
+                segments_path=self.cfg.get("segments_path"),
+                env_kwargs_override=self.cfg.get("env_kwargs_override") or {},
+            ),
+        )
+        self.goal_H = self.targets.goal_H
+
+        self.evaluator = PlanEvaluator(
+            obs_0=self.targets.obs_0,
+            obs_g=self.targets.obs_g,
+            state_0=self.targets.state_0,
+            state_g=self.targets.state_g,
+            env=self.env,
+            wm=self.wm,
+            frameskip=self.frameskip,
+            seed=self.eval_seed,
+            preprocessor=self.preprocessor,
+            n_plot_samples=self.cfg["n_plot_samples"],
+            decode_for_viz=self.cfg.get("decode_for_viz", True),
+        )
+
+        self.log_filename = "logs.json"  # per-step and final eval logs are dumped here
+        self.max_replans = int(self.cfg["max_replans"])
+
+        # Planner horizon config is in env steps; the model plans at the
+        # frameskip stride, so divide it down (exactly) before instantiation.
+        # Flat planners are pure optimizers: wm + objective + preprocessor +
+        # spec — no evaluator, no env (docs/design/agents.md).
+        planner_cfg = copy.deepcopy(self.cfg["planner"])
+        planner_cfg.pop("name", None)  # config-group label, not a constructor arg
+        horizon_env_steps = planner_cfg.pop("horizon_env_steps", None)
+        if horizon_env_steps is None:
+            horizon_env_steps = self.goal_H  # plan the full task horizon
+        planner_cfg["horizon_fs_actions"] = self.spec.to_fs_count(
+            int(horizon_env_steps), "planner.horizon_env_steps"
+        )
+        # _partial_: the spec is a dataclass, which hydra would otherwise
+        # re-wrap as a structured config (losing its properties and methods).
+        self.planner = hydra.utils.instantiate(
+            planner_cfg,
+            wm=self.wm,
+            objective_fn=objective_fn,
+            preprocessor=self.preprocessor,
+            wandb_run=self.wandb_run,
+            _partial_=True,
+        )(spec=self.spec)
+
+        agent_cfg = dict(self.cfg["agent"])
+        n_taken_env_steps = agent_cfg.get("n_taken_env_steps")
+        n_taken_fs_actions = (
+            planner_cfg["horizon_fs_actions"]  # null -> execute the full planned horizon
+            if n_taken_env_steps is None
+            else self.spec.to_fs_count(int(n_taken_env_steps), "agent.n_taken_env_steps")
+        )
+        self.per_sample = bool(agent_cfg.get("per_sample", False))
+        adapt_cfg = agent_cfg.get("adapt")
+        self.adaptation = (
+            AdaJEPAAdaptation(
+                wm=self.wm,
+                preprocessor=self.preprocessor,
+                frameskip=self.frameskip,
+                **dict(adapt_cfg),
+            )
+            if adapt_cfg
+            else None
+        )
+        self.agent = PlannerAgent(
+            self.planner,
+            n_taken_fs_actions=n_taken_fs_actions,
+            reuse_actions=bool(agent_cfg.get("reuse_actions", True)),
+            adaptation=self.adaptation,
+        )
+
+        self.evaluator.viz_tag_color = (
+            _TAG_COLOR_ADAPTIVE if self.adaptation is not None else _TAG_COLOR_FROZEN
+        )
+
+        self.targets.save("plan_targets.pkl")
+        log.info("Dumped plan targets to plan_targets.pkl")
+
+        self.episodes: list[BatchEpisode] = []
+        """The episodes of the latest ``perform_planning`` call (one per sample
+        in the per-sample protocol, a single batched episode otherwise)."""
+
+    def perform_planning(self) -> dict[str, Any]:
+        warm_start = self.targets.gt_actions if self.debug_dset_init else None
+        if self.per_sample:
+            episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
+            actions, action_len = self._assemble_per_sample(episodes)
+            env_steps_to_success = np.concatenate(
+                [episode.env_steps_to_success for episode in episodes]
+            )
+            records = [
+                rec
+                for i, episode in enumerate(episodes)
+                for rec in self._episode_records(episode, sample_idx=i)
+            ]
+        else:
+            episode = self._run_batched(warm_start)
+            episodes = [episode]
+            actions = episode.executed
+            action_len = episode.fs_actions_to_success.copy()
+            env_steps_to_success = episode.env_steps_to_success.copy()
+            records = self._episode_records(episode, sample_idx=None)
+        self.episodes = episodes
+        if self.adaptation is not None:
+            # final metrics come from the model exactly as it entered planning
+            self.adaptation.restore()
+        self._write_reports(records, action_len)
+
+        # One source of truth for success: the episodes' sticky per-env-step
+        # verdicts, not a re-scoring of the frame at action_len (which would
+        # miss reach-then-leave successes inside a block).
+        # The episode buffers live on CPU; the evaluator contract wants
+        # actions on the model device (its wm.rollout runs there).
+        logs, _successes, _, _ = self.evaluator.eval_actions(
+            actions.detach().to(self.device),
+            action_len,
+            save_video=True,
+            filename="output_final",
+            successes=np.isfinite(action_len),
+            env_steps_to_success=env_steps_to_success,
+        )
+        logs = {f"final_eval/{k}": v for k, v in logs.items()}
+        self.wandb_run.log(logs)
+        self._dump_logs(logs)
+        return logs
+
+    def _run_batched(self, warm_start: torch.Tensor | None) -> BatchEpisode:
+        """One episode over the full vector env (goals bound at prepare)."""
+        self.agent.initial_warm_start = warm_start
+        self.env.prepare(self.eval_seed, self.targets.state_0, goals=self.targets.state_g)
+        return run_episode(
+            self.agent,
+            self.env,
+            self.targets.obs_0,
+            ObsGoal(self.targets.obs_g),
+            self.spec,
+            max_replans=self.max_replans,
+        )
+
+    def _run_sample(self, index: int, warm_start: torch.Tensor | None) -> BatchEpisode:
+        """One batch-1 episode over a ``sub_env`` view (independent adaptation:
+        the agent's ``reset`` restores pre-adaptation weights per episode)."""
+        sub = self.env.sub_env(index)
+        env_i = SyncVectorAgentEnv([lambda: sub])
+        env_i.prepare(
+            [self.eval_seed[index]],
+            self.targets.state_0[index : index + 1],
+            goals=self.targets.state_g[index : index + 1],
+        )
+        self.planner.logging_suffix = f"_s{index}"
+        self.agent.initial_warm_start = (
+            warm_start[index : index + 1] if warm_start is not None else None
+        )
+        try:
+            return run_episode(
+                self.agent,
+                env_i,
+                _slice_obs(self.targets.obs_0, index),
+                ObsGoal(_slice_obs(self.targets.obs_g, index)),
+                self.spec,
+                max_replans=self.max_replans,
+            )
+        finally:
+            self.planner.logging_suffix = ""
+
+    def _assemble_per_sample(self, episodes: list[BatchEpisode]) -> tuple[torch.Tensor, np.ndarray]:
+        """Stack per-sample episodes: pad executed prefixes to a common length
+        with the env NO-OP (``spec.fs_noop`` — a normalized zero would
+        denormalize to the MEAN action and drift in the final re-roll's
+        videos); the true per-sample extent stays in
+        ``fs_actions_to_success``."""
+        max_t = max(episode.num_fs_actions for episode in episodes)
+        actions = self.spec.fs_noop.expand(len(episodes), max_t, -1).clone()
+        for i, episode in enumerate(episodes):
+            actions[i, : episode.num_fs_actions] = episode.executed[0]
+        action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])
+        return actions, action_len
+
+    def _episode_records(
+        self, episode: BatchEpisode, sample_idx: int | None
+    ) -> list[dict[str, Any]]:
+        """One record per executed replan: protocol position, success-so-far,
+        and whatever the adaptation logged (batched episodes pool the batch,
+        so success becomes a rate)."""
+        n_taken = self.agent.n_taken_fs_actions
+        records = []
+        for entry in episode.logs:
+            step = entry["replan"]
+            reached = episode.fs_actions_to_success <= step * n_taken
+            rec: dict[str, Any] = {"step": step}
+            if sample_idx is None:
+                rec["success_rate"] = float(np.mean(reached))
+            else:
+                rec["sample_idx"] = sample_idx
+                rec["success"] = bool(reached[0])
+            rec.update({key: value for key, value in entry.items() if key != "replan"})
+            records.append(rec)
+        return records
+
+    def _write_reports(self, records: list[dict[str, Any]], action_len: np.ndarray) -> None:
+        """Per-replan records to ``per_iter_logs.json``, adaptation step losses
+        to ``adajepa_losses.csv``, and the success-over-replans curve to wandb
+        and ``logs.json`` (legacy file formats and key names preserved)."""
+        if not records:
+            return
+        csv_rows = []
+        with open("per_iter_logs.json", "w") as f:
+            for rec in records:
+                rec = dict(rec)
+                for s, loss in enumerate(rec.pop("adajepa/step_losses", None) or []):
+                    csv_rows.append(
+                        {
+                            "sample_idx": rec.get("sample_idx", -1),
+                            "mpc_iter": rec["step"],
+                            "adajepa_step": s + 1,
+                            "loss": float(loss),
+                        }
+                    )
+                f.write(json.dumps(rec) + "\n")
+        if csv_rows:
+            with open("adajepa_losses.csv", "w", newline="") as f:
+                writer = csv.DictWriter(
+                    f, fieldnames=["sample_idx", "mpc_iter", "adajepa_step", "loss"]
+                )
+                writer.writeheader()
+                writer.writerows(csv_rows)
+        n_taken = self.agent.n_taken_fs_actions
+        for step in range(1, max(rec["step"] for rec in records) + 1):
+            entry = {
+                "mpc/success_rate": float(np.mean(action_len <= step * n_taken)),
+                "step": step,
+            }
+            self.wandb_run.log(entry)
+            self._dump_logs(entry)
+
+    def _dump_logs(self, logs: dict[str, Any]) -> None:
+        logs_entry = {
+            key: (value.item() if isinstance(value, np.float32 | np.int32 | np.int64) else value)
+            for key, value in logs.items()
+        }
+        with open(self.log_filename, "a") as file:
+            file.write(json.dumps(logs_entry) + "\n")

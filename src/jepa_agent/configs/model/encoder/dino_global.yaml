@@ -1,0 +1,30 @@
+_target_: jepa_agent.models.encoders.DinoV2Encoder
+name: dinov2_vits14
+feature_key: x_norm_patchtokens
+projector: global
+
+projector_out_dim: 384
+hidden_dim: 384
+projector_target_hw: 1
+projector_config:
+  _target_: jepa_agent.models.encoders.GlobalProjector
+  in_dim: 384
+  out_dim: ${model.encoder.projector_out_dim}
+  hidden: ${model.encoder.hidden_dim}
+  pool_hw: ${model.encoder.projector_target_hw}
+  conv_layers:
+    - kernel_size: 3
+      stride: 2
+      padding: 1
+      in_dim: ${model.encoder.hidden_dim}
+      out_dim: ${model.encoder.hidden_dim}
+    - kernel_size: 3
+      stride: 2
+      padding: 1
+      in_dim: ${model.encoder.hidden_dim}
+      out_dim: ${model.encoder.hidden_dim}
+    - kernel_size: 3
+      stride: 2
+      padding: 1
+      in_dim: ${model.encoder.hidden_dim}
+      out_dim: ${model.encoder.hidden_dim}

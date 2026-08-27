@@ -1,0 +1,28 @@
+# PushObj world model, paper setup: from-scratch SmallResNetGeM(dim=384) global
+# feature, batch 64, decoder training from epoch 3, stop-grad anticollapse.
+# The straightening arm is --config-name=pushobj_gem_straighten.
+defaults:
+  - base/train
+  - override /env: pushobj
+  - override /dataset: pushobj
+  - override /model/encoder: small_resnet_gem
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train/pushobj_gem/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/train/pushobj_gem
+    subdir: ${hydra.job.num}
+
+training:
+  epochs: 3
+  batch_size: 64
+  decoder_start_epoch: 3
+
+wandb:
+  project: adajepa-pushobj-train

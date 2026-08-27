@@ -1,0 +1,7 @@
+name: point_maze_medium
+kwargs:
+  maze: medium
+  reward_type: sparse
+  reset_target: false
+# No gymnasium surface -> in-process vectorization only.
+sync_only: true

@@ -1,0 +1,4 @@
+# Direct-use alias of the training base (projects extend base/train instead).
+defaults:
+  - base/train
+  - _self_
