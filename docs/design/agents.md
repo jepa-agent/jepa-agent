@@ -23,9 +23,9 @@ def run_episode(agent, env, obs_0, goal, spec, *, budget) -> BatchEpisode:
     agent.reset(goal)
     episode = BatchEpisode(env, obs_0, spec, budget_replans=..., n_taken_fs_actions=...)
     while episode.replans_left and not episode.done.all() and not agent.should_stop():
-        actions  = agent.act(episode)       # plan or forward pass, fs actions
-        feedback = episode.step(actions)    # mask done rows -> to_env -> env.step -> record;
-                                            #   returns the transition record
+        actions = agent.act(episode)  # plan or forward pass, fs actions
+        feedback = episode.step(actions)  # mask done rows -> to_env -> env.step -> record;
+        #   returns the transition record
         episode.log(agent.adapt(feedback))  # learn from what ran and what happened
     return episode
 ```

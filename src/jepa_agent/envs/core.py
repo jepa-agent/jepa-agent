@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import numpy as np
-import torch
 
 from jepa_agent.envs.shifts import ShiftSpec
 
@@ -56,10 +55,12 @@ class Feedback:
     stop at it). The episode owns stickiness across blocks. All ``False``
     when no goal is bound (goal-free episodes run to their budget)."""
 
-    executed: torch.Tensor | None = None
-    """(B, T_fs, action_dim) the frameskip actions that actually ran (done rows
-    masked to the env no-op) — the agent's half of the transition. Envs return
-    ``None``; :meth:`~jepa_agent.agents.episode.BatchEpisode.step` fills it."""
+    executed: Any | None = None
+    """(B, T_fs, action_dim) ``torch.Tensor`` of the frameskip actions that
+    actually ran (done rows masked to the env no-op) — the agent's half of the
+    transition, in model currency. Envs return ``None``;
+    :meth:`~jepa_agent.agents.episode.BatchEpisode.step` fills it. Typed
+    ``Any`` because the env layer is torch-free by design."""
 
     reward: np.ndarray | None = None
     """(B, T) per-env-step rewards where the task provides them; ``None`` for
