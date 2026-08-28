@@ -93,6 +93,9 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     ep3 = torch.load(out / "obses" / "episode_003.pth", weights_only=True)
     assert ep3.shape == (T, H, H, 3) and ep3.dtype == torch.uint8
     assert torch.equal(ep3, torch.from_numpy(frames[:T]))
+    # and each file holds only its own episode, not the regime's whole storage
+    # (torch.save of a view would silently write ~200x the bytes)
+    assert (out / "obses" / "episode_003.pth").stat().st_size < 1.1 * T * H * H * 3 + 4096
 
     # and the loader consumes it with the named splits
     dset = ManiSkillDataset("maniskill_pushcube", str(out))

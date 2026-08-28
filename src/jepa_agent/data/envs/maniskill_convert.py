@@ -163,9 +163,11 @@ class _Collection:
             self.states.append(raw["obs"][sl].float())
             self.actions.append(to_outgoing(raw["action"][sl].float()))
             self.rewards.append(torch.nan_to_num(raw["reward"][sl].float()))
-            # frames go to disk now: a task's 1100 episodes would be ~4 GB in memory
+            # Frames go to disk now (a task's 1100 episodes would be ~4 GB in memory).
+            # clone(), not contiguous(): a dim-0 slice is already contiguous, and
+            # torch.save of a view serializes the WHOLE regime's storage per episode.
             idx = len(self.states) - 1
-            torch.save(frames[sl].contiguous(), self.out / "obses" / f"episode_{idx:03d}.pth")
+            torch.save(frames[sl].clone(), self.out / "obses" / f"episode_{idx:03d}.pth")
             start += n
         last = len(self.states) - 1
         self.index_map.append(
