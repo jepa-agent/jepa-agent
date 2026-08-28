@@ -1,9 +1,10 @@
 """ManiSkill3 tabletop AgentEnv: PickCube / PokeCube / PushCube.
 
 Composes a ManiSkill3 (SAPIEN) sim behind :class:`BaseEnvWrapper`. Frames come
-from the sensor camera in ``obs_mode="rgb"``; the privileged state vector is
-built manually from the task's actors so its layout matches the mmbench2
-collections exactly (see :mod:`jepa_agent.envs.maniskill.state`).
+from the task's human render camera (``render_rgb_array``, ``obs_mode="none"``);
+the privileged state vector is built manually from the task's actors so its
+layout matches the mmbench2 collections exactly (see
+:mod:`jepa_agent.envs.maniskill.state`).
 
 The sim is constructed lazily on first use: ``eval_state`` is a pure function,
 so reward callbacks in dataloader workers never boot SAPIEN or need Vulkan.
@@ -69,6 +70,8 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
             import gymnasium
             import mani_skill.envs  # noqa: F401  (registers the task ids)
 
+            import jepa_agent.envs.maniskill.tasks  # noqa: F401  (registers Reach-v1)
+
             # Frames come from the human render camera (side view, goal sites
             # visible) — the mmbench2 collections were rendered this way, and
             # sensor captures would hide the goal markers the models train on.
@@ -81,6 +84,11 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
                 sim_backend="cpu",
                 max_episode_steps=self.max_episode_steps,
             )
+            if self.spec.model_id is not None:
+                # PickSingleYCB-v1 samples its object at (re)configuration; pin
+                # the collection's model and rebuild the scene once.
+                self._env.unwrapped.all_model_ids = [self.spec.model_id]
+                self._env.reset(options=dict(reconfigure=True))
         return self._env
 
     @property
@@ -110,8 +118,6 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
             goal_p = _np(base.goal_site.pose.p)
             grasped = np.array([float(_np(agent.is_grasping(base.cube)))])
             parts = [
-                qpos,
-                qvel,
                 grasped,
                 tcp_pose,
                 goal_p,
@@ -125,8 +131,6 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
             goal_region_p = _np(base.goal_region.pose.p)
             peg_head_p = _np(base.peg_head_pos)
             parts = [
-                qpos,
-                qvel,
                 tcp_pose,
                 cube,
                 peg,
@@ -136,11 +140,35 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
                 goal_region_p - cube[:3],
                 peg_head_p - cube[:3],
             ]
-        else:  # maniskill_pushcube
+        elif self.task in ("maniskill_pushcube", "maniskill_pullcube"):
             obj = self._pose7(base.obj)
             goal_p = _np(base.goal_region.pose.p)
-            parts = [qpos, qvel, tcp_pose, goal_p, obj]
-        state = np.concatenate([np.asarray(p, dtype=np.float64).ravel() for p in parts])
+            parts = [tcp_pose, goal_p, obj]
+        elif self.task == "maniskill_pickbanana":
+            obj = self._pose7(base.obj)
+            goal_p = _np(base.goal_site.pose.p)
+            grasped = np.array([float(_np(agent.is_grasping(base.obj)))])
+            parts = [
+                tcp_pose,
+                goal_p,
+                grasped,
+                goal_p - tcp_p,
+                obj,
+                obj[:3] - tcp_p,
+                goal_p - obj[:3],
+            ]
+        elif self.task == "maniskill_pullcubetool":
+            parts = [tcp_pose, self._pose7(base.cube), self._pose7(base.l_shape_tool)]
+        elif self.task == "maniskill_reach":
+            goal_p = _np(base.goal_site.pose.p)
+            parts = [tcp_pose, goal_p, goal_p - tcp_p]
+        else:  # maniskill_stackcube
+            a = self._pose7(base.cubeA)
+            b = self._pose7(base.cubeB)
+            parts = [tcp_pose, a, b, a[:3] - tcp_p, b[:3] - tcp_p, b[:3] - a[:3]]
+        state = np.concatenate(
+            [np.asarray(p, dtype=np.float64).ravel() for p in [qpos, qvel, *parts]]
+        )
         assert state.shape == (self.spec.state_dim,)
         return state
 
@@ -183,10 +211,23 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
             region_p[2] = 1e-3
             region = np.concatenate([region_p, self._pose7(base.goal_region)[3:7]])
             self._set_actor(base.goal_region, region, kinematic=True)
-        else:  # maniskill_pushcube
+        elif self.task in ("maniskill_pushcube", "maniskill_pullcube"):
             self._set_actor(base.obj, state[lay["obj_pose"]])
             region = np.concatenate([state[lay["goal_pos"]], self._pose7(base.goal_region)[3:7]])
             self._set_actor(base.goal_region, region, kinematic=True)
+        elif self.task == "maniskill_pickbanana":
+            self._set_actor(base.obj, state[lay["obj_pose"]])
+            goal = np.concatenate([state[lay["goal_pos"]], [1.0, 0.0, 0.0, 0.0]])
+            self._set_actor(base.goal_site, goal, kinematic=True)
+        elif self.task == "maniskill_pullcubetool":
+            self._set_actor(base.cube, state[lay["cube_pose"]])
+            self._set_actor(base.l_shape_tool, state[lay["tool_pose"]])
+        elif self.task == "maniskill_reach":
+            goal = np.concatenate([state[lay["goal_pos"]], [1.0, 0.0, 0.0, 0.0]])
+            self._set_actor(base.goal_site, goal, kinematic=True)
+        else:  # maniskill_stackcube
+            self._set_actor(base.cubeA, state[lay["cubeA_pose"]])
+            self._set_actor(base.cubeB, state[lay["cubeB_pose"]])
 
     # -- observations -----------------------------------------------------------
 

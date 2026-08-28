@@ -64,7 +64,12 @@ eval = [
     "imageio[ffmpeg]>=2.34",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,train,eval]"]
+# Reading raw mmbench2 collections (TensorDict pickles + PNG frame strips).
+data-mmbench2 = [
+    "tensordict>=0.6",
+    "pillow>=10",
+]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,data-mmbench2,train,eval]"]
 
 [dependency-groups]
 dev = [

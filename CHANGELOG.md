@@ -8,6 +8,25 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- The five remaining mmbench2 ManiSkill tasks as evaluation envs —
+  `maniskill_pickbanana` (PickSingleYCB-v1 pinned to `011_banana`),
+  `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach` (mmbench2's
+  own Reach-v1, vendored under MIT in `envs/maniskill/tasks.py`) and
+  `maniskill_stackcube` — with state layouts, restore and success criteria
+  transcribed from ManiSkill 3.0.1 / mmbench2 and pinned to the collections'
+  live state columns (docs/envs/maniskill.md lists the two documented
+  deviations: PullCubeTool's unobserved robot base, StackCube's unobserved
+  cube velocity/grasp).
+- `jepa_agent.data.envs.maniskill_convert`: converts raw mmbench2 ManiSkill
+  regimes (TensorDict + PNG frame strips, `data-mmbench2` extra) into the
+  collection layout the loader reads, one collection per task with the
+  regimes and a held-out `val-*` tree as named splits; widths come from
+  `TASKS` and are checked against the data before anything is written.
+  Dataset configs for all eight tasks default to these `-1k` collections.
+- `scripts/maniskill_mmbench2_pipeline.py`: per-task SLURM chain (world model
+  -> decoder on the frozen checkpoint -> `plan_mpc` against held-out expert
+  episodes with decoded-rollout videos) over the temporal-straightening arms
+  (vanilla, `aggcos` 1e-1/1e-2/1e-3, frozen-DINO `dinowm`).
 - ManiSkill3 tabletop tasks (PickCube / PokeCube / PushCube) as evaluation
   envs (`envs-maniskill` extra, `jepa_agent/envs/maniskill/`): lazy SAPIEN
   construction, state restore from the mmbench2 state layouts, and pure

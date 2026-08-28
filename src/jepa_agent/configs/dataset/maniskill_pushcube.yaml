@@ -2,12 +2,13 @@ _target_: jepa_agent.data.envs.maniskill.load_maniskill_slice_train_val
 env_name: maniskill_pushcube
 n_rollout: null
 normalize_action: true
-# The 280-episode mmbench2 "-full" collection in the temporal-straightening layout.
-data_path: ${oc.env:DATASET_DIR,data}/maniskill/ms-push-cube-full
-# Named mmbench2 splits (via the manifest); null both to fall back to the
-# episode-level random split (0.9 @ seed 42 = temporal-straightening's 252/28).
-train_splits: [mixed-large]
-val_splits: [val]
+# The 1000-episode mmbench2 collection (ms-push-cube: 5 regimes x 200 episodes) plus its
+# 100 held-out episodes (val-<regime>), converted by jepa_agent.data.envs.maniskill_convert.
+data_path: ${oc.env:DATASET_DIR,data}/maniskill/ms-push-cube-1k
+# Train on every regime (TrajSlicerDataset interleaves their windows); validate on
+# the held-out tree. Null both to fall back to an episode-level random split.
+train_splits: [expert, holdout, mixed-a, mixed-b, zeros]
+val_splits: [val-expert, val-holdout, val-mixed-a, val-mixed-b, val-zeros]
 split_ratio: 0.9
 transform:
   _target_: jepa_agent.data.transforms.default_transform
