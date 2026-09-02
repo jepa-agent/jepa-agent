@@ -25,7 +25,7 @@ import torch
 
 from jepa_agent.data.envs.maniskill import ManiSkillDataset
 from jepa_agent.data.transforms import default_transform
-from jepa_agent.models.checkpoint import load_model
+from jepa_agent.models.checkpoint import load_jepa_wm
 
 
 def windows(dset: ManiSkillDataset, episodes: list[int], num_hist: int, horizon: int, stride: int):
@@ -48,7 +48,7 @@ def main() -> None:
     args = p.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model, ckpt = load_model(args.ckpt, device=device)
+    model, ckpt = load_jepa_wm(args.ckpt, device=device)
     model.eval()
     if model.decoder is None:
         raise SystemExit(f"{args.ckpt}: model has no decoder; use a decoder-run checkpoint")
