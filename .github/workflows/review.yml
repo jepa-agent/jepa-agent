@@ -1,8 +1,16 @@
 name: advisory-review
 # The agent-session reviewer (reads the PR head read-only). Runs on PR
-# open/reopen and the autoresearch:review label, not every push. The
-# reviewer model/backend now live inside the reusable advisory-review.yml
-# in autoresearch; this caller only passes the bot login and the API key.
+# open/reopen and the review label, not every push.
+# terra (hermes, openai-direct) is the sole advisory reviewer: the opus
+# advisory job is sunset (2026-08-26) — terra converges where opus
+# manufactured rounds, validated here as the second opinion and on the
+# autoresearch arc. The wide lens round stays in the kernel repo, where PR
+# volume warrants it.
+#
+# The reusable workflow lives in outerloop-science/outerloop (the autoresearch
+# kernel moved there, 2026-09). While that repo is private its reusable
+# workflows are callable only from its own org, so this job fails at
+# resolution time ("workflow was not found") until outerloop goes public.
 on:
   pull_request_target:
     types: [opened, reopened, labeled]
@@ -12,11 +20,19 @@ permissions:
 jobs:
   advisory:
     # label events only run the review for the explicit re-request label
-    if: github.event.action != 'labeled' || github.event.label.name == 'autoresearch:review'
-    uses: agentic-learning-ai-lab/autoresearch/.github/workflows/advisory-review.yml@main
+    # (the kernel now writes outerloop:*; the old label still re-requests)
+    if: github.event.action != 'labeled' || contains(fromJSON('["outerloop:review", "autoresearch:review"]'), github.event.label.name)
+    uses: outerloop-science/outerloop/.github/workflows/advisory-review-agent.yml@main
     with:
-      bot_login: agentic-learning-bot
+      # the kernel's bot identity flipped with the org move; earlier PRs and
+      # comments are under the old logins
+      bot_login: 'outerloop-science[bot]'
+      bot_aliases: 'outerloop-autoresearch[bot], agentic-learning-bot'
+      backend: hermes
+      # openai-direct: same token rate, no OpenRouter platform fee; the
+      # model id is provider-native
+      hermes_provider: openai
+      model: gpt-5.6-terra
     secrets:
-      # provider-native OpenAI-direct key (mapped to the repo's existing secret)
-      reviewer_api_key: ${{ secrets.OPENAI_REVIEWER_KEY }}
+      openai_reviewer_key: ${{ secrets.OPENAI_REVIEWER_KEY }}
       checkout_ssh_key: ${{ secrets.AUTORESEARCH_CHECKOUT_KEY }}
