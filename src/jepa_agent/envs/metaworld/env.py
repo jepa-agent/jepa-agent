@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import os
-from typing import Any
+from typing import Any, cast
 
 import gymnasium as gym
 import numpy as np
@@ -56,7 +56,9 @@ class MetaworldEnv:
         self._rng = np.random.RandomState(seed)
 
         self._mt1 = metaworld.MT1(task_name, seed=seed)
-        self.env = self._mt1.train_classes[task_name](
+        # Typed Any: the concrete Meta-World Sawyer env exposes mujoco handles
+        # (.unwrapped.model/.data, set_env_state, _get_obs) beyond the gymnasium.Env API.
+        self.env: Any = self._mt1.train_classes[task_name](
             render_mode="rgb_array",
             camera_name=self._cameras[0],
             width=render_size,
@@ -68,12 +70,12 @@ class MetaworldEnv:
         self.env.reset()
 
         self.action_space = self.env.action_space
-        self.action_dim = int(self.action_space.shape[0])
-        m = self.env.unwrapped.model
+        self.action_dim = int(cast(Any, self.action_space).shape[0])
+        m = cast(Any, self.env).unwrapped.model
         self._nq, self._nv = int(m.nq), int(m.nv)
         self.state_dim = self._nq + self._nv
         self.proprio_dim = (
-            4 if proprio_mode == "hand4" else int(self.env.observation_space.shape[0])
+            4 if proprio_mode == "hand4" else int(cast(Any, self.env).observation_space.shape[0])
         )
         self.observation_space = gym.spaces.Dict(
             {
