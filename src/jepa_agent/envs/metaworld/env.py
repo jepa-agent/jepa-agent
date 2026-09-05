@@ -1,0 +1,168 @@
+"""Meta-World MT50 sim surface for jepa-agent.
+
+A thin plain-class wrapper over a Gymnasium Meta-World v3 ``MT1`` env (any of the 50 tasks in
+``metaworld.env_dict.ALL_V3_ENVIRONMENTS``). Exposes the sim contract the AgentEnv wrapper composes at
+``self.env``: ``reset() -> (obs, state)``, ``step(action) -> (obs, reward, done, info)`` with
+``info["state"]``, ``render()``, ``seed()``, ``set_init_state()``, ``observation_space``/``action_space``.
+numpy in/out. Multi-camera + depth rendering uses the native ``mujoco.Renderer`` (``update_scene(camera=)``).
+
+Ported from InfoJEPA (DINO-WM lineage) and re-typed for jepa-agent (py>=3.12, gymnasium, mujoco>=3.2).
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import gymnasium as gym
+import numpy as np
+
+ObsDict = dict[str, np.ndarray]
+
+MW_CAMERAS = ("corner", "corner2", "corner3", "corner4", "topview", "behindGripper", "gripperPOV")
+
+
+class MetaworldEnv:
+    """Sim over one Meta-World MT50 task. Obs = {"visual": (H,W,3) uint8, "proprio": (proprio_dim,)}.
+    State = concat(qpos, qvel) (raw). ``cameras[0]`` is the primary "visual" view; extra cameras are
+    exposed as ``visual_<cam>`` and depth (if enabled) as ``depth_<cam>``."""
+
+    def __init__(
+        self,
+        task_name: str = "drawer-open-v3",
+        cameras: tuple[str, ...] | list[str] = ("corner",),
+        render_size: int = 224,
+        max_steps: int = 200,
+        seed: int = 0,
+        depth: bool = False,
+        proprio_mode: str = "hand4",
+        task_split: str = "train",
+    ) -> None:
+        os.environ.setdefault("MUJOCO_GL", "egl")
+        import metaworld
+
+        self.task_name = task_name
+        self.render_size = render_size
+        self.max_steps = max_steps
+        self._cameras = list(cameras) if isinstance(cameras, (list, tuple)) else [cameras]
+        self._depth = bool(depth)
+        self._proprio_mode = proprio_mode
+        self._rng = np.random.RandomState(seed)
+
+        self._mt1 = metaworld.MT1(task_name, seed=seed)
+        self.env = self._mt1.train_classes[task_name](
+            render_mode="rgb_array", camera_name=self._cameras[0],
+            width=render_size, height=render_size,
+        )
+        pool = self._mt1.train_tasks if task_split == "train" else self._mt1.test_tasks
+        self._tasks = [t for t in pool if t.env_name == task_name]
+        self.env.set_task(self._tasks[self._rng.randint(len(self._tasks))])
+        self.env.reset()
+
+        self.action_space = self.env.action_space
+        self.action_dim = int(self.action_space.shape[0])
+        m = self.env.unwrapped.model
+        self._nq, self._nv = int(m.nq), int(m.nv)
+        self.state_dim = self._nq + self._nv
+        self.proprio_dim = 4 if proprio_mode == "hand4" else int(self.env.observation_space.shape[0])
+        self.observation_space = gym.spaces.Dict(
+            {
+                "visual": gym.spaces.Box(0, 255, (render_size, render_size, 3), np.uint8),
+                "proprio": gym.spaces.Box(-np.inf, np.inf, (self.proprio_dim,), np.float32),
+            }
+        )
+        self._init_state: np.ndarray | None = None
+        self._t = 0
+        self._last_obs: np.ndarray | None = None
+        self._mjr = None
+
+    # -- rendering -----------------------------------------------------------
+    def _render_cam(self, cam: str, mode: str = "rgb_array") -> np.ndarray:
+        import mujoco
+
+        if self._mjr is None:
+            self._mjr = mujoco.Renderer(
+                self.env.unwrapped.model, height=self.render_size, width=self.render_size
+            )
+        if mode == "depth_array":
+            self._mjr.enable_depth_rendering()
+            self._mjr.update_scene(self.env.unwrapped.data, camera=cam)
+            out = np.asarray(self._mjr.render())
+            self._mjr.disable_depth_rendering()
+            return out
+        self._mjr.update_scene(self.env.unwrapped.data, camera=cam)
+        return np.asarray(self._mjr.render())
+
+    def _make_obs(self, mw_obs: np.ndarray) -> ObsDict:
+        out: ObsDict = {}
+        imgs = {c: np.asarray(self._render_cam(c), dtype=np.uint8) for c in self._cameras}
+        out["visual"] = imgs[self._cameras[0]]
+        for c in self._cameras[1:]:
+            out[f"visual_{c}"] = imgs[c]
+        if self._depth:
+            for c in self._cameras:
+                out[f"depth_{c}"] = np.asarray(self._render_cam(c, "depth_array"), dtype=np.float32)
+        out["proprio"] = np.asarray(
+            mw_obs[:4] if self._proprio_mode == "hand4" else mw_obs, dtype=np.float32
+        )
+        return out
+
+    def render(self) -> np.ndarray:
+        return self._render_cam(self._cameras[0])
+
+    # -- state / sim ---------------------------------------------------------
+    def _get_state(self) -> np.ndarray:
+        d = self.env.unwrapped.data
+        return np.concatenate([np.asarray(d.qpos).ravel(), np.asarray(d.qvel).ravel()]).astype(
+            np.float32
+        )
+
+    def set_init_state(self, state: np.ndarray | None) -> None:
+        self._init_state = None if state is None else np.asarray(state, dtype=np.float64)
+
+    def seed(self, seed: int | None = None) -> None:
+        if seed is not None:
+            self._rng = np.random.RandomState(int(seed))
+            try:
+                self.env.unwrapped.seed(int(seed))
+            except Exception:
+                pass
+
+    def prepare_for_render(self) -> None:
+        pass
+
+    def reset(self) -> tuple[ObsDict, np.ndarray]:
+        self._t = 0
+        self.env.set_task(self._tasks[self._rng.randint(len(self._tasks))])
+        out = self.env.reset()
+        mw_obs = out[0] if isinstance(out, tuple) else out
+        if self._init_state is not None:
+            qpos = self._init_state[: self._nq]
+            qvel = self._init_state[self._nq : self._nq + self._nv]
+            self.env.unwrapped.set_env_state((np.asarray(qpos), np.asarray(qvel)))
+            mw_obs = self.env.unwrapped._get_obs()
+        self._last_obs = mw_obs
+        return self._make_obs(mw_obs), self._get_state()
+
+    def step(self, action: np.ndarray) -> tuple[ObsDict, float, bool, dict[str, Any]]:
+        action = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
+        out = self.env.step(action)
+        if len(out) == 5:
+            mw_obs, reward, terminated, truncated, info = out
+            done = bool(terminated or truncated)
+        else:
+            mw_obs, reward, done, info = out
+        self._t += 1
+        self._last_obs = mw_obs
+        obs = self._make_obs(mw_obs)
+        state = self._get_state()
+        done = bool(done or self._t >= self.max_steps)
+        info = dict(info)
+        info["state"] = state
+        return obs, float(reward), done, info
+
+    def close(self) -> None:
+        try:
+            self.env.close()
+        except Exception:
+            pass

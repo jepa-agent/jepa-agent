@@ -6,6 +6,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Added
+
+- Meta-World MT50 environment (`envs/metaworld/`, `envs-metaworld` extra:
+  metaworld/gymnasium/mujoco≥3.2): any of the 50 tasks via `task_name`, an
+  `AgentEnv` wrapper (`SyncVectorAgentEnv` only), a trajectory dataset loader
+  (`data/envs/metaworld.py`), and a scripted-expert demo collector
+  (`scripts/collect_metaworld.py`, oracle via `metaworld.policies.ENV_POLICY_MAP`;
+  optional multi-camera / depth / action-noise / full-obs proprio). Success =
+  a raw-state L2 threshold (`docs/envs/metaworld.md`).
+
 ### Fixed
 
 - AdaJEPA's merged (contiguous) finetune aligns buffered segments to the rows

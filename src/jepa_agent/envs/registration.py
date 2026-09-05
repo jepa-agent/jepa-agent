@@ -74,14 +74,21 @@ def _point_maze_medium_factory(maze: str = "medium", **kwargs: Any) -> AgentEnv:
     return PointMazeAgentEnv(maze=maze, **kwargs)
 
 
+def _metaworld_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
+
+    return MetaworldAgentEnv(**kwargs)
+
+
 # PushT and PushObj share the environment class; PushObj differs only in the
 # dataset/goal segments (and shape shifts) driven from configs.
 register_env("pusht", _pusht_factory)
 register_env("pushobj", _pusht_factory)
-# TwoRoom and the point mazes have no gymnasium surface: SyncVectorAgentEnv only.
+# TwoRoom, the point mazes, and Meta-World have no gymnasium surface: SyncVectorAgentEnv only.
 register_env("tworoom", _tworoom_factory)
 register_env("point_maze", _point_maze_factory)
 register_env("point_maze_medium", _point_maze_medium_factory)
+register_env("metaworld", _metaworld_factory)
 
 # The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
 # is not itself a gymnasium.Env).

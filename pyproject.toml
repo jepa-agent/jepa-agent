@@ -39,6 +39,12 @@ envs-maze = [
     "gymnasium>=1.0",
     "mujoco>=3.2",
 ]
+# Meta-World MT50 (v3, gymnasium + modern MuJoCo). Scripted-expert demos via metaworld.policies.
+envs-metaworld = [
+    "gymnasium>=1.0",
+    "mujoco>=3.2",
+    "metaworld>=3.1",
+]
 train = [
     "torch>=2.6",
     "torchvision>=0.21",
@@ -56,7 +62,7 @@ eval = [
     "imageio[ffmpeg]>=2.34",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,train,eval]"]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-metaworld,train,eval]"]
 
 [dependency-groups]
 dev = [

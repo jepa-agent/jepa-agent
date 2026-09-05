@@ -1,0 +1,8 @@
+# Meta-World MT50 (any task via task_name). No gymnasium surface -> SyncVectorAgentEnv only.
+name: metaworld
+kwargs:
+  task_name: drawer-open-v3
+  cameras: [corner]
+  render_size: 224
+  max_steps: 200
+sync_only: true
