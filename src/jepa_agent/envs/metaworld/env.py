@@ -1,16 +1,20 @@
 """Meta-World MT50 sim surface for jepa-agent.
 
-A thin plain-class wrapper over a Gymnasium Meta-World v3 ``MT1`` env (any of the 50 tasks in
-``metaworld.env_dict.ALL_V3_ENVIRONMENTS``). Exposes the sim contract the AgentEnv wrapper composes at
-``self.env``: ``reset() -> (obs, state)``, ``step(action) -> (obs, reward, done, info)`` with
-``info["state"]``, ``render()``, ``seed()``, ``set_init_state()``, ``observation_space``/``action_space``.
-numpy in/out. Multi-camera + depth rendering uses the native ``mujoco.Renderer`` (``update_scene(camera=)``).
+A thin plain-class wrapper over a Gymnasium Meta-World v3 ``MT1`` env (any of the 50
+tasks in ``metaworld.env_dict.ALL_V3_ENVIRONMENTS``). Exposes the sim contract the
+AgentEnv wrapper composes at ``self.env``: ``reset() -> (obs, state)``,
+``step(action) -> (obs, reward, done, info)`` with ``info["state"]``, ``render()``,
+``seed()``, ``set_init_state()``, ``observation_space``/``action_space``. numpy in/out.
+Multi-camera + depth rendering uses the native ``mujoco.Renderer``
+(``update_scene(camera=)``).
 
-Ported from InfoJEPA (DINO-WM lineage) and re-typed for jepa-agent (py>=3.12, gymnasium, mujoco>=3.2).
+Ported from InfoJEPA (DINO-WM lineage) and re-typed for jepa-agent (py>=3.12,
+gymnasium, mujoco>=3.2).
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 from typing import Any
 
@@ -23,9 +27,11 @@ MW_CAMERAS = ("corner", "corner2", "corner3", "corner4", "topview", "behindGripp
 
 
 class MetaworldEnv:
-    """Sim over one Meta-World MT50 task. Obs = {"visual": (H,W,3) uint8, "proprio": (proprio_dim,)}.
-    State = concat(qpos, qvel) (raw). ``cameras[0]`` is the primary "visual" view; extra cameras are
-    exposed as ``visual_<cam>`` and depth (if enabled) as ``depth_<cam>``."""
+    """Sim over one Meta-World MT50 task.
+
+    Obs = {"visual": (H,W,3) uint8, "proprio": (proprio_dim,)}; state = concat(qpos, qvel)
+    (raw). ``cameras[0]`` is the primary "visual" view; extra cameras are exposed as
+    ``visual_<cam>`` and depth (if enabled) as ``depth_<cam>``."""
 
     def __init__(
         self,
@@ -51,8 +57,10 @@ class MetaworldEnv:
 
         self._mt1 = metaworld.MT1(task_name, seed=seed)
         self.env = self._mt1.train_classes[task_name](
-            render_mode="rgb_array", camera_name=self._cameras[0],
-            width=render_size, height=render_size,
+            render_mode="rgb_array",
+            camera_name=self._cameras[0],
+            width=render_size,
+            height=render_size,
         )
         pool = self._mt1.train_tasks if task_split == "train" else self._mt1.test_tasks
         self._tasks = [t for t in pool if t.env_name == task_name]
@@ -64,7 +72,9 @@ class MetaworldEnv:
         m = self.env.unwrapped.model
         self._nq, self._nv = int(m.nq), int(m.nv)
         self.state_dim = self._nq + self._nv
-        self.proprio_dim = 4 if proprio_mode == "hand4" else int(self.env.observation_space.shape[0])
+        self.proprio_dim = (
+            4 if proprio_mode == "hand4" else int(self.env.observation_space.shape[0])
+        )
         self.observation_space = gym.spaces.Dict(
             {
                 "visual": gym.spaces.Box(0, 255, (render_size, render_size, 3), np.uint8),
@@ -74,7 +84,7 @@ class MetaworldEnv:
         self._init_state: np.ndarray | None = None
         self._t = 0
         self._last_obs: np.ndarray | None = None
-        self._mjr = None
+        self._mjr: Any = None  # lazily created mujoco.Renderer (typed Any: mujoco imported lazily)
 
     # -- rendering -----------------------------------------------------------
     def _render_cam(self, cam: str, mode: str = "rgb_array") -> np.ndarray:
@@ -84,14 +94,16 @@ class MetaworldEnv:
             self._mjr = mujoco.Renderer(
                 self.env.unwrapped.model, height=self.render_size, width=self.render_size
             )
+        # Meta-World's camera renders come out vertically flipped (its own gymnasium
+        # ``env.render()`` is byte-identical), so flip rows to an upright image.
         if mode == "depth_array":
             self._mjr.enable_depth_rendering()
             self._mjr.update_scene(self.env.unwrapped.data, camera=cam)
-            out = np.asarray(self._mjr.render())
+            out = np.asarray(self._mjr.render())[::-1].copy()
             self._mjr.disable_depth_rendering()
             return out
         self._mjr.update_scene(self.env.unwrapped.data, camera=cam)
-        return np.asarray(self._mjr.render())
+        return np.asarray(self._mjr.render())[::-1].copy()
 
     def _make_obs(self, mw_obs: np.ndarray) -> ObsDict:
         out: ObsDict = {}
@@ -123,10 +135,8 @@ class MetaworldEnv:
     def seed(self, seed: int | None = None) -> None:
         if seed is not None:
             self._rng = np.random.RandomState(int(seed))
-            try:
+            with contextlib.suppress(Exception):
                 self.env.unwrapped.seed(int(seed))
-            except Exception:
-                pass
 
     def prepare_for_render(self) -> None:
         pass
@@ -162,7 +172,5 @@ class MetaworldEnv:
         return obs, float(reward), done, info
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self.env.close()
-        except Exception:
-            pass

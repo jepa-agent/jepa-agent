@@ -2,8 +2,9 @@
 
 Layout (written by the collector, ``scripts/collect_metaworld.py``): ``states.pth`` (N,Tmax,Ds),
 ``actions.pth`` (N,Tmax,Da), ``proprios.pth`` (N,Tmax,Dp), ``seq_lengths.pth``, and per-episode
-``obses/episode_XXX.pth`` (seq_len,H,W,C) uint8. Mirrors :mod:`jepa_agent.data.envs.point_maze` but
-loads a separate ``proprios.pth`` (Meta-World proprio = hand xyz + gripper, distinct from the state).
+``obses/episode_XXX.pth`` (seq_len,H,W,C) uint8. Mirrors
+:mod:`jepa_agent.data.envs.point_maze` but loads a separate ``proprios.pth`` (Meta-World
+proprio = hand xyz + gripper, distinct from the state).
 """
 
 import logging

@@ -6,8 +6,9 @@ under ``$DATASET_DIR/metaworld_<slug>/`` (slug = task, ``-v3`` stripped, ``-``->
   seq_lengths.pth (tensor)  obses/episode_XXX.pth (seq_len,H,W,C) uint8
 Read back by ``jepa_agent.data.envs.metaworld.MetaworldDataset``.
 
-Options: --cameras (multi-view -> obses_<cam>/), --depth (depths_<cam>/), --action_noise (noisy demos),
---proprio_mode {hand4,full39}, --task_split {train,test}, --render_size, --viz (gif per view).
+Options: --cameras (multi-view -> obses_<cam>/), --depth (depths_<cam>/), --action_noise
+(noisy demos), --proprio_mode {hand4,full39}, --task_split {train,test}, --render_size,
+--viz (gif per view).
 Wheel-safe (absolute imports; installed jepa_agent). Run inside the jepa-agent enroot venv. E.g.:
   python scripts/collect_metaworld.py --task pick-place-v3 --n_episodes 2 --viz
 """
@@ -50,8 +51,14 @@ def collect(
     cameras = list(cameras)
     out = Path(out_dir)
     env = MetaworldEnv(
-        task_name=task, cameras=cameras, render_size=render_size, max_steps=max_steps,
-        seed=seed, depth=depth, proprio_mode=proprio_mode, task_split=task_split,
+        task_name=task,
+        cameras=cameras,
+        render_size=render_size,
+        max_steps=max_steps,
+        seed=seed,
+        depth=depth,
+        proprio_mode=proprio_mode,
+        task_split=task_split,
     )
     policy = ENV_POLICY_MAP[task]()
 
@@ -60,7 +67,8 @@ def collect(
     dir_for = {"visual": "obses"}
     key_cam = {"visual": cameras[0]}
     for c in cameras[1:]:
-        dir_for[f"visual_{c}"] = f"obses_{c}"; key_cam[f"visual_{c}"] = c
+        dir_for[f"visual_{c}"] = f"obses_{c}"
+        key_cam[f"visual_{c}"] = c
     for c in cameras:
         dir_for[f"depth_{c}"] = f"depths_{c}"
     for d in set(dir_for.values()):
@@ -82,11 +90,12 @@ def collect(
             if action_noise > 0:
                 a = a + action_noise * rng.standard_normal(a.shape).astype(np.float32)
             a = np.clip(a, -1.0, 1.0)
-            obs, reward, done, info = env.step(a)
+            obs, _reward, done, info = env.step(a)
             actions.append(a)
             for k in img_keys + depth_keys:
                 frames[k].append(obs[k])
-            proprios.append(obs["proprio"]); states.append(info["state"])
+            proprios.append(obs["proprio"])
+            states.append(info["state"])
             if info.get("success", 0) > 0:
                 succeeded = True
                 if stop_on_success:
@@ -96,11 +105,15 @@ def collect(
         n_success += int(succeeded)
         actions.append(np.zeros(env.action_dim, dtype=np.float32))
         for k in img_keys:
-            torch.save(torch.from_numpy(np.stack(frames[k]).astype(np.uint8)),
-                       out / dir_for[k] / f"episode_{i:03d}.pth")
+            torch.save(
+                torch.from_numpy(np.stack(frames[k]).astype(np.uint8)),
+                out / dir_for[k] / f"episode_{i:03d}.pth",
+            )
         for k in depth_keys:
-            torch.save(torch.from_numpy(np.stack(frames[k]).astype(np.float32)),
-                       out / dir_for[k] / f"episode_{i:03d}.pth")
+            torch.save(
+                torch.from_numpy(np.stack(frames[k]).astype(np.float32)),
+                out / dir_for[k] / f"episode_{i:03d}.pth",
+            )
         if i == 0:
             first_frames = frames
         states_list.append(np.stack(states).astype(np.float32))
@@ -121,16 +134,20 @@ def collect(
     torch.save(pad(actions_list, env.action_dim), out / "actions.pth")
     torch.save(torch.tensor(seq_lengths, dtype=torch.long), out / "seq_lengths.pth")
     sr = n_success / n_episodes
-    print(f"[collect] {task}: {n_episodes} eps -> {out}  cameras={cameras} depth={depth} "
-          f"noise={action_noise} proprio={proprio_mode}({proprios_list[0].shape[1]}) split={task_split} "
-          f"state_dim={states_list[0].shape[1]} Tmax={Tmax} success={sr:.2f}", flush=True)
+    print(
+        f"[collect] {task}: {n_episodes} eps -> {out}  cameras={cameras} depth={depth} "
+        f"noise={action_noise} proprio={proprio_mode}({proprios_list[0].shape[1]}) "
+        f"split={task_split} state_dim={states_list[0].shape[1]} Tmax={Tmax} success={sr:.2f}",
+        flush=True,
+    )
 
     if viz and first_frames is not None:
         import imageio
+
         slug = task_slug(task)
         for k in img_keys:
             gif = out / f"viz_{slug}_{key_cam[k]}.gif"
-            imageio.mimsave(gif, list(first_frames[k]), duration=0.05)  # mujoco.Renderer is upright
+            imageio.mimsave(gif, list(first_frames[k]), duration=0.05)  # frames already upright
             print(f"[collect] wrote {gif}", flush=True)
     return sr
 
@@ -152,10 +169,18 @@ def main() -> None:
     args = p.parse_args()
     out = args.out_dir or os.path.join(os.environ.get("DATASET_DIR", "data"), task_slug(args.task))
     collect(
-        args.task, out, cameras=[c for c in args.cameras.split(",") if c],
-        n_episodes=args.n_episodes, render_size=args.render_size, max_steps=args.max_steps,
-        seed=args.seed, depth=args.depth, action_noise=args.action_noise,
-        proprio_mode=args.proprio_mode, task_split=args.task_split, viz=args.viz,
+        args.task,
+        out,
+        cameras=[c for c in args.cameras.split(",") if c],
+        n_episodes=args.n_episodes,
+        render_size=args.render_size,
+        max_steps=args.max_steps,
+        seed=args.seed,
+        depth=args.depth,
+        action_noise=args.action_noise,
+        proprio_mode=args.proprio_mode,
+        task_split=args.task_split,
+        viz=args.viz,
     )
 
 

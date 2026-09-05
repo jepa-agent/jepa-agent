@@ -1,9 +1,10 @@
 """MetaworldAgentEnv: the AgentEnv surface over the Meta-World MT50 sim.
 
-Any of the 50 MT50 tasks (``task_name``). No gymnasium surface -> ``SyncVectorAgentEnv`` only
-(mujoco+egl in subprocess is fragile). Success is a generic full-state L2 threshold on the raw state
-(``docs/envs/metaworld.md``); Meta-World's per-step task success is separately available in the env's
-step info but is not a pure function of (goal_state, cur_state), so goal-reaching uses state distance.
+Any of the 50 MT50 tasks (``task_name``). No gymnasium surface -> ``SyncVectorAgentEnv``
+only (mujoco+egl in subprocess is fragile). Success is a generic full-state L2 threshold
+on the raw state (``docs/envs/metaworld.md``); Meta-World's per-step task success is
+separately available in the env's step info but is not a pure function of
+(goal_state, cur_state), so goal-reaching uses state distance.
 """
 
 from collections.abc import Mapping
@@ -85,7 +86,10 @@ class MetaworldAgentEnv(BaseEnvWrapper):
         goal_state = np.asarray(goal_state)
         cur_state = np.asarray(cur_state)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
-        return EvalResult(success=bool(state_dist < self._success_eps), metrics={"state_dist": state_dist})
+        return EvalResult(
+            success=bool(state_dist < self._success_eps),
+            metrics={"state_dist": state_dist},
+        )
 
     def update_env(self, env_info: Mapping[str, Any]) -> None:
         pass  # no per-sample env parameters
