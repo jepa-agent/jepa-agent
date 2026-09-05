@@ -63,7 +63,7 @@ def _final_success_rate(task, split):
     hits = []
     for e in _split_range(manifest, split):
         final = states[e, int(lengths[e]) - 1, : spec.state_dim].double().numpy()
-        hits.append(spec.eval_fn(final, final).success)
+        hits.append(spec.eval(final, final).success)
     return float(np.mean(hits))
 
 

@@ -47,7 +47,7 @@ import numpy as np
 import torch
 
 from jepa_agent.data.envs.maniskill import _SCRIPTED_SPLITS, _check_scripted_padding
-from jepa_agent.envs.maniskill.state import TASKS, TaskSpec
+from jepa_agent.envs.maniskill.state import TASKS, ManiSkillTask
 
 log = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ def to_outgoing(action_in: torch.Tensor) -> torch.Tensor:
 class _Collection:
     """Accumulates episodes across regimes; writes the layout in one pass at the end."""
 
-    def __init__(self, spec: TaskSpec, env_name: str, out: Path) -> None:
+    def __init__(self, spec: ManiSkillTask, env_name: str, out: Path) -> None:
         self.spec, self.env_name, self.out = spec, env_name, out
         self.states: list[torch.Tensor] = []
         self.actions: list[torch.Tensor] = []

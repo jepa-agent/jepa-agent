@@ -28,81 +28,82 @@ def make_state(task_key, **overrides):
 class TestSuccessCriterion:
     def test_pick_cube_boundary(self):
         at_goal = make_state("maniskill_pickcube", obj_to_goal_pos=[0.02, 0, 0])
-        assert ms.eval_pick_cube(at_goal, at_goal).success
+        assert ms.TASKS["maniskill_pickcube"].eval(at_goal, at_goal).success
         beyond = make_state("maniskill_pickcube", obj_to_goal_pos=[0.026, 0, 0])
-        assert not ms.eval_pick_cube(beyond, beyond).success
+        assert not ms.TASKS["maniskill_pickcube"].eval(beyond, beyond).success
 
     def test_pick_cube_requires_static_arm(self):
         moving = make_state(
             "maniskill_pickcube", obj_to_goal_pos=[0.0, 0, 0], qvel=[0.3] + [0.0] * 8
         )
-        assert not ms.eval_pick_cube(moving, moving).success
+        assert not ms.TASKS["maniskill_pickcube"].eval(moving, moving).success
         # gripper-finger velocity (last 2 qvel dims) does not count
         fingers = make_state(
             "maniskill_pickcube", obj_to_goal_pos=[0.0, 0, 0], qvel=[0.0] * 7 + [0.5, 0.5]
         )
-        assert ms.eval_pick_cube(fingers, fingers).success
+        assert ms.TASKS["maniskill_pickcube"].eval(fingers, fingers).success
 
     def test_push_cube_boundary_and_table(self):
         inside = make_state(
             "maniskill_pushcube", goal_pos=[0.09, 0, 1e-3], obj_pose=[0, 0, 0.02, 1, 0, 0, 0]
         )
-        assert ms.eval_push_cube(inside, inside).success
+        assert ms.TASKS["maniskill_pushcube"].eval(inside, inside).success
         outside = make_state(
             "maniskill_pushcube", goal_pos=[0.11, 0, 1e-3], obj_pose=[0, 0, 0.02, 1, 0, 0, 0]
         )
-        assert not ms.eval_push_cube(outside, outside).success
+        assert not ms.TASKS["maniskill_pushcube"].eval(outside, outside).success
         lifted = make_state(
             "maniskill_pushcube", goal_pos=[0.0, 0, 1e-3], obj_pose=[0, 0, 0.1, 1, 0, 0, 0]
         )
-        assert not ms.eval_push_cube(lifted, lifted).success
+        assert not ms.TASKS["maniskill_pushcube"].eval(lifted, lifted).success
 
     def test_poke_cube_boundary(self):
         inside = make_state("maniskill_pokecube", cube_to_goal_pos=[0.04, 0, 0])
-        assert ms.eval_poke_cube(inside, inside).success
+        assert ms.TASKS["maniskill_pokecube"].eval(inside, inside).success
         outside = make_state("maniskill_pokecube", cube_to_goal_pos=[0.06, 0, 0])
-        assert not ms.eval_poke_cube(outside, outside).success
+        assert not ms.TASKS["maniskill_pokecube"].eval(outside, outside).success
         # z distance does not count: the criterion is planar
         tall = make_state("maniskill_pokecube", cube_to_goal_pos=[0.0, 0, 0.5])
-        assert ms.eval_poke_cube(tall, tall).success
+        assert ms.TASKS["maniskill_pokecube"].eval(tall, tall).success
 
     def test_state_dist_metric(self):
         a = make_state("maniskill_pushcube", obj_pose=[0, 0, 0.02, 1, 0, 0, 0])
         b = make_state("maniskill_pushcube", obj_pose=[0.3, 0.4, 0.02, 1, 0, 0, 0])
-        assert ms.eval_push_cube(a, b).metrics["state_dist"] == pytest.approx(0.5)
+        assert ms.TASKS["maniskill_pushcube"].eval(a, b).metrics["state_dist"] == pytest.approx(0.5)
 
 
 class TestSuccessCriterionNewTasks:
     def test_pick_banana_boundary_and_static(self):
         ok = make_state("maniskill_pickbanana", obj_to_goal_pos=[0.02, 0, 0])
-        assert ms.eval_pick_ycb(ok, ok).success
+        assert ms.TASKS["maniskill_pickbanana"].eval(ok, ok).success
         far = make_state("maniskill_pickbanana", obj_to_goal_pos=[0.03, 0, 0])
-        assert not ms.eval_pick_ycb(far, far).success
+        assert not ms.TASKS["maniskill_pickbanana"].eval(far, far).success
         moving = make_state("maniskill_pickbanana", obj_to_goal_pos=[0, 0, 0], qvel=[0.3] + [0] * 8)
-        assert not ms.eval_pick_ycb(moving, moving).success
+        assert not ms.TASKS["maniskill_pickbanana"].eval(moving, moving).success
 
     def test_pull_cube_radius_ignores_height(self):
         inside = make_state(
             "maniskill_pullcube", goal_pos=[0.09, 0, 1e-3], obj_pose=[0, 0, 0.1, 1, 0, 0, 0]
         )
-        assert ms.eval_pull_cube(inside, inside).success  # no on-table check upstream
+        # no on-table check upstream
+        assert ms.TASKS["maniskill_pullcube"].eval(inside, inside).success
         outside = make_state(
             "maniskill_pullcube", goal_pos=[0.11, 0, 1e-3], obj_pose=[0, 0, 0.02, 1, 0, 0, 0]
         )
-        assert not ms.eval_pull_cube(outside, outside).success
+        assert not ms.TASKS["maniskill_pullcube"].eval(outside, outside).success
 
     def test_pull_cube_tool_measures_from_base(self):
         base_x = ms.PANDA_BASE_XY[0]
         near = make_state("maniskill_pullcubetool", cube_pose=[base_x + 0.59, 0, 0.025, 1, 0, 0, 0])
-        assert ms.eval_pull_cube_tool(near, near).success
+        assert ms.TASKS["maniskill_pullcubetool"].eval(near, near).success
         far = make_state("maniskill_pullcubetool", cube_pose=[base_x + 0.61, 0, 0.025, 1, 0, 0, 0])
-        assert not ms.eval_pull_cube_tool(far, far).success
+        assert not ms.TASKS["maniskill_pullcubetool"].eval(far, far).success
 
     def test_reach_boundary(self):
         at = make_state("maniskill_reach", tcp_to_goal_pos=[0.02, 0, 0])
-        assert ms.eval_reach(at, at).success
+        assert ms.TASKS["maniskill_reach"].eval(at, at).success
         off = make_state("maniskill_reach", tcp_to_goal_pos=[0.03, 0, 0])
-        assert not ms.eval_reach(off, off).success
+        assert not ms.TASKS["maniskill_reach"].eval(off, off).success
 
     def test_stack_cube_geometry(self):
         on = make_state(
@@ -110,26 +111,27 @@ class TestSuccessCriterionNewTasks:
             cubeA_pose=[0.03, 0, 0.06, 1, 0, 0, 0],
             cubeB_pose=[0.0, 0, 0.02, 1, 0, 0, 0],
         )
-        assert ms.eval_stack_cube(on, on).success  # xy offset 0.03 <= 0.0283 + 0.005
+        # xy offset 0.03 <= 0.0283 + 0.005
+        assert ms.TASKS["maniskill_stackcube"].eval(on, on).success
         slid = make_state(
             "maniskill_stackcube",
             cubeA_pose=[0.04, 0, 0.06, 1, 0, 0, 0],
             cubeB_pose=[0.0, 0, 0.02, 1, 0, 0, 0],
         )
-        assert not ms.eval_stack_cube(slid, slid).success
+        assert not ms.TASKS["maniskill_stackcube"].eval(slid, slid).success
         floating = make_state(
             "maniskill_stackcube",
             cubeA_pose=[0.0, 0, 0.07, 1, 0, 0, 0],
             cubeB_pose=[0.0, 0, 0.02, 1, 0, 0, 0],
         )
-        assert not ms.eval_stack_cube(floating, floating).success
+        assert not ms.TASKS["maniskill_stackcube"].eval(floating, floating).success
         held = make_state(
             "maniskill_stackcube",
             cubeA_pose=[0.0, 0, 0.06, 1, 0, 0, 0],
             cubeB_pose=[0.0, 0, 0.02, 1, 0, 0, 0],
             qvel=[0.3] + [0] * 8,
         )
-        assert not ms.eval_stack_cube(held, held).success  # arm-static proxy
+        assert not ms.TASKS["maniskill_stackcube"].eval(held, held).success  # arm-static proxy
 
 
 def test_controllers_match_mmbench2():
@@ -189,9 +191,9 @@ def test_goal_state_from_init_is_successful(task):
         init[lay["tcp_to_goal_pos"]] = [0.1, 0.1, 0.2]  # tcp at the origin
     else:  # push / pull cube: goal region on the table
         init[lay["goal_pos"]] = [0.2, 0.1, 1e-3]
-    assert not spec.eval_fn(init, init).success  # the scattered init is not a success
-    goal = ms.goal_state_from_init(task, init)
-    assert spec.eval_fn(goal, goal).success
+    assert not spec.eval(init, init).success  # the scattered init is not a success
+    goal = spec.goal_from_init(init)
+    assert spec.eval(goal, goal).success
 
 
 # ---------------------------------------------------------------------------
