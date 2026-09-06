@@ -148,7 +148,8 @@ What each block is for:
   ManiSkill has none; Meta-World records it separately. One loader handles
   all three.
 - `frames`: geometry, dtype, `encoding` (`raw`, `video-lossless`, `video`;
-  below) and `views`. A multi-camera collection stores one tensor per view,
+  below), `views`, and for a derived collection `derived_from` with the
+  resize that produced it (Resolution and compression, below). A multi-camera collection stores one tensor per view,
   `frames_<view>`, all listed here; the first is the training view.
 - `splits`: named half-open episode ranges with the policy that produced
   them. Random ratio splits stay available for collections without named
@@ -218,23 +219,80 @@ class FrameStore(Protocol):
 ```
 
 - `raw`: the tensor in the safetensors file, memory-mapped. Exact, no decode,
-  no dependency beyond `safetensors`. The default for anything that lives on
-  the cluster.
+  no dependency beyond `safetensors`. The default for collections at training
+  resolution (the next section says where that stops holding).
 - `video-lossless`: `frames.mkv` encoded with a lossless codec (libx264rgb at
   `-qp 0`, or FFV1), decoded through `data/video_io.py`. Bit-exact after
   decode, three to five times smaller than raw, costs CPU per window. The
   form for distributing large collections on the Hub. A converter checks
   exactness against the raw tensor before it replaces it.
-- `video`: lossy, as pusht's mp4s are today. An export for visualization and
-  size-constrained sharing, never a training or replay source for an
-  environment that has a replay test: #16's acceptance test depends on
-  bitwise-identical frames, and lossy frames would pass a wrong wrapper and
-  fail a right one.
+- `video`: lossy, as pusht's mp4s are today. The form of a compressed master
+  above training resolution (next section), and of exports for visualization.
+  Not a replay source on its own: #16's acceptance test depends on
+  bitwise-identical frames, so a lossy collection carries a raw exact subset
+  for that (next section).
 
-So two exact forms and one lossy export. Zarr and HDF5 were considered and
+So two exact forms and one lossy form with an exact sample. Zarr and HDF5 were considered and
 declined: zarr spreads one array over many chunk files, which is the shape we
 are moving away from, and HDF5 adds a dependency and a per-worker file-handle
 discipline for no gain over a memory-mapped flat file.
+
+## Resolution and compression
+
+Raw uint8 is the right store at 224x224 and stops being one above that:
+
+| frame | per frame | 200-step episode | 1000 episodes |
+|---|---|---|---|
+| 224x224 | 150 KB | 30 MB | 30 GB |
+| 512x512 | 786 KB | 157 MB | 157 GB |
+| 1920x1080 | 6.2 MB | 1.2 GB | 1.2 TB |
+
+At 512 raw is a distribution problem; at 1080p it is also a training problem
+(64 windows of 6 frames read 2.4 GB per step), so no memory mapping saves it.
+Three rules follow.
+
+**Store at training resolution; keep the capture resolution as a master.**
+The models consume frames at the encoder's input size (224 today) after the
+default transform, whatever the renderer produced. A capture-resolution master
+and a training-resolution collection derived from it are two artifacts. The
+derived collection is what loaders read: `raw`, memory-mapped, and exact with
+respect to a recorded resize. Its manifest carries `derived_from` (the master's
+Hub path or hash) and the transform (`resize`, `antialias`, `crop`) so the
+derivation is reproducible; the master is never read during training.
+
+**Masters are compressed, and lossy is acceptable.** Lossless video (FFV1, or
+x264 in RGB at zero quantizer) gives three to five times on natural images and
+more on flat-shaded sim renders. Above that, high-quality lossy video (AV1 or
+HEVC, 4:4:4 chroma so sharp color edges in sim renders survive) gives fifty to
+a hundred times and is what every large video dataset uses. Training is not
+sensitive to it at those quality levels: the encoder sees frames after a
+resize whose own error exceeds the codec's. Two conditions keep it honest.
+Derive the training-resolution collection from the master once and never
+re-encode a lossy source into another lossy store. And feed live environment
+frames through the same path at planning time as dataset frames took at
+training time (decode, then the default transform), so the model never sees
+codec artifacts on one side only. When the master is lossy, `raw` derived
+frames are still exact with respect to the master, which is all the loader
+promises.
+
+**Exactness becomes a sample, not a store property.** Replay tests today
+compare every frame bitwise against the collection. With a lossy master the
+collection keeps a small raw subset for that: the first frame of every episode
+and a fixed random sample of frames, stored as `frames_exact` rows with their
+`(episode, t)` index. A replay test compares against the subset; a decode
+check confirms the master reproduces it within the codec's declared
+tolerance. This is the same move as spot-checked verification anywhere else:
+check a sample well rather than everything badly.
+
+Decode has to be designed for random windows. A video decodes from its
+previous keyframe, so the keyframe interval is set to the window length
+(`num_frames * frameskip`) or episodes are stored as short clips, as LeRobot
+does. `torchcodec` decodes on the GPU, which is what makes lossy masters
+usable for training directly when a derived collection is not wanted; on CPU
+it costs a core per worker. Per-frame codecs with a lossless mode (JPEG XL,
+WebP) give O(1) random access at two to three times compression, a middle
+option for 512-class data. The `frames.encoding` field names whichever was
+chosen; the loader does not care which.
 
 ## Hugging Face Hub
 
@@ -300,3 +358,7 @@ Roadmap Phase 2 tracks this list.
 - Whether the goal sampler's stats-only path (pusht's module constants)
   should read statistics from the manifest for every collection, making the
   `stats stub` generic.
+- The size of the exact subset for lossy masters, and whether it is per
+  episode (first frame) plus a global sample, or a sample only.
+- Whether `stats/` is computed over all rows or the scripted split only;
+  collections that mix expert and random regimes have wide statistics.
