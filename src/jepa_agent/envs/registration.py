@@ -71,6 +71,15 @@ def _maniskill_factory(task: str) -> Callable[..., AgentEnv]:
     return factory
 
 
+def _ogbench_factory(task: str) -> Callable[..., AgentEnv]:
+    def factory(**kwargs: Any) -> AgentEnv:
+        from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
+
+        return OGBenchAgentEnv(task=task, **kwargs)
+
+    return factory
+
+
 def _point_maze_factory(maze: str = "u_maze", **kwargs: Any) -> AgentEnv:
     from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
 
@@ -103,6 +112,15 @@ for _ms_name in (
     "maniskill_stackcube",
 ):
     register_env(_ms_name, _maniskill_factory(_ms_name))
+# OGBench point-maze tasks (MuJoCo/EGL rendering): SyncVectorAgentEnv only.
+for _og_name in (
+    "ogbench_point_arena",
+    "ogbench_point_maze",
+    "ogbench_point_bottleneck",
+    "ogbench_point_circle",
+    "ogbench_point_spiral",
+):
+    register_env(_og_name, _ogbench_factory(_og_name))
 
 # The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
 # is not itself a gymnasium.Env).
