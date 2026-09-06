@@ -14,9 +14,54 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   the master with frames as a render cache for simulated envs, compressed
   masters above training resolution, and Hugging Face Hub publishing), with
   the migration order.
+- The five remaining mmbench2 ManiSkill tasks as evaluation envs —
+  `maniskill_pickbanana` (PickSingleYCB-v1 pinned to `011_banana`),
+  `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach` (mmbench2's
+  own Reach-v1, vendored under MIT in `envs/maniskill/tasks.py`) and
+  `maniskill_stackcube` — with state layouts, restore and success criteria
+  transcribed from ManiSkill 3.0.1 / mmbench2 and pinned to the collections'
+  live state columns (docs/envs/maniskill.md lists the two documented
+  deviations: PullCubeTool's unobserved robot base, StackCube's unobserved
+  cube velocity/grasp).
+- `jepa_agent.data.envs.maniskill_convert`: converts raw mmbench2 ManiSkill
+  regimes (TensorDict + PNG frame strips, `data-mmbench2` extra) into the
+  collection layout the loader reads, one collection per task with the
+  regimes and a held-out `val-*` tree as named splits; widths come from
+  `TASKS` and are checked against the data before anything is written.
+  Dataset configs for all eight tasks default to these `-1k` collections.
+- ManiSkill3 tabletop tasks (PickCube / PokeCube / PushCube) as evaluation
+  envs (`envs-maniskill` extra, `jepa_agent/envs/maniskill/`): lazy SAPIEN
+  construction, state restore from the mmbench2 state layouts, and pure
+  success criteria usable without a sim (docs/envs/maniskill.md). Dataset
+  loader `jepa_agent/data/envs/maniskill.py` reads the mmbench2 `-full`
+  collections in the temporal-straightening layout (outgoing actions;
+  zero/noise padding sliced to the real per-task widths), with `env/` and
+  `dataset/` config groups for all three tasks and
+  `projects/temporal-straightening` ManiSkill arm configs
+  (`maniskill`, `maniskill_straighten`).
+- `save_latents` plan config (default true): gates the per-eval
+  latent-trajectory `.npz` dump, so large planning sweeps can skip its extra
+  encoder passes over the executed rollout.
 
 ### Fixed
 
+- ManiSkill PushCube uses the controller mmbench2 collected it with:
+  `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
+  all seven dims (saturating at ±1), so the loader had been slicing three real
+  rotation dims off every push-cube action and the wrapper drove a different
+  controller than the data. `ManiSkillDataset` now refuses a collection whose
+  scripted (`expert`) split drives dims past the declared width, which would
+  have caught this on first load; push-cube collections converted with
+  `action_dims_real: 4` are rejected until reconverted, and push-cube models
+  trained on sliced actions need retraining.
+- `run_planning` no longer crashes loading non-JEPA checkpoints (e.g.
+  tdmpc2): the dataset call falls back to `num_hist=1`/`num_pred=0` when the
+  stored model config has no history window.
+- The ManiSkill wrapper reproduces the mmbench2 collections exactly: frames
+  come from the human render camera (bitwise-identical pixels, goal markers
+  visible) and each wrapper step applies the action for 2 control steps —
+  dataset episodes replay with bitwise-equal robot trajectories, so the env's
+  time base matches the frames the world models train on.
 - AdaJEPA's merged (contiguous) finetune aligns buffered segments to the rows
   they share before concatenating along time — under active-set planning a
   later segment covers only the still-live rows, which previously made a

@@ -203,9 +203,9 @@ class CollectionSpec:
     env_name: str
     state_dim: int
     action_dim: int
-    proprio: ProprioSource           # file | state_slice(start, stop) | zeros
+    proprio: ProprioSource  # file | state_slice(start, stop) | zeros
     normalize: Normalize = Normalize.actions_and_proprio
-    extras: tuple[str, ...] = ()     # tworoom: door_locations, wall_locations
+    extras: tuple[str, ...] = ()  # tworoom: door_locations, wall_locations
 ```
 
 Specs live next to the environment (`envs/<env>/spec.py` or on the task

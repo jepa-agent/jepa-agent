@@ -1,0 +1,40 @@
+# ManiSkill mmbench2 arms (latents4planning reproduction): + curvature.
+# Identical to maniskill.yaml plus the straightening regularizer. Sweep the
+# mode/weight from the CLI (TS names: cos<w> = mode cos, aggmlpcos<w> = mode
+# aggcos through the encoder's MLP agg head):
+#   model.regularizers.curvature.mode=aggcos model.regularizers.curvature.weight=1e-3
+defaults:
+  - base/train
+  - /model/regularizer@model.regularizers.curvature: curvature
+  - override /env: maniskill_pickcube
+  - override /dataset: maniskill_pickcube
+  - override /model/encoder: dino_channel
+  - override /model/decoder: none
+  - override /model/proprio_encoder: none
+  - _self_
+
+frameskip: 1
+
+model:
+  regularizers:
+    curvature:
+      mode: cos
+      weight: 0.01
+
+training:
+  epochs: 60
+  batch_size: 8
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/straighten/${env.name}_${model.regularizers.curvature.mode}${model.regularizers.curvature.weight}/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/straighten/${env.name}_${model.regularizers.curvature.mode}${model.regularizers.curvature.weight}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening

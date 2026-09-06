@@ -167,7 +167,8 @@ class JEPAWorldModel(nn.Module):
         num_frames = z_visual.shape[1]
         visual, diff = self.decoder(z_visual)  # (b*t, 3, H, W)
         visual = rearrange(visual, "(b t) c h w -> b t c h w", t=num_frames)
-        obs = {"visual": visual, "proprio": z_obs["proprio"]}  # no proprio decoder
+        # no proprio decoder; the key may be absent entirely under proprio ablation
+        obs = {"visual": visual, "proprio": z_obs.get("proprio")}
         return obs, diff
 
     # Legacy-shaped accessors, delegating to the conditioner.

@@ -1,0 +1,6 @@
+# ManiSkill3 PushCube-v1 behind ManiSkillAgentEnv (SAPIEN sim, lazy-constructed).
+name: maniskill_pushcube
+kwargs:
+  image_size: 224
+# SAPIEN has no gymnasium vector surface here -> in-process vectorization only.
+sync_only: true

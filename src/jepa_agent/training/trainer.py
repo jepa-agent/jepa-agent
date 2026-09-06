@@ -421,6 +421,8 @@ class Trainer:
         if self.has_predictor and out.z_pred is not None:
             z_obs_out, _z_act = self.wm.separate_emb(out.z_pred)
             z_gt = self.wm.encode_obs(obs)
+            # drop absent modalities (proprio ablation) before slicing
+            z_gt = {k: v for k, v in z_gt.items() if v is not None}
             z_tgt = slice_trajdict_with_t(z_gt, start_idx=self.wm.num_pred)
             err_logs = err_eval(self.wm, z_obs_out, z_tgt)
             err_means = self._gathered_means(err_logs)
