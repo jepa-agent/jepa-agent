@@ -70,8 +70,10 @@ class MetaworldEnv:
         # which sets ``partially_observable=True`` and would change the observation.
         if task_split == "train":
             split_bench = self._mt1
-        else:
+        elif task_split == "test":
             split_bench = metaworld.MT1(task_name, seed=seed + 10_000)
+        else:
+            raise ValueError(f"task_split must be 'train' or 'test', got {task_split!r}")
         self._tasks = [t for t in split_bench.train_tasks if t.env_name == task_name]
         self.env.set_task(self._tasks[self._rng.randint(len(self._tasks))])
         self.env.reset()
@@ -107,9 +109,13 @@ class MetaworldEnv:
         # ``env.render()`` is byte-identical), so flip rows to an upright image.
         if mode == "depth_array":
             self._mjr.enable_depth_rendering()
-            self._mjr.update_scene(self.env.unwrapped.data, camera=cam)
-            out = np.asarray(self._mjr.render())[::-1].copy()
-            self._mjr.disable_depth_rendering()
+            try:
+                self._mjr.update_scene(self.env.unwrapped.data, camera=cam)
+                out = np.asarray(self._mjr.render())[::-1].copy()
+            finally:
+                # always restore rgb mode, even if the render raises, so a later
+                # rgb call doesn't silently return depth from a stuck renderer.
+                self._mjr.disable_depth_rendering()
             return out
         self._mjr.update_scene(self.env.unwrapped.data, camera=cam)
         return np.asarray(self._mjr.render())[::-1].copy()
@@ -181,5 +187,10 @@ class MetaworldEnv:
         return obs, float(reward), done, info
 
     def close(self) -> None:
+        # free the lazily-created renderer's GL context before the env.
+        if self._mjr is not None:
+            with contextlib.suppress(Exception):
+                self._mjr.close()
+            self._mjr = None
         with contextlib.suppress(Exception):
             self.env.close()

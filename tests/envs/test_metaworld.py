@@ -61,6 +61,12 @@ def test_task_split_test_is_usable():
     train_env.close()
 
 
+def test_invalid_task_split_fails_fast():
+    # A typo must raise, not silently fall through to the held-out split.
+    with pytest.raises(ValueError, match="task_split"):
+        MetaworldEnv(task_name=TASK, render_size=16, task_split="trian")
+
+
 class TestSuccessCriterion:
     """success iff ||goal - cur|| < 0.03 over the raw full state (qpos||qvel).
 
