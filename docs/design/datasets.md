@@ -70,29 +70,55 @@ Files are sharded only when one would pass 20 GB (the Hub caps a file at 50):
 `collection-00001-of-00004.safetensors` plus the index file the Hub uses for
 model shards, with `episode_offsets` global. #16 keeps mmbench2's 128/16-wide
 padding on disk and slices on load because the raw data came that way; the
-converter drops the padding, and the manifest records both `*_dims_on_disk`
-and `*_dims_real` for anything not yet converted.
+converter drops the padding, and schema 2 collections keep their `*_dims_on_disk` and
+`*_dims_real` fields until converted.
+
+Row semantics, stated once: row `t` of an episode holds frame `t`, state `t`,
+proprio `t`, the action taken from frame `t`, and the reward received on
+arriving at frame `t`. So `actions` is outgoing and `rewards` incoming; the
+last row's action is the boundary value and the first row's reward is zero.
+Every range in the file and the manifest is half-open, `[start, stop)`, like
+`episode_offsets`.
+
+Optional per-episode arrays ride in the same file, so a collection can say
+where each episode came from without a side table:
+
+```
+episode_split    (E,)   int16    index into manifest.splits
+episode_seed     (E,)   int64    the collector's seed, -1 when unknown
+episode_success  (E,)   bool     the source policy's own success flag
+stats/<array>_mean, stats/<array>_std              per-column over all rows
+```
+
+The `stats/` tensors are what the goal sampler's stats-only path reads
+instead of module constants; a loader that normalizes over a split recomputes
+from that split's rows and ignores them.
 
 `manifest.json`:
 
 ```json
 {
   "schema_version": 3,
-  "env_name": "maniskill_pushcube",
+  "writer": "jepa_agent 0.3.0",
   "created": "2026-09-06T02:10:00+00:00",
+  "env": {"name": "maniskill_pushcube", "kwargs": {"image_size": 224, "action_repeat": 2}},
+  "dims": {"state": 35, "action": 7, "proprio": 1},
+  "state_layout": {"qpos": [0, 9], "qvel": [9, 18], "tcp_pose": [18, 25], "goal_pos": [25, 28], "obj_pose": [28, 35]},
   "conventions": {
     "action": "outgoing",
     "action_boundary": "zero",
-    "control_steps_per_frame": 2,
     "reward": "incoming",
-    "proprio": {"source": "file"},
-    "image": {"layout": "THWC", "size": 224, "dtype": "uint8", "encoding": "raw"},
-    "episode_shape": "padded+seq_lengths"
+    "control_steps_per_frame": 2,
+    "proprio": {"source": "file"}
   },
-  "dims": {"state": 35, "action": 7, "proprio": 1},
+  "frames": {"height": 224, "width": 224, "channels": 3, "layout": "HWC", "dtype": "uint8",
+             "encoding": "raw", "views": ["frames"]},
   "splits": [
-    {"name": "expert", "episodes": [0, 199]},
-    {"name": "val-expert", "episodes": [1000, 1099]}
+    {"name": "expert", "episodes": [0, 200], "policy": "scripted"},
+    {"name": "val-expert", "episodes": [1000, 1100], "policy": "scripted"}
+  ],
+  "files": [
+    {"path": "collection.safetensors", "episodes": [0, 1100], "bytes": 4300000000, "sha256": "…"}
   ],
   "sources": [{"split": "expert", "path": "…/expert/ms-push-cube.pt", "n_rows": 5200}],
   "license": "MIT",
@@ -100,28 +126,48 @@ and `*_dims_real` for anything not yet converted.
 }
 ```
 
-The conventions block is the point of the file:
+What each block is for:
 
-- `action`: `outgoing` means `action[t]` is taken from frame `t` and produces
-  frame `t+1`. Every loader and every env wrapper assumes this; the manifest
-  says it, and a converter from an `incoming` source shifts and records the
-  shift.
-- `action_boundary`: what the last real step holds (`zero`, or `repeat`).
-- `control_steps_per_frame`: the environment's time base, so the wrapper's
-  `action_repeat` and the dataset agree by construction. #16 found a factor
-  of 2 here by replaying episodes; it belongs in the file.
-- `proprio.source`: `file`, `state_slice` with `[start, stop)`, or `zeros`.
-  pusht, tworoom and point_maze derive proprio from the state; ManiSkill has
-  none; Meta-World records it separately. One loader handles all three.
-- `image.encoding`: how frames are stored (`raw`, `video-lossless`, `video`; below).
-- `splits`: named inclusive episode ranges. Random ratio splits stay
-  available for collections without named splits, seeded as today.
+- `env`: the registry name and the kwargs that rebuild the wrapper this data
+  was collected with. Replay tests and goal preparation construct the env
+  from here, so the dataset and the env it belongs to cannot drift apart.
+- `dims` and `state_layout`: the real widths and the named slices of the
+  state. The task spec is the source of truth; the manifest carries a copy
+  and the loader checks they agree. A collection is readable without
+  importing the environment.
+- `conventions.action`: `outgoing` means `action[t]` is taken from frame `t`
+  and produces frame `t+1`. A converter from an `incoming` source shifts and
+  records the shift.
+- `conventions.action_boundary`: what the last row of an episode holds
+  (`zero`, or `repeat`).
+- `conventions.control_steps_per_frame`: the environment's time base, so the
+  wrapper's `action_repeat` and the dataset agree by construction. #16 found
+  a factor of 2 here by replaying episodes; it belongs in the file.
+- `conventions.proprio.source`: `file`, `state_slice` with `[start, stop)`,
+  or `zeros`. pusht, tworoom and point_maze derive proprio from the state;
+  ManiSkill has none; Meta-World records it separately. One loader handles
+  all three.
+- `frames`: geometry, dtype, `encoding` (`raw`, `video-lossless`, `video`;
+  below) and `views`. A multi-camera collection stores one tensor per view,
+  `frames_<view>`, all listed here; the first is the training view.
+- `splits`: named half-open episode ranges with the policy that produced
+  them. Random ratio splits stay available for collections without named
+  splits, seeded as today.
+- `files`: every data file with its episode range, size and hash. Sharding is
+  by episode range, each shard holding the same tensor names for its
+  episodes and `episode_offsets` staying global, so a reader maps episode to
+  shard and never opens the rest. Files are sharded only past 20 GB (the Hub
+  caps a file at 50). The hash is how a local copy proves it matches the
+  published one.
 
-Widths in `dims` are checked against the tensors on load, and against the
-environment's registered task spec where one exists (`TASKS` for ManiSkill,
-the equivalent for Meta-World). #16's scripted-split padding check stays as a
-converter-time check; with real widths on disk there is nothing to check at
-load.
+Checks a loader runs before serving anything: `episode_offsets` is
+monotonic and ends at `N`; every array has `N` rows (or is declared absent);
+`dims` match the tensors and the task spec; `state_layout` slices tile
+`[0, dims.state)`; every split lies within `[0, E)`; the `frames` geometry
+matches the tensor or the video stream; file hashes match when the manifest
+has them. A schema 2 collection (#16 as merged) is read through an adapter
+that drops the padding columns and synthesizes the missing blocks, and says
+so in the log.
 
 ## The loader
 
