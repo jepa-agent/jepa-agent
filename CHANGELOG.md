@@ -10,8 +10,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - `docs/design/datasets.md`: the design for one trajectory-collection layout
   shared by every environment (manifest with explicit conventions, one loader
-  over a per-env spec, a memory-mapped exact frame store with video as an
-  export tier, and Hugging Face Hub publishing), with the migration order.
+  over a per-env spec, one memory-mapped safetensors file per collection with
+  lossless video for distribution and lossy video as an export, and Hugging
+  Face Hub publishing), with the migration order.
 
 ### Fixed
 

@@ -56,8 +56,8 @@ upstream and ported — `envs-tworoom` extra]
       (unmaintained) with maintained video IO
       [torchcodec behind `data/video_io.py`; per-env loaders under
       `data/envs/`]
-- [ ] One collection layout and one loader for every env, a memory-mapped
-      frame store, and publishing on the Hugging Face Hub
+- [ ] One collection layout and one loader for every env, one memory-mapped
+      file per collection, and publishing on the Hugging Face Hub
       ([docs/design/datasets.md](design/datasets.md); the ManiSkill manifest
       from #16 is the starting point)
 - [x] Checkpoint policy: **state_dicts + config only — never pickled modules**

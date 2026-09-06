@@ -1,8 +1,8 @@
 # Dataset layout design
 
 One on-disk layout for every environment's trajectory collections, one loader
-over it, a storage tier that supports random window access without loading
-whole episodes, and a path to publishing preprocessed collections on the
+over it, a single memory-mapped file per collection so a training window never
+loads a whole episode, and a path to publishing preprocessed collections on the
 Hugging Face Hub. Status: proposal (2026-09). The ManiSkill collection layout
 from #16 is the starting point; nothing else here is built.
 
@@ -38,25 +38,40 @@ Meta-World episode 30 MB, loaded to serve one window.
 
 ## The layout: collection v2
 
-A collection is a directory holding episodes of one environment (one task).
-Padded tensors plus `seq_lengths`, frames in a frame store, and a manifest
-that makes the conventions explicit.
+A collection is one environment's episodes (one task) in two files:
 
 ```
 <collection>/
   manifest.json
-  states.pth        (E, T_max, D_state)    float32, real width (no padding columns)
-  actions.pth       (E, T_max, D_action)   float32, outgoing (see conventions)
-  proprio.pth       (E, T_max, D_proprio)  float32; absent when proprio is a state slice
-  rewards.pth       (E, T_max)             float32, optional
-  seq_lengths.pth   (E,)                   int64
-  frames/           the frame store (below); `obses/` in schema 2 collections
+  collection.safetensors
 ```
 
-Widths are the environment's real widths. #16 keeps mmbench2's 128/16-wide
+`collection.safetensors` holds every array, flat over frames, with episode
+boundaries as offsets. `N` is the total number of frames across episodes.
+
+```
+states           (N, D_state)    float32   real width, no padding columns
+actions          (N, D_action)   float32   outgoing (see conventions)
+proprio          (N, D_proprio)  float32   absent when proprio is a state slice
+rewards          (N,)            float32   optional
+frames           (N, H, W, 3)    uint8     absent when frames are in a video file
+episode_offsets  (E + 1,)        int64     episode e is rows [offsets[e], offsets[e+1])
+```
+
+Flat rows with offsets instead of `(E, T_max, ...)` padding: no padded zeros on
+disk (Meta-World episodes stop on success at anything up to 200 steps), and a
+window of one episode is one contiguous slice. The file is read memory-mapped
+(`safetensors.safe_open` + `get_slice`), so serving a training window touches
+only the frames it needs; nothing loads an episode to read six frames of it.
+The loader still exposes the padded `(E, T_max, D)` low-dim views the slicer's
+fast path indexes today (they are megabytes), built at load from the offsets.
+
+Files are sharded only when one would pass 20 GB (the Hub caps a file at 50):
+`collection-00001-of-00004.safetensors` plus the index file the Hub uses for
+model shards, with `episode_offsets` global. #16 keeps mmbench2's 128/16-wide
 padding on disk and slices on load because the raw data came that way; the
-converter is the right place to drop the padding, and the manifest records
-both `*_dims_on_disk` and `*_dims_real` so either is readable.
+converter drops the padding, and the manifest records both `*_dims_on_disk`
+and `*_dims_real` for anything not yet converted.
 
 `manifest.json`:
 
@@ -71,7 +86,7 @@ both `*_dims_on_disk` and `*_dims_real` so either is readable.
     "control_steps_per_frame": 2,
     "reward": "incoming",
     "proprio": {"source": "file"},
-    "image": {"layout": "THWC", "size": 224, "dtype": "uint8", "store": "tensor"},
+    "image": {"layout": "THWC", "size": 224, "dtype": "uint8", "encoding": "raw"},
     "episode_shape": "padded+seq_lengths"
   },
   "dims": {"state": 35, "action": 7, "proprio": 1},
@@ -98,7 +113,7 @@ The conventions block is the point of the file:
 - `proprio.source`: `file`, `state_slice` with `[start, stop)`, or `zeros`.
   pusht, tworoom and point_maze derive proprio from the state; ManiSkill has
   none; Meta-World records it separately. One loader handles all three.
-- `image.store`: which frame store implementation reads `frames/`.
+- `image.encoding`: how frames are stored (`raw`, `video-lossless`, `video`; below).
 - `splits`: named inclusive episode ranges. Random ratio splits stay
   available for collections without named splits, seeded as today.
 
@@ -145,41 +160,41 @@ that synthesizes a manifest in memory and logs that it did. The adapters are
 deleted when the collections are converted; nothing else in the tree knows
 the old layouts.
 
-## Frame store
+## Frames
 
-Frames sit behind one small interface:
+Frames are either the `frames` tensor in `collection.safetensors` or one video
+file beside it, `frames.mkv`. The manifest's `image.encoding` says which, and
+one small interface hides the difference from the loader:
 
 ```python
 class FrameStore(Protocol):
     def read(self, episode: int, frames: Sequence[int]) -> torch.Tensor:  # (n, H, W, 3) uint8
-    def episode_length(self, episode: int) -> int
 ```
 
-Three implementations, selected by `image.store` in the manifest:
+- `raw`: the tensor in the safetensors file, memory-mapped. Exact, no decode,
+  no dependency beyond `safetensors`. The default for anything that lives on
+  the cluster.
+- `video-lossless`: `frames.mkv` encoded with a lossless codec (libx264rgb at
+  `-qp 0`, or FFV1), decoded through `data/video_io.py`. Bit-exact after
+  decode, three to five times smaller than raw, costs CPU per window. The
+  form for distributing large collections on the Hub. A converter checks
+  exactness against the raw tensor before it replaces it.
+- `video`: lossy, as pusht's mp4s are today. An export for visualization and
+  size-constrained sharing, never a training or replay source for an
+  environment that has a replay test: #16's acceptance test depends on
+  bitwise-identical frames, and lossy frames would pass a wrong wrapper and
+  fail a right one.
 
-- `tensor`: today's `obses/episode_XXX.pth`. Kept for reading existing
-  collections; loads the episode per call.
-- `mmap`: one safetensors file per episode, opened memory-mapped, so a window
-  read touches only the frames it needs. Exact pixels, no decode, no
-  dependency beyond `safetensors`. This is the default for new collections.
-  Zarr does the same with chunking and cloud backends; it is the fallback if
-  per-episode files become too many.
-- `video`: per-episode mp4 through `data/video_io.py`, as pusht does today.
-  Lossy. Allowed only when the collection's manifest says so, and never for a
-  collection whose environment has a replay test: #16's acceptance test
-  depends on bitwise-identical frames, and a compressed store would pass a
-  wrong wrapper and fail a right one.
-
-Two tiers follow. The exact tier (`mmap`) is what training, planning and
-replay use. A compressed tier (`video`) is an export for size-constrained
-sharing and visualization, produced from the exact tier by a converter, never
-the other way round.
+So two exact forms and one lossy export. Zarr and HDF5 were considered and
+declined: zarr spreads one array over many chunk files, which is the shape we
+are moving away from, and HDF5 adds a dependency and a per-worker file-handle
+discipline for no gain over a memory-mapped flat file.
 
 ## Hugging Face Hub
 
 The Hub is file storage with versioning and access control, which is all the
 layout needs. One dataset repo per collection under the lab organization,
-holding the collection directory as-is: manifest, tensors, frame store. A
+holding the collection as-is: the manifest and the one or two data files. A
 `README.md` dataset card is generated from the manifest (env, dims, splits,
 license, provenance, conventions), so the card cannot drift from the data.
 
@@ -217,8 +232,8 @@ deleting the code it replaces:
 4. Converters bring point_maze and tworoom (tensor layouts, a manifest and a
    rename) and pusht (video store, statistics into the manifest) to schema 3;
    their loaders and the legacy adapters go.
-5. The `mmap` frame store lands with a converter from `tensor`; new
-   collections default to it.
+5. Converters from today's per-episode `.pth` files to the single
+   safetensors file; new collections write it directly.
 6. Publishing: card generation, `hf://` resolution, one public collection as
    the trial.
 7. LeRobot export, when someone needs it.
