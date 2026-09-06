@@ -1,0 +1,241 @@
+# Dataset layout design
+
+One on-disk layout for every environment's trajectory collections, one loader
+over it, a storage tier that supports random window access without loading
+whole episodes, and a path to publishing preprocessed collections on the
+Hugging Face Hub. Status: proposal (2026-09). The ManiSkill collection layout
+from #16 is the starting point; nothing else here is built.
+
+## Why now
+
+Five loaders under `data/envs/` (`pusht`, `tworoom`, `point_maze`, and the
+ManiSkill and Meta-World ones in #16 and #18) each re-implement the same
+methods: `get_seq_length`, `get_all_actions`, `get_frames`,
+`load_visual_frames`, padding-aware statistics, the per-frame-file variant.
+About 170 lines each, differing in file names and in conventions that are
+recorded nowhere:
+
+| env | low-dim files | frames | proprio | manifest |
+|---|---|---|---|---|
+| pusht | `states.pth`, `rel_actions.pth`/`abs_actions.pth`, `velocities.pth`, `seq_lengths.pkl`, `shapes.pkl` | per-episode mp4 (torchcodec) | state[:2] (+ velocities) | none; stats are module constants |
+| tworoom | `states.pth`, `actions.pth`, `door_locations.pth`, `wall_locations.pth` | `obses/episode_XXX.pth` | = state | none |
+| point_maze | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth` or one file per frame | = state | none |
+| maniskill (#16) | `states.pth`, `actions.pth`, `proprio.pth`, `rewards.pth`, `seq_lengths.pth`, padded to 128/16 wide | `obses/episode_XXX.pth` | zeros(1) | `manifest.json` schema 2 |
+| metaworld (#18) | `states.pth`, `actions.pth`, `proprios.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth`, optional `obses_<cam>/`, `depths_<cam>/` | separate file | none |
+
+The conventions that differ silently: whether `action[t]` is the action taken
+from frame `t` or into it; what the last real step holds; how many control
+steps one frame spans; whether widths on disk are the real widths; how splits
+are defined. #16 records all of these in its manifest and checks the widths
+against the data on load. That is the contract to generalize.
+
+The other pressure is access pattern. `TrajSlicerDataset` reads
+`num_frames * frameskip` consecutive frames of one episode per item. Every
+tensor loader answers that by `torch.load`-ing the whole episode, which is why
+`point_maze` and `metaworld` grew a one-file-per-frame variant. A 224x224 RGB
+frame is 150 KB; a 26-frame ManiSkill episode is 3.9 MB and a 200-step
+Meta-World episode 30 MB, loaded to serve one window.
+
+## The layout: collection v2
+
+A collection is a directory holding episodes of one environment (one task).
+Padded tensors plus `seq_lengths`, frames in a frame store, and a manifest
+that makes the conventions explicit.
+
+```
+<collection>/
+  manifest.json
+  states.pth        (E, T_max, D_state)    float32, real width (no padding columns)
+  actions.pth       (E, T_max, D_action)   float32, outgoing (see conventions)
+  proprio.pth       (E, T_max, D_proprio)  float32; absent when proprio is a state slice
+  rewards.pth       (E, T_max)             float32, optional
+  seq_lengths.pth   (E,)                   int64
+  frames/           the frame store (below); `obses/` in schema 2 collections
+```
+
+Widths are the environment's real widths. #16 keeps mmbench2's 128/16-wide
+padding on disk and slices on load because the raw data came that way; the
+converter is the right place to drop the padding, and the manifest records
+both `*_dims_on_disk` and `*_dims_real` so either is readable.
+
+`manifest.json`:
+
+```json
+{
+  "schema_version": 3,
+  "env_name": "maniskill_pushcube",
+  "created": "2026-09-06T02:10:00+00:00",
+  "conventions": {
+    "action": "outgoing",
+    "action_boundary": "zero",
+    "control_steps_per_frame": 2,
+    "reward": "incoming",
+    "proprio": {"source": "file"},
+    "image": {"layout": "THWC", "size": 224, "dtype": "uint8", "store": "tensor"},
+    "episode_shape": "padded+seq_lengths"
+  },
+  "dims": {"state": 35, "action": 7, "proprio": 1},
+  "splits": [
+    {"name": "expert", "episodes": [0, 199]},
+    {"name": "val-expert", "episodes": [1000, 1099]}
+  ],
+  "sources": [{"split": "expert", "path": "…/expert/ms-push-cube.pt", "n_rows": 5200}],
+  "license": "MIT",
+  "provenance": "mmbench2 collections, converted by jepa_agent.data.envs.maniskill_convert"
+}
+```
+
+The conventions block is the point of the file:
+
+- `action`: `outgoing` means `action[t]` is taken from frame `t` and produces
+  frame `t+1`. Every loader and every env wrapper assumes this; the manifest
+  says it, and a converter from an `incoming` source shifts and records the
+  shift.
+- `action_boundary`: what the last real step holds (`zero`, or `repeat`).
+- `control_steps_per_frame`: the environment's time base, so the wrapper's
+  `action_repeat` and the dataset agree by construction. #16 found a factor
+  of 2 here by replaying episodes; it belongs in the file.
+- `proprio.source`: `file`, `state_slice` with `[start, stop)`, or `zeros`.
+  pusht, tworoom and point_maze derive proprio from the state; ManiSkill has
+  none; Meta-World records it separately. One loader handles all three.
+- `image.store`: which frame store implementation reads `frames/`.
+- `splits`: named inclusive episode ranges. Random ratio splits stay
+  available for collections without named splits, seeded as today.
+
+Widths in `dims` are checked against the tensors on load, and against the
+environment's registered task spec where one exists (`TASKS` for ManiSkill,
+the equivalent for Meta-World). #16's scripted-split padding check stays as a
+converter-time check; with real widths on disk there is nothing to check at
+load.
+
+## The loader
+
+One class, `EpisodeDataset(TrajDataset)` in `data/episodes.py`, replaces the
+five loaders. It reads the manifest, loads the low-dim tensors, resolves
+proprio from its declared source, computes statistics over valid steps only,
+and exposes the attributes `TrajSlicerDataset`'s fast path already reaches
+for (`states`, `actions`, `proprios`, `load_visual_frames`). Per-environment
+code shrinks to a spec:
+
+```python
+@dataclass(frozen=True)
+class CollectionSpec:
+    env_name: str
+    state_dim: int
+    action_dim: int
+    proprio: ProprioSource           # file | state_slice(start, stop) | zeros
+    normalize: Normalize = Normalize.actions_and_proprio
+    extras: tuple[str, ...] = ()     # tworoom: door_locations, wall_locations
+```
+
+Specs live next to the environment (`envs/<env>/spec.py` or on the task
+object), so the dataset and the wrapper cannot disagree about widths. The
+`load_<env>_slice_train_val` factories collapse into one `load_collection`
+taking `data_path`, named or ratio splits, `num_hist`, `num_pred`,
+`frameskip`.
+
+Normalization policy is per collection, not per loader: actions and proprio
+normalized with statistics over valid steps, states raw (the planner compares
+raw states). pusht's module-level constants stay as the documented exception
+until its collection carries a manifest with stored statistics; the goal
+sampler that reads them keeps working through the same names.
+
+Legacy collections (no manifest) load through one adapter per legacy layout
+that synthesizes a manifest in memory and logs that it did. The adapters are
+deleted when the collections are converted; nothing else in the tree knows
+the old layouts.
+
+## Frame store
+
+Frames sit behind one small interface:
+
+```python
+class FrameStore(Protocol):
+    def read(self, episode: int, frames: Sequence[int]) -> torch.Tensor:  # (n, H, W, 3) uint8
+    def episode_length(self, episode: int) -> int
+```
+
+Three implementations, selected by `image.store` in the manifest:
+
+- `tensor`: today's `obses/episode_XXX.pth`. Kept for reading existing
+  collections; loads the episode per call.
+- `mmap`: one safetensors file per episode, opened memory-mapped, so a window
+  read touches only the frames it needs. Exact pixels, no decode, no
+  dependency beyond `safetensors`. This is the default for new collections.
+  Zarr does the same with chunking and cloud backends; it is the fallback if
+  per-episode files become too many.
+- `video`: per-episode mp4 through `data/video_io.py`, as pusht does today.
+  Lossy. Allowed only when the collection's manifest says so, and never for a
+  collection whose environment has a replay test: #16's acceptance test
+  depends on bitwise-identical frames, and a compressed store would pass a
+  wrong wrapper and fail a right one.
+
+Two tiers follow. The exact tier (`mmap`) is what training, planning and
+replay use. A compressed tier (`video`) is an export for size-constrained
+sharing and visualization, produced from the exact tier by a converter, never
+the other way round.
+
+## Hugging Face Hub
+
+The Hub is file storage with versioning and access control, which is all the
+layout needs. One dataset repo per collection under the lab organization,
+holding the collection directory as-is: manifest, tensors, frame store. A
+`README.md` dataset card is generated from the manifest (env, dims, splits,
+license, provenance, conventions), so the card cannot drift from the data.
+
+Loading: `data_path` accepts `hf://<org>/<collection>@<revision>`, resolved by
+`huggingface_hub.snapshot_download` into the standard cache and then read like
+a local directory. Configs pin the revision; a training run's config then
+names its data exactly. Unreleased collections live in private repos with the
+same mechanism; nothing in the loader distinguishes public from private.
+
+Two things deliberately not adopted as the canonical format:
+
+- The `datasets` library's Arrow tables. Useful for streaming tabular data;
+  our access pattern is windows of frames from one episode, which the frame
+  store serves better. A parquet export of the low-dim tensors can come later
+  if anyone needs SQL-style queries over a collection.
+- LeRobot's format (parquet plus mp4). It brings the visualizer and the robot
+  learning ecosystem, and it is lossy. Offer it as an export
+  (`scripts/export_lerobot.py`) from the exact tier, for the collections whose
+  license allows redistribution; do not make it the layout we train from.
+
+Licenses ride in the manifest and the card: mmbench2 and Meta-World are MIT,
+ManiSkill Apache-2.0, the PushT data descends from DINO-WM (MIT). A collection
+without a recorded license does not publish.
+
+## Migration
+
+In the order that keeps every step shippable on its own, and with each step
+deleting the code it replaces:
+
+1. #16 merges as is; its manifest is schema 2 and reads under the adapter.
+2. #18 adopts the layout: the collector writes `proprio.pth` and a manifest,
+   and drops the camera and depth directories nothing reads.
+3. `EpisodeDataset` + `CollectionSpec` land and replace the ManiSkill and
+   Meta-World loaders in the same PR.
+4. Converters bring point_maze and tworoom (tensor layouts, a manifest and a
+   rename) and pusht (video store, statistics into the manifest) to schema 3;
+   their loaders and the legacy adapters go.
+5. The `mmap` frame store lands with a converter from `tensor`; new
+   collections default to it.
+6. Publishing: card generation, `hf://` resolution, one public collection as
+   the trial.
+7. LeRobot export, when someone needs it.
+
+Roadmap Phase 2 tracks this list.
+
+## Open questions
+
+- Whether per-step success flags (Meta-World's `info["success"]`) and rewards
+  are part of the layout or optional extras. Proposal: optional, declared in
+  the manifest like `rewards.pth`.
+- Multi-camera collections: extra `frames_<cam>/` stores with the same
+  interface, or separate collections per camera. Decide when a consumer
+  exists.
+- The revision pin for `hf://` paths in configs: a commit hash is exact and
+  unreadable, a tag is readable and movable. Proposal: tags, with the
+  resolved hash written into the run's config at load.
+- Whether the goal sampler's stats-only path (pusht's module constants)
+  should read statistics from the manifest for every collection, making the
+  `stats stub` generic.

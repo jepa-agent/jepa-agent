@@ -6,6 +6,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Added
+
+- `docs/design/datasets.md`: the design for one trajectory-collection layout
+  shared by every environment (manifest with explicit conventions, one loader
+  over a per-env spec, a memory-mapped exact frame store with video as an
+  export tier, and Hugging Face Hub publishing), with the migration order.
+
 ### Fixed
 
 - AdaJEPA's merged (contiguous) finetune aligns buffered segments to the rows
