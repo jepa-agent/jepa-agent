@@ -80,19 +80,33 @@ last row's action is the boundary value and the first row's reward is zero.
 Every range in the file and the manifest is half-open, `[start, stop)`, like
 `episode_offsets`.
 
-Optional per-episode arrays ride in the same file, so a collection can say
-where each episode came from without a side table:
+Per-episode arrays ride in the same file, so a collection can say where each
+episode came from and whether it is fit to serve as an evaluation goal:
 
 ```
-episode_split    (E,)   int16    index into manifest.splits
-episode_seed     (E,)   int64    the collector's seed, -1 when unknown
-episode_success  (E,)   bool     the source policy's own success flag
-stats/<array>_mean, stats/<array>_std              per-column over all rows
+episode_split      (E,)   int16    index into manifest.splits
+episode_seed       (E,)   int64    the collector's seed, -1 when unknown
+episode_success    (E,)   bool     the env's native success criterion on the final state
+episode_goal_dist  (E,)   float32  eval_state distance from the first state to the last
+stats/<split>/<array>_mean, stats/<split>/<array>_std     per-column, per split
 ```
 
-The `stats/` tensors are what the goal sampler's stats-only path reads
-instead of module constants; a loader that normalizes over a split recomputes
-from that split's rows and ignores them.
+Evaluation draws goals from collections in two modes, and the arrays exist
+for the first. In the final-state mode the goal is a demo's last frame, so
+the demo must have succeeded and must be non-trivial, meaning the start was
+not already at the goal. In the N-steps-away mode the goal is the state N
+steps ahead of the start and needs neither. A collection meant for
+final-state goals therefore carries `episode_success` and
+`episode_goal_dist`, and the goal sampler filters on both with a distance
+threshold the env supplies. The manifest names the criterion behind
+`episode_success` as the env's own evaluation, never a generic proxy such as
+a full-state distance (the point raised on #18), so a collection whose flag
+came from something else says so.
+
+The `stats/` tensors are per split, because a collection that mixes expert
+and random regimes has a blend that describes neither. The goal sampler's
+stats-only path reads the split it samples from. A loader that normalizes
+over a different set of episodes recomputes from those rows.
 
 `manifest.json`:
 
@@ -117,6 +131,7 @@ from that split's rows and ignores them.
     {"name": "expert", "episodes": [0, 200], "policy": "scripted"},
     {"name": "val-expert", "episodes": [1000, 1100], "policy": "scripted"}
   ],
+  "episodes": {"success": "env:maniskill_pushcube.eval_state", "goal_dist": "env:maniskill_pushcube.eval_state.state_dist"},
   "files": [
     {"path": "collection.safetensors", "episodes": [0, 1100], "bytes": 4300000000, "sha256": "…"}
   ],
@@ -154,6 +169,9 @@ What each block is for:
 - `splits`: named half-open episode ranges with the policy that produced
   them. Random ratio splits stay available for collections without named
   splits, seeded as today.
+- `episodes`: which criterion produced `episode_success` and which distance
+  produced `episode_goal_dist`, named by env and function so a reader can
+  tell a native criterion from a proxy.
 - `files`: every data file with its episode range, size and hash. Sharding is
   by episode range, each shard holding the same tensor names for its
   episodes and `episode_offsets` staying global, so a reader maps episode to
@@ -194,7 +212,11 @@ Specs live next to the environment (`envs/<env>/spec.py` or on the task
 object), so the dataset and the wrapper cannot disagree about widths. The
 `load_<env>_slice_train_val` factories collapse into one `load_collection`
 taking `data_path`, named or ratio splits, `num_hist`, `num_pred`,
-`frameskip`.
+`frameskip`, and per-split weights or subsample fractions, so a sweep over
+the success-to-failure or expert-to-random ratio is a config change rather
+than a new collection. Training deliberately mixes qualities for dynamics
+coverage. Evaluation filters to successful, non-trivial episodes. The same
+loader serves both through its split arguments.
 
 Normalization policy is per collection, not per loader: actions and proprio
 normalized with statistics over valid steps, states raw (the planner compares
@@ -210,7 +232,7 @@ the old layouts.
 ## Frames
 
 Frames are either the `frames` tensor in `collection.safetensors` or one video
-file beside it, `frames.mkv`. The manifest's `image.encoding` says which, and
+file beside it, `frames.mkv`. The manifest's `frames.encoding` says which, and
 one small interface hides the difference from the loader:
 
 ```python
@@ -278,9 +300,10 @@ promises.
 
 **Exactness becomes a sample, not a store property.** Replay tests today
 compare every frame bitwise against the collection. With a lossy master the
-collection keeps a small raw subset for that: the first frame of every episode
-and a fixed random sample of frames, stored as `frames_exact` rows with their
-`(episode, t)` index. A replay test compares against the subset; a decode
+collection keeps a raw subset for that, chosen to cover what the replay tests
+read: the first frame and the first K steps of every episode, K posted in the
+manifest, plus a fixed random sample of later frames, stored as
+`frames_exact` rows with their `(episode, t)` index. A replay test compares against the subset; a decode
 check confirms the master reproduces it within the codec's declared
 tolerance. This is the same move as spot-checked verification anywhere else:
 check a sample well rather than everything badly.
@@ -420,9 +443,9 @@ Roadmap Phase 2 tracks this list.
 - Whether the goal sampler's stats-only path (pusht's module constants)
   should read statistics from the manifest for every collection, making the
   `stats stub` generic.
-- The size of the exact subset for lossy masters, and whether it is per
-  episode (first frame) plus a global sample, or a sample only.
-- Whether `stats/` is computed over all rows or the scripted split only;
-  collections that mix expert and random regimes have wide statistics.
+- The size K of the per-episode exact prefix, and the size of the random
+  sample beyond it.
+- The distance threshold that makes an episode non-trivial for final-state
+  goals, per env.
 - How much render nondeterminism across GPUs to tolerate before a cache
   counts as a new render version: bitwise, or a per-pixel tolerance.
