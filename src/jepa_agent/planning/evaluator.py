@@ -38,6 +38,7 @@ class PlanEvaluator:
         preprocessor: Preprocessor,
         n_plot_samples: int,
         decode_for_viz: bool = True,
+        save_latents: bool = True,
     ) -> None:
         self.obs_0 = obs_0
         self.obs_g = obs_g
@@ -50,6 +51,7 @@ class PlanEvaluator:
         self.preprocessor = preprocessor
         self.n_plot_samples = n_plot_samples
         self.decode_for_viz = bool(decode_for_viz)
+        self.save_latents = bool(save_latents)
         self.device = next(wm.parameters()).device
 
         self.plot_full = False  # plot all frames or frames after frameskip
@@ -147,8 +149,10 @@ class PlanEvaluator:
             successes=successes,
         )
 
-        if save_video:
-            # the latent trajectories behind the plots, for offline analysis (PCA etc.)
+        if save_video and self.save_latents:
+            # the latent trajectories behind the plots, for offline analysis (PCA etc.).
+            # Re-encodes the executed rollout, so disable with save_latents=false when
+            # eval throughput matters more than the latent dump.
             self._save_latents(
                 filename, i_z_obses, e_obses, actions, exec_actions, successes, video_len_env_steps
             )

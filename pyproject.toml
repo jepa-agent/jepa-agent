@@ -82,6 +82,8 @@ dev = [
 [tool.uv]
 # The lockfile was resolved with pre-releases allowed (mani_skill ships as 3.0.0bN);
 # pinning the mode here keeps `uv sync`/`uv lock` from re-resolving under the default.
+# Caveat: this is global, so `uv lock --upgrade` may pull pre-releases of unrelated
+# packages too — review the lock diff when upgrading. Same for override-dependencies.
 prerelease = "allow"
 # mani_skill depends on GUI opencv-python, which shadows the headless build and
 # makes every `import cv2` require libGL. The impossible marker drops it from the

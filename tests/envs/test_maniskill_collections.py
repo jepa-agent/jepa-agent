@@ -123,13 +123,19 @@ def test_expert_replay_reproduces_collection(task):
         axis=(1, 2, 3)
     )
     restore_err = np.abs(state0[lay["qpos"]] - rec_states[0, lay["qpos"]]).max()
+    full_restore_err = np.abs(state0 - rec_states[0]).max()
     print(
-        f"{task}: restore qpos err {restore_err:.2e}, "
+        f"{task}: restore qpos err {restore_err:.2e}, full-state err {full_restore_err:.2e}, "
         f"replay qpos err first5 {qpos_err[:5].max():.2e} max {qpos_err.max():.2e}, "
         f"frame MAE mean {frame_mae.mean():.2f} max {frame_mae.max():.2f}"
     )
     # Restore is exact and the first control steps replay tightly; contact-rich
     # tails may diverge, so the late-episode bound is loose.
     assert np.abs(state0[lay["qpos"]] - rec_states[0, lay["qpos"]]).max() < 1e-5
+    # The full restored state matches the recording across every block, not just
+    # qpos: this pins block order and signs against ground truth, so a swapped or
+    # sign-flipped layout block fails here instead of passing the widths-only and
+    # qpos-only checks.
+    assert full_restore_err < 1e-5
     assert qpos_err[:5].max() < 1e-3
     assert frame_mae[0] < 5.0  # first replayed frame: same camera, same scene

@@ -23,10 +23,6 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   regimes and a held-out `val-*` tree as named splits; widths come from
   `TASKS` and are checked against the data before anything is written.
   Dataset configs for all eight tasks default to these `-1k` collections.
-- `scripts/maniskill_mmbench2_pipeline.py`: per-task SLURM chain (world model
-  -> decoder on the frozen checkpoint -> `plan_mpc` against held-out expert
-  episodes with decoded-rollout videos) over the temporal-straightening arms
-  (vanilla, `aggcos` 1e-1/1e-2/1e-3, frozen-DINO `dinowm`).
 - ManiSkill3 tabletop tasks (PickCube / PokeCube / PushCube) as evaluation
   envs (`envs-maniskill` extra, `jepa_agent/envs/maniskill/`): lazy SAPIEN
   construction, state restore from the mmbench2 state layouts, and pure
@@ -37,6 +33,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `dataset/` config groups for all three tasks and
   `projects/temporal-straightening` ManiSkill arm configs
   (`maniskill`, `maniskill_straighten`).
+- `save_latents` plan config (default true): gates the per-eval
+  latent-trajectory `.npz` dump, so large planning sweeps can skip its extra
+  encoder passes over the executed rollout.
 
 ### Fixed
 

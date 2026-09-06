@@ -68,3 +68,12 @@ def test_final_eval_persists_latent_trajectories(setup, tmp_path, monkeypatch):
     assert z["goal_z"].shape == (n, 1, *z["e_z"].shape[2:])
     assert z["e_z"].dtype == np.float16 and z["successes"].shape == (n,)
     assert z["exec_actions"].shape == (n, 3 * setup.frameskip, 2)
+
+
+def test_save_latents_false_skips_the_dump(setup, tmp_path, monkeypatch):
+    """save_latents=false skips the latent dump and its extra encoder passes."""
+    monkeypatch.chdir(tmp_path)
+    setup.save_latents = False
+    actions = torch.zeros(2, 3, 2)
+    setup.eval_actions(actions, save_video=True, filename="output_final")
+    assert not (tmp_path / "output_final_latents.npz").exists()
