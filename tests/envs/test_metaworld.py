@@ -51,6 +51,16 @@ def test_state_is_qpos_qvel_and_proprio_is_hand4():
     full.close()
 
 
+def test_task_split_test_is_usable():
+    # Regression: MT1 has an empty native test split, so task_split="test" must still
+    # build a non-empty (held-out) task pool rather than crash on randint(0).
+    test_env = MetaworldEnv(task_name=TASK, render_size=16, task_split="test")
+    train_env = MetaworldEnv(task_name=TASK, render_size=16, task_split="train")
+    assert len(test_env._tasks) > 0 and len(train_env._tasks) > 0
+    test_env.close()
+    train_env.close()
+
+
 class TestSuccessCriterion:
     """success iff ||goal - cur|| < 0.03 over the raw full state (qpos||qvel).
 

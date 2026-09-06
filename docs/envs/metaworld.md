@@ -55,6 +55,11 @@ with `--viz` — one `viz_<slug>_<cam>.gif` per view. Options: `--cameras corner
 {hand4,full39}` (hand xyz+gripper vs the full MW obs), `--task_split {train,test}`, `--render_size`.
 Needs a GL backend (`MUJOCO_GL=egl` on GPU, `osmesa` headless).
 
+`--task_split` selects the pool of goal variations. `MT1` provides 50 train goals and no native
+test split, so `test` draws a disjoint held-out set from a second `MT1` on a separate seed stream —
+both splits keep `MT1`'s fully-observable semantics (we do not use `ML1`, which would flip
+`partially_observable` and change the observation).
+
 ## Training & planning
 
 Point `configs/dataset/metaworld.yaml`'s `data_path` at a collected task dir (default

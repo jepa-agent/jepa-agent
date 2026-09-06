@@ -64,8 +64,15 @@ class MetaworldEnv:
             width=render_size,
             height=render_size,
         )
-        pool = self._mt1.train_tasks if task_split == "train" else self._mt1.test_tasks
-        self._tasks = [t for t in pool if t.env_name == task_name]
+        # MT1 exposes 50 train goal-variations and NO test split (its ``test_tasks`` is
+        # empty), so we hold out a disjoint "test" set from a second MT1 on a separate seed
+        # stream. This keeps MT1's fully-observable semantics on both splits -- unlike ML1,
+        # which sets ``partially_observable=True`` and would change the observation.
+        if task_split == "train":
+            split_bench = self._mt1
+        else:
+            split_bench = metaworld.MT1(task_name, seed=seed + 10_000)
+        self._tasks = [t for t in split_bench.train_tasks if t.env_name == task_name]
         self.env.set_task(self._tasks[self._rng.randint(len(self._tasks))])
         self.env.reset()
 
