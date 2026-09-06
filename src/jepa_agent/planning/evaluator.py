@@ -38,6 +38,7 @@ class PlanEvaluator:
         preprocessor: Preprocessor,
         n_plot_samples: int,
         decode_for_viz: bool = True,
+        save_latents: bool = True,
     ) -> None:
         self.obs_0 = obs_0
         self.obs_g = obs_g
@@ -50,6 +51,7 @@ class PlanEvaluator:
         self.preprocessor = preprocessor
         self.n_plot_samples = n_plot_samples
         self.decode_for_viz = bool(decode_for_viz)
+        self.save_latents = bool(save_latents)
         self.device = next(wm.parameters()).device
 
         self.plot_full = False  # plot all frames or frames after frameskip
@@ -147,6 +149,14 @@ class PlanEvaluator:
             successes=successes,
         )
 
+        if save_video and self.save_latents:
+            # the latent trajectories behind the plots, for offline analysis (PCA etc.).
+            # Re-encodes the executed rollout, so disable with save_latents=false when
+            # eval throughput matters more than the latent dump.
+            self._save_latents(
+                filename, i_z_obses, e_obses, actions, exec_actions, successes, video_len_env_steps
+            )
+
         # plot trajs, stopping at the reached frame
         if self.decode_for_viz and self.wm.decoder is not None:
             with torch.no_grad():
@@ -169,6 +179,53 @@ class PlanEvaluator:
             )
 
         return logs, successes, e_obses, e_states
+
+    def _save_latents(
+        self, filename, i_z_obses, e_obses, actions, exec_actions, successes, video_len_env_steps
+    ):
+        """Write ``<filename>_latents.npz`` for the first ``n_plot_samples`` evals.
+
+        ``e_z``: the encoder applied to every simulator frame of the executed
+        rollout (n, T_env + 1, p, d); ``i_z``: the model's imagined latents at the
+        frameskip stride (n, T_wm, p, d); ``goal_z``: the encoded goal frame
+        (n, 1, p, d); plus the normalized WM actions, the executed env actions,
+        the success verdicts and the env step of first reach (inf = never). Stored
+        as float16 — DINO-token latents run to ~75k floats per frame.
+        """
+        n = min(self.n_plot_samples, len(successes))
+        if n <= 0:
+            return
+        with torch.no_grad():
+            e_z = torch.cat(
+                [
+                    self.wm.encode_obs(
+                        move_to_device(
+                            self.preprocessor.transform_obs(
+                                {k: v[i : i + 1] for k, v in e_obses.items()}
+                            ),
+                            self.device,
+                        )
+                    )["visual"].cpu()
+                    for i in range(n)  # one sample at a time: T_env+1 frames each
+                ]
+            )
+            goal_z = self.wm.encode_obs(
+                move_to_device(
+                    self.preprocessor.transform_obs({k: v[:n] for k, v in self.obs_g.items()}),
+                    self.device,
+                )
+            )["visual"].cpu()
+        np.savez_compressed(
+            f"{filename}_latents.npz",
+            e_z=e_z.to(torch.float16).numpy(),
+            i_z=i_z_obses["visual"][:n].detach().cpu().to(torch.float16).numpy(),
+            goal_z=goal_z.to(torch.float16).numpy(),
+            actions=actions[:n].detach().cpu().numpy(),
+            exec_actions=np.asarray(exec_actions)[:n],
+            successes=np.asarray(successes)[:n],
+            env_steps_to_success=np.asarray(video_len_env_steps, dtype=np.float64)[:n],
+            frameskip=np.int64(self.frameskip),
+        )
 
     def _compute_rollout_metrics(self, e_state, e_obs, i_z_obs, successes=None):
         """

@@ -80,3 +80,30 @@ def test_project_configs_declare_searchpath(name):
     text = (CONFIG_DIR / f"{name}.yaml").read_text()
     assert "pkg://jepa_agent.configs" in text
     assert "chdir: true" in text
+
+
+def test_maniskill_arms_compose():
+    cfg = make_cfg("maniskill")
+    assert cfg.env.name == "maniskill_pickcube"
+    assert cfg.dataset._target_ == ("jepa_agent.data.envs.maniskill.load_maniskill_slice_train_val")
+    assert cfg.frameskip == 1
+    assert cfg.training.epochs == 60 and cfg.training.batch_size == 8
+    # TS ManiSkill spec: dino_channel encoder, no decoder, no proprio
+    assert cfg.model.encoder.projector == "channel"
+    assert cfg.model.encoder.agg_type == "mlp" and cfg.model.encoder.agg_out_dim == 128
+    assert cfg.model.decoder is None and cfg.model.proprio_encoder is None
+    assert cfg.model.regularizers == {}
+
+    cfg = make_cfg(
+        "maniskill_straighten",
+        [
+            "env=maniskill_pokecube",
+            "dataset=maniskill_pokecube",
+            "model.regularizers.curvature.mode=aggcos",
+            "model.regularizers.curvature.weight=1e-3",
+        ],
+    )
+    assert cfg.env.name == "maniskill_pokecube"
+    assert cfg.dataset.env_name == "maniskill_pokecube"
+    curvature = cfg.model.regularizers.curvature
+    assert curvature.mode == "aggcos" and curvature.weight == 1e-3

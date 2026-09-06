@@ -1,0 +1,15 @@
+_target_: jepa_agent.data.envs.maniskill.load_maniskill_slice_train_val
+env_name: maniskill_pullcubetool
+n_rollout: null
+normalize_action: true
+# The 1000-episode mmbench2 collection (ms-pull-cube-tool: 5 regimes x 200 episodes) plus its
+# 100 held-out episodes (val-<regime>), converted by jepa_agent.data.envs.maniskill_convert.
+data_path: ${oc.env:DATASET_DIR,data}/maniskill/ms-pull-cube-tool-1k
+# Train on every regime (TrajSlicerDataset interleaves their windows); validate on
+# the held-out tree. Null both to fall back to an episode-level random split.
+train_splits: [expert, holdout, mixed-a, mixed-b, zeros]
+val_splits: [val-expert, val-holdout, val-mixed-a, val-mixed-b, val-zeros]
+split_ratio: 0.9
+transform:
+  _target_: jepa_agent.data.transforms.default_transform
+  img_size: ${oc.select:model.image_size,224}

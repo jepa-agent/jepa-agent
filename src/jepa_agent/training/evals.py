@@ -122,6 +122,8 @@ def openloop_rollout(
         for n_past, postfix in num_past:
             obs_0 = {k: v[:n_past].unsqueeze(0).to(device) for k, v in obs.items()}
             z_obses, _z = model.rollout(obs_0, actions)
+            # drop absent modalities (proprio ablation) before slicing
+            z_obses = {k: v for k, v in z_obses.items() if v is not None}
             z_obs_last = slice_trajdict_with_t(z_obses, start_idx=-1, end_idx=None)
             div_loss = err_eval_single(model, z_obs_last, z_g)
 

@@ -147,6 +147,7 @@ class PlanningSession:
             preprocessor=self.preprocessor,
             n_plot_samples=self.cfg["n_plot_samples"],
             decode_for_viz=self.cfg.get("decode_for_viz", True),
+            save_latents=self.cfg.get("save_latents", True),
         )
 
         self.log_filename = "logs.json"  # per-step and final eval logs are dumped here

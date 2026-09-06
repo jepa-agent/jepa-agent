@@ -21,6 +21,12 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       `[envs-maze]` extra
       [point_maze and point_maze_medium done; diverse_maze (per-episode
       layouts) still open]
+- [x] Port the mmbench2 ManiSkill3 tabletop tasks (8: pick/poke/push/pull cube,
+      pull-cube-tool, pick-banana, reach, stack-cube) as evaluation envs, with a
+      raw-collection converter and dataset loader; `[envs-maniskill]` extra
+      [state layouts, restore and success criteria transcribed from ManiSkill
+      3.0.1 / mmbench2 and verified by a bitwise expert-replay test;
+      docs/envs/maniskill.md]
 - [x] Replace the vendored tianshou vector env (~1k LOC) with
       `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample

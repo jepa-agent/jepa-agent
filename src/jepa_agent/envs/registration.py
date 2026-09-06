@@ -62,6 +62,15 @@ def _tworoom_factory(**kwargs: Any) -> AgentEnv:
     return TwoRoomAgentEnv(**kwargs)
 
 
+def _maniskill_factory(task: str) -> Callable[..., AgentEnv]:
+    def factory(**kwargs: Any) -> AgentEnv:
+        from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
+
+        return ManiSkillAgentEnv(task=task, **kwargs)
+
+    return factory
+
+
 def _point_maze_factory(maze: str = "u_maze", **kwargs: Any) -> AgentEnv:
     from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
 
@@ -82,6 +91,18 @@ register_env("pushobj", _pusht_factory)
 register_env("tworoom", _tworoom_factory)
 register_env("point_maze", _point_maze_factory)
 register_env("point_maze_medium", _point_maze_medium_factory)
+# ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering): SyncVectorAgentEnv only.
+for _ms_name in (
+    "maniskill_pickcube",
+    "maniskill_pokecube",
+    "maniskill_pushcube",
+    "maniskill_pickbanana",
+    "maniskill_pullcube",
+    "maniskill_pullcubetool",
+    "maniskill_reach",
+    "maniskill_stackcube",
+):
+    register_env(_ms_name, _maniskill_factory(_ms_name))
 
 # The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
 # is not itself a gymnasium.Env).
