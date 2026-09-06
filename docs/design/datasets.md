@@ -147,9 +147,9 @@ What each block is for:
   or `zeros`. pusht, tworoom and point_maze derive proprio from the state;
   ManiSkill has none; Meta-World records it separately. One loader handles
   all three.
-- `frames`: geometry, dtype, `encoding` (`raw`, `video-lossless`, `video`;
-  below), `views`, and for a derived collection `derived_from` with the
-  resize that produced it (Resolution and compression, below). A multi-camera collection stores one tensor per view,
+- `frames`: geometry, dtype, `encoding` (`raw`, `video-lossless`, `video`,
+  `render`; below), `views`, and for a derived collection `derived_from` with
+  the resize or render block that produced it (the two sections below). A multi-camera collection stores one tensor per view,
   `frames_<view>`, all listed here; the first is the training view.
 - `splits`: named half-open episode ranges with the policy that produced
   them. Random ratio splits stay available for collections without named
@@ -232,7 +232,8 @@ class FrameStore(Protocol):
   bitwise-identical frames, so a lossy collection carries a raw exact subset
   for that (next section).
 
-So two exact forms and one lossy form with an exact sample. Zarr and HDF5 were considered and
+So two exact forms and one lossy form with an exact sample, plus `render`
+for simulated environments, where the states are the master (below). Zarr and HDF5 were considered and
 declined: zarr spreads one array over many chunk files, which is the shape we
 are moving away from, and HDF5 adds a dependency and a per-worker file-handle
 discipline for no gain over a memory-mapped flat file.
@@ -293,6 +294,67 @@ it costs a core per worker. Per-frame codecs with a lossless mode (JPEG XL,
 WebP) give O(1) random access at two to three times compression, a middle
 option for 512-class data. The `frames.encoding` field names whichever was
 chosen; the loader does not care which.
+
+## States as the master, frames as a render cache
+
+Every simulated environment here stores a state that determines the image.
+PushT's state is the agent and block pose; point_maze's the point and goal;
+two-room's the agent plus the door and wall locations that today sit in side
+files; ManiSkill's the robot joints and every actor pose including the goal
+markers, and #16's replay test shows that restoring a recorded state and
+rendering reproduces the collection's frame bitwise; Meta-World's will be once
+#18 puts the goal into the state. `BaseEnvWrapper._prepare(seed, init_state)`
+is already "restore, then render". So for sim collections the frames are a
+function of the states, and the layout should say so.
+
+One method makes it a capability rather than a convention:
+
+```python
+class Renders(Protocol):
+    render_spec: RenderSpec                     # view, height, width, renderer name and version
+    def render_states(self, states: np.ndarray, params: Mapping[str, np.ndarray] | None = None
+                      ) -> np.ndarray:          # (n, D) -> (n, H, W, 3) uint8
+```
+
+Each env implements it once from pieces it already has: the task object's
+`restore` and the wrapper's frame read. `params` are the per-episode
+environment parameters the AgentEnv API already feeds through `update_env`,
+two-room's door and wall locations being the existing case; the manifest names
+which `episode_*` arrays are those parameters, so rendering an episode needs
+nothing outside the collection.
+
+Consequences for the layout:
+
+- A fourth `frames.encoding`, `render`: the collection holds states, actions,
+  per-episode parameters and a `render` block (view, geometry, renderer and
+  version, and the fingerprint of the machine that produced any cached
+  frames). Frames are a derived cache, materialized by `render_collection` on
+  a GPU node at whatever resolution or camera a model needs. ManiSkill renders
+  in milliseconds per frame, so 1100 episodes of 26 frames is minutes;
+  MuJoCo is faster. The master for a sim collection is then kilobytes per
+  episode, and higher resolution costs a re-render, not a re-collection.
+- The Hub hosts the master and one rendered cache at training resolution for
+  convenience. The cache is a `raw` collection whose manifest says
+  `derived_from` the master and carries the render block.
+- Loaders read a materialized cache, never render on the fly: Vulkan and EGL
+  contexts in dataloader workers are exactly the fragility the env docs warn
+  about.
+
+Where it does not hold, and what to do there:
+
+- Renderer determinism across GPUs and drivers is not guaranteed;
+  rasterization, anti-aliasing and texture filtering can differ by a pixel
+  value. The render block records the fingerprint, a re-rendered cache is
+  checked against the exact sample, and a mismatch marks the cache as a new
+  render version rather than failing: fine for training, load-bearing for the
+  replay tests, which pin the version they were written against.
+- The state has to be render-complete: object poses and goal markers yes,
+  velocities no (they move nothing in a still frame). #16 documents the two
+  ManiSkill tasks whose unobserved quantities matter for success but not for
+  rendering; the same audit applies per env when it adopts `render`.
+- Real-world data has no renderer, so frames stay primary there. That is why
+  `raw`, `video-lossless` and `video` remain; `render` is the sim-only fast
+  path, not a replacement.
 
 ## Hugging Face Hub
 
@@ -362,3 +424,5 @@ Roadmap Phase 2 tracks this list.
   episode (first frame) plus a global sample, or a sample only.
 - Whether `stats/` is computed over all rows or the scripted split only;
   collections that mix expert and random regimes have wide statistics.
+- How much render nondeterminism across GPUs to tolerate before a cache
+  counts as a new render version: bitwise, or a per-pixel tolerance.
