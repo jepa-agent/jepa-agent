@@ -50,6 +50,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `save_latents` plan config (default true): gates the per-eval
   latent-trajectory `.npz` dump, so large planning sweeps can skip its extra
   encoder passes over the executed rollout.
+- `goal_source: dset_final` for planning evals: init is a sampled episode's
+  first frame and the goal its last real frame (per-episode `get_seq_length`,
+  never padding), so the planner's target and the env's native success
+  criterion refer to the same end-of-episode state. `from_dset` keeps its
+  fixed `goal_H`-ahead sub-goal.
 
 ### Fixed
 

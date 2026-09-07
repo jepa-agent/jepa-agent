@@ -168,6 +168,40 @@ def from_random_action(ctx: GoalContext) -> PlanTargets:
     return _replay_from_dset(ctx, randomize_actions=True)
 
 
+def from_dset_final(ctx: GoalContext) -> PlanTargets:
+    """Init = a sampled episode's first frame; goal = its LAST real frame.
+
+    Unlike :func:`from_dset` (a fixed ``goal_H``-ahead sub-goal from a random
+    offset), this uses the whole episode: the goal is the task's true
+    end-of-episode state, so the planner's target and the env's native success
+    criterion refer to the same goal. Endpoints are rendered by the env from the
+    recorded states (per-episode real length via ``get_seq_length``, so padded
+    tail frames are never used). ``goal_H`` stays the config's per-plan horizon.
+    """
+    init_list, goal_list, env_info = [], [], []
+    for _ in range(ctx.n_evals):
+        traj_id = random.randint(0, len(ctx.dset) - 1)
+        _obs, _act, state, e_info = ctx.dset[traj_id]
+        last = ctx.dset.get_seq_length(traj_id) - 1
+        s = state.numpy()
+        init_list.append(s[0])
+        goal_list.append(s[last])
+        env_info.append(e_info)
+    ctx.env.update_env(env_info)
+    init_states = np.array(init_list)
+    goal_states = np.array(goal_list)
+    obs_0, _ = ctx.env.prepare(ctx.eval_seed, init_states)
+    obs_g, _ = ctx.env.prepare(ctx.eval_seed, goal_states)
+    return PlanTargets(
+        obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
+        obs_g={key: np.expand_dims(arr, axis=1) for key, arr in obs_g.items()},
+        state_0=init_states,
+        state_g=goal_states,
+        gt_actions=None,
+        goal_H=ctx.goal_H,
+    )
+
+
 def from_random_state(ctx: GoalContext) -> PlanTargets:
     """Random init/goal states from the env; dataset only provides env_info."""
     # update env config from val trajs
@@ -264,6 +298,7 @@ def from_segments(ctx: GoalContext) -> PlanTargets:
 
 GOAL_SOURCES = {
     "dset": from_dset,
+    "dset_final": from_dset_final,
     "random_action": from_random_action,
     "random_state": from_random_state,
     "file": from_file,
