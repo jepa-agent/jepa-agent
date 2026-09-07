@@ -43,13 +43,14 @@ def test_registry_factory_builds_the_wrapper():
     env.close()
 
 
-def test_state_is_qpos_qvel_and_proprio_is_hand4():
+def test_state_layout_and_proprio_is_hand4():
     env = MetaworldEnv(task_name=TASK, render_size=16)
-    assert env.state_dim == env._nq + env._nv
+    # state = [MW obs (obs_dim, incl. goal) | qpos | qvel | native success flag]
+    assert env.state_dim == env._obs_dim + env._nq + env._nv + 1
     assert env.action_dim == 4
     assert env.proprio_dim == 4  # hand4 default: hand xyz + gripper
     full = MetaworldEnv(task_name=TASK, render_size=16, proprio_mode="full39")
-    assert full.proprio_dim == int(full.env.observation_space.shape[0])
+    assert full.proprio_dim == full._obs_dim
     env.close()
     full.close()
 
@@ -71,10 +72,10 @@ def test_invalid_task_split_fails_fast():
 
 
 class TestSuccessCriterion:
-    """success iff ||goal - cur|| < 0.03 over the raw full state (qpos||qvel).
-
-    Boundary tests pinning a science constant — see docs/envs/metaworld.md.
-    A change here must move the doc and SUCCESS_EPS together.
+    """Success is Meta-World's own per-task criterion (an environment-space test, e.g.
+    "the drawer is at the open position"), carried as the last state dim — NOT a raw-state
+    L2 match. eval_state reads that flag; `obj_to_goal` is a continuous "how far from the
+    goal" diagnostic. Pins the criterion — see docs/envs/metaworld.md.
     """
 
     @pytest.fixture(scope="class")
@@ -83,22 +84,22 @@ class TestSuccessCriterion:
         yield e
         e.close()
 
-    def test_threshold_is_three_hundredths(self, env):
-        goal = np.zeros(env.env.state_dim)
-        near = goal.copy()
-        near[0] = 0.029
-        far = goal.copy()
-        far[0] = 0.031
-        assert env.eval_state(goal, near).success
-        assert not env.eval_state(goal, far).success
+    def test_success_reads_native_flag(self, env):
+        n = env.env.state_dim
+        succeeded = np.zeros(n)
+        succeeded[-1] = 1.0  # sim's info["success"] carried in the last state dim
+        not_yet = np.zeros(n)
+        assert env.eval_state(np.zeros(n), succeeded).success
+        assert not env.eval_state(np.zeros(n), not_yet).success
 
-    def test_state_dist_is_full_state_l2(self, env):
-        goal = np.zeros(env.env.state_dim)
-        cur = goal.copy()
-        cur[:2] = [0.3, 0.4]
-        result = env.eval_state(goal, cur)
-        assert not result.success
-        assert result.metrics["state_dist"] == pytest.approx(0.5)
+    def test_obj_to_goal_distance_metric(self, env):
+        n = env.env.state_dim
+        cur = np.zeros(n)
+        cur[4:7] = [0.3, 0.4, 0.0]  # object xyz  = obs[4:7]
+        cur[36:39] = [0.0, 0.0, 0.0]  # goal xyz    = obs[36:39]
+        result = env.eval_state(np.zeros(n), cur)
+        assert result.metrics["obj_to_goal"] == pytest.approx(0.5)
+        assert not result.success  # last dim is 0 -> not a success
 
 
 # ------------------------------------------------------------- rendering (GL)
@@ -117,6 +118,18 @@ def test_wrapper_prepare_and_rollout_render():
     obses, states = env.rollout(seed=1, init_state=init, actions=np.zeros((3, 4)))
     assert obses["visual"].shape == (4, 32, 32, 3)
     assert states.shape == (4, env.env.state_dim)
+    env.close()
+
+
+@needs_gl
+def test_prepare_restores_the_task_goal():
+    # Regression for the restore bug: set_env_state drops _target_pos, so without the
+    # goal-rewrite prepare() would land on a re-randomized goal. The restored state's
+    # goal slice (obs[36:39]) must match the goal stored in init_state.
+    env = MetaworldAgentEnv(task_name=TASK, render_size=16)
+    init, _goal = env.sample_random_init_goal_states(seed=3)
+    _obs, state = env.prepare(seed=3, init_state=init)
+    assert np.allclose(state[36:39], init[36:39], atol=1e-5)
     env.close()
 
 

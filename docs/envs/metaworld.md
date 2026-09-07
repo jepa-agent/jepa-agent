@@ -11,7 +11,7 @@ and depth for collection; the default camera is `corner`.
 | | |
 |---|---|
 | registry name | `metaworld` (task chosen by `kwargs.task_name`, e.g. `drawer-open-v3`) |
-| state | `concat(qpos, qvel)` (raw; dim varies per task — drawer 20, reach 31, …) |
+| state | `concat(mw_obs[39], qpos, qvel, [success])` (raw; dim varies per task). The 39-dim MW obs carries the task goal at `obs[-3:]`; the trailing scalar is Meta-World's native per-step `success` flag. |
 | action | 4-D end-effector delta + gripper, in [−1, 1] |
 | observation | `visual` uint8 HWC (`render_size`, default 224; needs a GL backend — `MUJOCO_GL=egl` on GPU, `osmesa` headless), `proprio` = hand xyz + gripper (`proprio_mode=hand4`) or the full MW obs (`full39`) |
 | shift axes | none yet (`SUPPORTED_SHIFT_AXES = frozenset()`); visual corruption still applies via the boundary `CorruptionWrapper` |
@@ -23,21 +23,31 @@ and depth for collection; the default camera is `corner`.
 ## Success criterion
 
 ```
-success  iff  ‖goal_state − cur_state‖ < success_eps   (default 0.03, raw full state)
+success  iff  cur_state[-1] > 0.5      # Meta-World's own per-task info["success"]
 ```
 
-- Goal-reaching in raw state space (the same convention as point_maze, but on
-  the full `qpos‖qvel` rather than position only). `success_eps` is a wrapper
-  kwarg; the default 0.03 is the science constant.
-- Meta-World also emits its own per-step task `success` in the sim step info
-  (the env's internal goal), but that is not a pure function of
-  `(goal_state, cur_state)`, so it is not the `eval_state` criterion; it is
-  used by the collector's `stop_on_success`.
+- Success is **Meta-World's native, per-task criterion** — an environment-space test
+  (e.g. drawer-open is `‖handle − target‖ ≤ 0.03`, button-press `≤ 0.02`, pick-place
+  `≤ 0.07`, reach `‖tcp − target‖ ≤ 0.05`), computed by the sim each step and carried as
+  the last state dim. This is authoritative and exact for **all 50 tasks** (including
+  reach/contact tasks that aren't a simple object-to-goal distance). It is **not** a
+  raw-state L2 match against the goal (that would reward reproducing the demo's joint
+  angles, not actually completing the task).
+- `eval_state` also reports a continuous **`obj_to_goal`** metric = `‖obs[4:7] − obs[36:39]‖`
+  (object-1 position → task goal). This is a "how far from the goal" diagnostic: it equals
+  the true criterion for single-object manipulation tasks (drawer, pick-place, push, …),
+  and is only approximate or not meaningful for reach (no object; uses the tcp) and the few
+  two-object / single-axis tasks. **`success` is the authoritative signal; `obj_to_goal` is
+  a diagnostic.**
+- Making success a pure function of state requires the goal in the state (it's in
+  `obs[36:39]`, present because MT1 is fully observable) and a restore that rewrites the
+  goal: `set_env_state((qpos, qvel))` alone drops `_target_pos`, so `_prepare` writes it
+  back from `obs[36:39]` — otherwise `sample_random_init_goal_states` + `prepare` would land
+  on a different (re-randomized) goal.
 
-This threshold is a science constant — planning success rates are only
-comparable across runs if it never drifts. Pinned by
-`tests/envs/test_metaworld.py::TestSuccessCriterion`; change either only
-together, with a CHANGELOG entry.
+The criterion is a science constant — planning success rates are only comparable across
+runs if it never drifts. Pinned by `tests/envs/test_metaworld.py::TestSuccessCriterion`;
+change it only with a CHANGELOG entry.
 
 ## Collecting demos
 

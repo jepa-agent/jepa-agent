@@ -82,10 +82,10 @@ class MetaworldEnv:
         self.action_dim = int(cast(Any, self.action_space).shape[0])
         m = cast(Any, self.env).unwrapped.model
         self._nq, self._nv = int(m.nq), int(m.nv)
-        self.state_dim = self._nq + self._nv
-        self.proprio_dim = (
-            4 if proprio_mode == "hand4" else int(cast(Any, self.env).observation_space.shape[0])
-        )
+        self._obs_dim = int(cast(Any, self.env).observation_space.shape[0])
+        # state = [MW obs (incl. the task goal at obs[-3:]) | qpos | qvel | native success]
+        self.state_dim = self._obs_dim + self._nq + self._nv + 1
+        self.proprio_dim = 4 if proprio_mode == "hand4" else self._obs_dim
         self.observation_space = gym.spaces.Dict(
             {
                 "visual": gym.spaces.Box(0, 255, (render_size, render_size, 3), np.uint8),
@@ -138,11 +138,20 @@ class MetaworldEnv:
         return self._render_cam(self._cameras[0])
 
     # -- state / sim ---------------------------------------------------------
-    def _get_state(self) -> np.ndarray:
+    def _build_state(self, mw_obs: np.ndarray, success: float) -> np.ndarray:
+        # [MW obs (39-dim, includes the goal at [-3:]) | qpos | qvel | native success flag].
+        # Carrying the obs+goal makes eval_state a pure function of state and lets restore
+        # rewrite the goal; carrying the flag lets eval_state use Meta-World's own per-task
+        # success criterion instead of a raw-state L2 threshold.
         d = self.env.unwrapped.data
-        return np.concatenate([np.asarray(d.qpos).ravel(), np.asarray(d.qvel).ravel()]).astype(
-            np.float32
-        )
+        return np.concatenate(
+            [
+                np.asarray(mw_obs, dtype=np.float32).ravel(),
+                np.asarray(d.qpos, dtype=np.float32).ravel(),
+                np.asarray(d.qvel, dtype=np.float32).ravel(),
+                np.asarray([success], dtype=np.float32),
+            ]
+        ).astype(np.float32)
 
     def set_init_state(self, state: np.ndarray | None) -> None:
         self._init_state = None if state is None else np.asarray(state, dtype=np.float64)
@@ -162,12 +171,19 @@ class MetaworldEnv:
         out = self.env.reset()
         mw_obs = out[0] if isinstance(out, tuple) else out
         if self._init_state is not None:
-            qpos = self._init_state[: self._nq]
-            qvel = self._init_state[self._nq : self._nq + self._nv]
+            o = self._obs_dim
+            qpos = self._init_state[o : o + self._nq]
+            qvel = self._init_state[o + self._nq : o + self._nq + self._nv]
             self.env.unwrapped.set_env_state((np.asarray(qpos), np.asarray(qvel)))
+            # set_env_state restores only qpos/qvel; the task goal (_target_pos) would
+            # otherwise keep this reset's random draw, so write it back from the stored
+            # obs goal slice (obs[-3:]) to keep success/reward consistent with the demo.
+            self.env.unwrapped._target_pos = np.asarray(
+                self._init_state[o - 3 : o], dtype=np.float64
+            )
             mw_obs = self.env.unwrapped._get_obs()
         self._last_obs = mw_obs
-        return self._make_obs(mw_obs), self._get_state()
+        return self._make_obs(mw_obs), self._build_state(mw_obs, 0.0)
 
     def step(self, action: np.ndarray) -> tuple[ObsDict, float, bool, dict[str, Any]]:
         action = np.clip(np.asarray(action, dtype=np.float32), -1.0, 1.0)
@@ -180,7 +196,7 @@ class MetaworldEnv:
         self._t += 1
         self._last_obs = mw_obs
         obs = self._make_obs(mw_obs)
-        state = self._get_state()
+        state = self._build_state(mw_obs, float(info.get("success", 0.0)))
         done = bool(done or self._t >= self.max_steps)
         info = dict(info)
         info["state"] = state

@@ -16,7 +16,9 @@ from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict, stack_obs_
 from jepa_agent.envs.metaworld.env import MetaworldEnv
 from jepa_agent.envs.shifts import ShiftSpec
 
-SUCCESS_EPS = 0.03
+# Fixed layout of the 39-dim Meta-World obs carried at the head of the state vector.
+_OBJ = slice(4, 7)  # object 1 xyz
+_GOAL = slice(36, 39)  # task goal xyz (present because MT1 is fully observable)
 
 
 class MetaworldAgentEnv(BaseEnvWrapper):
@@ -29,13 +31,11 @@ class MetaworldAgentEnv(BaseEnvWrapper):
         cameras: tuple[str, ...] | list[str] = ("corner",),
         render_size: int = 224,
         max_steps: int = 200,
-        success_eps: float = SUCCESS_EPS,
         proprio_mode: str = "hand4",
         task_split: str = "train",
         seed: int = 0,
     ) -> None:
         super().__init__(shift=shift)
-        self._success_eps = success_eps
         self.env = MetaworldEnv(
             task_name=task_name,
             cameras=cameras,
@@ -83,13 +83,15 @@ class MetaworldAgentEnv(BaseEnvWrapper):
         )
 
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        goal_state = np.asarray(goal_state)
-        cur_state = np.asarray(cur_state)
-        state_dist = float(np.linalg.norm(goal_state - cur_state))
-        return EvalResult(
-            success=bool(state_dist < self._success_eps),
-            metrics={"state_dist": state_dist},
-        )
+        # Success is Meta-World's own per-task criterion, carried as the last state dim
+        # (the sim's info["success"] at that step) -- an environment-space test (e.g.
+        # "the drawer is at the open position"), not a raw-state L2 match. The continuous
+        # object->goal distance is a "how far from the goal" diagnostic (meaningful for the
+        # object-manipulation tasks; `success` stays authoritative for reach-type tasks).
+        cur = np.asarray(cur_state, dtype=np.float64)
+        success = bool(cur[-1] > 0.5)
+        obj_to_goal = float(np.linalg.norm(cur[_OBJ] - cur[_GOAL]))
+        return EvalResult(success=success, metrics={"obj_to_goal": obj_to_goal})
 
     def update_env(self, env_info: Mapping[str, Any]) -> None:
         pass  # no per-sample env parameters

@@ -13,8 +13,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `AgentEnv` wrapper (`SyncVectorAgentEnv` only), a trajectory dataset loader
   (`data/envs/metaworld.py`), and a scripted-expert demo collector
   (`scripts/collect_metaworld.py`, oracle via `metaworld.policies.ENV_POLICY_MAP`;
-  optional multi-camera / depth / action-noise / full-obs proprio). Success =
-  a raw-state L2 threshold (`docs/envs/metaworld.md`).
+  optional multi-camera / depth / action-noise / full-obs proprio). Success is
+  Meta-World's native per-task criterion, carried in the state and read by
+  `eval_state` (the state is `mw_obs‖qpos‖qvel‖success`, and restore rewrites the
+  task goal); see `docs/envs/metaworld.md`.
 
 ### Fixed
 
