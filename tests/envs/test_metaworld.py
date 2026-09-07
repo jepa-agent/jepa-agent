@@ -16,14 +16,17 @@ TASK = "drawer-open-v3"
 
 
 def gl_available() -> bool:
+    env = None
     try:
         env = MetaworldEnv(task_name=TASK, render_size=16)
         env.reset()
         env.render()
-        env.close()
         return True
     except Exception:
         return False
+    finally:
+        if env is not None:
+            env.close()  # release the GL context even if reset()/render() raised
 
 
 needs_gl = pytest.mark.skipif(
