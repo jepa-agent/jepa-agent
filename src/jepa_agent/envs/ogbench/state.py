@@ -1,17 +1,15 @@
-"""OGBench point-maze state vectors: layout, success criterion, and sim state I/O.
+"""OGBench task state I/O: env construction, state layout, restore, success.
 
-Every point-maze task shares one 9-dim state — the mmbench2 OGBench observation
-``[xy, vel, goal, xy - goal, ||xy - goal||] / 20`` — and the same success rule
-(agent within ``goal_tol`` of the goal), so a single :class:`OGBenchPointMazeTask`
-covers all of them; instances differ only in which maze they load. Verified
-against the mmbench2 data by ``tests/envs/test_ogbench_collections.py``.
-
-The state vector feeds only ``restore`` (init the sim) and ``eval`` (success);
-the world model itself conditions on the rendered frame + actions, so the velocity
-block never reaches the model. ``build_state``/``restore`` touch the MuJoCo sim and
-import numpy only; importing this module never boots the sim.
+One :class:`OGBenchTask` per env family — ``locomaze`` point-maze and
+``manipspace`` cube — so :class:`~jepa_agent.envs.ogbench.wrapper.OGBenchAgentEnv`
+delegates to the task and never branches on which env it is. ``build_state`` /
+``restore`` / ``eval`` touch the live sim but import only numpy; constructing the
+sim is ``make_env``'s job (its imports are local), so importing this module never
+boots MuJoCo. Verified against the mmbench2 / expert collections by the
+``tests/envs/test_ogbench*`` tests.
 """
 
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
@@ -19,11 +17,6 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import EvalResult
-
-#: mmbench2 divides the raw point-maze observation by this before storing it.
-OBS_SCALE = 20.0
-#: OGBench point mazes count success when the agent is within this of the goal.
-POINT_GOAL_TOL = 1.0
 
 
 def _layout(**spans: int) -> Mapping[str, slice]:
@@ -34,45 +27,115 @@ def _layout(**spans: int) -> Mapping[str, slice]:
     return MappingProxyType(layout)
 
 
+# -- task base --------------------------------------------------------------
+
+
+class OGBenchTask(ABC):
+    """One OGBench env family: how to build its sim, its state layout, and the
+    four state operations. Subclasses set the spec as class attributes, implement
+    ``make_env`` plus the state ops, and (for envs with proprioception or
+    per-substep bookkeeping) override ``read_proprio`` / ``pre_substep``."""
+
+    env_id: str
+    action_dim: int
+    #: control steps the sim advances per stored frame (one wrapper step).
+    action_repeat: int
+    #: proprioception width; the default zero-placeholder envs keep this at 1.
+    proprio_dim: int = 1
+    layout: Mapping[str, slice]
+
+    @property
+    def state_dim(self) -> int:
+        return max(s.stop for s in self.layout.values())
+
+    @abstractmethod
+    def make_env(self, image_size: int, max_episode_steps: int) -> Any:
+        """Build and return the underlying gymnasium env (MuJoCo imported here)."""
+
+    @abstractmethod
+    def build_state(self, base: Any, ctx: Any = None) -> np.ndarray:
+        """Read the live sim into the state vector. ``ctx`` is this task's
+        :meth:`pre_substep` value from the last sub-step (``None`` at rest)."""
+
+    @abstractmethod
+    def restore(self, base: Any, state: np.ndarray) -> None:
+        """Write a state vector back into the sim."""
+
+    @abstractmethod
+    def eval(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
+        """Success verdict + metrics, transcribed from the env's native criterion."""
+
+    @abstractmethod
+    def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
+        """A success state derived from an initial one (random-goal sampling)."""
+
+    def pre_substep(self, base: Any) -> Any:
+        """Context captured before each env sub-step; default: none tracked."""
+        return None
+
+    def read_proprio(self, base: Any) -> np.ndarray:
+        """Proprioception for the current frame; default: a zero placeholder."""
+        return np.zeros(self.proprio_dim, dtype=np.float32)
+
+
+# -- point maze (locomaze) --------------------------------------------------
+
+#: mmbench2 divides the raw point-maze observation by this before storing it.
+OBS_SCALE = 20.0
+#: OGBench point mazes count success when the agent is within this of the goal.
+POINT_GOAL_TOL = 1.0
 #: [xy, vel, goal, xy - goal, dist] — all divided by OBS_SCALE.
 POINT_MAZE_LAYOUT = _layout(xy=2, vel=2, goal=2, xy_to_goal=2, dist=1)  # 9 dims
 
 
-class OGBenchPointMazeTask:
+class PointMazeTask(OGBenchTask):
     """One OGBench point-maze (``pointmaze-<maze>-v0``) as this repo consumes it.
 
-    ``needs_register`` is True for the maze variants this repo registers itself
-    (arena via OGBench's factory, bottleneck/circle/spiral via the vendored one);
-    ``medium`` is registered by importing ``ogbench.locomaze``.
+    All point mazes share the 9-dim ``[xy, vel, goal, xy - goal, ||xy - goal||]
+    / OBS_SCALE`` observation and the same success rule, so instances differ only
+    in which maze they load. ``needs_register`` is True for the mazes this repo
+    registers itself (arena via OGBench's factory, bottleneck/circle/spiral via
+    the vendored one); ``medium`` is registered by importing ``ogbench.locomaze``.
+    The velocity block is the last env step's displacement, so the wrapper tracks
+    the agent xy across the repeat (``pre_substep``).
     """
 
     action_dim = 2
+    action_repeat = 4
+    proprio_dim = 1  # OGBench mazes have no proprioception
     layout = POINT_MAZE_LAYOUT
-    control_mode = None  # OGBench mazes take a raw 2-d action; kept for API parity
 
     def __init__(self, env_id: str, maze_type: str, needs_register: bool = True) -> None:
         self.env_id = env_id
         self.maze_type = maze_type
         self.needs_register = needs_register
 
-    @property
-    def state_dim(self) -> int:
-        return max(s.stop for s in self.layout.values())
+    def make_env(self, image_size: int, max_episode_steps: int) -> Any:
+        import gymnasium
+
+        import jepa_agent.envs.ogbench.tasks  # noqa: F401  (registers the maze ids)
+
+        # ob_type="states": cheap qpos obs, and set_goal only moves the visible
+        # target marker in this mode (used by restore).
+        return gymnasium.make(
+            self.env_id,
+            render_mode="rgb_array",
+            ob_type="states",
+            width=image_size,
+            height=image_size,
+            max_episode_steps=max_episode_steps,
+        )
 
     def _xy(self, state: np.ndarray, key: str) -> np.ndarray:
-        s = self.layout[key]
-        return state[s]
+        return state[self.layout[key]]
 
-    def build_state(self, base: Any, prev_xy: np.ndarray | None = None) -> np.ndarray:
-        """Read the live maze into the 9-dim observation.
+    def pre_substep(self, base: Any) -> np.ndarray:
+        return np.asarray(base.get_xy(), dtype=np.float64)  # xy before this env step
 
-        ``prev_xy`` is the agent xy one env step before the current frame (the
-        wrapper tracks it); ``None`` means "at rest" (velocity zero), used for the
-        initial frame.
-        """
+    def build_state(self, base: Any, ctx: Any = None) -> np.ndarray:
         xy = np.asarray(base.get_xy(), dtype=np.float64)
         goal = np.asarray(base.get_oracle_rep(), dtype=np.float64)
-        vel = np.zeros_like(xy) if prev_xy is None else xy - np.asarray(prev_xy, dtype=np.float64)
+        vel = np.zeros_like(xy) if ctx is None else xy - np.asarray(ctx, dtype=np.float64)
         rel = xy - goal
         dist = np.array([np.linalg.norm(rel)])
         state = np.concatenate([xy, vel, goal, rel, dist]) / OBS_SCALE
@@ -107,14 +170,108 @@ class OGBenchPointMazeTask:
         return goal
 
 
-#: Keyed by registry env name. ``medium`` comes from OGBench's own
-#: ``pointmaze-medium-v0``; the rest this repo registers (see wrapper/tasks).
-TASKS: dict[str, OGBenchPointMazeTask] = {
-    "ogbench_point_arena": OGBenchPointMazeTask("pointmaze-arena-v0", "arena"),
-    "ogbench_point_maze": OGBenchPointMazeTask(
-        "pointmaze-medium-v0", "medium", needs_register=False
-    ),
-    "ogbench_point_bottleneck": OGBenchPointMazeTask("pointmaze-bottleneck-v0", "bottleneck"),
-    "ogbench_point_circle": OGBenchPointMazeTask("pointmaze-circle-v0", "circle"),
-    "ogbench_point_spiral": OGBenchPointMazeTask("pointmaze-spiral-v0", "spiral"),
+# -- cube (manipspace) ------------------------------------------------------
+
+#: object free-joint position inside the 21-dim cube qpos (arm 6 + gripper 8 +
+#: object 7). Verified against the dataset's privileged_block_0_pos.
+CUBE_BLOCK_SLICE = slice(14, 17)
+#: OGBench cube success tolerance (metres) on the block-to-target distance.
+CUBE_SUCCESS_DIST = 0.04
+#: state = qpos(21) + qvel(20); restore feeds it straight back via set_state.
+CUBE_LAYOUT = _layout(qpos=21, qvel=20)  # 41 dims
+#: the 19 proprioception fields, sorted by key, as the dataset stores them.
+_CUBE_PROPRIO_KEYS = (
+    "proprio/effector_pos",  # 3
+    "proprio/effector_yaw",  # 1
+    "proprio/gripper_contact",  # 1
+    "proprio/gripper_opening",  # 1
+    "proprio/gripper_vel",  # 1
+    "proprio/joint_pos",  # 6
+    "proprio/joint_vel",  # 6
+)
+
+
+class CubeTask(OGBenchTask):
+    """OGBench ``cube-single-v0`` (manipspace) as an evaluation env.
+
+    State is the raw sim ``qpos``(21) + ``qvel``(20); restore is
+    ``set_state(qpos, qvel)`` (OGBench's own; no stable_worldmodel layer). Success
+    is the block-to-goal distance under OGBench's native 0.04 m tolerance, measured
+    against the goal state's block pose (goals come from dataset segments, not from
+    a derived init->goal). Each stored frame is exactly one env step (action_repeat
+    1); the arm reports 19-dim proprioception.
+    """
+
+    env_id = "cube-single-v0"
+    action_dim = 5
+    action_repeat = 1
+    proprio_dim = 19
+    layout = CUBE_LAYOUT
+
+    def make_env(self, image_size: int, max_episode_steps: int) -> Any:
+        import gymnasium
+        import ogbench  # noqa: F401  (registers manipspace cube-single-v0)
+
+        # visualize_info=False: no success recolouring / target markers, so the
+        # rendered frames match the collected dataset pixels.
+        return gymnasium.make(
+            self.env_id,
+            render_mode="rgb_array",
+            width=image_size,
+            height=image_size,
+            visualize_info=False,
+            max_episode_steps=max_episode_steps,
+        )
+
+    def build_state(self, base: Any, ctx: Any = None) -> np.ndarray:
+        qpos = np.asarray(base.data.qpos, dtype=np.float64).ravel()
+        qvel = np.asarray(base.data.qvel, dtype=np.float64).ravel()
+        state = np.concatenate([qpos, qvel])
+        assert state.shape == (self.state_dim,), (self.env_id, state.shape)
+        return state
+
+    def restore(self, base: Any, state: np.ndarray) -> None:
+        state = np.asarray(state, dtype=np.float64)
+        if state.shape != (self.state_dim,):
+            raise ValueError(
+                f"{self.env_id} expects a {self.state_dim}-dim state, got {state.shape}"
+            )
+        lay = self.layout
+        base.set_state(state[lay["qpos"]], state[lay["qvel"]])
+
+    def read_proprio(self, base: Any) -> np.ndarray:
+        info = base.compute_ob_info()
+        parts = [np.asarray(info[k], dtype=np.float32).ravel() for k in _CUBE_PROPRIO_KEYS]
+        proprio = np.concatenate(parts)
+        assert proprio.shape == (self.proprio_dim,), proprio.shape
+        return proprio
+
+    def eval(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
+        """Native cube success: the block within CUBE_SUCCESS_DIST of the goal
+        block pose. Both states carry the block at ``qpos[14:17]``."""
+        cur_block = np.asarray(cur_state)[CUBE_BLOCK_SLICE]
+        goal_block = np.asarray(goal_state)[CUBE_BLOCK_SLICE]
+        block_dist = float(np.linalg.norm(cur_block - goal_block))
+        return EvalResult(
+            success=block_dist <= CUBE_SUCCESS_DIST, metrics={"block_dist": block_dist}
+        )
+
+    def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
+        raise NotImplementedError(
+            "cube goals come from dataset segments (goal_source=dset); deriving a "
+            "random goal from a single init state is not defined for manipulation"
+        )
+
+
+# -- registry ---------------------------------------------------------------
+
+#: Keyed by registry env name. ``ogbench_point_maze`` uses OGBench's own
+#: ``pointmaze-medium-v0``; the other mazes this repo registers (see tasks.py).
+TASKS: dict[str, OGBenchTask] = {
+    "ogbench_point_arena": PointMazeTask("pointmaze-arena-v0", "arena"),
+    "ogbench_point_maze": PointMazeTask("pointmaze-medium-v0", "medium", needs_register=False),
+    "ogbench_point_bottleneck": PointMazeTask("pointmaze-bottleneck-v0", "bottleneck"),
+    "ogbench_point_circle": PointMazeTask("pointmaze-circle-v0", "circle"),
+    "ogbench_point_spiral": PointMazeTask("pointmaze-spiral-v0", "spiral"),
+    "ogbench_cube_single": CubeTask(),
 }

@@ -8,15 +8,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
-- The five mmbench2 OGBench point-maze tasks as evaluation envs —
-  `ogbench_point_{arena,maze,bottleneck,circle,spiral}` — one
-  `OGBenchPointMazeTask` behind `OGBenchAgentEnv` (MuJoCo/EGL), with the 9-dim
-  `[xy, vel, goal, xy-goal, dist]/20` state, goal-tolerance success, and
-  action-repeat 4 transcribed from mmbench2. The `bottleneck`/`circle`/`spiral`
-  mazes are vendored under MIT in `envs/ogbench/maze_tasks.py` (arena/medium come
-  from OGBench). A loader (`data.envs.ogbench`) and converter
-  (`data.envs.ogbench_convert`) for the collections, dataset/env configs for all
-  five, and the `envs-ogbench` extra (`ogbench`).
+- OGBench evaluation envs behind `OGBenchAgentEnv`, one `OGBenchTask` per family
+  (the wrapper delegates state/restore/eval/proprio to the task, no env-type
+  branching):
+  - `PointMazeTask` — the five mmbench2 point mazes
+    `ogbench_point_{arena,maze,bottleneck,circle,spiral}`, with the 9-dim
+    `[xy, vel, goal, xy-goal, dist]/20` state, goal-tolerance success, and
+    action-repeat 4 transcribed from mmbench2. `bottleneck`/`circle`/`spiral`
+    mazes vendored under MIT in `envs/ogbench/maze_tasks.py` (arena/medium from
+    OGBench). Loader (`data.envs.ogbench`) + converter (`data.envs.ogbench_convert`)
+    reuse the ManiSkill collection layout; dataset/env configs for all five.
+  - `CubeTask` — `ogbench_cube_single` (manipspace `cube-single-v0`): 41-dim
+    `qpos(21)+qvel(20)` state, `set_state` restore, 19-dim arm proprioception,
+    5-dim action, action-repeat 1, native 0.04 m block-distance success.
+  - the `envs-ogbench` extra (`ogbench`).
 - The five remaining mmbench2 ManiSkill tasks as evaluation envs —
   `maniskill_pickbanana` (PickSingleYCB-v1 pinned to `011_banana`),
   `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach` (mmbench2's

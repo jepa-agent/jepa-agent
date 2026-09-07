@@ -51,9 +51,19 @@ class TestSuccessCriterion:
 
 def test_layout_and_dims():
     for name, t in og.TASKS.items():
+        if not isinstance(t, og.PointMazeTask):
+            continue
         assert t.state_dim == 9, name
         assert t.action_dim == 2, name
         assert set(t.layout) == {"xy", "vel", "goal", "xy_to_goal", "dist"}, name
+
+
+def test_cube_layout_and_dims():
+    t = og.TASKS["ogbench_cube_single"]
+    assert isinstance(t, og.CubeTask)
+    assert t.state_dim == 41  # qpos(21) + qvel(20)
+    assert t.action_dim == 5 and t.proprio_dim == 19 and t.action_repeat == 1
+    assert set(t.layout) == {"qpos", "qvel"}
 
 
 def test_all_tasks_registered():

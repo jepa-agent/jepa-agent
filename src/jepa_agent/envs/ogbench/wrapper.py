@@ -1,20 +1,20 @@
-"""OGBench point-maze AgentEnv.
+"""OGBench AgentEnv (point-maze and cube).
 
-Composes an OGBench MuJoCo point-maze behind :class:`BaseEnvWrapper`. Frames come
-from the maze's top-down ``rgb_array`` render; the state vector, restore, goal
-derivation, and success criterion live on the task object
-(:class:`jepa_agent.envs.ogbench.state.OGBenchPointMazeTask`).
+Composes an OGBench MuJoCo env behind :class:`BaseEnvWrapper`. Everything that
+differs between families — how the sim is built, the state vector, restore, goal
+derivation, success, per-substep tracking, and proprioception — lives on the task
+object (:class:`jepa_agent.envs.ogbench.state.OGBenchTask`), so this wrapper never
+branches on which env it is.
 
 The sim is built lazily on first use (``eval_state`` is a pure function, so reward
-callbacks in dataloader workers never boot MuJoCo). Each mmbench2 frame is one
-wrapper step = ``action_repeat`` env steps (4 for point mazes); the recorded
-observation's velocity block is the last env step's displacement, so the wrapper
-tracks the agent xy across the repeat to reproduce it. Restore reads the agent and
-goal xy from the state, sets the goal marker, and zeroes velocity — mid-episode
-states replay from rest, matching the dataset convention (episodes start at rest).
+callbacks in dataloader workers never boot MuJoCo). Each stored frame is one
+wrapper step = ``task.action_repeat`` env steps (4 for point mazes, 1 for cube);
+the task's ``pre_substep`` captures whatever it needs across the repeat (the point
+maze's velocity is the last env step's displacement). Restore writes the recorded
+state back into the sim; mid-episode states replay from that state.
 
-Proprioception is a zero placeholder: OGBench mazes have none, and the world
-models ablate it (``proprio_encoder: none``).
+Proprioception comes from the task (a zero placeholder for point mazes, the arm's
+19-dim vector for cube); the world models ablate it when absent.
 """
 
 import os
@@ -24,11 +24,11 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict
-from jepa_agent.envs.ogbench.state import TASKS, OGBenchPointMazeTask
+from jepa_agent.envs.ogbench.state import TASKS, OGBenchTask
 
 
 class OGBenchAgentEnv(BaseEnvWrapper):
-    """AgentEnv over one OGBench point-maze (CPU MuJoCo, single scene)."""
+    """AgentEnv over one OGBench env (CPU/GPU MuJoCo, single scene)."""
 
     SUPPORTED_SHIFT_AXES = frozenset()
 
@@ -36,7 +36,7 @@ class OGBenchAgentEnv(BaseEnvWrapper):
         self,
         task: str,
         image_size: int = 224,
-        action_repeat: int = 4,
+        action_repeat: int | None = None,
         max_episode_steps: int = 1000,
         shift: Any = None,
     ) -> None:
@@ -44,12 +44,13 @@ class OGBenchAgentEnv(BaseEnvWrapper):
         if task not in TASKS:
             raise ValueError(f"Unknown OGBench task '{task}'. Known: {sorted(TASKS)}")
         self.task = task
-        self._task: OGBenchPointMazeTask = TASKS[task]
+        self._task: OGBenchTask = TASKS[task]
         self.image_size = int(image_size)
-        # mmbench2 applies each action for 4 point-maze control steps (T=101 =
-        # the 400-step budget / 4, plus the reset frame); one wrapper step is one
-        # dataset frame.
-        self.action_repeat = int(action_repeat)
+        # One wrapper step is one dataset frame; the task fixes how many env steps
+        # that is (mmbench2 point mazes: 4; cube: 1). A config may still override.
+        self.action_repeat = (
+            self._task.action_repeat if action_repeat is None else int(action_repeat)
+        )
         self.max_episode_steps = int(max_episode_steps)
         self.action_dim = self._task.action_dim
         self._env: Any = None
@@ -62,20 +63,7 @@ class OGBenchAgentEnv(BaseEnvWrapper):
             # osmesa: software render; a safe default on headless nodes without a
             # working EGL. setdefault leaves an explicit MUJOCO_GL (e.g. egl) alone.
             os.environ.setdefault("MUJOCO_GL", "osmesa")
-            import gymnasium
-
-            import jepa_agent.envs.ogbench.tasks  # noqa: F401  (registers the maze ids)
-
-            # ob_type="states": cheap qpos obs, and set_goal only moves the
-            # visible target marker in this mode (used by restore).
-            self._env = gymnasium.make(
-                self._task.env_id,
-                render_mode="rgb_array",
-                ob_type="states",
-                width=self.image_size,
-                height=self.image_size,
-                max_episode_steps=self.max_episode_steps,
-            )
+            self._env = self._task.make_env(self.image_size, self.max_episode_steps)
         return self._env
 
     @property
@@ -102,7 +90,7 @@ class OGBenchAgentEnv(BaseEnvWrapper):
         return frame
 
     def _obs_dict(self) -> ObsDict:
-        return {"visual": self._frame(), "proprio": np.zeros(1, dtype=np.float32)}
+        return {"visual": self._frame(), "proprio": self._task.read_proprio(self._base)}
 
     # -- AgentEnv surface ---------------------------------------------------------
 
@@ -126,17 +114,17 @@ class OGBenchAgentEnv(BaseEnvWrapper):
             )
         frames, proprios, rewards, dones, states = [], [], [], [], []
         for action in actions:
-            reward_sum, done, prev_xy = 0.0, False, None
+            reward_sum, done, ctx = 0.0, False, None
             for _ in range(self.action_repeat):
-                prev_xy = np.asarray(self._base.get_xy(), dtype=np.float64)  # before this env step
+                ctx = self._task.pre_substep(self._base)  # before this env step
                 _obs, reward, terminated, truncated, _info = self.env.step(action)
                 reward_sum += float(np.asarray(reward))
                 done = done or bool(terminated) or bool(truncated)
             frames.append(self._frame())
-            proprios.append(np.zeros(1, dtype=np.float32))
+            proprios.append(self._task.read_proprio(self._base))
             rewards.append(reward_sum)
             dones.append(done)
-            states.append(self._task.build_state(self._base, prev_xy))
+            states.append(self._task.build_state(self._base, ctx))
         obses: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
         infos = {"state": np.stack(states)}
         return obses, np.asarray(rewards), np.asarray(dones), infos

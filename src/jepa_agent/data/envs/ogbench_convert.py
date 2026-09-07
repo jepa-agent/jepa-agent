@@ -49,7 +49,7 @@ def convert(
             raise FileExistsError(f"{out} is not empty (pass --overwrite)")
         shutil.rmtree(out)
     # _Collection is duck-typed on the task's state_dim/action_dim; the annotation
-    # names ManiSkillTask but OGBenchPointMazeTask satisfies the same shape.
+    # names ManiSkillTask but OGBenchTask satisfies the same shape.
     coll = _Collection(TASKS[env_name], env_name, out)  # type: ignore[arg-type]
     for regime in regimes:
         coll.add_regime(regime, raw_root / regime, task)
