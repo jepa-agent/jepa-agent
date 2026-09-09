@@ -26,6 +26,7 @@ class CEMPlanner(BasePlanner):
         preprocessor,
         action_spec,
         wandb_run=None,
+        precision="fp32",
     ):
         super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
         self.horizon_fs_actions = horizon_fs_actions
@@ -33,6 +34,7 @@ class CEMPlanner(BasePlanner):
         self.num_samples = num_samples
         self.var_scale = var_scale
         self.opt_steps = opt_steps
+        self._init_acceleration(precision=precision)
 
     def init_mu_sigma(self, n_evals, warm_start=None):
         """warm_start: (B, T, action_dim); truncated to horizon_fs_actions when
@@ -81,12 +83,13 @@ class CEMPlanner(BasePlanner):
                     + mu[traj]
                 )
                 action[0] = mu[traj]  # optional: make the first one mu itself
-                with torch.no_grad():
+                with torch.no_grad(), self._amp():
                     i_z_obses = self.wm.encoder.split(
                         self.wm.rollout(obs_0=cur_trans_obs_0, act=action)
                     )
 
-                loss = self.objective_fn(i_z_obses, cur_z_obs_g, step=step)
+                # Ranking in fp32 — bf16 rounding must not swap near-tied top-k samples.
+                loss = self.objective_fn(self._fp32(i_z_obses), cur_z_obs_g, step=step)
                 topk_idx = torch.argsort(loss)[: self.topk]
                 topk_action = action[topk_idx]
                 losses.append(loss[topk_idx[0]].item())

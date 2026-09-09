@@ -29,6 +29,7 @@ class GDPlanner(BasePlanner):
         use_cosine_scheduler=True,
         scheduler_eta_min=0.0,
         adamw_weight_decay=0.01,
+        precision="fp32",
     ):
         super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
         self.horizon_fs_actions = horizon_fs_actions
@@ -40,6 +41,7 @@ class GDPlanner(BasePlanner):
         self.use_cosine_scheduler = use_cosine_scheduler
         self.scheduler_eta_min = scheduler_eta_min
         self.adamw_weight_decay = adamw_weight_decay
+        self._init_acceleration(precision=precision)
 
     def init_actions(self, n_evals, warm_start=None):
         """Initialize, extend, or truncate actions to (b, horizon_fs_actions,
@@ -98,8 +100,13 @@ class GDPlanner(BasePlanner):
 
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
-            i_z_obses = self.wm.encoder.split(self.wm.rollout(obs_0=trans_obs_0, act=actions))
-            loss = self.objective_fn(i_z_obses, z_obs_g, step=step)  # (n_evals, )
+            with self._amp():
+                i_z_obses = self.wm.encoder.split(
+                    self.wm.rollout(obs_0=trans_obs_0, act=actions)
+                )
+            # Objective/gradient in fp32 — bf16 rounding must not skew the descent
+            # direction. .float() stays differentiable, so backward() is unaffected.
+            loss = self.objective_fn(self._fp32(i_z_obses), z_obs_g, step=step)  # (n_evals,)
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
             total_loss.backward()
             optimizer.step()

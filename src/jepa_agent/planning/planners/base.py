@@ -8,6 +8,8 @@ loop, no env, no evaluator. Env feedback reaches a planner only through the
 evaluated in the env by the eval layer, once per episode.
 """
 
+import contextlib
+import logging
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -20,6 +22,8 @@ from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.objectives import ObjectiveFn
+
+log = logging.getLogger(__name__)
 
 
 class BasePlanner(ABC):
@@ -49,6 +53,38 @@ class BasePlanner(ABC):
         self.logging_prefix = "plan_0"
         #: appended to per-replan log names — the per-sample protocol sets "_s<i>"
         self.logging_suffix = ""
+        self.precision = "fp32"
+
+    def _init_acceleration(self, precision: str = "fp32") -> None:
+        """Opt-in bf16 autocast: a planner calls this explicitly from its own
+        constructor (never via forwarded ``**kwargs``), so a planner that never
+        calls it can't be switched to bf16 by an unrelated keyword argument."""
+        if precision not in ("fp32", "bf16"):
+            raise ValueError(f"precision must be fp32|bf16, got {precision!r}")
+        self.precision = precision
+        if precision == "bf16" and torch.device(self.device).type != "cuda":
+            log.warning(
+                "%s: precision=bf16 has no effect off-CUDA (device=%s); running fp32.",
+                type(self).__name__,
+                self.device,
+            )
+
+    def _amp(self) -> contextlib.AbstractContextManager:
+        """Autocast context for the rollout when precision='bf16' (CUDA only).
+        A no-op context otherwise, so callers can wrap the rollout unconditionally."""
+        if (
+            self.precision == "bf16"
+            and torch.cuda.is_available()
+            and torch.device(self.device).type == "cuda"
+        ):
+            return torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        return contextlib.nullcontext()
+
+    @staticmethod
+    def _fp32(z_dct: dict[str, torch.Tensor | None]) -> dict[str, torch.Tensor | None]:
+        """Cast latents to fp32 before the objective/ranking runs on them — bf16
+        rounding must never swap near-tied candidates or skew a gradient."""
+        return {k: (v.float() if v is not None else None) for k, v in z_dct.items()}
 
     def _begin_plan(self, step: int | None) -> None:
         """Per-replan log naming: ``plan_<step><suffix>``."""

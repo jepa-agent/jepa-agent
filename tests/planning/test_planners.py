@@ -167,3 +167,67 @@ def test_planners_freeze_the_world_model():
     planner = make_gd()
     assert not planner.wm.training
     assert all(not p.requires_grad for p in planner.wm.parameters())
+
+
+def make_cem(**overrides):
+    kwargs = dict(
+        horizon_fs_actions=3,
+        topk=5,
+        num_samples=40,
+        var_scale=1.0,
+        opt_steps=20,
+        wm=ph.LinearWorldModel(),
+        objective_fn=create_objective_fn(alpha=1.0, base=1.0, mode="last"),
+        preprocessor=ph.make_preprocessor(),
+        action_spec=ph.make_action_spec(),
+    )
+    kwargs.update(overrides)
+    return CEMPlanner(**kwargs)
+
+
+@pytest.mark.parametrize("factory", [make_gd, make_cem])
+def test_planner_rejects_invalid_precision(factory):
+    with pytest.raises(ValueError, match="precision"):
+        factory(precision="fp16")
+
+
+@pytest.mark.parametrize("factory", [make_gd, make_cem])
+def test_planner_bf16_off_cuda_warns_once_and_still_runs(factory, caplog):
+    """precision='bf16' has no CUDA to autocast on in this test process — it must
+    warn (not silently no-op forever unnoticed) and still plan correctly in fp32."""
+    torch.manual_seed(0)
+    planner = factory(precision="bf16")
+    with caplog.at_level("WARNING"):
+        actions, action_len = planner.plan(
+            make_context([[0.0, 0.0]]), ObsGoal(make_obs([[0.5, 0.0]]))
+        )
+    assert any("bf16 has no effect off-CUDA" in r.message for r in caplog.records)
+    assert np.all(action_len == np.inf)
+    assert actions.shape[0] == 1
+
+
+def test_gd_bf16_still_converges_to_goal():
+    """Same scenario as test_gd_converges_to_goal, precision='bf16' — off-CUDA this
+    is a no-op fallback to fp32, so the result must match exactly."""
+    torch.manual_seed(0)
+    starts = [[0.0, 0.0], [0.5, -0.5]]
+    goals = [[1.0, 0.0], [0.0, 1.0]]
+    planner = make_gd(precision="bf16")
+    actions, action_len = planner.plan(make_context(starts), ObsGoal(make_obs(goals)))
+    assert actions.shape == (2, 4, 2)
+    assert np.all(action_len == np.inf)
+    finals = torch.tensor(starts) + actions.detach().sum(dim=1)
+    assert torch.allclose(finals, torch.tensor(goals), atol=0.1)
+
+
+def test_cem_bf16_still_converges_to_goal():
+    """Same scenario as test_cem_converges_to_goal, precision='bf16'."""
+    torch.manual_seed(0)
+    starts = [[0.0, 0.0]]
+    goals = [[0.8, -0.4]]
+    planner = make_cem(precision="bf16")
+    actions, action_len = planner.plan(make_context(starts), ObsGoal(make_obs(goals)))
+    assert actions.shape == (1, 3, 2)
+    assert np.all(action_len == np.inf)
+    finals = torch.tensor(starts) + actions.sum(dim=1)
+    assert torch.allclose(finals, torch.tensor(goals), atol=0.3)
