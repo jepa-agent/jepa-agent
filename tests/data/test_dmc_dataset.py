@@ -1,10 +1,11 @@
 import json
 
 import pytest
-import torch
 
-from jepa_agent.data.envs.dmc import DMControlDataset, load_dmc_slice_train_val
-from jepa_agent.data.traj_dataset import TrajSubset
+torch = pytest.importorskip("torch")
+
+from jepa_agent.data.envs.dmc import DMControlDataset, load_dmc_slice_train_val  # noqa: E402
+from jepa_agent.data.traj_dataset import TrajSubset  # noqa: E402
 
 
 def _write_collection(path, episodes=4, steps=6, size=8):
