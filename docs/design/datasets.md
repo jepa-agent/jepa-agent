@@ -23,7 +23,7 @@ recorded nowhere:
 | point_maze | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth` or one file per frame | = state | none |
 | maniskill (#16) | `states.pth`, `actions.pth`, `proprio.pth`, `rewards.pth`, `seq_lengths.pth`, padded to 128/16 wide | `obses/episode_XXX.pth` | zeros(1) | `manifest.json` schema 2 |
 | metaworld (#18) | `states.pth`, `actions.pth`, `proprios.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth`, optional `obses_<cam>/`, `depths_<cam>/` | separate file | none |
-| DMC reacher | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXXXXX.pth` | = state | `manifest.json` DMC v1 |
+| DMC tasks | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXXXXX.pth` | = state | `manifest.json` DMC v1 |
 
 The conventions that differ silently: whether `action[t]` is the action taken
 from frame `t` or into it; what the last real step holds; how many control

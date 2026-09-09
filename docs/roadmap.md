@@ -42,9 +42,10 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       out; validated instead by a fresh training + planning reproduction —
       [projects/adajepa/reproduction.md](../projects/adajepa/reproduction.md)]
 - [x] Preserve upstream MIT notices on ported files (DINO-WM lineage)
-- [x] Add DM Control `reacher/hard` as a visual-state-goal environment, with a
-      clean qpos/qvel state, hidden native target, deterministic collection,
-      and an `[envs-dmc]` extra ([docs/envs/dmc.md](envs/dmc.md))
+- [x] Add DM Control `reacher/hard`, `cartpole/swingup`, and
+      `ball_in_cup/catch` as visual-state-goal environments, with clean
+      qpos/qvel state, deterministic collection, and an `[envs-dmc]` extra
+      ([docs/envs/dmc.md](envs/dmc.md))
 
 Out of scope: the wall env (upstream release is broken — missing data module;
 recover from PLDM only when someone needs it) and the deformable/FleX env

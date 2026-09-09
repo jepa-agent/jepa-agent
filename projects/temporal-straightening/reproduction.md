@@ -146,6 +146,7 @@ episode, 84 x 84 pixels, and seed 42. The output path must not exist yet.
 
 ```bash
 uv run python scripts/collect_dmc.py \
+  --env dmc_reacher_hard \
   --output "$DATASET_DIR/dmc/reacher_hard" \
   --episodes 3000 --steps 100 --image-size 84 \
   --action-repeat 2 --seed 42 --workers 8
@@ -201,3 +202,6 @@ below 0.05 metres.
 Doubling the goal distance lowers GD success by 16 points and MPC success by
 9.3 points. At 50 steps, replanning is 10 points better than the open-loop
 planner. Each mean covers three seeds and 150 goals.
+
+The Cartpole and Ball-in-Cup configs use the same model and data path, but they
+have only been smoke-tested. No benchmark results are reported for them yet.

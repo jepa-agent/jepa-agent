@@ -1,12 +1,14 @@
 """Collect random-policy trajectories from a DM Control environment.
 
-Currently supported: ``dmc_reacher_hard``. The output is consumed by
+Supported tasks: ``dmc_reacher_hard``, ``dmc_cartpole_swingup``, and
+``dmc_ball_in_cup_catch``. The output is consumed by
 ``jepa_agent.data.envs.dmc.DMControlDataset``.
 
 Example::
 
     MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
-      python scripts/collect_dmc.py --output "$DATASET_DIR/dmc/reacher_hard" \
+      python scripts/collect_dmc.py --env dmc_reacher_hard \
+      --output "$DATASET_DIR/dmc/reacher_hard" \
       --episodes 3000 --steps 100 --workers 8
 
 The output directory must not already exist. The manifest is written last, so
@@ -30,19 +32,12 @@ import numpy as np
 import torch
 
 from jepa_agent.data.envs.dmc import FORMAT
-from jepa_agent.envs.dmc.spec import (
-    ACTION_DIM,
-    DOMAIN,
-    ENV_NAME,
-    FINGERTIP_SUCCESS_DIST,
-    JOINT_SUCCESS_DIST,
-    STATE_DIM,
-    TASK,
-)
+from jepa_agent.envs.dmc.spec import TASK_SPECS, get_task_spec
 
 
 @dataclass(frozen=True)
 class CollectConfig:
+    env_name: str
     render_size: int
     action_repeat: int
     render_backend: str
@@ -54,12 +49,12 @@ def _make_env(cfg: CollectConfig) -> Any:
     if cfg.render_backend in {"egl", "osmesa"}:
         os.environ.setdefault("PYOPENGL_PLATFORM", cfg.render_backend)
 
-    from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv
+    from jepa_agent.envs.registration import make_env
 
-    return DMCReacherAgentEnv(
+    return make_env(
+        cfg.env_name,
         render_size=cfg.render_size,
         action_repeat=cfg.action_repeat,
-        hide_target=True,
     )
 
 
@@ -72,8 +67,8 @@ def _collect_episode(
     rng = np.random.RandomState(seed + 1)
 
     frames = np.empty((steps, env.render_size, env.render_size, 3), dtype=np.uint8)
-    states = np.empty((steps, STATE_DIM), dtype=np.float32)
-    actions = np.empty((steps, ACTION_DIM), dtype=np.float32)
+    states = np.empty((steps, env.state_dim), dtype=np.float32)
+    actions = np.empty((steps, env.action_dim), dtype=np.float32)
     for t in range(steps):
         action = rng.uniform(env.action_min, env.action_max).astype(np.float32)
         frames[t] = obs["visual"]
@@ -106,6 +101,7 @@ def _collect_chunk(
 
 def collect(
     output: Path,
+    env_name: str,
     episodes: int,
     steps: int,
     image_size: int,
@@ -124,18 +120,20 @@ def collect(
         raise ValueError("action_repeat must be positive")
     if workers < 1:
         raise ValueError("workers must be positive")
+    spec = get_task_spec(env_name)
     output.mkdir(parents=True, exist_ok=False)
     (output / "obses").mkdir()
 
     cfg = CollectConfig(
+        env_name=env_name,
         render_size=image_size,
         action_repeat=action_repeat,
         render_backend=render_backend,
         output=str(output.resolve()),
     )
     jobs = [(episode, seed + episode, steps) for episode in range(episodes)]
-    states = np.empty((episodes, steps, STATE_DIM), dtype=np.float32)
-    actions = np.empty((episodes, steps, ACTION_DIM), dtype=np.float32)
+    states = np.empty((episodes, steps, spec.state_dim), dtype=np.float32)
+    actions = np.empty((episodes, steps, spec.action_dim), dtype=np.float32)
 
     collected = 0
 
@@ -173,8 +171,8 @@ def collect(
     manifest = {
         "format": FORMAT,
         "created": datetime.now(UTC).isoformat(),
-        "env_name": ENV_NAME,
-        "suite": {"domain": DOMAIN, "task": TASK},
+        "env_name": spec.env_name,
+        "suite": {"domain": spec.domain, "task": spec.task},
         "versions": {
             "jepa_agent": version("jepa-agent"),
             "dm_control": version("dm-control"),
@@ -182,14 +180,8 @@ def collect(
         },
         "episodes": episodes,
         "steps_per_episode": steps,
-        "state_layout": {"qpos": [0, 2], "qvel": [2, 4]},
-        "goal": {
-            "type": "visual_state",
-            "criterion": "wrapped_joint_and_fingertip",
-            "joint_distance_lt": JOINT_SUCCESS_DIST,
-            "fingertip_distance_lt": FINGERTIP_SUCCESS_DIST,
-            "velocities_affect_success": False,
-        },
+        "state_layout": spec.state_layout,
+        "goal": spec.goal_contract,
         "frames": {
             "shape": [image_size, image_size, 3],
             "layout": "HWC",
@@ -199,8 +191,8 @@ def collect(
             "action": "outgoing",
             "action_boundary": "sampled",
             "control_steps_per_frame": action_repeat,
-            "proprio": {"source": "state", "slice": [0, 4]},
-            "native_target_visible": False,
+            "proprio": {"source": "state", "slice": [0, spec.state_dim]},
+            "native_target_visible": spec.native_target_visible,
         },
         "collector": {
             "render_size": cfg.render_size,
@@ -217,6 +209,12 @@ def collect(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--env",
+        dest="env_name",
+        choices=sorted(TASK_SPECS),
+        default="dmc_reacher_hard",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--episodes", type=int, default=3000)
     parser.add_argument("--steps", type=int, default=100)

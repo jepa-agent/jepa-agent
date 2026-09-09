@@ -8,10 +8,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
-- DM Control `reacher/hard` as `dmc_reacher_hard`: arbitrary rendered arm-pose
-  goals with the native target hidden, restorable qpos/qvel state, pinned
-  joint/fingertip success criteria, dynamics shifts, Hydra env/dataset configs,
-  an `envs-dmc` extra, and a random-policy collection script/loader.
+- DM Control `reacher/hard`, `cartpole/swingup`, and `ball_in_cup/catch` as
+  visual-state-goal environments: restorable qpos/qvel state, task-specific
+  success criteria, dynamics shifts, Hydra env/dataset and
+  temporal-straightening configs, an `envs-dmc` extra, and one random-policy
+  collection script/loader. Reacher's native target is hidden.
 - `docs/design/datasets.md`: the design for one trajectory-collection layout
   shared by every environment (manifest with explicit conventions, one loader
   over a per-env spec, one memory-mapped safetensors file per collection, states as

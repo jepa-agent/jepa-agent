@@ -3,8 +3,8 @@
 Layout::
 
     manifest.json
-    states.pth          # (E, T, 4), qpos || qvel
-    actions.pth         # (E, T, 2), outgoing actions
+    states.pth          # (E, T, state_dim), qpos || qvel
+    actions.pth         # (E, T, action_dim), outgoing actions
     seq_lengths.pth     # (E,)
     obses/episode_000000.pth  # (T, H, W, 3), uint8
 """
@@ -19,15 +19,7 @@ import torch
 from einops import rearrange
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset, get_train_val_sliced
-from jepa_agent.envs.dmc.spec import (
-    ACTION_DIM,
-    DOMAIN,
-    ENV_NAME,
-    FINGERTIP_SUCCESS_DIST,
-    JOINT_SUCCESS_DIST,
-    STATE_DIM,
-    TASK,
-)
+from jepa_agent.envs.dmc.spec import get_task_spec
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +36,7 @@ class DMControlDataset(TrajDataset):
         transform: Callable | None = None,
         normalize_action: bool = False,
         action_repeat: int = 2,
+        env_name: str | None = None,
     ) -> None:
         self.data_path = Path(data_path)
         self.transform = transform
@@ -56,41 +49,48 @@ class DMControlDataset(TrajDataset):
                 f"Unsupported DM Control collection format {self.manifest.get('format')!r}; "
                 f"expected {FORMAT!r}"
             )
-        if self.manifest.get("env_name") != ENV_NAME:
-            raise ValueError(
-                f"Collection is for {self.manifest.get('env_name')!r}, expected {ENV_NAME!r}"
-            )
+        manifest_env_name = self.manifest.get("env_name")
+        if env_name is not None and manifest_env_name != env_name:
+            raise ValueError(f"Collection is for {manifest_env_name!r}, expected {env_name!r}")
+        if not isinstance(manifest_env_name, str):
+            raise ValueError(f"Collection has invalid environment name: {manifest_env_name!r}")
+        spec = get_task_spec(manifest_env_name)
         suite = self.manifest.get("suite", {})
-        if suite != {"domain": DOMAIN, "task": TASK}:
+        if suite != {"domain": spec.domain, "task": spec.task}:
             raise ValueError(f"Collection has incompatible DM Control task identity: {suite!r}")
+        if self.manifest.get("state_layout") != spec.state_layout:
+            raise ValueError(
+                f"Collection has incompatible state layout: {self.manifest.get('state_layout')!r}"
+            )
         conventions = self.manifest.get("conventions", {})
         if conventions.get("control_steps_per_frame") != action_repeat:
             raise ValueError(
                 "Collection action_repeat mismatch: manifest has "
                 f"{conventions.get('control_steps_per_frame')!r}, expected {action_repeat}"
             )
-        if conventions.get("native_target_visible") is not False:
-            raise ValueError("Collection must use hidden native reacher targets")
-        goal = self.manifest.get("goal", {})
-        expected_goal = {
-            "type": "visual_state",
-            "criterion": "wrapped_joint_and_fingertip",
-            "joint_distance_lt": JOINT_SUCCESS_DIST,
-            "fingertip_distance_lt": FINGERTIP_SUCCESS_DIST,
-            "velocities_affect_success": False,
-        }
-        if goal != expected_goal:
-            raise ValueError(f"Collection has incompatible goal contract: {goal!r}")
+        if conventions.get("native_target_visible") is not spec.native_target_visible:
+            raise ValueError("Collection has incompatible native-target visibility")
+        expected_proprio = {"source": "state", "slice": [0, spec.state_dim]}
+        if conventions.get("proprio") != expected_proprio:
+            raise ValueError(
+                f"Collection has incompatible proprio convention: {conventions.get('proprio')!r}"
+            )
+        if self.manifest.get("goal", {}) != spec.goal_contract:
+            raise ValueError(
+                f"Collection has incompatible goal contract: {self.manifest.get('goal')!r}"
+            )
 
         states = torch.load(self.data_path / "states.pth", map_location="cpu", weights_only=True)
         actions = torch.load(self.data_path / "actions.pth", map_location="cpu", weights_only=True)
         seq_lengths = torch.load(
             self.data_path / "seq_lengths.pth", map_location="cpu", weights_only=True
         )
-        if states.ndim != 3 or states.shape[-1] != STATE_DIM:
-            raise ValueError(f"states must have shape (E, T, {STATE_DIM}), got {states.shape}")
-        if actions.ndim != 3 or actions.shape[-1] != ACTION_DIM:
-            raise ValueError(f"actions must have shape (E, T, {ACTION_DIM}), got {actions.shape}")
+        if states.ndim != 3 or states.shape[-1] != spec.state_dim:
+            raise ValueError(f"states must have shape (E, T, {spec.state_dim}), got {states.shape}")
+        if actions.ndim != 3 or actions.shape[-1] != spec.action_dim:
+            raise ValueError(
+                f"actions must have shape (E, T, {spec.action_dim}), got {actions.shape}"
+            )
         if states.shape[:2] != actions.shape[:2]:
             raise ValueError(
                 f"states/actions leading shapes differ: {states.shape[:2]} vs {actions.shape[:2]}"
@@ -107,10 +107,10 @@ class DMControlDataset(TrajDataset):
         self.actions = actions[:n].float()
         self.seq_lengths = seq_lengths[:n].long()
         self.proprios = self.states.clone()
-        self.action_dim = ACTION_DIM
-        self.state_dim = STATE_DIM
-        self.proprio_dim = STATE_DIM
-        log.info("Loaded %d DM Control reacher episodes from %s", n, self.data_path)
+        self.action_dim = spec.action_dim
+        self.state_dim = spec.state_dim
+        self.proprio_dim = spec.state_dim
+        log.info("Loaded %d %s episodes from %s", n, spec.env_name, self.data_path)
 
         if normalize_action:
             self.action_mean, self.action_std = self._mean_std(self.actions)
@@ -188,6 +188,7 @@ def load_dmc_slice_train_val(
     n_rollout: int | None = None,
     normalize_action: bool = True,
     action_repeat: int = 2,
+    env_name: str | None = None,
     split_ratio: float = 0.9,
     num_hist: int = 0,
     num_pred: int = 0,
@@ -199,6 +200,7 @@ def load_dmc_slice_train_val(
         transform=transform,
         normalize_action=normalize_action,
         action_repeat=action_repeat,
+        env_name=env_name,
     )
     train, valid, train_slices, valid_slices = get_train_val_sliced(
         traj_dataset=dset,

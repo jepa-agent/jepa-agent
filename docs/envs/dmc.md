@@ -1,94 +1,90 @@
-# DM Control reacher
+# DM Control visual-state goals
 
-The first DeepMind Control Suite integration is `reacher/hard`, exposed as
-`dmc_reacher_hard`. It uses the suite's two-link MuJoCo model and camera while
-following this repository's goal-observation protocol rather than the suite's
-native reward protocol.
+The DM Control integration supports three tasks. Each task uses the suite's
+MuJoCo model and camera, but planning targets a recorded future observation
+rather than the suite reward.
 
-| | |
-|---|---|
-| registry name | `dmc_reacher_hard` |
-| state | `[shoulder_angle, wrist_angle, shoulder_velocity, wrist_velocity]` (`physics.get_state()`) |
-| action | 2-D shoulder/wrist torque in `[-1, 1]`; one stored action spans `action_repeat=2` suite control steps by default |
-| observation | `visual` uint8 HWC (`render_size`, default 84), `proprio` = the 4-D state; the shared preprocessor resizes both dataset and live frames to the model input size |
-| shift axes | `dynamics` (`density_scale` scales arm/hand/finger mass and inertia; `damping_scale` scales joint damping) |
-| native target | hidden in pixels; `to_target` is not exposed in proprio |
-| dataset | `jepa_agent.data.envs.dmc`; collect with `scripts/collect_dmc.py` |
-| vectorization | `SyncVectorAgentEnv` only initially (`env.sync_only`) |
+| registry name | suite task | state (`qpos || qvel`) | action | success |
+|---|---|---:|---:|---|
+| `dmc_reacher_hard` | `reacher/hard` | 4-D | 2-D | joint and fingertip pose |
+| `dmc_cartpole_swingup` | `cartpole/swingup` | 4-D | 1-D | cart position and pole angle |
+| `dmc_ball_in_cup_catch` | `ball_in_cup/catch` | 8-D | 2-D | cup and ball positions |
+
+All actions lie in `[-1, 1]`. One stored action spans two suite control steps
+by default. Frames are HWC uint8 images at 84 x 84 pixels; the shared
+preprocessor resizes them to the model input size. These environments use
+`SyncVectorAgentEnv` because DM Control's render contexts are not fork-safe.
 
 ## Goal contract
 
-The agent receives an `ObsGoal`: a rendered goal frame plus the normal
-observation channels. As with PushT, TwoRoom, and PointMaze, that includes goal
-proprio when the model enables its proprio encoder; use
-`model/proprio_encoder=none` for a pixels-only goal experiment. The simulator
-separately binds the matching 4-D raw goal state for restoration and success
-scoring. No separate privileged-state field enters `Feedback`; for this simple
-task, however, the observable proprio channel contains the same qpos/qvel
-values when proprio is enabled.
+An `ObsGoal` contains a rendered goal frame and the normal observation
+channels. The matched temporal-straightening configs also include the full
+`qpos || qvel` state as proprioception for both current and goal observations.
+Use `model/proprio_encoder=none` for a pixels-only model.
 
-This makes the goal “make the arm look like this,” not “touch the suite's
-random red target.” The target geom is transparent and the suite's
-target-relative observation is omitted, so the current observation cannot leak
-a second goal. Dataset-segment goals are reachable by construction because the
-recorded outgoing actions connect the initial and goal frames.
+The simulator keeps the raw goal state separately for restoration and success
+scoring. Reacher's independently sampled red target is hidden, and its
+target-relative observation is omitted. Cartpole has no separate target.
+Ball-in-cup's target is fixed inside the moving cup, so it is part of the scene
+rather than an independent goal.
 
-## Success criterion
+Dataset-segment goals are reachable by construction: the recorded outgoing
+actions connect each initial frame to its goal frame.
 
-Let `delta_q` be the shortest wrapped angular difference for the shoulder and
-wrist, and let `tip(q)` be the standard two-link forward kinematics with both
-links of length 0.12 m.
+## Success criteria
 
-```
-success iff ||delta_q|| < 0.2 rad  AND  ||tip(goal_q) - tip(cur_q)|| < 0.05 m
-```
+Velocities are reported but do not affect success.
 
-Velocities do not affect success. Metrics report wrapped joint distance,
-fingertip distance, velocity distance, and a wrapped full-state distance. These
-thresholds are pinned by `tests/envs/test_dmc.py::TestSuccessCriterion`.
+- Reacher: wrapped two-joint distance below 0.2 radians and fingertip distance
+  below 0.05 m.
+- Cartpole: cart-position error below 0.1 m and wrapped pole-angle error below
+  0.1 radians.
+- Ball-in-cup: both cup-position and ball-position errors below 0.05 m.
+
+The thresholds are defined in `jepa_agent.envs.dmc.spec` and pinned by
+`tests/envs/test_dmc.py`.
 
 ## Collection
 
-The collector writes one HWC uint8 tensor per episode plus compact state/action
-tensors and a manifest. Row `t` contains frame/state `t` and the outgoing action
-that produces the next state. The manifest records the image geometry,
-`action_repeat`, state layout, seed, and target-visibility convention. Progress
-is appended to `collection_progress.jsonl`; training likewise writes
-`metrics.train.jsonl` independently of W&B.
+The collector writes one frame tensor per episode, compact state/action
+tensors, and a manifest. Row `t` holds frame/state `t` and the outgoing action
+that produces the next state. `manifest.json` is written last, and the output
+directory must not already exist.
 
 ```bash
 MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
   python scripts/collect_dmc.py \
-  --output "$DATASET_DIR/dmc/reacher_hard" \
+  --env dmc_cartpole_swingup \
+  --output "$DATASET_DIR/dmc/cartpole_swingup" \
+  --episodes 3000 --steps 100 --workers 8
+
+MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
+  python scripts/collect_dmc.py \
+  --env dmc_ball_in_cup_catch \
+  --output "$DATASET_DIR/dmc/ball_in_cup_catch" \
   --episodes 3000 --steps 100 --workers 8
 ```
 
-Use `MUJOCO_GL=osmesa` for CPU/headless collection. The output directory must
-not already exist, and `manifest.json` is written only after every episode and
-the low-dimensional tensors finish successfully.
+Use `dmc_reacher_hard` and `$DATASET_DIR/dmc/reacher_hard` for Reacher. Use
+`MUJOCO_GL=osmesa` on a CPU host with OSMesa installed. Collection progress is
+appended to `collection_progress.jsonl`.
 
-## Matched temporal-straightening experiment
+## Temporal-straightening configs
 
-The project configs `dmc_reacher` and `dmc_reacher_straighten` reproduce the
-headline DINOv2 patch-token comparison used for TwoRoom, PointMaze, and PushT:
-20 epochs, batch 32, frameskip 5, a channel projector, and proprio enabled. The
-baseline uses the reproduced protocol's `1e-6` encoder/projector learning rate;
-the straightened arm uses `1e-5` and adds `aggcos` curvature at weight 0.1.
+Each task has a DINOv2 patch-token baseline and an AggCos companion:
 
-```bash
-python projects/temporal-straightening/train.py --config-name=dmc_reacher
-python projects/temporal-straightening/train.py --config-name=dmc_reacher_straighten
-```
-
-Evaluate each checkpoint with both published planning protocols and held-out
-seeds 100, 101, and 102 (50 goals per seed):
+| task | baseline | AggCos |
+|---|---|---|
+| Reacher | `dmc_reacher` | `dmc_reacher_straighten` |
+| Cartpole | `dmc_cartpole` | `dmc_cartpole_straighten` |
+| Ball-in-cup | `dmc_ball_in_cup` | `dmc_ball_in_cup_straighten` |
 
 ```bash
-python projects/temporal-straightening/plan.py --config-name=plan_gd \
-  env=dmc_reacher_hard dataset=dmc_reacher_hard seed=100 ckpt_path=<checkpoint>
-python projects/temporal-straightening/plan.py --config-name=plan_mpc \
-  env=dmc_reacher_hard dataset=dmc_reacher_hard seed=100 ckpt_path=<checkpoint>
+python projects/temporal-straightening/train.py --config-name=dmc_cartpole
+python projects/temporal-straightening/train.py --config-name=dmc_ball_in_cup
 ```
 
-See the [reproduction guide](../../projects/temporal-straightening/reproduction.md#dm-control-reacher-baseline)
-for the exact commands and measured baseline results.
+The new Cartpole and Ball-in-Cup paths have collection, loading, training, and
+planning smoke coverage only. No benchmark result is claimed for them. The
+[reproduction guide](../../projects/temporal-straightening/reproduction.md#dm-control-reacher-baseline)
+contains the full Reacher run and measured results.

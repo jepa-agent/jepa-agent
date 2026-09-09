@@ -124,3 +124,28 @@ def test_dmc_reacher_arms_compose():
     assert cfg.training.encoder_lr == 1e-5
     curvature = cfg.model.regularizers.curvature
     assert curvature.mode == "aggcos" and curvature.weight == 0.1
+
+
+@pytest.mark.parametrize(
+    ("baseline", "straightened", "env_name"),
+    [
+        ("dmc_cartpole", "dmc_cartpole_straighten", "dmc_cartpole_swingup"),
+        ("dmc_ball_in_cup", "dmc_ball_in_cup_straighten", "dmc_ball_in_cup_catch"),
+    ],
+)
+def test_new_dmc_arms_compose(baseline, straightened, env_name):
+    cfg = make_cfg(baseline)
+    assert cfg.env.name == cfg.dataset.env_name == env_name
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.dmc.load_dmc_slice_train_val"
+    assert cfg.frameskip == 5
+    assert cfg.training.epochs == 20 and cfg.training.batch_size == 32
+    assert cfg.training.encoder_lr == 1e-6
+    assert cfg.model.encoder.projector == "channel"
+    assert cfg.model.proprio_encoder is not None
+    assert cfg.model.regularizers == {}
+
+    cfg = make_cfg(straightened)
+    assert cfg.env.name == cfg.dataset.env_name == env_name
+    assert cfg.training.encoder_lr == 1e-5
+    curvature = cfg.model.regularizers.curvature
+    assert curvature.mode == "aggcos" and curvature.weight == 0.1

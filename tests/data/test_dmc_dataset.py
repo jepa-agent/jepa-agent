@@ -6,13 +6,19 @@ torch = pytest.importorskip("torch")
 
 from jepa_agent.data.envs.dmc import DMControlDataset, load_dmc_slice_train_val  # noqa: E402
 from jepa_agent.data.traj_dataset import TrajSubset  # noqa: E402
+from jepa_agent.envs.dmc.spec import get_task_spec  # noqa: E402
 
 
-def _write_collection(path, episodes=4, steps=6, size=8):
+def _write_collection(path, env_name="dmc_reacher_hard", episodes=4, steps=6, size=8):
+    spec = get_task_spec(env_name)
     path.mkdir()
     (path / "obses").mkdir()
-    states = torch.arange(episodes * steps * 4, dtype=torch.float32).reshape(episodes, steps, 4)
-    actions = torch.linspace(-1, 1, episodes * steps * 2).reshape(episodes, steps, 2)
+    states = torch.arange(episodes * steps * spec.state_dim, dtype=torch.float32).reshape(
+        episodes, steps, spec.state_dim
+    )
+    actions = torch.linspace(-1, 1, episodes * steps * spec.action_dim).reshape(
+        episodes, steps, spec.action_dim
+    )
     torch.save(states, path / "states.pth")
     torch.save(actions, path / "actions.pth")
     torch.save(torch.full((episodes,), steps), path / "seq_lengths.pth")
@@ -23,19 +29,15 @@ def _write_collection(path, episodes=4, steps=6, size=8):
         json.dumps(
             {
                 "format": "jepa_agent.dmc.v1",
-                "env_name": "dmc_reacher_hard",
-                "suite": {"domain": "reacher", "task": "hard"},
-                "goal": {
-                    "type": "visual_state",
-                    "criterion": "wrapped_joint_and_fingertip",
-                    "joint_distance_lt": 0.2,
-                    "fingertip_distance_lt": 0.05,
-                    "velocities_affect_success": False,
-                },
+                "env_name": spec.env_name,
+                "suite": {"domain": spec.domain, "task": spec.task},
+                "state_layout": spec.state_layout,
+                "goal": spec.goal_contract,
                 "frames": {"shape": [size, size, 3]},
                 "conventions": {
                     "control_steps_per_frame": 2,
-                    "native_target_visible": False,
+                    "proprio": {"source": "state", "slice": [0, spec.state_dim]},
+                    "native_target_visible": spec.native_target_visible,
                 },
             }
         )
@@ -81,3 +83,26 @@ def test_dmc_dataset_rejects_action_repeat_drift(tmp_path) -> None:
     _write_collection(tmp_path / "dmc")
     with pytest.raises(ValueError, match="action_repeat mismatch"):
         DMControlDataset(str(tmp_path / "dmc"), action_repeat=4)
+
+
+@pytest.mark.parametrize(
+    ("env_name", "state_dim", "action_dim"),
+    [
+        ("dmc_reacher_hard", 4, 2),
+        ("dmc_cartpole_swingup", 4, 1),
+        ("dmc_ball_in_cup_catch", 8, 2),
+    ],
+)
+def test_dmc_dataset_uses_task_dimensions(tmp_path, env_name, state_dim, action_dim) -> None:
+    _write_collection(tmp_path / "dmc", env_name=env_name)
+    dset = DMControlDataset(str(tmp_path / "dmc"), env_name=env_name)
+    obs, actions, states, _info = dset[0]
+    assert obs["proprio"].shape == (6, state_dim)
+    assert states.shape == (6, state_dim)
+    assert actions.shape == (6, action_dim)
+
+
+def test_dmc_dataset_rejects_wrong_task(tmp_path) -> None:
+    _write_collection(tmp_path / "dmc", env_name="dmc_cartpole_swingup")
+    with pytest.raises(ValueError, match="expected 'dmc_reacher_hard'"):
+        DMControlDataset(str(tmp_path / "dmc"), env_name="dmc_reacher_hard")

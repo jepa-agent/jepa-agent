@@ -1,4 +1,5 @@
 _target_: jepa_agent.data.envs.dmc.load_dmc_slice_train_val
+env_name: dmc_reacher_hard
 n_rollout: null
 normalize_action: true
 action_repeat: ${env.kwargs.action_repeat}
