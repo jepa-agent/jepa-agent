@@ -45,8 +45,7 @@ success iff ||delta_q|| < 0.2 rad  AND  ||tip(goal_q) - tip(cur_q)|| < 0.05 m
 
 Velocities do not affect success. Metrics report wrapped joint distance,
 fingertip distance, velocity distance, and a wrapped full-state distance. These
-thresholds preserve the prior `yolo-jepa` reacher planning criterion and are
-pinned by `tests/envs/test_dmc.py::TestSuccessCriterion`.
+thresholds are pinned by `tests/envs/test_dmc.py::TestSuccessCriterion`.
 
 ## Collection
 
@@ -90,3 +89,6 @@ python projects/temporal-straightening/plan.py --config-name=plan_gd \
 python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   env=dmc_reacher_hard dataset=dmc_reacher_hard seed=100 ckpt_path=<checkpoint>
 ```
+
+See the [reproduction guide](../../projects/temporal-straightening/reproduction.md#dm-control-reacher-baseline)
+for the exact commands and measured baseline results.

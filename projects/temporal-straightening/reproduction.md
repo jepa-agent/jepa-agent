@@ -117,3 +117,87 @@ report λ=1e-3 on wall, λ=1e-2 on medium, and λ=1e-1 on umaze/pusht, per its
 
 The paper's conclusion holds: straightening improves planning success in
 every env — wall MPC 70.7 → 94.0, umaze MPC 82.0 → 98.7, medium MPC 83.3 → 98.0 (GD 62.7 → 78.7), pusht MPC 38.0 → 42.0. On top of that, fixing the causal-masking error (one-token predictor sizing, see CHANGELOG) lifts both arms well above the paper's global rows.
+
+## DM Control Reacher baseline
+
+This is a new `reacher/hard` result, not a checkpoint released by DINO-WM. We
+trained the DINO-WM-style baseline in this repository: frozen DINOv2-S/14 patch
+features, a trainable 8-channel projector, and the ViT dynamics predictor. It
+uses no curvature loss, including AggCos.
+
+The environment hides DM Control's red target. A goal is the state reached by
+replaying a held-out dataset segment 25 or 50 environment steps long. The
+matched config gives the model current and goal images plus the usual 4-D joint
+proprioception; it never exposes the suite's native `to_target` observation.
+The simulator state restores the episode and scores success. One environment
+step repeats an action for two native DM Control steps.
+
+Install the required packages:
+
+```bash
+uv sync --frozen --extra envs-dmc --extra train --extra eval
+export MUJOCO_GL=egl
+export DATASET_DIR=/path/to/data
+export RUN_DIR=/path/to/dmc-reacher-run
+```
+
+Collect the dataset used here: 3,000 random-action episodes, 100 frames per
+episode, 84 x 84 pixels, and seed 42. The output path must not exist yet.
+
+```bash
+uv run python scripts/collect_dmc.py \
+  --output "$DATASET_DIR/dmc/reacher_hard" \
+  --episodes 3000 --steps 100 --image-size 84 \
+  --action-repeat 2 --seed 42 --workers 8
+```
+
+Train for 20 epochs. The reported checkpoint used eight GPUs and a global
+batch size of 32.
+
+```bash
+uv run accelerate launch --multi_gpu --num_processes 8 --mixed_precision bf16 \
+  projects/temporal-straightening/train.py --config-name=dmc_reacher \
+  wandb.mode=disabled hydra.run.dir="$RUN_DIR"
+
+export CKPT="$RUN_DIR/checkpoints/model_20.pt"
+```
+
+Run both planners for 25- and 50-step goals. Each run evaluates 50 held-out
+goals. GD executes one open-loop plan; MPC replans after every five steps.
+
+```bash
+for horizon in 25 50; do
+  for seed in 100 101 102; do
+    uv run python projects/temporal-straightening/plan.py --config-name=plan_gd \
+      env=dmc_reacher_hard dataset=dmc_reacher_hard ckpt_path="$CKPT" \
+      seed="$seed" n_evals=50 goal_source=dset goal_H="$horizon" \
+      planner.horizon_env_steps="$horizon" \
+      agent.n_taken_env_steps="$horizon" max_replans=1 \
+      wandb.mode=disabled \
+      hydra.run.dir="$RUN_DIR/eval/h${horizon}/gd_seed${seed}"
+
+    uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
+      env=dmc_reacher_hard dataset=dmc_reacher_hard ckpt_path="$CKPT" \
+      seed="$seed" n_evals=50 goal_source=dset goal_H="$horizon" \
+      planner.horizon_env_steps="$horizon" \
+      agent.n_taken_env_steps=5 max_replans=20 \
+      wandb.mode=disabled \
+      hydra.run.dir="$RUN_DIR/eval/h${horizon}/mpc_seed${seed}"
+  done
+done
+```
+
+The result is `final_eval/success_rate` in each run's `logs.json`. Success
+requires both a wrapped joint error below 0.2 radians and a fingertip error
+below 0.05 metres.
+
+| goal distance | planner | seed 100 | seed 101 | seed 102 | mean |
+|---|---|---:|---:|---:|---:|
+| 25 steps | GD | 94% | 96% | 98% | 96.0% |
+| 25 steps | MPC | 98% | 100% | 100% | 99.3% |
+| 50 steps | GD | 82% | 78% | 80% | 80.0% |
+| 50 steps | MPC | 82% | 96% | 92% | 90.0% |
+
+Doubling the goal distance lowers GD success by 16 points and MPC success by
+9.3 points. At 50 steps, replanning is 10 points better than the open-loop
+planner. Each mean covers three seeds and 150 goals.
