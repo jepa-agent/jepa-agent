@@ -86,12 +86,18 @@ def openloop_rollout(
     num_past = [(num_hist, ""), (1, "_1framestart")]
 
     for idx in range(num_rollout):
-        valid_traj = False
+        if len(dset) == 0:
+            raise ValueError("open-loop rollout requires a non-empty dataset")
         start, horizon = 0, 0
         obs: dict[str, torch.Tensor] = {}
         act = torch.empty(0)
-        while not valid_traj:
-            traj_idx = np.random.randint(0, len(dset))  # noqa: NPY002
+        random_attempts = min(max(len(dset) * 2, 100), 1000)
+        for attempt in range(random_attempts + len(dset)):
+            traj_idx = (
+                np.random.randint(0, len(dset))  # noqa: NPY002
+                if attempt < random_attempts
+                else attempt - random_attempts
+            )
             obs, act, _state, _info = dset[traj_idx]
             act = act.to(device)
             if rand_start_end:
@@ -102,13 +108,21 @@ def openloop_rollout(
                 else:
                     start = 0
                 max_horizon = (obs["visual"].shape[0] - start - 1) // frameskip
-                if max_horizon > min_horizon:
-                    valid_traj = True
-                    horizon = np.random.randint(min_horizon, max_horizon + 1)  # noqa: NPY002
+                if max_horizon >= min_horizon:
+                    horizon = np.random.randint(  # noqa: NPY002
+                        min_horizon, max_horizon + 1
+                    )
+                    break
             else:
-                valid_traj = True
                 start = 0
                 horizon = (obs["visual"].shape[0] - 1) // frameskip
+                break
+        else:
+            required_frames = min_horizon * frameskip + 1
+            raise ValueError(
+                "open-loop rollout requires at least one trajectory with "
+                f"{required_frames} observations; dataset has no eligible trajectory"
+            )
 
         for k in obs:
             obs[k] = obs[k][start : start + horizon * frameskip + 1 : frameskip]

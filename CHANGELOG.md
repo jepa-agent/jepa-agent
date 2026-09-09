@@ -50,6 +50,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Fixed
 
+- Training-time open-loop rollout evaluation accepts trajectories at the exact
+  minimum length and raises a clear error when every trajectory is too short,
+  instead of retrying forever.
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
   all seven dims (saturating at ±1), so the loader had been slicing three real
