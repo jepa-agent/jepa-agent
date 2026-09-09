@@ -115,10 +115,12 @@ def test_dmc_reacher_arms_compose():
     assert cfg.dataset._target_ == "jepa_agent.data.envs.dmc.load_dmc_slice_train_val"
     assert cfg.frameskip == 5
     assert cfg.training.epochs == 20 and cfg.training.batch_size == 32
+    assert cfg.training.encoder_lr == 1e-6
     assert cfg.model.encoder.projector == "channel"
     assert cfg.model.proprio_encoder is not None
     assert cfg.model.regularizers == {}
 
     cfg = make_cfg("dmc_reacher_straighten")
+    assert cfg.training.encoder_lr == 1e-5
     curvature = cfg.model.regularizers.curvature
     assert curvature.mode == "aggcos" and curvature.weight == 0.1

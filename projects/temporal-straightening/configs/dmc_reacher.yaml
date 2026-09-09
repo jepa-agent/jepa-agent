@@ -9,6 +9,11 @@ defaults:
   - override /model/encoder: dino_channel
   - _self_
 
+# Match the reproduced DINO-channel baseline protocol. The straightened companion
+# intentionally keeps the base 1e-5 encoder/projector learning rate.
+training:
+  encoder_lr: 1e-6
+
 hydra:
   searchpath:
     - pkg://jepa_agent.configs

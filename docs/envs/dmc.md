@@ -73,8 +73,8 @@ the low-dimensional tensors finish successfully.
 The project configs `dmc_reacher` and `dmc_reacher_straighten` reproduce the
 headline DINOv2 patch-token comparison used for TwoRoom, PointMaze, and PushT:
 20 epochs, batch 32, frameskip 5, a channel projector, and proprio enabled. The
-straightened arm adds `aggcos` curvature at weight 0.1; every other training
-choice is shared.
+baseline uses the reproduced protocol's `1e-6` encoder/projector learning rate;
+the straightened arm uses `1e-5` and adds `aggcos` curvature at weight 0.1.
 
 ```bash
 python projects/temporal-straightening/train.py --config-name=dmc_reacher
