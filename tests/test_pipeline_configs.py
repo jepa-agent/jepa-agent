@@ -106,6 +106,25 @@ def test_env_group_point_maze(option, maze):
     assert cfg.dataset.data_path.endswith(option)
 
 
+def test_env_group_dmc_reacher_hard():
+    cfg = make_cfg(
+        "plan",
+        ["env=dmc_reacher_hard", "dataset=dmc_reacher_hard", "ckpt_path=/tmp/x.pt"],
+    )
+    assert cfg.env.name == "dmc_reacher_hard"
+    assert cfg.env.kwargs.action_repeat == 2
+    assert cfg.env.kwargs.render_size == 84
+    assert cfg.env.kwargs.hide_target is True
+    assert cfg.env.sync_only is True
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.dmc.load_dmc_slice_train_val"
+    assert cfg.dataset.action_repeat == cfg.env.kwargs.action_repeat == 2
+    assert cfg.dataset.data_path.endswith("dmc/reacher_hard")
+
+    train_cfg = make_cfg("train", ["env=dmc_reacher_hard", "dataset=dmc_reacher_hard"])
+    assert train_cfg.env.name == "dmc_reacher_hard"
+    assert train_cfg.dataset.transform.img_size == train_cfg.model.image_size == 224
+
+
 def test_shift_override():
     cfg = make_cfg(
         "plan",

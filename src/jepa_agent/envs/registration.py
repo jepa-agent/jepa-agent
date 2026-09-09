@@ -83,6 +83,12 @@ def _point_maze_medium_factory(maze: str = "medium", **kwargs: Any) -> AgentEnv:
     return PointMazeAgentEnv(maze=maze, **kwargs)
 
 
+def _dmc_reacher_hard_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv
+
+    return DMCReacherAgentEnv(**kwargs)
+
+
 # PushT and PushObj share the environment class; PushObj differs only in the
 # dataset/goal segments (and shape shifts) driven from configs.
 register_env("pusht", _pusht_factory)
@@ -91,6 +97,9 @@ register_env("pushobj", _pusht_factory)
 register_env("tworoom", _tworoom_factory)
 register_env("point_maze", _point_maze_factory)
 register_env("point_maze_medium", _point_maze_medium_factory)
+# DM Control does not expose a gymnasium surface; keep it in process initially
+# (its MuJoCo rendering contexts are not fork-safe).
+register_env("dmc_reacher_hard", _dmc_reacher_hard_factory)
 # ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering): SyncVectorAgentEnv only.
 for _ms_name in (
     "maniskill_pickcube",

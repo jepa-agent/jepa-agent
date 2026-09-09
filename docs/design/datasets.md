@@ -8,8 +8,9 @@ from #16 is the starting point; nothing else here is built.
 
 ## Why now
 
-Five loaders under `data/envs/` (`pusht`, `tworoom`, `point_maze`, and the
-ManiSkill and Meta-World ones in #16 and #18) each re-implement the same
+The environment-specific loaders under `data/envs/` (`pusht`, `tworoom`,
+`point_maze`, DMC, and the ManiSkill and Meta-World ones in #16 and #18) each
+re-implement the same
 methods: `get_seq_length`, `get_all_actions`, `get_frames`,
 `load_visual_frames`, padding-aware statistics, the per-frame-file variant.
 About 170 lines each, differing in file names and in conventions that are
@@ -22,6 +23,7 @@ recorded nowhere:
 | point_maze | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth` or one file per frame | = state | none |
 | maniskill (#16) | `states.pth`, `actions.pth`, `proprio.pth`, `rewards.pth`, `seq_lengths.pth`, padded to 128/16 wide | `obses/episode_XXX.pth` | zeros(1) | `manifest.json` schema 2 |
 | metaworld (#18) | `states.pth`, `actions.pth`, `proprios.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth`, optional `obses_<cam>/`, `depths_<cam>/` | separate file | none |
+| DMC reacher | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXXXXX.pth` | = state | `manifest.json` DMC v1 |
 
 The conventions that differ silently: whether `action[t]` is the action taken
 from frame `t` or into it; what the last real step holds; how many control
@@ -421,8 +423,8 @@ deleting the code it replaces:
 4. Converters bring point_maze and tworoom (tensor layouts, a manifest and a
    rename) and pusht (video store, statistics into the manifest) to schema 3;
    their loaders and the legacy adapters go.
-5. Converters from today's per-episode `.pth` files to the single
-   safetensors file; new collections write it directly.
+5. Converters from today's per-episode `.pth` files (including DMC v1) to the
+   single safetensors file; new collections write it directly.
 6. Publishing: card generation, `hf://` resolution, one public collection as
    the trial.
 7. LeRobot export, when someone needs it.

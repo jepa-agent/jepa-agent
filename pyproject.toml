@@ -17,8 +17,6 @@ dependencies = [
 ]
 
 # Optional extras are added together with the code that needs them (see docs/roadmap.md).
-# Still planned:
-#   envs-maze : gymnasium, mujoco>=3.2
 [project.optional-dependencies]
 envs-pusht = [
     "gymnasium>=1.0",
@@ -38,6 +36,11 @@ envs-tworoom = [
 envs-maze = [
     "gymnasium>=1.0",
     "mujoco>=3.2",
+]
+# DeepMind Control Suite tasks on modern MuJoCo.
+envs-dmc = [
+    "dm-control>=1.0.27",
+    "gymnasium>=1.0",
 ]
 # ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering — GPU nodes only).
 # cv2 comes as opencv-python-headless: the GUI build mani_skill declares is
@@ -69,7 +72,7 @@ data-mmbench2 = [
     "tensordict>=0.6",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,data-mmbench2,train,eval]"]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-dmc,envs-maniskill,data-mmbench2,train,eval]"]
 
 [dependency-groups]
 dev = [

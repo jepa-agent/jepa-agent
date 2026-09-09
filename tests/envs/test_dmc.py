@@ -1,0 +1,172 @@
+import numpy as np
+import pytest
+
+pytest.importorskip("dm_control")
+
+from jepa_agent.envs import AgentEnv, DynamicsShift, ShiftSpec
+from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv
+from jepa_agent.envs.dmc.spec import (
+    FINGERTIP_SUCCESS_DIST,
+    JOINT_SUCCESS_DIST,
+)
+from jepa_agent.envs.registration import make_env
+
+pytestmark = pytest.mark.env
+
+
+def test_reacher_identity_and_target_are_explicit() -> None:
+    env = DMCReacherAgentEnv(render_size=16)
+    try:
+        assert isinstance(env, AgentEnv)
+        assert env.action_dim == 2
+        np.testing.assert_array_equal(env.action_min, [-1.0, -1.0])
+        np.testing.assert_array_equal(env.action_max, [1.0, 1.0])
+        target_id = env.env.physics.model.name2id("target", "geom")
+        np.testing.assert_array_equal(env.env.physics.model.geom_rgba[target_id], [0, 0, 0, 0])
+    finally:
+        env.close()
+
+
+def test_random_visual_state_goals_are_deterministic_and_valid() -> None:
+    env = DMCReacherAgentEnv(render_size=16)
+    try:
+        init, goal = env.sample_random_init_goal_states(seed=7)
+        init_again, goal_again = env.sample_random_init_goal_states(seed=7)
+        np.testing.assert_array_equal(init, init_again)
+        np.testing.assert_array_equal(goal, goal_again)
+        assert init.shape == goal.shape == (4,)
+        assert -np.pi <= init[0] <= np.pi
+        wrist_id = env.env.physics.model.name2id("wrist", "joint")
+        wrist_lo, wrist_hi = env.env.physics.model.jnt_range[wrist_id]
+        assert wrist_lo <= init[1] <= wrist_hi
+        np.testing.assert_array_equal(init[2:], [0.0, 0.0])
+        assert not np.array_equal(init, goal)
+    finally:
+        env.close()
+
+
+@pytest.fixture(scope="module")
+def success_env():
+    env = DMCReacherAgentEnv(render_size=16)
+    yield env
+    env.close()
+
+
+class TestSuccessCriterion:
+    """Pose success: wrapped joint L2 < .2 rad and fingertip L2 < .05 m."""
+
+    def test_exact_pose_succeeds_despite_velocity(self, success_env) -> None:
+        goal = np.array([0.4, -0.8, 0.0, 0.0])
+        cur = np.array([0.4, -0.8, 8.0, -8.0])
+        result = success_env.eval_state(goal, cur)
+        assert result.success
+        assert result.metrics["joint_dist"] == pytest.approx(0.0)
+        assert result.metrics["fingertip_dist"] == pytest.approx(0.0)
+        assert result.metrics["velocity_dist"] > 0
+
+    def test_joint_threshold_is_strict(self, success_env) -> None:
+        goal = np.zeros(4)
+        inside = success_env.eval_state(goal, np.array([JOINT_SUCCESS_DIST - 1e-3, 0, 0, 0]))
+        outside = success_env.eval_state(goal, np.array([JOINT_SUCCESS_DIST + 1e-3, 0, 0, 0]))
+        assert inside.success
+        assert not outside.success
+        assert inside.metrics["fingertip_dist"] < FINGERTIP_SUCCESS_DIST
+
+    def test_joint_angles_wrap(self, success_env) -> None:
+        goal = np.array([np.pi - 0.05, 0.0, 0.0, 0.0])
+        cur = np.array([-np.pi + 0.05, 0.0, 0.0, 0.0])
+        result = success_env.eval_state(goal, cur)
+        assert result.success
+        assert result.metrics["joint_dist"] == pytest.approx(0.1)
+
+
+def test_dynamics_shift_scales_mass_inertia_and_damping() -> None:
+    base = DMCReacherAgentEnv(render_size=16)
+    shifted = DMCReacherAgentEnv(
+        render_size=16,
+        shift=ShiftSpec(dynamics=DynamicsShift(density_scale=2.0, damping_scale=3.0)),
+    )
+    try:
+        for body in ("arm", "hand", "finger"):
+            base_id = base.env.physics.model.name2id(body, "body")
+            shifted_id = shifted.env.physics.model.name2id(body, "body")
+            assert shifted.env.physics.model.body_mass[shifted_id] == pytest.approx(
+                2 * base.env.physics.model.body_mass[base_id]
+            )
+            np.testing.assert_allclose(
+                shifted.env.physics.model.body_inertia[shifted_id],
+                2 * base.env.physics.model.body_inertia[base_id],
+            )
+        np.testing.assert_allclose(
+            shifted.env.physics.model.dof_damping, 3 * base.env.physics.model.dof_damping
+        )
+    finally:
+        base.close()
+        shifted.close()
+
+
+def _gl_available() -> bool:
+    try:
+        env = DMCReacherAgentEnv(render_size=16)
+        state, _ = env.sample_random_init_goal_states(seed=0)
+        env.prepare(seed=0, init_state=state)
+        env.close()
+        return True
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
+def test_prepare_step_and_registry_render_hwc_uint8() -> None:
+    env = make_env("dmc_reacher_hard", render_size=32, action_repeat=2)
+    assert isinstance(env, DMCReacherAgentEnv)
+    try:
+        init, goal = env.sample_random_init_goal_states(seed=3)
+        obs, restored = env.prepare(seed=3, init_state=init, goal=goal)
+        np.testing.assert_allclose(restored, init)
+        assert obs["visual"].shape == (32, 32, 3)
+        assert obs["visual"].dtype == np.uint8
+        assert obs["visual"].std() > 1
+        assert obs["proprio"].shape == (4,)
+
+        feedback = env.step(np.zeros((2, 2), dtype=np.float32))
+        assert feedback.obs["visual"].shape == (3, 32, 32, 3)
+        assert feedback.success.shape == (2,)
+    finally:
+        env.close()
+
+
+@pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
+def test_float32_collection_state_replays_bitwise_pixels() -> None:
+    actions = np.array([[0.2, -0.4], [-0.1, 0.5], [0.0, 0.0]], dtype=np.float32)
+    source = DMCReacherAgentEnv(render_size=32, action_repeat=2)
+    replay = DMCReacherAgentEnv(render_size=32, action_repeat=2)
+    try:
+        init, _goal = source.sample_random_init_goal_states(seed=42)
+        # Collections store float32 states; that representation must remain a
+        # sufficient render/dynamics master when restored in a fresh sim.
+        init = init.astype(np.float32)
+        source_obs, source_states = source.rollout(seed=42, init_state=init, actions=actions)
+        replay_obs, replay_states = replay.rollout(seed=42, init_state=init, actions=actions)
+        np.testing.assert_array_equal(source_obs["visual"], replay_obs["visual"])
+        np.testing.assert_array_equal(source_states, replay_states)
+    finally:
+        source.close()
+        replay.close()
+
+
+@pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
+def test_hidden_native_target_cannot_change_visual_goal() -> None:
+    env = DMCReacherAgentEnv(render_size=32, hide_target=True)
+    try:
+        state = np.array([0.7, -1.1, 0.0, 0.0])
+        obs_a, _ = env.prepare(seed=1, init_state=state)
+        target_a = env.env.physics.model.geom_pos[env._target_geom_id].copy()
+        obs_b, _ = env.prepare(seed=2, init_state=state)
+        target_b = env.env.physics.model.geom_pos[env._target_geom_id].copy()
+        # Different seeds place the native target differently, but with the
+        # target hidden the same arm pose must define the exact same pixels.
+        assert not np.array_equal(target_a, target_b)
+        np.testing.assert_array_equal(obs_a["visual"], obs_b["visual"])
+    finally:
+        env.close()

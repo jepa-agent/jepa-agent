@@ -1,0 +1,235 @@
+"""Collect random-policy trajectories from a DM Control environment.
+
+Currently supported: ``dmc_reacher_hard``. The output is consumed by
+``jepa_agent.data.envs.dmc.DMControlDataset``.
+
+Example::
+
+    MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
+      python scripts/collect_dmc.py --output "$DATASET_DIR/dmc/reacher_hard" \
+      --episodes 3000 --steps 100 --workers 8
+
+The output directory must not already exist. The manifest is written last, so
+an interrupted collection is visibly incomplete and is never mistaken for a
+finished dataset.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import multiprocessing as mp
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+
+from jepa_agent.data.envs.dmc import FORMAT
+from jepa_agent.envs.dmc.spec import (
+    ACTION_DIM,
+    DOMAIN,
+    ENV_NAME,
+    FINGERTIP_SUCCESS_DIST,
+    JOINT_SUCCESS_DIST,
+    STATE_DIM,
+    TASK,
+)
+
+
+@dataclass(frozen=True)
+class CollectConfig:
+    render_size: int
+    action_repeat: int
+    render_backend: str
+    output: str
+
+
+def _make_env(cfg: CollectConfig) -> Any:
+    os.environ.setdefault("MUJOCO_GL", cfg.render_backend)
+    if cfg.render_backend in {"egl", "osmesa"}:
+        os.environ.setdefault("PYOPENGL_PLATFORM", cfg.render_backend)
+
+    from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv
+
+    return DMCReacherAgentEnv(
+        render_size=cfg.render_size,
+        action_repeat=cfg.action_repeat,
+        hide_target=True,
+    )
+
+
+def _collect_episode(
+    env: Any, output: Path, job: tuple[int, int, int]
+) -> tuple[int, np.ndarray, np.ndarray]:
+    episode, seed, steps = job
+    init_state, _goal_state = env.sample_random_init_goal_states(seed)
+    obs, state = env.prepare(seed=seed, init_state=init_state)
+    rng = np.random.RandomState(seed + 1)
+
+    frames = np.empty((steps, env.render_size, env.render_size, 3), dtype=np.uint8)
+    states = np.empty((steps, STATE_DIM), dtype=np.float32)
+    actions = np.empty((steps, ACTION_DIM), dtype=np.float32)
+    for t in range(steps):
+        action = rng.uniform(env.action_min, env.action_max).astype(np.float32)
+        frames[t] = obs["visual"]
+        states[t] = state
+        actions[t] = action
+        next_obs, _rewards, _dones, info = env.step_multiple(action[None])
+        obs = {key: value[0] for key, value in next_obs.items()}
+        state = info["state"][0]
+
+    path = output / "obses" / f"episode_{episode:06d}.pth"
+    temporary = path.with_suffix(".pth.tmp")
+    torch.save(torch.from_numpy(frames), temporary)
+    temporary.replace(path)
+    return episode, states, actions
+
+
+def _collect_chunk(
+    payload: tuple[CollectConfig, list[tuple[int, int, int]]],
+) -> list[tuple[int, np.ndarray, np.ndarray]]:
+    cfg, jobs = payload
+    env = _make_env(cfg)
+    try:
+        output = Path(cfg.output)
+        return [_collect_episode(env, output, job) for job in jobs]
+    finally:
+        # Close while dm_control's render executor is still alive. Deferring
+        # this to process atexit produces noisy context-cleanup failures.
+        env.close()
+
+
+def collect(
+    output: Path,
+    episodes: int,
+    steps: int,
+    image_size: int,
+    action_repeat: int,
+    seed: int,
+    workers: int,
+    render_backend: str,
+) -> None:
+    if episodes < 2:
+        raise ValueError("episodes must be at least 2 so train/validation can both be non-empty")
+    if steps < 2:
+        raise ValueError("steps must be at least 2")
+    if image_size < 1:
+        raise ValueError("image_size must be positive")
+    if action_repeat < 1:
+        raise ValueError("action_repeat must be positive")
+    if workers < 1:
+        raise ValueError("workers must be positive")
+    output.mkdir(parents=True, exist_ok=False)
+    (output / "obses").mkdir()
+
+    cfg = CollectConfig(
+        render_size=image_size,
+        action_repeat=action_repeat,
+        render_backend=render_backend,
+        output=str(output.resolve()),
+    )
+    jobs = [(episode, seed + episode, steps) for episode in range(episodes)]
+    states = np.empty((episodes, steps, STATE_DIM), dtype=np.float32)
+    actions = np.empty((episodes, steps, ACTION_DIM), dtype=np.float32)
+
+    collected = 0
+
+    def record(result: tuple[int, np.ndarray, np.ndarray]) -> None:
+        nonlocal collected
+        episode, episode_states, episode_actions = result
+        states[episode] = episode_states
+        actions[episode] = episode_actions
+        collected += 1
+        print(f"collected episode {collected}/{episodes}", flush=True)
+
+    if workers == 1:
+        env = _make_env(cfg)
+        try:
+            for job in jobs:
+                record(_collect_episode(env, output, job))
+        finally:
+            env.close()
+    else:
+        # Reuse one simulator for a modest chunk while still returning progress
+        # regularly and ensuring every task closes its render context cleanly.
+        chunk_size = max(1, len(jobs) // (workers * 8))
+        chunks = [jobs[start : start + chunk_size] for start in range(0, len(jobs), chunk_size)]
+        ctx = mp.get_context("spawn")
+        with ctx.Pool(min(workers, len(chunks))) as pool:
+            for results in pool.imap_unordered(_collect_chunk, [(cfg, chunk) for chunk in chunks]):
+                for result in results:
+                    record(result)
+
+    torch.save(torch.from_numpy(states), output / "states.pth")
+    torch.save(torch.from_numpy(actions), output / "actions.pth")
+    torch.save(torch.full((episodes,), steps, dtype=torch.int64), output / "seq_lengths.pth")
+    manifest = {
+        "format": FORMAT,
+        "created": datetime.now(UTC).isoformat(),
+        "env_name": ENV_NAME,
+        "suite": {"domain": DOMAIN, "task": TASK},
+        "versions": {
+            "jepa_agent": version("jepa-agent"),
+            "dm_control": version("dm-control"),
+            "mujoco": version("mujoco"),
+        },
+        "episodes": episodes,
+        "steps_per_episode": steps,
+        "state_layout": {"qpos": [0, 2], "qvel": [2, 4]},
+        "goal": {
+            "type": "visual_state",
+            "criterion": "wrapped_joint_and_fingertip",
+            "joint_distance_lt": JOINT_SUCCESS_DIST,
+            "fingertip_distance_lt": FINGERTIP_SUCCESS_DIST,
+            "velocities_affect_success": False,
+        },
+        "frames": {
+            "shape": [image_size, image_size, 3],
+            "layout": "HWC",
+            "dtype": "uint8",
+        },
+        "conventions": {
+            "action": "outgoing",
+            "action_boundary": "sampled",
+            "control_steps_per_frame": action_repeat,
+            "proprio": {"source": "state", "slice": [0, 4]},
+            "native_target_visible": False,
+        },
+        "collector": {
+            "render_size": cfg.render_size,
+            "action_repeat": cfg.action_repeat,
+            "render_backend": cfg.render_backend,
+            "seed": seed,
+            "workers": workers,
+            "policy": "uniform_random",
+        },
+    }
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"finished {episodes} episodes at {output}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--episodes", type=int, default=3000)
+    parser.add_argument("--steps", type=int, default=100)
+    parser.add_argument("--image-size", type=int, default=84)
+    parser.add_argument("--action-repeat", type=int, default=2)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument(
+        "--render-backend",
+        choices=("egl", "osmesa", "glfw"),
+        default=os.environ.get("MUJOCO_GL", "egl"),
+    )
+    args = parser.parse_args()
+    collect(**vars(args))
+
+
+if __name__ == "__main__":
+    main()
