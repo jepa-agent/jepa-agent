@@ -145,6 +145,8 @@ def collect(
         states[episode] = episode_states
         actions[episode] = episode_actions
         collected += 1
+        with (output / "collection_progress.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"episode": collected, "episodes": episodes}) + "\n")
         print(f"collected episode {collected}/{episodes}", flush=True)
 
     if workers == 1:

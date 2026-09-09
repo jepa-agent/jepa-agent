@@ -53,7 +53,9 @@ pinned by `tests/envs/test_dmc.py::TestSuccessCriterion`.
 The collector writes one HWC uint8 tensor per episode plus compact state/action
 tensors and a manifest. Row `t` contains frame/state `t` and the outgoing action
 that produces the next state. The manifest records the image geometry,
-`action_repeat`, state layout, seed, and target-visibility convention.
+`action_repeat`, state layout, seed, and target-visibility convention. Progress
+is appended to `collection_progress.jsonl`; training likewise writes
+`metrics.train.jsonl` independently of W&B.
 
 ```bash
 MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
