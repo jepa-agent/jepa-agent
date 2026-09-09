@@ -107,3 +107,18 @@ def test_maniskill_arms_compose():
     assert cfg.dataset.env_name == "maniskill_pokecube"
     curvature = cfg.model.regularizers.curvature
     assert curvature.mode == "aggcos" and curvature.weight == 1e-3
+
+
+def test_dmc_reacher_arms_compose():
+    cfg = make_cfg("dmc_reacher")
+    assert cfg.env.name == "dmc_reacher_hard"
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.dmc.load_dmc_slice_train_val"
+    assert cfg.frameskip == 5
+    assert cfg.training.epochs == 20 and cfg.training.batch_size == 32
+    assert cfg.model.encoder.projector == "channel"
+    assert cfg.model.proprio_encoder is not None
+    assert cfg.model.regularizers == {}
+
+    cfg = make_cfg("dmc_reacher_straighten")
+    curvature = cfg.model.regularizers.curvature
+    assert curvature.mode == "aggcos" and curvature.weight == 0.1

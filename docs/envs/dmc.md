@@ -65,3 +65,26 @@ MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
 Use `MUJOCO_GL=osmesa` for CPU/headless collection. The output directory must
 not already exist, and `manifest.json` is written only after every episode and
 the low-dimensional tensors finish successfully.
+
+## Matched temporal-straightening experiment
+
+The project configs `dmc_reacher` and `dmc_reacher_straighten` reproduce the
+headline DINOv2 patch-token comparison used for TwoRoom, PointMaze, and PushT:
+20 epochs, batch 32, frameskip 5, a channel projector, and proprio enabled. The
+straightened arm adds `aggcos` curvature at weight 0.1; every other training
+choice is shared.
+
+```bash
+python projects/temporal-straightening/train.py --config-name=dmc_reacher
+python projects/temporal-straightening/train.py --config-name=dmc_reacher_straighten
+```
+
+Evaluate each checkpoint with both published planning protocols and held-out
+seeds 100, 101, and 102 (50 goals per seed):
+
+```bash
+python projects/temporal-straightening/plan.py --config-name=plan_gd \
+  env=dmc_reacher_hard dataset=dmc_reacher_hard seed=100 ckpt_path=<checkpoint>
+python projects/temporal-straightening/plan.py --config-name=plan_mpc \
+  env=dmc_reacher_hard dataset=dmc_reacher_hard seed=100 ckpt_path=<checkpoint>
+```
