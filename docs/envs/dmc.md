@@ -22,8 +22,9 @@ channels. The matched temporal-straightening configs also include the full
 `qpos || qvel` state as proprioception for both current and goal observations.
 Use `model/proprio_encoder=none` for a pixels-only model.
 
-The simulator keeps the raw goal state separately for restoration and success
-scoring. Reacher's independently sampled red target is hidden, and its
+The simulator keeps the raw float64 goal state separately for exact restoration
+and success scoring; model proprioception remains float32. Reacher's
+independently sampled red target is hidden, and its
 target-relative observation is omitted. Cartpole has no separate target.
 Ball-in-cup's target is fixed inside the moving cup, so it is part of the scene
 rather than an independent goal.
@@ -46,10 +47,12 @@ The thresholds are defined in `jepa_agent.envs.dmc.spec` and pinned by
 
 ## Collection
 
-The collector writes one frame tensor per episode, compact state/action
-tensors, and a manifest. Row `t` holds frame/state `t` and the outgoing action
-that produces the next state. `manifest.json` is written last, and the output
-directory must not already exist.
+The collector writes one frame tensor per episode, state/action tensors, and a
+manifest. MuJoCo state is stored as float64 so a mid-trajectory row can replay
+the original suffix exactly; the loader derives float32 proprioception for the
+model without downcasting the replay master. Row `t` holds frame/state `t` and
+the outgoing action that produces the next state. `manifest.json` is written
+last, and the output directory must not already exist.
 
 ```bash
 MUJOCO_GL=egl uv run --extra envs-dmc --extra train \

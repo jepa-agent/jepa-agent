@@ -3,7 +3,7 @@
 Layout::
 
     manifest.json
-    states.pth          # (E, T, state_dim), qpos || qvel
+    states.pth          # (E, T, state_dim), float64 qpos || qvel replay master
     actions.pth         # (E, T, action_dim), outgoing actions
     seq_lengths.pth     # (E,)
     obses/episode_000000.pth  # (T, H, W, 3), uint8
@@ -62,6 +62,13 @@ class DMControlDataset(TrajDataset):
             raise ValueError(
                 f"Collection has incompatible state layout: {self.manifest.get('state_layout')!r}"
             )
+        state_metadata = self.manifest.get("states")
+        expected_state_metadata = {"shape": [spec.state_dim], "dtype": "float64"}
+        if state_metadata is not None and state_metadata != expected_state_metadata:
+            raise ValueError(
+                f"Collection has incompatible state storage: {state_metadata!r}; "
+                f"expected {expected_state_metadata!r}"
+            )
         conventions = self.manifest.get("conventions", {})
         if conventions.get("control_steps_per_frame") != action_repeat:
             raise ValueError(
@@ -87,6 +94,12 @@ class DMControlDataset(TrajDataset):
         )
         if states.ndim != 3 or states.shape[-1] != spec.state_dim:
             raise ValueError(f"states must have shape (E, T, {spec.state_dim}), got {states.shape}")
+        if state_metadata is not None and states.dtype != torch.float64:
+            raise ValueError(
+                f"states declared as a float64 replay master, but the tensor is {states.dtype}"
+            )
+        if not states.is_floating_point():
+            raise ValueError(f"states must be floating point, got {states.dtype}")
         if actions.ndim != 3 or actions.shape[-1] != spec.action_dim:
             raise ValueError(
                 f"actions must have shape (E, T, {spec.action_dim}), got {actions.shape}"
@@ -103,10 +116,17 @@ class DMControlDataset(TrajDataset):
             raise ValueError("seq_lengths contains an out-of-range episode length")
 
         n = len(states) if n_rollout is None else min(int(n_rollout), len(states))
-        self.states = states[:n].float()
+        if state_metadata is None and states.dtype != torch.float64:
+            log.warning(
+                "Legacy %s collection stores %s states; exact mid-trajectory replay "
+                "requires recollection with float64 state storage",
+                spec.env_name,
+                states.dtype,
+            )
+        self.states = states[:n].to(torch.float64)
         self.actions = actions[:n].float()
         self.seq_lengths = seq_lengths[:n].long()
-        self.proprios = self.states.clone()
+        self.proprios = self.states.to(torch.float32)
         self.action_dim = spec.action_dim
         self.state_dim = spec.state_dim
         self.proprio_dim = spec.state_dim
@@ -117,12 +137,12 @@ class DMControlDataset(TrajDataset):
             self.state_mean, self.state_std = self._mean_std(self.states)
             self.proprio_mean, self.proprio_std = self._mean_std(self.proprios)
         else:
-            self.action_mean = torch.zeros(self.action_dim)
-            self.action_std = torch.ones(self.action_dim)
-            self.state_mean = torch.zeros(self.state_dim)
-            self.state_std = torch.ones(self.state_dim)
-            self.proprio_mean = torch.zeros(self.proprio_dim)
-            self.proprio_std = torch.ones(self.proprio_dim)
+            self.action_mean = torch.zeros(self.action_dim, dtype=self.actions.dtype)
+            self.action_std = torch.ones(self.action_dim, dtype=self.actions.dtype)
+            self.state_mean = torch.zeros(self.state_dim, dtype=self.states.dtype)
+            self.state_std = torch.ones(self.state_dim, dtype=self.states.dtype)
+            self.proprio_mean = torch.zeros(self.proprio_dim, dtype=self.proprios.dtype)
+            self.proprio_std = torch.ones(self.proprio_dim, dtype=self.proprios.dtype)
 
         self.actions = (self.actions - self.action_mean) / self.action_std
         self.proprios = (self.proprios - self.proprio_mean) / self.proprio_std

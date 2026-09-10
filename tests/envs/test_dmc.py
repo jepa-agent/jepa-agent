@@ -1,7 +1,12 @@
+import json
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
 
 pytest.importorskip("dm_control")
 
@@ -248,6 +253,37 @@ def _gl_available() -> bool:
 
 
 @pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
+def test_collector_keeps_float64_replay_master(tmp_path) -> None:
+    output = tmp_path / "collection"
+    subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).parents[2] / "scripts/collect_dmc.py"),
+            "--env",
+            "dmc_reacher_hard",
+            "--output",
+            str(output),
+            "--episodes",
+            "2",
+            "--steps",
+            "3",
+            "--image-size",
+            "16",
+            "--workers",
+            "1",
+        ],
+        check=True,
+        env=os.environ,
+    )
+
+    states = torch.load(output / "states.pth", weights_only=True)
+    manifest = json.loads((output / "manifest.json").read_text())
+    assert states.dtype == torch.float64
+    assert not torch.equal(states, states.float().double())
+    assert manifest["states"] == {"shape": [4], "dtype": "float64"}
+
+
+@pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
 def test_prepare_step_and_registry_render_hwc_uint8() -> None:
     env = make_env("dmc_reacher_hard", render_size=32, action_repeat=2)
     assert isinstance(env, DMCReacherAgentEnv)
@@ -265,25 +301,6 @@ def test_prepare_step_and_registry_render_hwc_uint8() -> None:
         assert feedback.success.shape == (2,)
     finally:
         env.close()
-
-
-@pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
-def test_float32_collection_state_replays_bitwise_pixels() -> None:
-    actions = np.array([[0.2, -0.4], [-0.1, 0.5], [0.0, 0.0]], dtype=np.float32)
-    source = DMCReacherAgentEnv(render_size=32, action_repeat=2)
-    replay = DMCReacherAgentEnv(render_size=32, action_repeat=2)
-    try:
-        init, _goal = source.sample_random_init_goal_states(seed=42)
-        # Collections store float32 states; that representation must remain a
-        # sufficient render/dynamics master when restored in a fresh sim.
-        init = init.astype(np.float32)
-        source_obs, source_states = source.rollout(seed=42, init_state=init, actions=actions)
-        replay_obs, replay_states = replay.rollout(seed=42, init_state=init, actions=actions)
-        np.testing.assert_array_equal(source_obs["visual"], replay_obs["visual"])
-        np.testing.assert_array_equal(source_states, replay_states)
-    finally:
-        source.close()
-        replay.close()
 
 
 @pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
@@ -334,6 +351,10 @@ def test_new_tasks_prepare_step_and_registry(env_name, env_cls, state_dim, actio
 @pytest.mark.parametrize(
     ("env_cls", "actions"),
     [
+        (
+            DMCReacherAgentEnv,
+            np.array([[0.2, -0.4], [-0.1, 0.5], [0.0, 0.0]], dtype=np.float32),
+        ),
         (DMCCartpoleAgentEnv, np.array([[0.2], [-0.1], [0.0]], dtype=np.float32)),
         (
             DMCBallInCupAgentEnv,
@@ -341,16 +362,23 @@ def test_new_tasks_prepare_step_and_registry(env_name, env_cls, state_dim, actio
         ),
     ],
 )
-def test_new_tasks_float32_state_replays_bitwise(env_cls, actions) -> None:
+def test_float64_midtrajectory_state_replays_original_suffix(env_cls, actions) -> None:
     source = env_cls(render_size=32, action_repeat=2)
     replay = env_cls(render_size=32, action_repeat=2)
     try:
         init, _goal = source.sample_random_init_goal_states(seed=42)
-        init = init.astype(np.float32)
-        source_obs, source_states = source.rollout(seed=42, init_state=init, actions=actions)
-        replay_obs, replay_states = replay.rollout(seed=42, init_state=init, actions=actions)
-        np.testing.assert_array_equal(source_obs["visual"], replay_obs["visual"])
-        np.testing.assert_array_equal(source_states, replay_states)
+        source.prepare(seed=42, init_state=init)
+        _obs, _rewards, _dones, prefix_info = source.step_multiple(actions[:1])
+        stored_midpoint = prefix_info["state"][-1]
+        expected_obs, _rewards, _dones, expected_info = source.step_multiple(actions[1:])
+
+        replay_obs, replay_states = replay.rollout(
+            seed=42, init_state=stored_midpoint, actions=actions[1:]
+        )
+        assert stored_midpoint.dtype == np.float64
+        for key, expected in expected_obs.items():
+            np.testing.assert_array_equal(expected, replay_obs[key][1:])
+        np.testing.assert_array_equal(expected_info["state"], replay_states[1:])
     finally:
         source.close()
         replay.close()

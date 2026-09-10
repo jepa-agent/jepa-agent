@@ -129,8 +129,9 @@ The environment hides DM Control's red target. A goal is the state reached by
 replaying a held-out dataset segment 25 or 50 environment steps long. The
 matched config gives the model current and goal images plus the usual 4-D joint
 proprioception; it never exposes the suite's native `to_target` observation.
-The simulator state restores the episode and scores success. One environment
-step repeats an action for two native DM Control steps.
+The float64 simulator state restores the episode exactly and scores success;
+the model-facing proprioception is float32. One environment step repeats an
+action for two native DM Control steps.
 
 Install the required packages:
 

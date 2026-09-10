@@ -67,7 +67,10 @@ def _collect_episode(
     rng = np.random.RandomState(seed + 1)
 
     frames = np.empty((steps, env.render_size, env.render_size, 3), dtype=np.uint8)
-    states = np.empty((steps, env.state_dim), dtype=np.float32)
+    # MuJoCo integrates in float64. Keep its state lossless so any stored row
+    # can restart the original trajectory exactly; proprio is downcast by the
+    # loader at the model boundary.
+    states = np.empty((steps, env.state_dim), dtype=np.float64)
     actions = np.empty((steps, env.action_dim), dtype=np.float32)
     for t in range(steps):
         action = rng.uniform(env.action_min, env.action_max).astype(np.float32)
@@ -132,7 +135,7 @@ def collect(
         output=str(output.resolve()),
     )
     jobs = [(episode, seed + episode, steps) for episode in range(episodes)]
-    states = np.empty((episodes, steps, spec.state_dim), dtype=np.float32)
+    states = np.empty((episodes, steps, spec.state_dim), dtype=np.float64)
     actions = np.empty((episodes, steps, spec.action_dim), dtype=np.float32)
 
     collected = 0
@@ -181,6 +184,7 @@ def collect(
         "episodes": episodes,
         "steps_per_episode": steps,
         "state_layout": spec.state_layout,
+        "states": {"shape": [spec.state_dim], "dtype": "float64"},
         "goal": spec.goal_contract,
         "frames": {
             "shape": [image_size, image_size, 3],

@@ -60,6 +60,10 @@ frames           (N, H, W, 3)    uint8     absent when frames are in a video fil
 episode_offsets  (E + 1,)        int64     episode e is rows [offsets[e], offsets[e+1])
 ```
 
+The state dtype is declared by the manifest. Float32 is the default, but a
+simulator replay master may stay float64 when downcasting would change the
+restored trajectory; model-facing proprioception remains float32.
+
 Flat rows with offsets instead of `(E, T_max, ...)` padding: no padded zeros on
 disk (Meta-World episodes stop on success at anything up to 200 steps), and a
 window of one episode is one contiguous slice. The file is read memory-mapped

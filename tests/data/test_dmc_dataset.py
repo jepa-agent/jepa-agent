@@ -13,7 +13,7 @@ def _write_collection(path, env_name="dmc_reacher_hard", episodes=4, steps=6, si
     spec = get_task_spec(env_name)
     path.mkdir()
     (path / "obses").mkdir()
-    states = torch.arange(episodes * steps * spec.state_dim, dtype=torch.float32).reshape(
+    states = torch.arange(episodes * steps * spec.state_dim, dtype=torch.float64).reshape(
         episodes, steps, spec.state_dim
     )
     actions = torch.linspace(-1, 1, episodes * steps * spec.action_dim).reshape(
@@ -32,6 +32,7 @@ def _write_collection(path, env_name="dmc_reacher_hard", episodes=4, steps=6, si
                 "env_name": spec.env_name,
                 "suite": {"domain": spec.domain, "task": spec.task},
                 "state_layout": spec.state_layout,
+                "states": {"shape": [spec.state_dim], "dtype": "float64"},
                 "goal": spec.goal_contract,
                 "frames": {"shape": [size, size, 3]},
                 "conventions": {
@@ -52,6 +53,8 @@ def test_dmc_dataset_shapes_and_channels(tmp_path) -> None:
     assert obs["visual"].shape == (6, 3, 8, 8)
     assert obs["visual"].dtype == torch.float32
     assert obs["proprio"].shape == (6, 4)
+    assert obs["proprio"].dtype == torch.float32
+    assert loaded_states.dtype == torch.float64
     torch.testing.assert_close(loaded_states, states[1])
     torch.testing.assert_close(loaded_actions, actions[1])
     assert info == {}
@@ -83,6 +86,15 @@ def test_dmc_dataset_rejects_action_repeat_drift(tmp_path) -> None:
     _write_collection(tmp_path / "dmc")
     with pytest.raises(ValueError, match="action_repeat mismatch"):
         DMControlDataset(str(tmp_path / "dmc"), action_repeat=4)
+
+
+def test_dmc_dataset_rejects_truncated_replay_master(tmp_path) -> None:
+    path = tmp_path / "dmc"
+    states, _actions = _write_collection(path)
+    torch.save(states.float(), path / "states.pth")
+
+    with pytest.raises(ValueError, match="float64 replay master"):
+        DMControlDataset(str(path))
 
 
 @pytest.mark.parametrize(

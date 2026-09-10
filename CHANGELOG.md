@@ -50,6 +50,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Fixed
 
+- DM Control collection keeps MuJoCo's float64 state as the replay master and
+  derives float32 proprioception separately, so restoring a stored midpoint
+  reproduces the original trajectory suffix without precision loss.
 - Training-time open-loop rollout evaluation accepts trajectories at the exact
   minimum length and raises a clear error when every trajectory is too short,
   instead of retrying forever.
