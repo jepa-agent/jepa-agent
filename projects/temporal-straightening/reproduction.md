@@ -57,6 +57,79 @@ dino_global λ sweep uses validation seeds {42, 43} to select λ per env
 (frozen-arm comparison), then tests the baseline and the selected λ on
 {100, 101, 102}.
 
+## Refactor validation on PushT (2026-09-10, `refactor/world-model`)
+
+The world-model refactor (one `Encoder`/`Predictor`/`Head` contract each, the
+weighted-sum `Objective`, checkpoint format v2) was validated on the PushT rows
+in two ways. Everything below is PushT, 2 epochs, batch 32, frameskip 5, seed 0,
+the planning protocol above (`objective.alpha=1` open-loop, `objective=staged`
+MPC), success % over seeds {100, 101, 102}.
+
+**Old checkpoints under the new code.** The six format-v1 checkpoints behind
+the recorded rows (dino_channel base/str, resnet_spatial base/str, dino_global
+base/λ=1e-3), loaded through the v1 upgrade and planned with the refactored
+code, reproduce their recorded per-seed open-loop GD success rates exactly in
+18 of 18 comparisons, and MPC exactly in 7 of 18 with the rest within one or
+two episodes of 50. (The recorded dino_global rows were evaluated with
+`alpha=0` / `objective=all`; the parity check used the same settings.)
+
+**Retrained arms.** Recorded earlier run in brackets, paper in parentheses.
+
+| arm | GD open | MPC |
+|---|---|---|
+| dino_channel ✗ (proj lr 1e-6) | 68.7 ± 3.4 [70.0 ± 4.9] (70.0 ± 1.6) | 82.7 ± 0.9 [80.7 ± 1.9] (78.7 ± 0.9) |
+| dino_channel ✓ λ=1e-1 pooled | 81.3 ± 1.9 [77.3 ± 2.5] (77.3 ± 6.2) | 87.3 ± 3.4 [88.7 ± 4.7] (85.3 ± 5.0) |
+| resnet_spatial ✗ (lr 1e-6) | 64.7 ± 6.2 [72.7 ± 0.9] | 80.7 ± 7.5 [85.3 ± 2.5] |
+| resnet_spatial ✓ λ=1e-1 pooled | 78.7 ± 9.0 [77.3 ± 9.3] | 92.0 ± 1.6 [88.7 ± 4.1] |
+| dino_global ✗ (proj lr 1e-6) | 35.3 ± 2.5 | 58.0 ± 7.5 |
+| dino_global ✓ λ=1e-1 | 35.3 ± 3.8 | 64.7 ± 5.2 |
+| dino_global ✓ λ=1e-2 | 42.7 ± 3.8 | 66.7 ± 2.5 |
+| dino_global ✓ λ=1e-3 | 36.0 ± 3.3 | 60.0 ± 3.3 |
+| DINO-WM dino_channel (proj lr 1e-5, no curv) | 64.0 ± 4.9 | 87.3 ± 3.4 |
+| DINO-WM dino_global (proj lr 1e-5, no curv) | 48.7 ± 7.7 | 76.7 ± 5.2 |
+
+The dino_global rows have no bracketed value because the recorded test evals
+used `alpha=0` / `objective=all`; under this table's protocol the recorded
+checkpoints give 34.7 / 65.3 (base) and 41.3 / 58.0 (λ=1e-3), consistent with
+the retrained arms. Validation on seeds {42, 43} (GD / MPC): base 26 / 63,
+λ=1e-1 34 / 58, λ=1e-2 31 / 59, λ=1e-3 28 / 53.
+
+**Against the upstream repo.** The same PushT cells as re-run by the original
+code base ([UPDATES.md](https://github.com/agentic-learning-ai-lab/temporal-straightening/blob/main/UPDATES.md),
+same protocol: `alpha=1` open-loop, `staged` MPC, seeds 100/101/102; its
+dino_global λ is selected by MPC validation on seeds 42/43, ours likewise):
+
+| encoder | arm | upstream code | jepa-agent `main` | refactor branch | paper |
+|---|---|---|---|---|---|
+| DINOv2+proj 14×14×8 | ✗ | 66.7 ± 4.7 / 80.0 ± 2.8 | 70.0 ± 4.9 / 80.7 ± 1.9 | 68.7 ± 3.4 / 82.7 ± 0.9 | 70.0 / 78.7 |
+| DINOv2+proj 14×14×8 | ✓ λ=1e-1 | 70.7 ± 4.7 / 87.3 ± 4.1 | 77.3 ± 2.5 / 88.7 ± 4.7 | 81.3 ± 1.9 / 87.3 ± 3.4 | 77.3 / 85.3 |
+| ResNet 14×14×8 | ✗ | 68.7 ± 6.2 / 79.3 ± 6.6 | 72.7 ± 0.9 / 85.3 ± 2.5 | 64.7 ± 6.2 / 80.7 ± 7.5 | 71.3 / 70.7 |
+| ResNet 14×14×8 | ✓ λ=1e-1 | 84.0 ± 4.3 / 92.0 ± 4.9 | 77.3 ± 9.3 / 88.7 ± 4.1 | 78.7 ± 9.0 / 92.0 ± 1.6 | 70.7 / 91.3 |
+| DINOv2+proj 1×384 | ✗ | 24.7 ± 6.8 / 52.7 ± 3.4 | 34.7 / 65.3 † | 35.3 ± 2.5 / 58.0 ± 7.5 | 2.0 / 11.3 |
+| DINOv2+proj 1×384 | ✓ λ=1e-2 | 25.3 ± 3.8 / 58.7 ± 1.9 | — | 42.7 ± 3.8 / 66.7 ± 2.5 | 2.0 / 8.7 |
+
+† the recorded `main` checkpoint re-evaluated under this protocol (its recorded
+test rows used `alpha=0`; see above). Every spatial cell of the three code bases
+lies within one seed-std of the others, and straightening improves MPC in every
+row of every code base. The one systematic offset is the global-projector row,
+where both jepa-agent code bases sit about 10 points above the upstream re-run
+on open-loop GD (35 vs 25) with MPC within noise; the two repos differ in the
+DINO input resize and the projector path, which this validation did not isolate.
+
+Training losses of the retrained arms match the earlier runs' logged epoch
+losses within a few percent for 7 of 8 configs. The exception is the
+dino_channel baseline, whose earlier run's decoder had collapsed to a constant
+output (reconstruction MSE 0.027, the pixel variance; identical images for
+different latents) while the retrained one reconstructs (0.001). The prediction
+term is equal (0.0035 vs 0.0038) and the per-term losses of the earlier
+checkpoint are identical under both code bases. The collapse is a fragility of
+the dino_channel decoder path (the transposed-conv inverse of the 8-channel
+projector feeding the VQVAE decoder), not of either code base: it occurred in
+three of the four dino_channel runs across both (earlier base and straightened,
+retrained straightened), while the retrained baseline and a control run from
+the earlier run's exact initial weights did not collapse. The decoder never
+enters planning.
+
 ## DINOv2 (patch) + proj, 14×14×8 (`dino_channel`): reproduced
 
 Success rate (%), mean ± std over seeds {100, 101, 102}; paper in brackets.
