@@ -3,8 +3,7 @@
 #   cos<w>       -> per-token curvature (default here):
 #                     model.objective.losses.curv.weight=<w>
 #   aggmlpcos<w> -> curvature on the MLP pooling head over the projector's 8-d tokens:
-#                     +model/head@model.heads.agg=mlp_pool model.heads.agg.in_dim=8 \
-#                     model.objective.losses.curv.head=agg model.objective.losses.curv.weight=<w>
+#                     +model/loss=curv_pooled model.objective.losses.curv.weight=<w>
 defaults:
   - base/train
   - /model/loss@model.objective.losses.curv: curv

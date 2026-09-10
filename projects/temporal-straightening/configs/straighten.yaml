@@ -1,10 +1,9 @@
 # The paper method: curvature regularization of latent trajectories at 1e-1.
 # Per-token curvature (legacy mode=cos) for global-feature encoders
 # (dino_global, small_resnet). Patch encoders (dino_channel, resnet_spatial)
-# use the pooled variant (legacy mode=aggcos): add the pooling head and point
-# the term at it —
-#   +model/head@model.heads.agg=mlp_pool model.heads.agg.in_dim=<encoder width> \
-#   model.objective.losses.curv.head=agg
+# use the pooled variant (legacy mode=aggcos), one recipe that registers the
+# MLP pooling head and points the term at it:
+#   +model/loss=curv_pooled
 defaults:
   - base/train
   - /model/loss@model.objective.losses.curv: curv

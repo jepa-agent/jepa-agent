@@ -30,19 +30,18 @@ def test_straighten_arm_composes_curvature():
     assert curv._target_ == "jepa_agent.models.objectives.Curv"
     assert curv.head is None  # per-token curvature (legacy mode=cos)
     assert curv.weight == 0.1
-    # the pooled variant (legacy aggcos) adds the pooling head and points the term at it
-    cfg = make_cfg(
-        "straighten",
-        [
-            "model/encoder=resnet_spatial",
-            "+model/head@model.heads.agg=mlp_pool",
-            "model.heads.agg.in_dim=8",
-            "model.objective.losses.curv.head=agg",
-        ],
-    )
-    assert cfg.model.objective.losses.curv.head == "agg"
-    assert cfg.model.heads.agg._target_.endswith("MLPPoolHead")
+    # the pooled variant (legacy aggcos): one recipe registers the head and names it
+    # in the term, so the two cannot drift apart; in_dim follows the encoder width
+    cfg = make_cfg("straighten", ["model/encoder=resnet_spatial", "+model/loss=curv_pooled"])
+    curv = cfg.model.objective.losses.curv
+    assert curv.head in cfg.model.heads
+    assert cfg.model.heads[curv.head]._target_.endswith("MLPPoolHead")
     assert cfg.model.heads.agg.in_dim == 8 and cfg.model.heads.agg.out_dim == 128
+    assert curv.weight == 0.1  # the recipe never touches the parent's weight
+    cfg = make_cfg("straighten", ["model/encoder=dino_channel", "+model/loss=curv_pooled"])
+    assert cfg.model.heads.agg.in_dim == 8
+    cfg = make_cfg("straighten", ["+model/loss=curv_pooled"])
+    assert cfg.model.heads.agg.in_dim == 384
 
 
 def test_plan_gd_is_single_replan_open_loop():
@@ -107,9 +106,7 @@ def test_maniskill_arms_compose():
         [
             "env=maniskill_pokecube",
             "dataset=maniskill_pokecube",
-            "+model/head@model.heads.agg=mlp_pool",
-            "model.heads.agg.in_dim=8",
-            "model.objective.losses.curv.head=agg",
+            "+model/loss=curv_pooled",
             "model.objective.losses.curv.weight=1e-3",
         ],
     )

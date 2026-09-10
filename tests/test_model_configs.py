@@ -100,3 +100,13 @@ def test_every_head_option_composes(head):
     cfg = compose_model([f"+model/head@model.heads.extra={head}"])
     assert cfg.model.heads.extra._target_.startswith("jepa_agent.models.")
     assert cfg.model.heads.extra.trainable is True
+
+
+def test_curv_pooled_recipe_names_the_head_once():
+    """The pooled-curvature recipe registers the head and names it in the term
+    from one file, so the two cannot drift apart."""
+    cfg = compose_model(["+model/loss=curv_pooled", "model/encoder=dino_channel"])
+    curv = cfg.model.objective.losses.curv
+    assert curv.head in cfg.model.heads
+    assert cfg.model.heads[curv.head]._target_.endswith("MLPPoolHead")
+    assert cfg.model.heads[curv.head].in_dim == 8  # follows the encoder's token width

@@ -2,7 +2,7 @@
 # upstream repo RELEASED scratch_resnet_spatial.yaml with dim=384, but the
 # paper's actual run configs (saved hydra.yaml of the released checkpoints,
 # e.g. pusht_aggmlpcos1e-1_resnetplus_dim8) used dim=8 with an mlp aggregation
-# head — follow the runs, not the released file. The head is now a model head:
-#   +model/head@model.heads.agg=mlp_pool model.heads.agg.in_dim=8
+# head — follow the runs, not the released file. The head is now a model head,
+# registered together with the pooled curvature term by +model/loss=curv_pooled.
 _target_: jepa_agent.models.encoders.ResNetSpatial
 dim: 8

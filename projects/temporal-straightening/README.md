@@ -37,13 +37,10 @@ Encoder variants map to curvature modes as in the paper:
 ... --config-name=straighten model/encoder=dino_global
 ... --config-name=straighten model/encoder=small_resnet
 
-# patch encoders add an MLP pooling head and take curvature on it (legacy aggcos)
-... --config-name=straighten model/encoder=dino_channel \
-    +model/head@model.heads.agg=mlp_pool model.heads.agg.in_dim=8 \
-    model.objective.losses.curv.head=agg
-... --config-name=straighten model/encoder=resnet_spatial \
-    +model/head@model.heads.agg=mlp_pool model.heads.agg.in_dim=8 \
-    model.objective.losses.curv.head=agg
+# patch encoders take curvature on an MLP pooling head (legacy aggcos); the
+# curv_pooled recipe registers the head and names it in the term in one place
+... --config-name=straighten model/encoder=dino_channel +model/loss=curv_pooled
+... --config-name=straighten model/encoder=resnet_spatial +model/loss=curv_pooled
 ```
 
 Task suite: `env=point_maze|point_maze_medium|tworoom|pusht` with the matching

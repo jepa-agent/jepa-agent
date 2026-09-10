@@ -98,7 +98,10 @@ Stop-gradient decisions belong to the term that needs them:
   `source=z_pred` at weight 0 is the logged-only decoded-prediction error.
 - `Var`, `Covar` — the two VICReg terms on the fused latent.
 - `Curv(head=None|agg)` — temporal straightening on visual tokens, or on a
-  pooling head's global feature (legacy `aggcos`).
+  pooling head's global feature (legacy `aggcos`). The head name must match a
+  registered head, checked at construction; `+model/loss=curv_pooled` is the
+  one-file recipe that registers the `agg` head and names it in the term, so
+  the name is written once.
 
 Terms compose N-of-a-group from config:
 
