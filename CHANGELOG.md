@@ -22,7 +22,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   - Readouts are named `Head`s (`model/head@model.heads.<name>=...`):
     `VQVAEDecoder`/`TransposedConvDecoder`, and the pooling heads
     `AvgPoolHead`/`FlattenPoolHead`/`MLPPoolHead` that replace the encoders'
-    `agg_type` heads. `wm.head(name, z)`, `wm.decode(z)`.
+    `agg_type` heads. `wm.head(name, z)`, `wm.decode(z)`. A term naming a
+    missing head, or a trainable head no term reads, fails at construction.
   - The training objective is a weighted sum of `Loss` terms in
     `jepa_agent.models.objectives` (was `training.losses`; config groups
     `model/objective`, `+model/loss@model.objective.losses.<name>=...`):

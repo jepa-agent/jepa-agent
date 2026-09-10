@@ -78,7 +78,9 @@ checkpointed as one `heads` component, and callable at inference through
   by a loss term or by a planner cost.
 
 Which heads exist is per model; a loss term that names a missing head fails at
-construction, and a trainable head no term reads is logged as a warning.
+construction, and so does a trainable head that no term reads (its parameters
+would never receive a gradient, and DDP's reducer would raise on them). A head
+kept for inference only says `trainable: false`.
 
 ## The objective: a weighted sum
 

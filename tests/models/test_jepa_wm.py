@@ -1,5 +1,3 @@
-import logging
-
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -215,11 +213,15 @@ def test_head_name_clash_rejected():
         make_world_model(heads={"encoder": TinyDecoder()})
 
 
-def test_unused_trainable_head_warns(caplog):
+def test_unused_trainable_head_fails_at_construction():
+    """Unscored trainable parameters would never get a gradient and break DDP;
+    an inference-only head must say trainable=False."""
     agg = MLPPoolHead(num_tokens=PATCHES, in_dim=EMB, out_dim=6, hidden_dim=12)
-    with caplog.at_level(logging.WARNING):
+    with pytest.raises(ValueError, match="read by no loss term"):
         make_world_model(heads={"agg": agg})
-    assert "receive no loss" in caplog.text
+    frozen = MLPPoolHead(num_tokens=PATCHES, in_dim=EMB, out_dim=6, hidden_dim=12, trainable=False)
+    wm = make_world_model(heads={"agg": frozen})
+    assert "agg" in wm.heads
 
 
 def test_pooled_curvature_through_a_head():

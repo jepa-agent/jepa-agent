@@ -87,11 +87,12 @@ class JEPAWorldModel(nn.Module):
             name for name, head in heads_typed.items() if head.trainable
         } - objective.required_heads
         if unused:
-            log.warning(
-                "trainable heads %s receive no loss term: their parameters never get a "
-                "gradient (and DDP raises an unused-parameter error); set trainable: false "
-                "or add a term that reads them",
-                sorted(unused),
+            # Unscored trainable parameters never receive a gradient, and DDP's
+            # reducer raises on them at the first backward.
+            raise ValueError(
+                f"trainable heads {sorted(unused)} are read by no loss term; set "
+                "trainable: false to keep them for inference only, or add a term that "
+                "reads them"
             )
 
         if not train_encoder:
