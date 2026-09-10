@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
 
 pytest.importorskip("dm_control")
 
@@ -254,6 +253,7 @@ def _gl_available() -> bool:
 
 @pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
 def test_collector_keeps_float64_replay_master(tmp_path) -> None:
+    torch = pytest.importorskip("torch")
     output = tmp_path / "collection"
     subprocess.run(
         [
