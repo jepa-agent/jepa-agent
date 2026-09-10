@@ -3,7 +3,7 @@ and the training objective.
 
 ``forward`` is the training step: encode, predict one step over the history,
 and hand every tensor to the objective, which is a weighted sum of loss terms
-(:mod:`jepa_agent.training.losses`). Inference consumers use ``encode``,
+(:mod:`jepa_agent.models.objectives`). Inference consumers use ``encode``,
 ``predict``, ``rollout``, and ``head``; per-modality views of any latent come
 from ``encoder.split``.
 """
@@ -16,7 +16,7 @@ import torch
 from torch import nn
 
 from jepa_agent.models.base import Encoder, Head, Modality, Predictor
-from jepa_agent.training.losses.objective import LossContext, Objective
+from jepa_agent.models.objectives.base import LossContext, Objective
 
 log = logging.getLogger(__name__)
 
@@ -94,7 +94,12 @@ class JEPAWorldModel(nn.Module):
             name for name, head in heads_typed.items() if head.trainable
         } - objective.required_heads
         if unused:
-            log.warning("trainable heads %s receive no loss term", sorted(unused))
+            log.warning(
+                "trainable heads %s receive no loss term: their parameters never get a "
+                "gradient (and DDP raises an unused-parameter error); set trainable: false "
+                "or add a term that reads them",
+                sorted(unused),
+            )
 
         if not train_encoder:
             _freeze(encoder)

@@ -2,7 +2,7 @@
 
 A thin orchestration layer — model composition lives in
 :func:`~jepa_agent.models.build.build_jepa_wm`, loss math in the model's
-objective (:mod:`jepa_agent.training.losses`), and checkpoints in
+objective (:mod:`jepa_agent.models.objectives`), and checkpoints in
 :mod:`jepa_agent.models.checkpoint`. This module also owns the training-adjacent
 utilities: the per-component optimizers, the epoch metric accumulator, and
 config-driven wandb setup.
@@ -35,6 +35,7 @@ import hydra
 import numpy as np
 import torch
 from accelerate import Accelerator
+from accelerate.utils import DistributedDataParallelKwargs
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
@@ -154,8 +155,20 @@ class Trainer:
     def __init__(self, cfg: DictConfig) -> None:
         self.cfg = cfg
         training = cfg.training
+        self.decoder_start_epoch = int(training.get("decoder_start_epoch", 1))
+        if self.decoder_start_epoch < 1:
+            log.warning(
+                "decoder_start_epoch=%s is invalid; clamping to 1", self.decoder_start_epoch
+            )
+            self.decoder_start_epoch = 1
+        # Before decoder_start_epoch the decoder head is trainable but unscored,
+        # so its parameters produce no gradient; DDP must be told to expect that.
+        ddp_kwargs = DistributedDataParallelKwargs(
+            find_unused_parameters=self.decoder_start_epoch > 1
+        )
         self.accelerator = Accelerator(
-            mixed_precision=training.get("mixed_precision", "no") or "no"
+            mixed_precision=training.get("mixed_precision", "no") or "no",
+            kwargs_handlers=[ddp_kwargs],
         )
         self.device = self.accelerator.device
         log.info("device: %s  mixed_precision: %s", self.device, self.accelerator.mixed_precision)
@@ -200,12 +213,6 @@ class Trainer:
         self.save_every_x_iterations = int(training.get("save_every_x_iterations", 0))
         self.log_every_x_iterations = int(training.get("log_every_x_iterations", 1000))
         self.num_reconstruct_samples = int(training.get("num_reconstruct_samples", 2))
-        self.decoder_start_epoch = int(training.get("decoder_start_epoch", 1))
-        if self.decoder_start_epoch < 1:
-            log.warning(
-                "decoder_start_epoch=%s is invalid; clamping to 1", self.decoder_start_epoch
-            )
-            self.decoder_start_epoch = 1
 
         # resume from the run directory if a checkpoint is present
         optim_states: dict[str, Any] | None = None
