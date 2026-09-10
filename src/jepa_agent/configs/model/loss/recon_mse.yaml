@@ -1,0 +1,5 @@
+_target_: jepa_agent.training.losses.ReconMSE
+head: decoder
+source: z # z | z_pred
+detach: true
+weight: 1.0

@@ -1,24 +1,33 @@
-"""Training objectives: prediction loss, target strategies, and regularizers."""
+"""Training objective: a weighted sum of loss terms (docs/design/world-model.md)."""
 
-from jepa_agent.training.losses.prediction import PredictionLosses, prediction_loss
-from jepa_agent.training.losses.regularizers import (
-    Curvature,
+from jepa_agent.training.losses.objective import (
+    LatentSource,
+    Loss,
     LossContext,
-    Regularizer,
-    RegularizerOutput,
-    VICReg,
+    Objective,
+    TargetMode,
 )
-from jepa_agent.training.losses.targets import OnlineTarget, StopGradTarget, TargetStrategy
+from jepa_agent.training.losses.terms import (
+    Covar,
+    Curv,
+    PredMSE,
+    ReconMSE,
+    Var,
+    cos_curvature,
+    prediction_mse,
+)
 
 __all__ = [
-    "Curvature",
+    "Covar",
+    "Curv",
+    "LatentSource",
+    "Loss",
     "LossContext",
-    "OnlineTarget",
-    "PredictionLosses",
-    "Regularizer",
-    "RegularizerOutput",
-    "StopGradTarget",
-    "TargetStrategy",
-    "VICReg",
-    "prediction_loss",
+    "Objective",
+    "PredMSE",
+    "ReconMSE",
+    "TargetMode",
+    "Var",
+    "cos_curvature",
+    "prediction_mse",
 ]

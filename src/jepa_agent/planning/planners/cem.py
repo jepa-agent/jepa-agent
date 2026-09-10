@@ -55,7 +55,7 @@ class CEMPlanner(BasePlanner):
             self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
         )
         with torch.no_grad():
-            z_obs_g = self.wm.encode_obs(trans_obs_g)
+            z_obs_g = self.wm.encoder.split(self.wm.encode(trans_obs_g))
 
         n_evals = next(iter(obs_0.values())).shape[0]
         mu, sigma = self.init_mu_sigma(n_evals, warm_start)
@@ -70,11 +70,7 @@ class CEMPlanner(BasePlanner):
                     for key, arr in trans_obs_0.items()
                 }
                 cur_z_obs_g = {
-                    key: (
-                        repeat(arr[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples)
-                        if arr is not None
-                        else None
-                    )
+                    key: repeat(arr[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples)
                     for key, arr in z_obs_g.items()
                 }
                 action = (
@@ -86,9 +82,8 @@ class CEMPlanner(BasePlanner):
                 )
                 action[0] = mu[traj]  # optional: make the first one mu itself
                 with torch.no_grad():
-                    i_z_obses, _i_zs = self.wm.rollout(
-                        obs_0=cur_trans_obs_0,
-                        act=action,
+                    i_z_obses = self.wm.encoder.split(
+                        self.wm.rollout(obs_0=cur_trans_obs_0, act=action)
                     )
 
                 loss = self.objective_fn(i_z_obses, cur_z_obs_g, step=step)

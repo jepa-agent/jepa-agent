@@ -1,0 +1,7 @@
+# Transposed-conv decoder for single-token (global) latents -> pixels.
+_target_: jepa_agent.models.TransposedConvDecoder
+observation_shape: [3, 224, 224]
+depth: 64
+kernel_size: 5
+stride: 3
+trainable: true

@@ -1,0 +1,3 @@
+# Mean over visual tokens -> one global vector per frame.
+_target_: jepa_agent.models.AvgPoolHead
+trainable: true

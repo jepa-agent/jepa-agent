@@ -1,0 +1,6 @@
+# The DINO-WM conv decoder over the visual token grid -> pixels.
+_target_: jepa_agent.models.VQVAEDecoder
+channel: 384
+n_res_block: 4
+n_res_channel: 128
+trainable: true

@@ -5,20 +5,31 @@ from typing import Any
 
 import torch
 from torch import nn
+from torchvision import transforms
+
+from jepa_agent.models.base import Encoder
 
 logger = logging.getLogger(__name__)
 
+_DECODER_SCALE = 16  # spatial stride of the pixel decoders' token grid
 
-class DinoV2Encoder(nn.Module):
+
+class DinoV2Encoder(Encoder):
+    """Frozen DINOv2 patch (or CLS) tokens, optionally through a projector.
+
+    Inputs are resized so the patch grid is ``image_size // 16`` per side, the
+    stride the pixel decoders reconstruct from; ``num_tokens`` follows from
+    that grid and the projector, and is final at construction so the
+    predictor can be sized before any forward pass.
+    """
+
     def __init__(
         self,
         name: str,
         feature_key: str,
         projector: str = "none",
         projector_config: nn.Module | None = None,
-        agg_type: str = "flatten",
-        agg_out_dim: int | None = None,
-        agg_mlp_hidden_dim: int | None = None,
+        image_size: int = 224,
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -26,96 +37,45 @@ class DinoV2Encoder(nn.Module):
         self.base_model = torch.hub.load("facebookresearch/dinov2", name)
         self.base_model.requires_grad_(False)  # backbone is always frozen
         self.feature_key = feature_key
-        self.emb_dim: int = self.base_model.num_features
+        self.emb_dim = int(self.base_model.num_features)
+        self.patch_size = int(self.base_model.patch_size)
         self.projector_name = projector
         self.projector: nn.Module | None = None
-        self.agg_type = agg_type
-        self.agg_out_dim = agg_out_dim
-        self.agg_mlp_hidden_dim = agg_mlp_hidden_dim
+
+        grid = image_size // _DECODER_SCALE
+        self.input_size = grid * self.patch_size
+        self.resize = transforms.Resize(self.input_size, antialias=True)
+
         if feature_key == "x_norm_patchtokens":
-            self.latent_ndim = 2
+            self.num_tokens = grid**2
             if projector in ("channel", "global"):
                 if projector_config is None:
                     raise ValueError(f"projector_config is required when projector='{projector}'")
                 self.projector = projector_config
                 proj: Any = self.projector
-                if projector == "global" and hasattr(proj, "head"):
-                    self.emb_dim = proj.head.out_channels
-                elif hasattr(proj, "conv_layers") and len(proj.conv_layers) > 0:
-                    self.emb_dim = proj.conv_layers[-1].out_channels
-                elif hasattr(proj, "head"):
-                    self.emb_dim = proj.head.out_channels
-                if projector == "global":
-                    # The global projector pools the token grid to pool_hw^2
-                    # tokens (one global token when pool_hw=1). latent_ndim must
-                    # be final HERE: build_jepa_wm reads it before any forward
-                    # to size the predictor's tokens-per-frame. Previously it
-                    # was only finalized inside forward, leaving a fresh
-                    # dino_global predictor sized for the full patch grid — its
-                    # causal mask then degenerates silently (see predict()'s
-                    # token-count check).
-                    self.latent_ndim = 2 if int(getattr(proj, "pool_hw", 1)) > 1 else 1
+                self.emb_dim = int(proj.out_dim)
+                self.num_tokens = int(proj.grid_size(grid)) ** 2
             elif projector != "none":
-                logger.warning(
-                    "Unknown projector '%s' for patch tokens; proceeding without projector.",
-                    projector,
-                )
+                raise ValueError(f"Unknown projector '{projector}'; use none, channel, or global")
         elif feature_key == "x_norm_clstoken":
-            self.latent_ndim = 1
+            if projector != "none":
+                raise ValueError("projectors apply to patch tokens only")
+            self.num_tokens = 1
         else:
             raise ValueError(f"Invalid feature key: {feature_key}")
 
-        self.patch_size: int | None = self.base_model.patch_size
-        if self.agg_type == "mlp":
-            self._agg_mlp_in_dim = 196 * int(self.emb_dim)
-            self._agg_out_dim = (
-                int(self.agg_out_dim) if self.agg_out_dim is not None else int(self.emb_dim)
-            )
-            self._agg_mlp_hidden_dim = (
-                int(self.agg_mlp_hidden_dim)
-                if self.agg_mlp_hidden_dim is not None
-                else 4 * self._agg_out_dim
-            )
-            self.agg_mlp = nn.Sequential(
-                nn.Linear(self._agg_mlp_in_dim, self._agg_mlp_hidden_dim),
-                nn.ReLU(),
-                nn.Linear(self._agg_mlp_hidden_dim, self._agg_mlp_hidden_dim),
-                nn.ReLU(),
-                nn.Linear(self._agg_mlp_hidden_dim, self._agg_out_dim),
-            )
-            self.agg_post_norm = nn.LayerNorm(self._agg_out_dim)
-
-    def agg(self, x: torch.Tensor) -> torch.Tensor:
-        """Pool a (B, P, D) token grid into one vector per sample."""
-        if self.agg_type == "mean":
-            return x.mean(dim=1)
-        x = x.contiguous().view(x.shape[0], -1)
-        if self.agg_type == "flatten":
-            return x
-        if self.agg_type == "mlp":
-            x = self.agg_mlp(x)
-            return self.agg_post_norm(x)
-        logger.warning(
-            "Unknown agg_type '%s'. Expected 'mean', 'flatten', or 'mlp'.", self.agg_type
-        )
-        return x
-
-    def forward(self, x: torch.Tensor, return_agg: bool = False) -> torch.Tensor:
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """(b, t, 3, H, W) -> (b, t, num_tokens, emb_dim)."""
+        b, t = x.shape[:2]
+        x = self.resize(x.flatten(0, 1))
         emb = self.base_model.forward_features(x)[self.feature_key]
         if self.projector is not None:
-            b, n, c = emb.shape
+            n, c = emb.shape[1], emb.shape[2]
             h = w = int(n**0.5)
             if h * w != n:
                 raise ValueError(f"Expected square number of tokens, got N={n}")
-            emb = emb.view(b, h, w, c).permute(0, 3, 1, 2).contiguous()  # [B, C, 14, 14]
-            if self.projector_name == "channel":
-                emb = self.projector(emb)
-                self.latent_ndim = 2
-            elif self.projector_name == "global":
-                emb = self.projector(emb)
-                self.latent_ndim = 2 if emb.dim() == 3 else 1
-        if return_agg and emb.dim() == 3:
-            emb = self.agg(emb)
-        if self.latent_ndim == 1:
-            emb = emb.unsqueeze(1)  # dummy patch dim
-        return emb
+            emb = emb.view(-1, h, w, c).permute(0, 3, 1, 2).contiguous()  # [B, C, h, w]
+            emb = self.projector(emb)  # [B, tokens, out_dim]
+        if emb.dim() == 2:
+            emb = emb.unsqueeze(1)  # CLS token -> one token per frame
+        return emb.unflatten(0, (b, t))

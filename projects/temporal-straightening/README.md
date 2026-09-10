@@ -1,7 +1,7 @@
 # Temporal Straightening for Latent Planning
 
 Entry points and configs for the temporal-straightening paper: a curvature
-regularizer on latent trajectories (`jepa_agent.training.losses.Curvature`) that makes
+term on latent trajectories (`jepa_agent.training.losses.Curv`) that makes
 Euclidean distance a better proxy for geodesic distance and stabilizes
 gradient-based planning. All logic lives in the `jepa_agent` package; this
 directory only composes configs and calls into it.
@@ -33,15 +33,17 @@ uv run python projects/temporal-straightening/train.py --config-name=straighten
 Encoder variants map to curvature modes as in the paper:
 
 ```bash
-# global-feature encoders use patch-free curvature (mode=cos)
+# global-feature encoders use per-token curvature (legacy mode=cos)
 ... --config-name=straighten model/encoder=dino_global
 ... --config-name=straighten model/encoder=small_resnet
 
-# patch encoders with a pooling head use pooled curvature (mode=aggcos)
+# patch encoders add an MLP pooling head and take curvature on it (legacy aggcos)
 ... --config-name=straighten model/encoder=dino_channel \
-    model.regularizers.curvature.mode=aggcos
+    +model/head@model.heads.agg=mlp_pool model.heads.agg.in_dim=8 \
+    model.objective.losses.curv.head=agg
 ... --config-name=straighten model/encoder=resnet_spatial \
-    model.regularizers.curvature.mode=aggcos
+    +model/head@model.heads.agg=mlp_pool model.heads.agg.in_dim=8 \
+    model.objective.losses.curv.head=agg
 ```
 
 Task suite: `env=point_maze|point_maze_medium|tworoom|pusht` with the matching

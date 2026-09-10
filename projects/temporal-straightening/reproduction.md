@@ -24,16 +24,17 @@ original run configs):
 # baseline arms train the projector/ResNet at 1e-6 (Table 3 footnote):
 python projects/temporal-straightening/train.py \
     env=tworoom dataset=tworoom model/encoder=dino_channel training.encoder_lr=1e-6
-# straightened arms: aggcos λ=0.1 at the default 1e-5
+# straightened arms: pooled curvature (aggcos) λ=0.1 at the default 1e-5
 python projects/temporal-straightening/train.py --config-name=straighten \
     env=tworoom dataset=tworoom model/encoder=dino_channel \
-    model.regularizers.curvature.mode=aggcos
+    +model/head@model.heads.agg=mlp_pool model.heads.agg.in_dim=8 \
+    model.objective.losses.curv.head=agg
 
 # global row: dino_global trains the projector at 1e-6 in every arm (Table 3),
 # curvature mode=cos, λ swept {1e-1, 1e-2, 1e-3}
 python projects/temporal-straightening/train.py --config-name=straighten \
     env=tworoom dataset=tworoom model/encoder=dino_global \
-    model.regularizers.curvature.weight=1e-2 training.encoder_lr=1e-6
+    model.objective.losses.curv.weight=1e-2 training.encoder_lr=1e-6
 ```
 
 Checkpoints: `<run_dir>/checkpoints/model_latest.pt` (final epoch, matching

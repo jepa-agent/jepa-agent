@@ -1,12 +1,23 @@
-"""ResNet encoders: a pretrained torchvision resnet18 and from-scratch variants."""
+"""ResNet encoders: a pretrained torchvision resnet18 and from-scratch variants.
+
+All take ``(b, t, 3, H, W)`` frames and return ``(b, t, num_tokens, emb_dim)``.
+"""
 
 import torch
 import torch.nn.functional as F
 import torchvision
 from torch import nn
 
+from jepa_agent.models.base import Encoder
 
-class ResNet18Encoder(nn.Module):
+
+def _frames(x: torch.Tensor) -> tuple[torch.Tensor, tuple[int, int]]:
+    """(b, t, 3, H, W) -> ((b*t, 3, H, W), (b, t))."""
+    b, t = x.shape[:2]
+    return x.flatten(0, 1), (b, t)
+
+
+class ResNet18Encoder(Encoder):
     """Pretrained torchvision resnet18 pooled into a single global token."""
 
     def __init__(self, pretrained: bool = True, unit_norm: bool = False) -> None:
@@ -21,28 +32,16 @@ class ResNet18Encoder(nn.Module):
         )
         self.unit_norm = unit_norm
 
-        self.latent_ndim = 1
         self.emb_dim = 512
-        self.patch_size: int | None = None
+        self.num_tokens = 1
         self.name = "resnet"
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        dims = len(x.shape)
-        orig_shape = x.shape
-        if dims == 3:
-            x = x.unsqueeze(0)
-        elif dims > 4:
-            x = x.reshape(-1, *orig_shape[-3:])
-        x = self.normalize(x)
-        out = self.resnet(x)
-        out = self.flatten(out)
+        x, bt = _frames(x)
+        out = self.flatten(self.resnet(self.normalize(x)))
         if self.unit_norm:
             out = F.normalize(out, p=2, dim=-1)
-        if dims == 3:
-            out = out.squeeze(0)
-        elif dims > 4:
-            out = out.reshape(*orig_shape[:-3], -1)
-        return out.unsqueeze(1)
+        return out.unflatten(0, bt).unsqueeze(2)
 
 
 class ResBlock(nn.Module):
@@ -105,7 +104,7 @@ class ResBlock(nn.Module):
         return idnty + residual
 
 
-class SmallResNet(nn.Module):
+class SmallResNet(Encoder):
     """From-scratch resnet pooled into a single global token."""
 
     def __init__(self, dim: int = 512) -> None:
@@ -113,8 +112,7 @@ class SmallResNet(nn.Module):
         self.hw = 224
         self.name = "small_resnet"
         self.emb_dim = dim
-        self.latent_ndim = 1
-        self.patch_size: int | None = None
+        self.num_tokens = 1
 
         # 3x224x224 -> 256x7x7
         self.rb1 = ResBlock(3, 16, 3, resample="down")
@@ -132,47 +130,25 @@ class SmallResNet(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        dims = len(x.shape)
-        orig_shape = x.shape
-        if dims == 3:
-            x = x.unsqueeze(0)
-        elif dims > 4:
-            x = x.reshape(-1, *orig_shape[-3:])
+        x, bt = _frames(x)
         x = self.rb1(x)
         x = self.rb2(x)
         x = self.rb3(x)
         x = self.rb4(x)
         x = self.rb5(x)
-        out = self.flat(x)
-        out = self.projection(out)
-        out = out.unsqueeze(1)  # (B, 1, dim) dummy patch dim
-
-        if dims == 3:
-            out = out.squeeze(0)
-        elif dims > 4:
-            out = out.reshape(*orig_shape[:-3], 1, -1)
-        return out
+        out = self.projection(self.flat(x))
+        return out.unflatten(0, bt).unsqueeze(2)
 
 
-class ResNetSpatial(nn.Module):
-    """From-scratch resnet keeping a 14x14 token grid, with an ``agg`` head."""
+class ResNetSpatial(Encoder):
+    """From-scratch resnet keeping a 14x14 token grid."""
 
-    def __init__(
-        self,
-        dim: int = 512,
-        agg_type: str = "flatten",
-        agg_out_dim: int | None = None,
-        agg_mlp_hidden_dim: int | None = None,
-    ) -> None:
+    def __init__(self, dim: int = 512) -> None:
         super().__init__()
         self.hw = 224
         self.name = "resnet_spatial"
         self.emb_dim = dim
-        self.latent_ndim = 2
-        self.patch_size: int | None = None
-        self.agg_type = agg_type
-        self.agg_out_dim = agg_out_dim
-        self.agg_mlp_hidden_dim = agg_mlp_hidden_dim
+        self.num_tokens = (self.hw // 16) ** 2
 
         self.rb1_down = ResBlock(3, 32, 3, resample="down")  # 112x112
         self.rb1 = ResBlock(32, 32, 3, resample=None)
@@ -185,46 +161,9 @@ class ResNetSpatial(nn.Module):
         self.rb5 = ResBlock(256, dim, 3, resample=None)
 
         self.post_norm = nn.LayerNorm(dim)
-        self.num_tokens = (self.hw // 16) ** 2
 
-        if self.agg_type == "mlp":
-            self._agg_mlp_in_dim = self.num_tokens * int(self.emb_dim)
-            self._agg_out_dim = (
-                int(self.agg_out_dim) if self.agg_out_dim is not None else int(self.emb_dim)
-            )
-            self._agg_mlp_hidden_dim = (
-                int(self.agg_mlp_hidden_dim)
-                if self.agg_mlp_hidden_dim is not None
-                else 4 * self._agg_out_dim
-            )
-            self.agg_mlp = nn.Sequential(
-                nn.Linear(self._agg_mlp_in_dim, self._agg_mlp_hidden_dim),
-                nn.ReLU(),
-                nn.Linear(self._agg_mlp_hidden_dim, self._agg_mlp_hidden_dim),
-                nn.ReLU(),
-                nn.Linear(self._agg_mlp_hidden_dim, self._agg_out_dim),
-            )
-            self.agg_post_norm = nn.LayerNorm(self._agg_out_dim)
-
-    def agg(self, x: torch.Tensor) -> torch.Tensor:
-        if self.agg_type == "mean":
-            return x.mean(dim=1)
-        x = x.contiguous().view(x.shape[0], -1)
-        if self.agg_type == "flatten":
-            return x
-        if self.agg_type == "mlp":
-            x = self.agg_mlp(x)
-            return self.agg_post_norm(x)
-        return x
-
-    def forward(self, x: torch.Tensor, return_agg: bool = False) -> torch.Tensor:
-        dims = len(x.shape)
-        orig_shape = x.shape
-        if dims == 3:
-            x = x.unsqueeze(0)
-        elif dims > 4:
-            x = x.reshape(-1, *orig_shape[-3:])
-
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x, bt = _frames(x)
         x = self.rb1_down(x)
         x = self.rb1(x)
         x = self.rb2_down(x)
@@ -234,26 +173,9 @@ class ResNetSpatial(nn.Module):
         x = self.rb4_down(x)
         x = self.rb4(x)
         x = self.rb5(x)
-
         out = x.flatten(2).transpose(1, 2).contiguous()  # (B, 196, dim)
         out = self.post_norm(out)
-        latent_ndim = 2
-
-        if return_agg and out.dim() == 3:
-            out = self.agg(out)
-            latent_ndim = 1
-
-        if latent_ndim == 1:
-            out = out.unsqueeze(1)  # dummy patch dim
-
-        if dims == 3:
-            out = out.squeeze(0)
-        elif dims > 4:
-            if latent_ndim == 1:
-                out = out.reshape(*orig_shape[:-3], 1, -1)
-            else:
-                out = out.reshape(*orig_shape[:-3], self.num_tokens, -1)
-        return out
+        return out.unflatten(0, bt)
 
 
 class GeM(nn.Module):
@@ -327,15 +249,14 @@ class ResBlockV2(nn.Module):
         return idnty + residual
 
 
-class SmallResNetGeM(nn.Module):
+class SmallResNetGeM(Encoder):
     """ResBlockV2 backbone with learnable GeM pooling into a single global token."""
 
     def __init__(self, dim: int = 384, gem_p: float = 3.0) -> None:
         super().__init__()
         self.name = "small_resnet_gem"
         self.emb_dim = dim
-        self.latent_ndim = 1
-        self.patch_size: int | None = None
+        self.num_tokens = 1
 
         self.rb1 = ResBlockV2(3, 32, 3, resample="down")
         self.rb2 = ResBlockV2(32, 64, 3, resample="down")
@@ -353,23 +274,11 @@ class SmallResNetGeM(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        dims = len(x.shape)
-        orig_shape = x.shape
-        if dims == 3:
-            x = x.unsqueeze(0)
-        elif dims > 4:
-            x = x.reshape(-1, *orig_shape[-3:])
+        x, bt = _frames(x)
         x = self.rb1(x)
         x = self.rb2(x)
         x = self.rb3(x)
         x = self.rb4(x)
         x = self.rb5(x)
-        x = self.gem(x)
-        out = self.flat(x)
-        out = self.projection(out)
-        out = out.unsqueeze(1)
-        if dims == 3:
-            out = out.squeeze(0)
-        elif dims > 4:
-            out = out.reshape(*orig_shape[:-3], 1, -1)
-        return out
+        out = self.projection(self.flat(self.gem(x)))
+        return out.unflatten(0, bt).unsqueeze(2)

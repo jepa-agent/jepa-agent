@@ -1,6 +1,7 @@
 _target_: jepa_agent.models.encoders.DinoV2Encoder
 name: dinov2_vits14
 feature_key: x_norm_patchtokens
+image_size: ${model.image_size}
 projector: global
 
 projector_out_dim: 384

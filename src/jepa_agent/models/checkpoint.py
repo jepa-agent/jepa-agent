@@ -1,14 +1,20 @@
-"""Checkpoint format v1: per-component state_dicts + a config snapshot.
+"""Checkpoint format v2: per-component state_dicts + a config snapshot.
 
 Never pickled modules — payloads are ``torch.load(weights_only=True)``-safe
 (tensors, strings, and primitives only; the config travels as a YAML string).
 Per-component state_dicts (rather than one flat model state_dict) keep components
 independently reusable (e.g. loading a pretrained decoder alone).
+
+Format v1 checkpoints (the pre-refactor layout: separate ``proprio_encoder``,
+a top-level ``decoder``, ``conditioning``/``target``/``regularizers`` config
+nodes) are upgraded on load: weights are shape-identical, so the upgrade is a
+key remap plus a config rewrite (:func:`upgrade_v1`).
 """
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import torch
 from omegaconf import DictConfig, OmegaConf
@@ -17,18 +23,12 @@ import jepa_agent
 from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 
-FORMAT_VERSION = 1
+log = logging.getLogger(__name__)
 
-#: JEPAWorldModel submodules checkpointed by name, when present.
-COMPONENTS = (
-    "encoder",
-    "predictor",
-    "decoder",
-    "action_encoder",
-    "proprio_encoder",
-    "regularizers",
-    "target",
-)
+FORMAT_VERSION = 2
+
+#: JEPAWorldModel submodules checkpointed by name, when they hold state.
+COMPONENTS = ("encoder", "action_encoder", "predictor", "heads", "objective")
 
 
 @dataclass
@@ -64,7 +64,7 @@ def save_checkpoint(
     optimizers: dict[str, torch.optim.Optimizer] | None = None,
     meta: dict[str, Any] | None = None,
 ) -> None:
-    """Write a v1 checkpoint.
+    """Write a v2 checkpoint.
 
     Args:
         config: the resolved ``model`` config node used to build ``model``.
@@ -92,7 +92,10 @@ def save_checkpoint(
 def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
     payload = torch.load(path, map_location=map_location, weights_only=True)
     version = payload.get("format_version")
-    if version != FORMAT_VERSION:
+    if version == 1:
+        log.info("Upgrading format v1 checkpoint %s", path)
+        payload = upgrade_v1(payload)
+    elif version != FORMAT_VERSION:
         raise ValueError(
             f"Unsupported checkpoint format_version={version!r} (expected {FORMAT_VERSION})"
         )
@@ -120,3 +123,189 @@ def load_jepa_wm(
             raise ValueError(f"Checkpoint has state for '{name}' but the built model does not")
         module.load_state_dict(state_dict, strict=True)
     return model.to(device), ckpt
+
+
+# -- format v1 upgrade --------------------------------------------------------
+
+_V1_CONDITIONING_TO_FUSION = {"FeatureConcat": "broadcast", "TokenConcat": "token"}
+_V1_TARGET_TO_MODE = {"StopGradTarget": "sg", "OnlineTarget": "online"}
+_V1_DECODER_TARGETS = {
+    "jepa_agent.models.decoders.VQVAE": "jepa_agent.models.VQVAEDecoder",
+    "jepa_agent.models.decoders.vqvae.VQVAE": "jepa_agent.models.VQVAEDecoder",
+    "jepa_agent.models.decoders.TransposedConvDecoder": "jepa_agent.models.TransposedConvDecoder",
+    "jepa_agent.models.decoders.transposed_conv.TransposedConvDecoder": (
+        "jepa_agent.models.TransposedConvDecoder"
+    ),
+}
+_V1_AGG_HEADS = {
+    "mean": "jepa_agent.models.AvgPoolHead",
+    "flatten": "jepa_agent.models.FlattenPoolHead",
+    "mlp": "jepa_agent.models.MLPPoolHead",
+}
+_V1_ENCODER_AGG_KEYS = ("agg_type", "agg_out_dim", "agg_mlp_hidden_dim")
+_LOSSES = "jepa_agent.training.losses"
+
+
+def _class_name(target: str) -> str:
+    return target.rsplit(".", 1)[-1]
+
+
+def _v1_agg_head(encoder: dict[str, Any], image_size: int) -> dict[str, Any]:
+    """The pooling head a v1 ``aggcos`` curvature reached through ``encoder.agg``."""
+    agg_type = encoder.get("agg_type", "flatten")
+    target = _V1_AGG_HEADS.get(agg_type)
+    if target is None:
+        raise ValueError(f"Cannot upgrade v1 checkpoint: unknown encoder agg_type {agg_type!r}")
+    if agg_type != "mlp":
+        return {"_target_": target}
+    projector_cfg = encoder.get("projector_config") or {}
+    in_dim = projector_cfg.get("out_dim") or encoder.get("dim") or 384
+    return {
+        "_target_": target,
+        "num_tokens": (image_size // 16) ** 2,
+        "in_dim": int(in_dim),
+        "out_dim": int(encoder.get("agg_out_dim") or in_dim),
+        "hidden_dim": encoder.get("agg_mlp_hidden_dim"),
+    }
+
+
+def upgrade_v1_config(old: dict[str, Any]) -> dict[str, Any]:
+    """Rewrite a v1 ``model`` config node into the v2 layout."""
+    if old.get("predictor") is None:
+        raise ValueError(
+            "Cannot upgrade v1 checkpoint: decoder-only models (no predictor) are unsupported"
+        )
+    conditioning = old.get("conditioning") or {}
+    fusion = _V1_CONDITIONING_TO_FUSION[_class_name(conditioning["_target_"])]
+    target_mode = _V1_TARGET_TO_MODE[_class_name((old.get("target") or {})["_target_"])]
+    image_size = int(old["image_size"])
+
+    encoder = {k: v for k, v in dict(old["encoder"]).items() if k not in _V1_ENCODER_AGG_KEYS}
+    if _class_name(encoder["_target_"]) == "DinoV2Encoder":
+        encoder["image_size"] = image_size
+
+    predictor = dict(old["predictor"])
+    predictor.update(
+        num_hist=int(old["num_hist"]),
+        num_pred=int(old["num_pred"]),
+        fusion=fusion,
+        num_action_repeat=int(conditioning.get("num_action_repeat", 1)),
+    )
+
+    heads: dict[str, Any] = {}
+    losses: dict[str, Any] = {
+        "pred_mse": {"_target_": f"{_LOSSES}.PredMSE", "target": target_mode, "weight": 1.0}
+    }
+    if old.get("decoder") is not None:
+        decoder = {
+            k: v
+            for k, v in dict(old["decoder"]).items()
+            if k not in ("quantize", "n_embed", "decay")
+        }
+        decoder["_target_"] = _V1_DECODER_TARGETS.get(decoder["_target_"], decoder["_target_"])
+        decoder["trainable"] = bool(old.get("train_decoder", True))
+        heads["decoder"] = decoder
+        losses["recon_mse"] = {"_target_": f"{_LOSSES}.ReconMSE", "source": "z", "weight": 1.0}
+        losses["pred_recon_mse"] = {
+            "_target_": f"{_LOSSES}.ReconMSE",
+            "source": "z_pred",
+            "weight": 0.0,
+        }
+    for name, reg in (old.get("regularizers") or {}).items():
+        kind = _class_name(reg["_target_"])
+        if kind == "VICReg":
+            losses["var"] = {
+                "_target_": f"{_LOSSES}.Var",
+                "weight": float(reg.get("std_coeff", 10.0)),
+            }
+            losses["covar"] = {
+                "_target_": f"{_LOSSES}.Covar",
+                "weight": float(reg.get("cov_coeff", 1.0)),
+            }
+        elif kind == "Curvature":
+            curv: dict[str, Any] = {"_target_": f"{_LOSSES}.Curv", "weight": float(reg["weight"])}
+            if reg.get("mode") == "aggcos":
+                heads["agg"] = _v1_agg_head(dict(old["encoder"]), image_size)
+                curv["head"] = "agg"
+            losses["curv"] = curv
+        else:
+            raise ValueError(f"Cannot upgrade v1 checkpoint: unknown regularizer {name!r} ({kind})")
+
+    return {
+        "encoder": encoder,
+        "predictor": predictor,
+        "action_encoder": dict(old["action_encoder"]),
+        "proprio_encoder": (
+            None if old.get("proprio_encoder") is None else dict(old["proprio_encoder"])
+        ),
+        "heads": heads,
+        "objective": {"_target_": f"{_LOSSES}.Objective", "losses": losses},
+        "image_size": image_size,
+        "fusion": fusion,
+        "num_proprio_repeat": int(conditioning.get("num_proprio_repeat", 1)),
+        "action_emb_dim": int(old["action_emb_dim"]),
+        "proprio_emb_dim": int(old["proprio_emb_dim"]),
+        "train_encoder": bool(old.get("train_encoder", True)),
+        # v1 stepped the action encoder together with the predictor
+        "train_action_encoder": bool(old.get("train_predictor", True)),
+        "train_predictor": bool(old.get("train_predictor", True)),
+    }
+
+
+def upgrade_v1_state_dicts(
+    old: dict[str, dict[str, torch.Tensor]], *, has_agg_head: bool
+) -> dict[str, dict[str, torch.Tensor]]:
+    """Remap v1 component state dicts onto the v2 module tree.
+
+    Weights are shape-identical; only prefixes move. The VQ codebook buffers
+    are dropped (the quantizer is gone), and so are the encoder's pooling head
+    weights unless the upgraded config gives them an ``agg`` head.
+    """
+    new: dict[str, dict[str, torch.Tensor]] = {}
+    encoder: dict[str, torch.Tensor] = {}
+    heads: dict[str, torch.Tensor] = {}
+    for key, value in old.get("encoder", {}).items():
+        if key.startswith("agg_mlp."):
+            if has_agg_head:
+                heads["agg.mlp." + key[len("agg_mlp.") :]] = value
+        elif key.startswith("agg_post_norm."):
+            if has_agg_head:
+                heads["agg.norm." + key[len("agg_post_norm.") :]] = value
+        else:
+            encoder["visual." + key] = value
+    for key, value in old.get("proprio_encoder", {}).items():
+        encoder["proprio." + key] = value
+    for key, value in old.get("decoder", {}).items():
+        if not key.startswith("quantize_b."):
+            heads["decoder." + key] = value
+    if encoder:
+        new["encoder"] = encoder
+    if heads:
+        new["heads"] = heads
+    for name in ("action_encoder", "predictor"):
+        if name in old:
+            new[name] = dict(old[name])
+    return new
+
+
+def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
+    """A v1 payload -> the equivalent v2 payload (config and state dicts)."""
+    old_cfg = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]), resolve=True)
+    new_cfg = upgrade_v1_config(cast(dict[str, Any], old_cfg))
+    new_state = upgrade_v1_state_dicts(
+        payload["state_dicts"], has_agg_head="agg" in new_cfg["heads"]
+    )
+    optim = payload.get("optim_state_dicts")
+    if optim is not None:
+        optim = {
+            ("decoder" if name == "decoder" else name): state
+            for name, state in optim.items()
+            if name in ("encoder", "predictor", "action_proprio", "decoder")
+        }
+    return {
+        **payload,
+        "format_version": FORMAT_VERSION,
+        "config_yaml": OmegaConf.to_yaml(OmegaConf.create(new_cfg)),
+        "state_dicts": new_state,
+        "optim_state_dicts": optim,
+    }

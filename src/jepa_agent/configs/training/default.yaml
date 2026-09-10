@@ -9,7 +9,9 @@ val_batches_per_log: 8 # held-out batches probed as val_* at each mid-epoch flus
 decoder_start_epoch: 1 # start optimizing the decoder at this epoch
 num_reconstruct_samples: 5
 encoder_lr: 1e-5
-decoder_lr: 3e-4
+head_lr: # per-head Adam rates; heads not listed use encoder_lr
+  decoder: 3e-4
+objective_lr: 1e-5 # for loss terms that own parameters (none by default)
 predictor_lr: 5e-4
 action_encoder_lr: 5e-4
 mixed_precision: bf16 # accelerate mixed-precision mode; 'no' on CPU

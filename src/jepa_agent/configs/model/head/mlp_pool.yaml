@@ -1,0 +1,9 @@
+# Concatenated visual tokens -> MLP -> LayerNorm: the straightening paper's
+# "mlp" aggregation head. Dims are explicit: num_tokens / in_dim are the visual
+# encoder's token count and width (196 x 384 for DINOv2-S/14 at 224).
+_target_: jepa_agent.models.MLPPoolHead
+num_tokens: 196
+in_dim: 384
+out_dim: 128
+hidden_dim: 512
+trainable: true

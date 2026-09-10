@@ -2,146 +2,162 @@
 
 How `jepa_agent` composes JEPA world models, and where to plug in new research
 ideas. The guiding rule: **techniques are swappable components selected by
-config.** Every extension point below is "implement one interface + add one
+config.** Every extension point below is "implement one contract + add one
 yaml".
 
 ## Composition
 
-A `JEPAWorldModel` (`jepa_agent/models/jepa_wm.py`) is assembled from five
-submodules plus three strategy objects:
+A `JEPAWorldModel` (`jepa_agent/models/jepa_wm.py`) is three core components,
+any number of named heads, and an objective:
 
 ```
-                        ┌────────────────────────────────────────────┐
- obs["visual"] ────────►│ encoder          (b,t,patches,emb)         │
- obs["proprio"] ───────►│ proprio_encoder  (b,t,d_p)   [optional]    │──┐
- actions ──────────────►│ action_encoder   (b,t,d_a)                 │  │
-                        └────────────────────────────────────────────┘  │
-                                                                        ▼
-                conditioner.concat(visual, proprio, act)  ──►  z (b,t,tokens,dim)
-                                                                        │
-                        ┌───────────────────────────────┐               │
-                        │ predictor (causal ViT)        │◄──────────────┘
-                        │   z[:, :num_hist] → z_pred    │
-                        └───────────────────────────────┘
-                                     │
-        prediction_loss(z_pred, target.build_targets(...), conditioner)
-                   + Σ regularizers  + decoder reconstruction
+ obs {visual, proprio} ──► encoder  (VisualProprioEncoder)  ──► z (b, t, p, d)
+ actions ──────────────► action_encoder ──► a (b, t, 1, d_a)      │
+                                                                  ▼
+                         predictor(z[:, :num_hist], a[:, :num_hist]) ──► z_pred (b, num_hist, p, d)
+                                                                  │
+      heads[name](encoder.split(z))    e.g. decoder -> pixels, agg -> global vector
+                                                                  │
+      objective(LossContext) = Σ weight_i · term_i   ──► loss, logs
 ```
 
-`build_jepa_wm(cfg, action_dim, proprio_dim)`
-(`jepa_agent/models/build.py`) derives every dependent quantity (predictor
-token count and width, tokenizer input channels) from the config and the raw
-data dims alone, so the same factory serves training, planning, and
-checkpoint loading.
+Every component satisfies one of the contracts in `jepa_agent/models/base.py`:
 
-Submodule attribute names (`encoder`, `proprio_encoder`, `action_encoder`,
-`predictor`, `decoder`) are a stable contract: checkpoint keys map onto them
+| contract | shape contract | concrete |
+|---|---|---|
+| `Encoder` | `(b, t, ...)` or obs dict → `(b, t, num_tokens, emb_dim)`; `split(z)` → `{Modality: view}` | `VisualProprioEncoder`, `DinoV2Encoder`, `ResNet*`, `DummyEncoder`, `ProprioceptiveEmbedding`, `DummyRepeatActionEncoder` |
+| `Predictor` | `(z (b,t,p,d), a (b,t,1,d_a))` → `(b, t, p, d)`, causal; owns `num_hist`/`num_pred` | `ViTPredictor` |
+| `Head` | `encoder.split(z)` → one tensor; `trainable` flag | `VQVAEDecoder`, `TransposedConvDecoder` (`Decoder`: → `(b, t, 3, H, W)`), `AvgPoolHead`, `FlattenPoolHead`, `MLPPoolHead` |
+| `Loss` | `LossContext` → unweighted scalar; `weight`, optional `head` | `PredMSE`, `ReconMSE`, `Var`, `Covar`, `Curv` |
+
+`build_jepa_wm(cfg, action_dim, proprio_dim)` (`jepa_agent/models/build.py`)
+derives every dependent quantity (predictor token count and width, tokenizer
+input channels, decoder width) from the config and the raw data dims alone, so
+the same factory serves training, planning, and checkpoint loading.
+
+Submodule attribute names (`encoder`, `action_encoder`, `predictor`, `heads`,
+`objective`) are a stable contract: checkpoint components map onto them
 directly, and test-time adaptation reaches parameters through them.
 
-## The three strategy interfaces
+## One `Encoder` contract, one fusion knob
 
-### Action conditioning — `ActionConditioner`
+Visual backbones, the action/proprio vector encoders, and the fused
+observation encoder all satisfy `Encoder`. Vector encoders emit one token per
+frame, so fusion is plain tensor algebra.
 
-How action/proprio embeddings enter the latent is geometry, owned by one
-object (`jepa_agent/models/conditioning.py`): `concat`, `separate`, `visual`,
-`proprio`, `visual_proprio`, `replace_actions`, plus `num_tokens` /
-`predictor_dim` so the factory can size the predictor. Two implementations
-exist — `TokenConcat` (extra tokens per frame) and `FeatureConcat` (tiled
-feature concat) — the original `concat_dim` 0/1.
+`VisualProprioEncoder` owns the visual backbone and the optional proprio
+encoder and fuses them per `Fusion`:
 
-*Add a new scheme* (cross-attention, FiLM, ...): subclass `ActionConditioner`,
-add `configs/model/conditioning/<name>.yaml`. `JEPAWorldModel.forward` does not
-change; neither do planners or TTA, which only slice `z` through the interface.
+- `BROADCAST` (legacy `concat_dim=1`): proprio is repeated
+  `num_proprio_repeat` times, copied onto every visual token, and concatenated
+  on the embedding axis — tokens widen.
+- `TOKEN` (legacy `concat_dim=0`): proprio becomes one extra token per frame.
 
-### Prediction targets — `TargetStrategy`
+`ViTPredictor` fuses the action embedding the same way, in front of the
+transformer, and returns only the observation part of every token. The single
+`model.fusion` key feeds both, so the latent layout stays one config knob and
+`z` itself never carries actions. `encoder.split(z)` returns the per-modality
+views (`Modality.VISUAL`, `Modality.PROPRIO`); the `PROPRIO` key is absent
+when proprio is ablated (`model/proprio_encoder=none`), and every consumer
+degrades gracefully.
 
-The collapse-relevant decision of whether gradients flow into the target branch
-(`jepa_agent/training/losses/targets.py`): `build_targets(model, obs, act, z) → z_tgt`
-plus `post_optim_step(model)`, which the trainer contractually calls after
-every optimizer step. `StopGradTarget` and `OnlineTarget` exist; an EMA target
-encoder plugs in here later — it gets the raw inputs to re-encode, may register
-itself as a module on the model (so it checkpoints), and updates its weights in
-the post-step hook. Config: `model/target=stopgrad|online`; **stop-grad is the
-default**.
+*Add a new fusion* (cross-attention, FiLM, ...): a new `Encoder` subclass for
+the observation side, a new `Predictor` for the action side.
 
-### Anti-collapse regularizers — `Regularizer`
+## Heads: named readouts
 
-`nn.Module`s mapping a `LossContext(z, z_pred, z_tgt, conditioner, model)` to
-`RegularizerOutput(loss, logs)` (`jepa_agent/training/losses/regularizers.py`). Two are
-supported:
+Anything read off the latent beyond prediction is a `Head`: it receives
+`encoder.split(z)` and returns one tensor. Heads are optional, composed by
+name into `model.heads` (`model/head@model.heads.<name>=<option>`),
+checkpointed as one `heads` component, and callable at inference through
+`wm.head(name, z)` (`wm.decode(z)` is sugar for the `decoder` head).
 
-- `VICReg(std_coeff, cov_coeff)` — variance + covariance terms on the
-  visual+proprio features (`model/regularizer/vicreg.yaml`).
-- `Curvature(mode, weight)` — temporal straightening on the visual latents;
-  `mode=cos` (per-patch) or `aggcos` (encoder-aggregated)
-  (`model/regularizer/curvature.yaml`).
+- `decoder` — pixels for reconstruction training and rollout visualization.
+- `agg` — a pooled global feature (`MLPPoolHead` is the straightening paper's
+  `agg_type=mlp` head; `AvgPoolHead`/`FlattenPoolHead` the other two), usable
+  by a loss term or by a planner cost.
 
-**The default composition enables none of them**: anti-collapse defaults to
-the stop-grad target alone. Regularizers are opt-in, stored as an
-`nn.ModuleDict` and composed N-of-a-group from config:
+Which heads exist is per model; a loss term that names a missing head fails at
+construction, and a trainable head no term reads is logged as a warning.
+
+## The objective: a weighted sum
+
+`Objective` (`jepa_agent/training/losses/objective.py`) runs every configured
+`Loss` term on the `LossContext` that `forward` fills (`obs`, `act`, `z`,
+`z_pred`, `z_tgt`, the heads, and lazily computed split views) and sums
+`weight · value`. Weight 0 logs a term without training on it.
+
+Stop-gradient decisions belong to the term that needs them:
+
+- `PredMSE(target=sg|online)` — the 1-step latent MSE; `sg` detaches the
+  target (**the default anti-collapse**, `model/objective=jepa`), `online` is
+  the collapse-prone regime (`model.objective.losses.pred_mse.target=online`).
+  An EMA target encoder is the planned third mode.
+- `ReconMSE(head, source=z|z_pred, detach=True)` — decoder pixel MSE; `detach`
+  keeps reconstruction from shaping the representation (today's rule).
+  `source=z_pred` at weight 0 is the logged-only decoded-prediction error.
+- `Var`, `Covar` — the two VICReg terms on the fused latent.
+- `Curv(head=None|agg)` — temporal straightening on visual tokens, or on a
+  pooling head's global feature (legacy `aggcos`).
+
+Terms compose N-of-a-group from config:
 
 ```yaml
 defaults:
-  - model/regularizer@model.regularizers.vicreg: vicreg
-  - model/regularizer@model.regularizers.curvature: curvature
+  - /model/loss@model.objective.losses.var: var
+  - /model/loss@model.objective.losses.curv: curv
 ```
 
-Ablating one is a CLI delete: `'~model/regularizer@model.regularizers.vicreg'`.
-
-**Preserved quirk:** regularizers apply only when a predictor exists
-(decoder-only runs are unregularized), mirroring the original training code —
-changing this would alter decoder-only baselines.
-
-## Proprio ablates cleanly
-
-`model/proprio_encoder=none` sets `proprio_emb_dim=0`; both conditioners, the
-prediction loss, objectives, and the evaluator degrade gracefully (proprio
-slices return `None`, proprio loss terms become zero). No code changes needed
-to run vision-only ablations.
+Ablating one is a CLI delete: `'~model.objective.losses.var'`. Terms are
+`nn.Module`s, so a term that owns parameters (an EMA encoder, an
+inverse-dynamics head) checkpoints with the objective and trains in its own
+optimizer group.
 
 ## Loss structure (parity-critical)
 
-- The prediction MSE lives in one place —
-  `jepa_agent/training/losses/prediction.py:prediction_loss` — shared verbatim by
-  training and AdaJEPA test-time adaptation, sliced per modality through the
-  conditioner.
-- The decoder always decodes **detached** latents: reconstruction never shapes
-  the representation.
-- `decoder_loss_pred` (decoded predictions vs. ground truth) is **logged but
-  never added to the total loss**; only `decoder_loss_reconstructed`
-  (+0.25 · VQ commitment) trains the decoder. This mirrors the original
-  implementation exactly — do not "fix" it.
+- The prediction MSE lives in one place — `PredMSE`, sharing
+  `prediction_mse` with AdaJEPA test-time adaptation — so both optimize the
+  identical objective.
+- The decoder decodes **detached** latents by default: reconstruction never
+  shapes the representation. `pred_recon_mse` (decoded predictions vs. ground
+  truth) is **logged but never added to the total loss** (weight 0); only
+  `recon_mse` trains the decoder. This mirrors the original implementation —
+  do not "fix" it by giving it weight.
+- Before `training.decoder_start_epoch` the trainer disables the terms that
+  read the decoder, so the step neither decodes nor scores reconstructions.
 
-## Checkpoints (format v1)
+## Checkpoints (format v2)
 
 `jepa_agent/models/checkpoint.py` — `torch.load(weights_only=True)`-safe payloads:
-per-component `state_dicts`, the resolved `model` config node as YAML,
-`action_dim`/`proprio_dim`, optional per-optimizer states, and free-form
-`meta` (epoch, frameskip, wandb run id). `load_jepa_wm(path)` rebuilds via
-`build_jepa_wm` from the stored config and loads every component with
-`strict=True`. Checkpoints contain state dicts and config only, no pickled
-modules.
+per-component `state_dicts` (`encoder`, `action_encoder`, `predictor`, `heads`,
+`objective`), the resolved `model` config node as YAML, `action_dim`/`proprio_dim`,
+optional per-optimizer states, and free-form `meta`. `load_jepa_wm(path)`
+rebuilds via `build_jepa_wm` from the stored config and loads every component
+with `strict=True`. Format v1 checkpoints (pre-refactor) upgrade on load:
+weights are shape-identical, so the loader remaps `encoder.*` →
+`encoder.visual.*`, `proprio_encoder.*` → `encoder.proprio.*`, `decoder.*` →
+`heads.decoder.*`, the old encoder pooling head → `heads.agg.*`, and rewrites
+the config (`conditioning` → `fusion`, `target`/`regularizers` → `objective`).
 
 ## Consumers
 
-Planners and agents consume the model only through `encode_obs` / `rollout` /
-the conditioner accessors. Test-time adaptation selects its parameter subsets
-adaptation-side (`select_params` modes in `agents/adajepa.py`); components
-carry no TTA knowledge. Acting and adaptation are designed in
-[agents.md](agents.md). Everything env-side — the `AgentEnv` interface,
-shift axes, vectorization, sensor corruption — is covered in
-[envs.md](envs.md); nothing in models/planning/training imports a concrete
-env.
+Planners and agents consume the model only through `encode` / `predict` /
+`rollout` / `head` and `encoder.split`. Test-time adaptation selects its
+parameter subsets adaptation-side (`select_params` modes in
+`agents/adajepa.py`), applied to the visual backbone `encoder.visual`;
+components carry no TTA knowledge. Acting and adaptation are designed in
+[agents.md](agents.md). Everything env-side is covered in [envs.md](envs.md);
+nothing in models/planning/training imports a concrete env.
 
 ## wandb conventions
 
 All logging is config-driven through `wandb.*` keys (`entity`, `project`,
 `mode`) and `jepa_agent.training.init_wandb`; project names live only in
 config. The default `mode: disabled` returns a no-op logger without importing
-wandb, so tests and CI run offline. Training logs per-epoch means
-of `loss_components` plus open-loop rollout errors; planning logs per-replan
-success rates (`mpc/success_rate`) and `adajepa/pred_loss`. Resume reuses the run id stored in
-checkpoint meta.
+wandb, so tests and CI run offline. Training logs per-epoch means of the
+objective's `logs` (one metric per term, named after the term) plus open-loop
+rollout errors; planning logs per-replan success rates (`mpc/success_rate`)
+and `adajepa/pred_loss`. Resume reuses the run id stored in checkpoint meta.
 
 ## Reproducibility notes
 

@@ -1,0 +1,20 @@
+# Latent prediction with stop-grad targets + decoder reconstruction on
+# detached latents (logged-only on the predictions). Weight 0 = monitor only.
+_target_: jepa_agent.training.losses.Objective
+losses:
+  pred_mse:
+    _target_: jepa_agent.training.losses.PredMSE
+    target: sg # sg | online (ema planned)
+    weight: 1.0
+  recon_mse:
+    _target_: jepa_agent.training.losses.ReconMSE
+    head: decoder
+    source: z
+    detach: true
+    weight: 1.0
+  pred_recon_mse:
+    _target_: jepa_agent.training.losses.ReconMSE
+    head: decoder
+    source: z_pred
+    detach: true
+    weight: 0.0

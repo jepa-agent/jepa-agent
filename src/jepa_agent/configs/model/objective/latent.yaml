@@ -1,0 +1,7 @@
+# Latent prediction only (no decoder). Pair with model/head@model.heads.decoder=none.
+_target_: jepa_agent.training.losses.Objective
+losses:
+  pred_mse:
+    _target_: jepa_agent.training.losses.PredMSE
+    target: sg # sg | online (ema planned)
+    weight: 1.0

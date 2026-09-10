@@ -5,6 +5,7 @@ import torch
 from torch import nn
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.models import Decoder, Encoder, Modality
 
 IMG = 32
 
@@ -13,32 +14,31 @@ def identity_transform(x):
     return x
 
 
-class SmokeEncoder(nn.Module):
+class SmokeEncoder(Encoder):
     """Conv encoder producing a 2x2 patch grid over 32px frames."""
 
     def __init__(self, emb_dim: int = 8):
         super().__init__()
         self.emb_dim = emb_dim
-        self.latent_ndim = 2
-        self.patch_size: int | None = None
+        self.num_tokens = 4
         self.conv = nn.Conv2d(3, emb_dim, kernel_size=IMG // 2, stride=IMG // 2)
 
     def forward(self, x):
-        return self.conv(x).flatten(2).transpose(1, 2)  # (b, 4, emb_dim)
+        b, t = x.shape[:2]
+        return self.conv(x.flatten(0, 1)).flatten(2).transpose(1, 2).unflatten(0, (b, t))
 
 
-class SmokeDecoder(nn.Module):
+class SmokeDecoder(Decoder):
     """Linear patch decoder matching SmokeEncoder's 2x2 grid."""
 
-    def __init__(self, emb_dim: int = 8, **kwargs):
-        super().__init__()
+    def __init__(self, emb_dim: int = 8, trainable: bool = True, **kwargs):
+        super().__init__(trainable=trainable)
         self.linear = nn.Linear(emb_dim, 3 * IMG * IMG // 4)
 
-    def forward(self, z_visual):
-        b, t = z_visual.shape[:2]
-        out = self.linear(z_visual)  # (b, t, 4, 3*h*w/4)
-        recon = out.reshape(b * t, 3, IMG, IMG)
-        return recon, torch.zeros((), device=z_visual.device)
+    def forward(self, z):
+        v = z[Modality.VISUAL]
+        b, t = v.shape[:2]
+        return self.linear(v).reshape(b, t, 3, IMG, IMG)
 
 
 class SyntheticTrajDataset(TrajDataset):

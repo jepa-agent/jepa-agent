@@ -1,4 +1,8 @@
-"""Projection heads applied on top of a frozen patch-token backbone."""
+"""Projection heads applied on top of a frozen patch-token backbone.
+
+Both report ``out_dim`` and the token grid they emit so the encoder that owns
+them can state ``emb_dim``/``num_tokens`` at construction.
+"""
 
 from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
@@ -16,6 +20,10 @@ def _as_namespace(cfg: Any) -> Any:
     return cfg
 
 
+def _conv_out_size(size: int, cfg: Any) -> int:
+    return (size + 2 * cfg.padding - cfg.kernel_size) // cfg.stride + 1
+
+
 class GlobalProjector(nn.Module):
     """Conv downsampling + adaptive pooling into a global (or tiny-grid) code."""
 
@@ -31,6 +39,7 @@ class GlobalProjector(nn.Module):
     ) -> None:
         super().__init__()
         self.pool_hw = int(pool_hw)
+        self.out_dim = out_dim
 
         self.mix = nn.Conv2d(in_dim, hidden, kernel_size=1, bias=False)
         self.gn0 = nn.GroupNorm(num_groups=max(1, min(gn_groups, hidden)), num_channels=hidden)
@@ -61,14 +70,16 @@ class GlobalProjector(nn.Module):
         self.head = nn.Conv2d(last_dim, out_dim, kernel_size=1, bias=False)
         self.ln = nn.LayerNorm(out_dim)
 
+    def grid_size(self, size: int) -> int:
+        """Side length of the token grid emitted for a ``size``-wide input grid."""
+        return self.pool_hw
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = F.gelu(self.gn0(self.mix(x)))  # [B, C, 14, 14]
+        """(B, C, h, w) -> (B, pool_hw**2, out_dim)."""
+        x = F.gelu(self.gn0(self.mix(x)))
         x = self.down_blocks(x)
         x = self.pool(x)  # [B, C, pool_hw, pool_hw]
         x = self.head(x)
-        if self.pool_hw == 1:
-            x = x.flatten(1)  # [B, out_dim]
-            return self.ln(x)
         x = x.flatten(2).transpose(1, 2).contiguous()  # [B, pool_hw^2, out_dim]
         return self.ln(x)
 
@@ -86,11 +97,13 @@ class ChannelProjector(nn.Module):
     ) -> None:
         super().__init__()
         self.norm_type = norm_type
+        self.out_dim = out_dim
+        self._layer_cfgs = [_as_namespace(c) for c in (conv_layers or [])]
         self.conv_layers = nn.ModuleList()
         self.batch_norm_layers = nn.ModuleList()
         self.layer_norm_layers = nn.ModuleList()
 
-        for cfg in (_as_namespace(c) for c in (conv_layers or [])):
+        for cfg in self._layer_cfgs:
             out_ch = cfg.out_dim
             self.conv_layers.append(
                 nn.Conv2d(
@@ -106,7 +119,14 @@ class ChannelProjector(nn.Module):
 
         self.activation = nn.ReLU()
 
+    def grid_size(self, size: int) -> int:
+        """Side length of the token grid emitted for a ``size``-wide input grid."""
+        for cfg in self._layer_cfgs:
+            size = _conv_out_size(size, cfg)
+        return size
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """(B, C, h, w) -> (B, h' * w', out_dim)."""
         for i, conv in enumerate(self.conv_layers):
             x = conv(x)
             if self.norm_type == "batch":

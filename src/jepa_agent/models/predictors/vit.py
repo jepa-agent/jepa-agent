@@ -1,11 +1,18 @@
 # Adapted from https://github.com/lucidrains/vit-pytorch/blob/main/vit_pytorch/vit.py (MIT).
-"""Causal ViT predictor over flattened (time x patch) token sequences."""
+"""Causal ViT predictor over flattened (time x token) sequences.
+
+The predictor owns the action conditioning: action embeddings are fused into
+the observation tokens per :class:`~jepa_agent.models.base.Fusion` before the
+transformer, and only the observation part of every output token comes back.
+"""
 
 from typing import cast
 
 import torch
-from einops import rearrange
+from einops import rearrange, repeat
 from torch import nn
+
+from jepa_agent.models.base import Fusion, Predictor
 
 
 def generate_mask_matrix(npatch: int, nwindow: int) -> torch.Tensor:
@@ -127,30 +134,71 @@ class Transformer(nn.Module):
         return self.norm(x)
 
 
-class ViTPredictor(nn.Module):
+class ViTPredictor(Predictor):
+    """Block-causal transformer over ``num_hist`` frames of conditioned tokens.
+
+    Args:
+        num_hist / num_pred: the training window (history frames conditioned
+            on, frames predicted past them).
+        num_tokens: observation tokens per frame the encoder emits.
+        dim: width of those tokens.
+        action_emb_dim: width of the action embedding fused into each frame.
+        fusion: ``BROADCAST`` widens every token by
+            ``action_emb_dim * num_action_repeat``; ``TOKEN`` appends the action
+            as one extra token (and requires ``action_emb_dim == dim``).
+    """
+
     def __init__(
         self,
         *,
-        num_patches: int,
-        num_frames: int,
+        num_hist: int,
+        num_pred: int,
+        num_tokens: int,
         dim: int,
+        action_emb_dim: int,
         depth: int,
         heads: int,
         mlp_dim: int,
+        fusion: Fusion | str = Fusion.BROADCAST,
+        num_action_repeat: int = 1,
         dim_head: int = 64,
         dropout: float = 0.0,
         emb_dropout: float = 0.0,
     ) -> None:
         super().__init__()
-        # Exposed so JEPAWorldModel.predict can verify the runtime tokens/frame
-        # against what the mask and positional embeddings were sized for.
-        self.num_patches = num_patches
-        self.pos_embedding = nn.Parameter(torch.randn(1, num_frames * num_patches, dim))
+        self.num_hist = num_hist
+        self.num_pred = num_pred
+        self.num_tokens = num_tokens
+        self.dim = dim
+        self.action_emb_dim = action_emb_dim
+        self.fusion = Fusion(fusion)
+        self.num_action_repeat = num_action_repeat
+
+        match self.fusion:
+            case Fusion.BROADCAST:
+                self.action_dim = action_emb_dim * num_action_repeat
+                model_dim = dim + self.action_dim
+                seq_tokens = num_tokens
+            case Fusion.TOKEN:
+                if action_emb_dim != dim:
+                    raise ValueError(
+                        f"TOKEN fusion needs action_emb_dim == dim, got {action_emb_dim} != {dim}"
+                    )
+                self.action_dim = action_emb_dim
+                model_dim = dim
+                seq_tokens = num_tokens + 1
+            case _:
+                raise ValueError(f"Unknown {fusion=}")
+        self.model_dim = model_dim
+        self.seq_tokens = seq_tokens
+        """Tokens per frame inside the transformer (observation + action)."""
+
+        self.pos_embedding = nn.Parameter(torch.randn(1, num_hist * seq_tokens, model_dim))
         self.dropout = nn.Dropout(emb_dropout)
         self.transformer = Transformer(
-            dim,
-            num_patches=num_patches,
-            num_frames=num_frames,
+            model_dim,
+            num_patches=seq_tokens,
+            num_frames=num_hist,
             depth=depth,
             heads=heads,
             dim_head=dim_head,
@@ -158,9 +206,30 @@ class ViTPredictor(nn.Module):
             dropout=dropout,
         )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """x: (b, num_frames * num_patches, dim), causally predicted in place."""
-        _, n, _ = x.shape
-        x = x + self.pos_embedding[:, :n]
+    def fuse(self, z: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
+        """(b, t, p, d) + (b, t, 1, d_a) -> (b, t, seq_tokens, model_dim)."""
+        if self.fusion is Fusion.TOKEN:
+            return torch.cat([z, a], dim=2)
+        a = repeat(a, "b t 1 d -> b t p d", p=z.shape[2])
+        a = a.repeat(1, 1, 1, self.num_action_repeat)
+        return torch.cat([z, a], dim=3)
+
+    def forward(self, z: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
+        if z.shape[2] != self.num_tokens:
+            raise ValueError(
+                f"Predictor was sized for {self.num_tokens} tokens/frame but received "
+                f"{z.shape[2]}: the encoder's build-time num_tokens disagrees with its "
+                "runtime output, so the causal mask and positional embeddings would "
+                "silently degenerate."
+            )
+        if a.shape[2] != 1 or a.shape[3] != self.action_emb_dim:
+            raise ValueError(
+                f"Expected action embeddings (b, t, 1, {self.action_emb_dim}), got {tuple(a.shape)}"
+            )
+        t = z.shape[1]
+        x = rearrange(self.fuse(z, a), "b t p d -> b (t p) d")
+        x = x + self.pos_embedding[:, : x.shape[1]]
         x = self.dropout(x)
-        return self.transformer(x)
+        x = self.transformer(x)
+        x = rearrange(x, "b (t p) d -> b t p d", t=t)
+        return x[:, :, : self.num_tokens, : self.dim]

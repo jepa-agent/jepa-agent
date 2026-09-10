@@ -1,8 +1,7 @@
-"""Encoders per input modality: visual backbones satisfying the
-:class:`~jepa_agent.models.encoders.base.Encoder` contract, and vector
-encoders for actions and proprioception."""
+"""Encoders: visual backbones, vector (action/proprio) encoders, and the fused
+observation encoder — all under the :class:`~jepa_agent.models.base.Encoder`
+contract, ``(b, t, ...) -> (b, t, num_tokens, emb_dim)``."""
 
-from jepa_agent.models.encoders.base import Encoder
 from jepa_agent.models.encoders.dino import DinoV2Encoder
 from jepa_agent.models.encoders.dummy import DummyEncoder
 from jepa_agent.models.encoders.projectors import ChannelProjector, GlobalProjector
@@ -13,17 +12,18 @@ from jepa_agent.models.encoders.resnet import (
     SmallResNetGeM,
 )
 from jepa_agent.models.encoders.vector import DummyRepeatActionEncoder, ProprioceptiveEmbedding
+from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder
 
 __all__ = [
     "ChannelProjector",
     "DinoV2Encoder",
     "DummyEncoder",
     "DummyRepeatActionEncoder",
-    "Encoder",
     "GlobalProjector",
     "ProprioceptiveEmbedding",
     "ResNet18Encoder",
     "ResNetSpatial",
     "SmallResNet",
     "SmallResNetGeM",
+    "VisualProprioEncoder",
 ]

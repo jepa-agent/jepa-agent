@@ -1,0 +1,6 @@
+# Temporal straightening. head: null = per-token curvature (legacy cos);
+# head: agg = curvature on a pooling head's global feature (legacy aggcos),
+# which needs +model/head@model.heads.agg=mlp_pool (or avg_pool / flatten_pool).
+_target_: jepa_agent.training.losses.Curv
+head: null
+weight: 0.01

@@ -1,0 +1,3 @@
+# VICReg variance term (weight = the legacy std_coeff).
+_target_: jepa_agent.training.losses.Var
+weight: 10.0

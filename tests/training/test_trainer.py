@@ -15,10 +15,9 @@ from jepa_agent.models.checkpoint import load_jepa_wm  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
 
 SMOKE_OVERRIDES = [
-    "model/decoder=none",
     "model.image_size=32",
-    "model.num_hist=2",
-    "model.num_pred=1",
+    "model.predictor.num_hist=2",
+    "model.predictor.num_pred=1",
     "model.action_emb_dim=4",
     "model.proprio_emb_dim=3",
     "model.predictor.depth=1",
@@ -31,13 +30,17 @@ SMOKE_OVERRIDES = [
     "training.mixed_precision=no",
     "training.save_every_x_iterations=0",
 ]
+NO_DECODER = ["model/head@model.heads.decoder=none", "model/objective=latent"]
 
 
-def make_cfg(extra_overrides=()):
+def make_cfg(extra_overrides=(), decoder=False):
+    overrides = [*SMOKE_OVERRIDES, *([] if decoder else NO_DECODER), *extra_overrides]
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        cfg = compose(config_name="train", overrides=[*SMOKE_OVERRIDES, *extra_overrides])
+        cfg = compose(config_name="train", overrides=overrides)
     with open_dict(cfg):
         cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
+        if decoder:
+            cfg.model.heads.decoder = {"_target_": "training_helpers.SmokeDecoder"}
         cfg.dataset = {"_target_": "training_helpers.load_synthetic_dataset"}
     return cfg
 
@@ -57,7 +60,7 @@ def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
     assert ckpt.action_dim == 2 and ckpt.proprio_dim == 2
     assert ckpt.optim_state_dicts is not None
     assert set(ckpt.optim_state_dicts) == {"encoder", "predictor", "action_proprio"}
-    assert model.predictor is not None and model.decoder is None
+    assert "decoder" not in model.heads
 
     # epoch metrics were flushed (accumulator empty between epochs)
     assert trainer.metrics.means() == {}
@@ -90,26 +93,38 @@ def test_mid_epoch_logging_includes_val_probe(tmp_path, monkeypatch):
     mid_epoch = [r for r in records if "global_step" in r]
     assert mid_epoch, "expected mid-epoch flushes"
     assert all("train_loss" in r and "val_loss" in r for r in mid_epoch)
+    assert all("train_pred_mse" in r for r in mid_epoch)
 
 
 def test_trainer_decoder_epoch_gating(tmp_path, monkeypatch):
-    """With decoder_start_epoch beyond the run, the decoder never trains but
-    its optimizer state is still checkpointed."""
+    """With decoder_start_epoch beyond the run, the decoder never trains and its
+    terms never enter the loss, but its optimizer state is still checkpointed."""
     monkeypatch.chdir(tmp_path)
-    cfg = make_cfg(["training.decoder_start_epoch=5"])
-    with open_dict(cfg):
-        cfg.model.decoder = {"_target_": "training_helpers.SmokeDecoder"}
-    trainer = Trainer(cfg)
-    decoder_before = [p.detach().clone() for p in trainer.wm.decoder.parameters()]
+    trainer = Trainer(make_cfg(["training.decoder_start_epoch=5"], decoder=True))
+    decoder_before = [p.detach().clone() for p in trainer.wm.heads["decoder"].parameters()]
     trainer.run()
 
     assert not trainer.decoder_training_active()
     assert all(
         torch.equal(p, b)
-        for p, b in zip(trainer.wm.decoder.parameters(), decoder_before, strict=True)
+        for p, b in zip(trainer.wm.heads["decoder"].parameters(), decoder_before, strict=True)
     )
+    assert not trainer.wm.objective.losses["recon_mse"].enabled
     _model, ckpt = load_jepa_wm("checkpoints/model_1.pt")
     assert ckpt.optim_state_dicts is not None and "decoder" in ckpt.optim_state_dicts
+    assert "heads" in ckpt.state_dicts
+
+
+def test_trainer_with_decoder_trains_it_and_plots(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(decoder=True))
+    decoder_before = [p.detach().clone() for p in trainer.wm.heads["decoder"].parameters()]
+    trainer.run()
+    assert any(
+        not torch.equal(p, b)
+        for p, b in zip(trainer.wm.heads["decoder"].parameters(), decoder_before, strict=True)
+    )
+    assert list(Path("train").glob("*.png")) and list(Path("rollout_plots").glob("*.png"))
 
 
 def test_trainer_steps_change_trainable_params(tmp_path, monkeypatch):

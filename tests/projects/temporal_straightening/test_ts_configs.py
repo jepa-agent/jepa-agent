@@ -20,20 +20,29 @@ def test_baseline_train_composes_without_regularizers():
     assert cfg.dataset._target_ == "jepa_agent.data.envs.point_maze.load_point_maze_slice_train_val"
     assert cfg.wandb.project == "temporal-straightening"
     # baseline arm: stop-grad only
-    assert cfg.model.target._target_.endswith("StopGradTarget")
-    assert cfg.model.regularizers == {}
+    assert cfg.model.objective.losses.pred_mse.target == "sg"
+    assert "curv" not in cfg.model.objective.losses
 
 
 def test_straighten_arm_composes_curvature():
     cfg = make_cfg("straighten")
-    assert set(cfg.model.regularizers) == {"curvature"}
-    curvature = cfg.model.regularizers.curvature
-    assert curvature._target_ == "jepa_agent.training.losses.Curvature"
-    assert curvature.mode == "cos"
-    assert curvature.weight == 0.1
-    # the per-encoder pooled variant is a one-line override
-    cfg = make_cfg("straighten", ["model.regularizers.curvature.mode=aggcos"])
-    assert cfg.model.regularizers.curvature.mode == "aggcos"
+    curv = cfg.model.objective.losses.curv
+    assert curv._target_ == "jepa_agent.training.losses.Curv"
+    assert curv.head is None  # per-token curvature (legacy mode=cos)
+    assert curv.weight == 0.1
+    # the pooled variant (legacy aggcos) adds the pooling head and points the term at it
+    cfg = make_cfg(
+        "straighten",
+        [
+            "model/encoder=resnet_spatial",
+            "+model/head@model.heads.agg=mlp_pool",
+            "model.heads.agg.in_dim=8",
+            "model.objective.losses.curv.head=agg",
+        ],
+    )
+    assert cfg.model.objective.losses.curv.head == "agg"
+    assert cfg.model.heads.agg._target_.endswith("MLPPoolHead")
+    assert cfg.model.heads.agg.in_dim == 8 and cfg.model.heads.agg.out_dim == 128
 
 
 def test_plan_gd_is_single_replan_open_loop():
@@ -90,20 +99,22 @@ def test_maniskill_arms_compose():
     assert cfg.training.epochs == 60 and cfg.training.batch_size == 8
     # TS ManiSkill spec: dino_channel encoder, no decoder, no proprio
     assert cfg.model.encoder.projector == "channel"
-    assert cfg.model.encoder.agg_type == "mlp" and cfg.model.encoder.agg_out_dim == 128
-    assert cfg.model.decoder is None and cfg.model.proprio_encoder is None
-    assert cfg.model.regularizers == {}
+    assert not cfg.model.heads.decoder and cfg.model.proprio_encoder is None
+    assert list(cfg.model.objective.losses) == ["pred_mse"]
 
     cfg = make_cfg(
         "maniskill_straighten",
         [
             "env=maniskill_pokecube",
             "dataset=maniskill_pokecube",
-            "model.regularizers.curvature.mode=aggcos",
-            "model.regularizers.curvature.weight=1e-3",
+            "+model/head@model.heads.agg=mlp_pool",
+            "model.heads.agg.in_dim=8",
+            "model.objective.losses.curv.head=agg",
+            "model.objective.losses.curv.weight=1e-3",
         ],
     )
     assert cfg.env.name == "maniskill_pokecube"
     assert cfg.dataset.env_name == "maniskill_pokecube"
-    curvature = cfg.model.regularizers.curvature
-    assert curvature.mode == "aggcos" and curvature.weight == 1e-3
+    curv = cfg.model.objective.losses.curv
+    assert curv.head == "agg" and curv.weight == 1e-3
+    assert cfg.model.heads.agg.in_dim == 8 and not cfg.model.heads.decoder

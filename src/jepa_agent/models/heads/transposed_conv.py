@@ -1,10 +1,11 @@
 """Transposed-convolution decoder for single-token latents."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import torch
-from einops import rearrange
 from torch import nn
+
+from jepa_agent.models.base import Decoder, Modality
 
 
 def _initialize_weights(m: nn.Module) -> None:
@@ -18,7 +19,7 @@ def _initialize_weights(m: nn.Module) -> None:
             nn.init.constant_(m.bias.data, 0)
 
 
-class TransposedConvDecoder(nn.Module):
+class TransposedConvDecoder(Decoder):
     def __init__(
         self,
         observation_shape: Sequence[int] = (3, 224, 224),
@@ -26,8 +27,9 @@ class TransposedConvDecoder(nn.Module):
         depth: int = 32,
         kernel_size: int = 5,
         stride: int = 3,
+        trainable: bool = True,
     ) -> None:
-        super().__init__()
+        super().__init__(trainable=trainable)
         self.observation_shape = tuple(observation_shape)
         self.depth = depth
         self.kernel_size = kernel_size
@@ -57,11 +59,13 @@ class TransposedConvDecoder(nn.Module):
         )
         self.network.apply(_initialize_weights)
 
-    def forward(self, z: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """z: (b, t, p, emb_dim) with p==1 -> ((b*t, 3, H, W), zero diff)."""
-        batch_shape = z.shape[:-1]
-        x = self.network(z.reshape(-1, self.emb_dim))
-        x = x.reshape(*batch_shape, *self.observation_shape)
-        img = x.squeeze(2)  # drop the patch dim
-        img = rearrange(img, "b t c h w -> (b t) c h w")
-        return img, torch.zeros(1, device=z.device)
+    def forward(self, z: Mapping[Modality, torch.Tensor]) -> torch.Tensor:
+        """visual (b, t, 1, emb_dim) -> (b, t, 3, H, W)."""
+        tokens = z[Modality.VISUAL]
+        if tokens.shape[2] != 1:
+            raise ValueError(
+                f"TransposedConvDecoder needs one token per frame, got {tokens.shape[2]}"
+            )
+        b, t = tokens.shape[:2]
+        x = self.network(tokens.reshape(-1, self.emb_dim))
+        return x.reshape(b, t, *self.observation_shape)

@@ -1,28 +1,31 @@
 """Loss-math parity tests.
 
 The reference implementations below are copied verbatim from the original
-codebase (VWorldModel) so any drift in the refactored versions is caught here.
+codebase (VWorldModel) so any drift in the refactored terms is caught here.
 """
-
-from types import SimpleNamespace
-from typing import Any, cast
 
 import pytest
 
 torch = pytest.importorskip("torch")
 import torch.nn.functional as F  # noqa: E402
+from torch import nn  # noqa: E402
 
-from jepa_agent.models.conditioning import FeatureConcat, TokenConcat  # noqa: E402
+from jepa_agent.models import AvgPoolHead, Modality  # noqa: E402
 from jepa_agent.training.losses import (  # noqa: E402
-    Curvature,
+    Covar,
+    Curv,
+    LatentSource,
+    Loss,
     LossContext,
-    OnlineTarget,
-    StopGradTarget,
-    VICReg,
-    prediction_loss,
+    Objective,
+    PredMSE,
+    ReconMSE,
+    TargetMode,
+    Var,
 )
 
-B, T, P, D = 2, 5, 4, 6
+B, T, P, D, D_PROPRIO = 2, 5, 4, 6, 2
+WIDTH = D + D_PROPRIO  # broadcast layout: [visual | proprio]
 
 
 # --- reference implementations (verbatim from the original model) -------------
@@ -56,114 +59,148 @@ def ref_cos_curvature(v1, v2, eps=1e-6, step_thresh=1e-6):
 # ------------------------------------------------------------------------------
 
 
-def make_ctx(z, conditioner, model=None):
-    return LossContext(z=z, z_pred=None, z_tgt=None, conditioner=conditioner, model=model)
+def split(z):
+    """The broadcast layout's views: visual features, then proprio read off token 0."""
+    return {Modality.VISUAL: z[..., :D], Modality.PROPRIO: z[:, :, :1, D:]}
 
 
-def test_vicreg_matches_reference():
+class CountingSplit:
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, z):
+        self.calls += 1
+        return split(z)
+
+
+def make_ctx(z=None, z_pred=None, z_tgt=None, heads=None, obs=None, splitter=split):
+    z = torch.randn(B, T, P, WIDTH) if z is None else z
+    z_pred = z[:, :-1] if z_pred is None else z_pred
+    z_tgt = z[:, 1:] if z_tgt is None else z_tgt
+    return LossContext(
+        obs=obs or {},
+        act=torch.zeros(B, T, 2),
+        z=z,
+        z_pred=z_pred,
+        z_tgt=z_tgt,
+        heads=heads or {},
+        split=splitter,
+    )
+
+
+def test_var_and_covar_match_reference():
     torch.manual_seed(0)
-    cond = FeatureConcat(proprio_emb_dim=2, action_emb_dim=3)
-    z = torch.randn(B, T, P, D + cond.proprio_dim + cond.action_dim)
-    reg = VICReg(std_coeff=10.0, cov_coeff=1.5)
-    out = reg(make_ctx(z, cond))
-    z_in = z[..., : -cond.action_dim]
-    expected_std = ref_vcreg_std_loss(z_in)
-    expected_cov = ref_vcreg_cov_loss(z_in)
-    assert torch.allclose(out.logs["std"], expected_std)
-    assert torch.allclose(out.logs["cov"], expected_cov)
-    assert torch.allclose(out.loss, expected_std * 10.0 + expected_cov * 1.5)
+    ctx = make_ctx()
+    assert torch.allclose(Var()(ctx), ref_vcreg_std_loss(ctx.z))
+    assert torch.allclose(Covar()(ctx), ref_vcreg_cov_loss(ctx.z))
 
 
-def test_curvature_cos_matches_reference():
+def test_curvature_per_token_matches_reference():
     torch.manual_seed(1)
-    cond = TokenConcat(proprio_emb_dim=D, action_emb_dim=D)
-    z = torch.randn(B, T, P + 2, D)
-    reg = Curvature(mode="cos", weight=0.01)
-    out = reg(make_ctx(z, cond))
-    feats = z[:, :, :-2, :]
+    ctx = make_ctx()
+    feats = ctx.z[..., :D]
     v1 = feats[:, 1:-1] - feats[:, :-2]
     v2 = feats[:, 2:] - feats[:, 1:-1]
-    expected = ref_cos_curvature(v1, v2)
-    assert torch.allclose(out.logs["curv"], expected)
-    assert torch.allclose(out.loss, expected * 0.01)
+    assert torch.allclose(Curv(weight=0.01)(ctx), ref_cos_curvature(v1, v2))
 
 
-def test_curvature_aggcos_uses_encoder_agg():
+def test_curvature_through_a_pooling_head_matches_reference():
     torch.manual_seed(2)
-    cond = TokenConcat(proprio_emb_dim=D, action_emb_dim=D)
-    z = torch.randn(B, T, P + 2, D)
-    model = SimpleNamespace(encoder=SimpleNamespace(agg=lambda tokens: tokens.mean(dim=1)))
-    reg = Curvature(mode="aggcos", weight=1.0)
-    out = reg(make_ctx(z, cond, model=model))
-    feats = z[:, :, :-2, :]
-    pooled = feats.reshape(B * T, P, D).mean(dim=1).reshape(B, T, -1)
+    ctx = make_ctx(heads={"agg": AvgPoolHead()})
+    pooled = ctx.z[..., :D].mean(dim=2)  # (b, T, D)
     v1 = pooled[:, 1:-1] - pooled[:, :-2]
     v2 = pooled[:, 2:] - pooled[:, 1:-1]
-    assert torch.allclose(out.logs["curv"], ref_cos_curvature(v1, v2))
-
-
-def test_curvature_aggcos_requires_agg():
-    cond = TokenConcat(proprio_emb_dim=D, action_emb_dim=D)
-    z = torch.randn(B, T, P + 2, D)
-    model = SimpleNamespace(encoder=SimpleNamespace())
-    with pytest.raises(ValueError, match="aggcos"):
-        Curvature(mode="aggcos")(make_ctx(z, cond, model=model))
+    curv = Curv(head="agg")
+    assert curv.head == "agg"
+    assert torch.allclose(curv(ctx), ref_cos_curvature(v1, v2))
 
 
 def test_curvature_needs_three_frames():
-    cond = TokenConcat(proprio_emb_dim=D, action_emb_dim=D)
-    z = torch.randn(B, 2, P + 2, D)
+    ctx = make_ctx(z=torch.randn(B, 2, P, WIDTH))
     with pytest.raises(ValueError, match="3 frames"):
-        Curvature(mode="cos")(make_ctx(z, cond))
+        Curv()(ctx)
 
 
-def test_curvature_rejects_unknown_mode():
-    with pytest.raises(ValueError, match="Unknown curvature mode"):
-        Curvature(mode="bogus")  # type: ignore[arg-type]
-
-
-def test_prediction_loss_matches_legacy_slicing_feature_concat():
+def test_pred_mse_is_the_fused_mse_with_target_modes():
     torch.manual_seed(3)
-    cond = FeatureConcat(proprio_emb_dim=2, action_emb_dim=3, num_proprio_repeat=2)
-    width = D + cond.proprio_dim + cond.action_dim
-    z_pred, z_tgt = torch.randn(B, T, P, width), torch.randn(B, T, P, width)
-    losses = prediction_loss(z_pred, z_tgt, cond)
-    p_dim, a_dim = cond.proprio_dim, cond.action_dim
-    assert torch.allclose(
-        losses.visual, F.mse_loss(z_pred[..., : -(p_dim + a_dim)], z_tgt[..., : -(p_dim + a_dim)])
-    )
-    assert torch.allclose(
-        losses.proprio,
-        F.mse_loss(z_pred[..., -(p_dim + a_dim) : -a_dim], z_tgt[..., -(p_dim + a_dim) : -a_dim]),
-    )
-    assert torch.allclose(losses.total, F.mse_loss(z_pred[..., :-a_dim], z_tgt[..., :-a_dim]))
+    z = torch.randn(B, T, P, WIDTH, requires_grad=True)
+    ctx = make_ctx(z=z)
+    assert torch.allclose(PredMSE()(ctx), F.mse_loss(ctx.z_pred, ctx.z_tgt))
+
+    sg = PredMSE(target=TargetMode.SG)(ctx)
+    sg.backward()
+    grad_sg = z.grad.clone()
+    z.grad = None
+    PredMSE(target=TargetMode.ONLINE)(ctx).backward()
+    assert not torch.allclose(grad_sg, z.grad)
+    # stop-grad: no gradient reaches the target frames' exclusive slice
+    assert torch.count_nonzero(grad_sg[:, -1]) == 0
+
+    assert PredMSE(target="online").target is TargetMode.ONLINE
+    with pytest.raises(NotImplementedError, match="EMA"):
+        PredMSE(target=TargetMode.EMA)
 
 
-def test_prediction_loss_matches_legacy_slicing_token_concat():
+def test_pred_mse_per_modality_view():
     torch.manual_seed(4)
-    cond = TokenConcat(proprio_emb_dim=D, action_emb_dim=D)
-    z_pred, z_tgt = torch.randn(B, T, P + 2, D), torch.randn(B, T, P + 2, D)
-    losses = prediction_loss(z_pred, z_tgt, cond)
-    assert torch.allclose(losses.visual, F.mse_loss(z_pred[:, :, :-2, :], z_tgt[:, :, :-2, :]))
-    assert torch.allclose(losses.proprio, F.mse_loss(z_pred[:, :, -2, :], z_tgt[:, :, -2, :]))
-    assert torch.allclose(losses.total, F.mse_loss(z_pred[:, :, :-1, :], z_tgt[:, :, :-1, :]))
+    ctx = make_ctx()
+    expected = F.mse_loss(ctx.z_pred[:, :, :1, D:], ctx.z_tgt[:, :, :1, D:])
+    assert torch.allclose(PredMSE(modality=Modality.PROPRIO, weight=0.0)(ctx), expected)
 
 
-def test_prediction_loss_without_proprio_is_zero_proprio_term():
-    cond = FeatureConcat(proprio_emb_dim=0, action_emb_dim=3)
-    width = D + cond.action_dim
-    z_pred, z_tgt = torch.randn(B, T, P, width), torch.randn(B, T, P, width)
-    losses = prediction_loss(z_pred, z_tgt, cond)
-    assert losses.proprio.item() == 0.0
-    assert torch.allclose(losses.total, F.mse_loss(z_pred[..., :-3], z_tgt[..., :-3]))
+class PixelHead(nn.Module):
+    """Sums the visual tokens into a constant 'image' so gradients are traceable."""
+
+    def forward(self, z):
+        v = z[Modality.VISUAL]
+        return v.sum(dim=(2, 3))[:, :, None, None, None].expand(-1, -1, 3, 4, 4)
 
 
-def test_target_strategies_detach_semantics():
-    model = cast(Any, SimpleNamespace(num_pred=1))
-    z = torch.randn(B, T, P, D, requires_grad=True) * 2
-    stop = StopGradTarget().build_targets(model, {}, torch.zeros(1), z)
-    online = OnlineTarget().build_targets(model, {}, torch.zeros(1), z)
-    assert stop.shape == (B, T - 1, P, D)
-    assert not stop.requires_grad
-    assert online.requires_grad
-    assert torch.equal(stop, z[:, 1:].detach())
+def test_recon_mse_sources_and_detach():
+    torch.manual_seed(5)
+    z = torch.randn(B, T, P, WIDTH, requires_grad=True)
+    obs = {"visual": torch.rand(B, T, 3, 4, 4)}
+    ctx = make_ctx(z=z, heads={"decoder": PixelHead()}, obs=obs)
+
+    recon = ReconMSE()(ctx)
+    assert not recon.requires_grad  # detached by default: nothing upstream to train
+
+    ReconMSE(detach=False)(ctx).backward()
+    assert z.grad is not None
+
+    pred_recon = ReconMSE(source=LatentSource.Z_PRED)(ctx)
+    expected = F.mse_loss(PixelHead()(split(ctx.z_pred.detach())), obs["visual"][:, 1:])
+    assert torch.allclose(pred_recon, expected)
+    assert ReconMSE(source="z_pred").source is LatentSource.Z_PRED
+
+
+def test_objective_is_the_weighted_sum_and_skips_disabled_terms():
+    torch.manual_seed(6)
+    ctx = make_ctx()
+    objective = Objective(
+        losses={"pred_mse": PredMSE(), "var": Var(weight=3.0), "covar": Covar(weight=0.0)}
+    )
+    logs = objective(ctx)
+    assert set(logs) == {"pred_mse", "var", "covar", "loss"}
+    assert torch.allclose(logs["loss"], logs["pred_mse"] + 3.0 * logs["var"])
+    assert objective.required_heads == set()
+
+    objective.term("var").enabled = False
+    logs = objective(ctx)
+    assert "var" not in logs and torch.allclose(logs["loss"], logs["pred_mse"])
+
+
+def test_loss_context_splits_lazily_and_once():
+    splitter = CountingSplit()
+    ctx = make_ctx(splitter=splitter)
+    assert splitter.calls == 0
+    _ = ctx.z_split[Modality.VISUAL]
+    _ = ctx.z_split[Modality.PROPRIO]
+    assert splitter.calls == 1
+    _ = ctx.z_pred_split
+    assert splitter.calls == 2
+
+
+def test_loss_is_abstract():
+    with pytest.raises(TypeError):
+        Loss()  # type: ignore[abstract]

@@ -6,6 +6,37 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Changed
+
+- **World-model refactor (breaking).** `JEPAWorldModel` is now three core
+  components under minimal contracts (`jepa_agent.models.base`) plus named
+  heads and an objective:
+  - One `Encoder` contract for visual backbones, vector encoders, and the
+    fused observation encoder (`(b, t, ...) -> (b, t, num_tokens, emb_dim)`,
+    `split(z) -> {Modality: view}`). `VisualProprioEncoder` replaces the
+    separate `proprio_encoder` and the `ActionConditioner`; proprio fusion is
+    `model.fusion: broadcast|token` (legacy `concat_dim` 1/0).
+  - The `Predictor` owns `num_hist`/`num_pred` (now under `model.predictor`)
+    and the action fusion; `z` no longer carries action dims and
+    `predict(z, act)` takes raw actions.
+  - Readouts are named `Head`s (`model/head@model.heads.<name>=...`):
+    `VQVAEDecoder`/`TransposedConvDecoder`, and the pooling heads
+    `AvgPoolHead`/`FlattenPoolHead`/`MLPPoolHead` that replace the encoders'
+    `agg_type` heads. `wm.head(name, z)`, `wm.decode(z)`.
+  - The training objective is a weighted sum of `Loss` terms
+    (`model/objective`, `+model/loss@model.objective.losses.<name>=...`):
+    `pred_mse` (`target: sg|online` replaces `model/target`), `recon_mse` /
+    `pred_recon_mse` (replace the in-model decoder losses; the VQ commitment
+    term is gone), `var`/`covar` (VICReg), `curv(head=None|agg)` (curvature,
+    `aggcos` = a pooling head). W&B metric names follow the term names.
+  - Removed groups: `model/conditioning`, `model/target`, `model/regularizer`,
+    `model/decoder`, `model/predictor=none` (a predictor is required).
+    `training.decoder_lr` -> `training.head_lr.decoder`.
+  - Consumers: `encode(obs)` (no actions), `rollout` returns the latent
+    tensor, per-modality views come from `wm.encoder.split(z)`.
+  - Checkpoint format v2 (components `encoder`, `action_encoder`, `predictor`,
+    `heads`, `objective`); v1 checkpoints upgrade on load.
+
 ### Added
 
 - `docs/design/datasets.md`: the design for one trajectory-collection layout

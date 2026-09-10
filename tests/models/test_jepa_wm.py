@@ -1,11 +1,31 @@
+import logging
+
 import pytest
 
 torch = pytest.importorskip("torch")
 from torch import nn  # noqa: E402
 
-from jepa_agent.models import FeatureConcat, JEPAWorldModel  # noqa: E402
+from jepa_agent.models import (  # noqa: E402
+    Decoder,
+    Encoder,
+    Fusion,
+    JEPAWorldModel,
+    MLPPoolHead,
+    Modality,
+    ProprioceptiveEmbedding,
+    VisualProprioEncoder,
+)
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
-from jepa_agent.training.losses import OnlineTarget, StopGradTarget, VICReg  # noqa: E402
+from jepa_agent.training.losses import (  # noqa: E402
+    Covar,
+    Curv,
+    LatentSource,
+    Objective,
+    PredMSE,
+    ReconMSE,
+    TargetMode,
+    Var,
+)
 
 B, T_HIST, T_PRED = 2, 3, 1
 T = T_HIST + T_PRED
@@ -13,69 +33,78 @@ IMG, EMB, D_PROPRIO, D_ACTION = 32, 8, 3, 2
 PATCHES = 4
 
 
-class TinyEncoder(nn.Module):
+class TinyEncoder(Encoder):
     """Conv encoder producing a 2x2 patch grid."""
 
     def __init__(self):
         super().__init__()
         self.emb_dim = EMB
-        self.latent_ndim = 2
-        self.patch_size: int | None = None
+        self.num_tokens = PATCHES
         self.conv = nn.Conv2d(3, EMB, kernel_size=IMG // 2, stride=IMG // 2)
 
     def forward(self, x):
-        out = self.conv(x)  # (b, EMB, 2, 2)
-        return out.flatten(2).transpose(1, 2)  # (b, 4, EMB)
+        b, t = x.shape[:2]
+        out = self.conv(x.flatten(0, 1))  # (b*t, EMB, 2, 2)
+        return out.flatten(2).transpose(1, 2).unflatten(0, (b, t))  # (b, t, 4, EMB)
 
 
-class TinyTokenizer(nn.Module):
-    def __init__(self, in_chans, emb_dim):
-        super().__init__()
-        self.emb_dim = emb_dim
-        self.linear = nn.Linear(in_chans, emb_dim)
+class TinyDecoder(Decoder):
+    def __init__(self, emb_dim=EMB, trainable=True):
+        super().__init__(trainable=trainable)
+        self.linear = nn.Linear(emb_dim, 3 * IMG * IMG // PATCHES)
 
-    def forward(self, x):
-        return self.linear(x)
-
-
-class TinyDecoder(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.linear = nn.Linear(EMB, 3 * IMG * IMG // PATCHES)
-
-    def forward(self, z_visual):
-        b, t = z_visual.shape[:2]
-        out = self.linear(z_visual)  # (b, t, p, 3*h*w/p)
-        recon = out.reshape(b * t, 3, IMG, IMG)
-        return recon, torch.zeros(1, device=z_visual.device)
+    def forward(self, z):
+        v = z[Modality.VISUAL]
+        b, t = v.shape[:2]
+        return self.linear(v).reshape(b, t, 3, IMG, IMG)
 
 
-def make_world_model(target=None, regularizers=None, decoder="yes", train_decoder=True):
-    conditioner = FeatureConcat(proprio_emb_dim=D_PROPRIO, action_emb_dim=D_ACTION)
+def make_world_model(
+    fusion=Fusion.BROADCAST,
+    target=TargetMode.SG,
+    decoder=True,
+    heads=None,
+    losses=None,
+    **flags,
+):
+    d_proprio = D_PROPRIO if fusion is Fusion.BROADCAST else EMB
+    d_action = D_ACTION if fusion is Fusion.BROADCAST else EMB
+    encoder = VisualProprioEncoder(
+        visual=TinyEncoder(),
+        proprio=ProprioceptiveEmbedding(in_chans=2, emb_dim=d_proprio, modality=Modality.PROPRIO),
+        fusion=fusion,
+    )
+    action_encoder = ProprioceptiveEmbedding(in_chans=2, emb_dim=d_action, modality=Modality.ACTION)
     predictor = ViTPredictor(
-        num_patches=conditioner.num_tokens(PATCHES),
-        num_frames=T_HIST,
-        dim=conditioner.predictor_dim(EMB),
+        num_hist=T_HIST,
+        num_pred=T_PRED,
+        num_tokens=encoder.num_tokens,
+        dim=encoder.emb_dim,
+        action_emb_dim=action_encoder.emb_dim,
+        fusion=fusion,
         depth=1,
         heads=2,
         mlp_dim=16,
         dim_head=4,
     )
+    all_heads = dict(heads or {})
+    all_losses = {
+        "pred_mse": PredMSE(target=target),
+        "var": Var(weight=1.0),
+        "covar": Covar(weight=1.0),
+    }
+    if decoder:
+        all_heads["decoder"] = TinyDecoder()
+        all_losses["recon_mse"] = ReconMSE()
+        all_losses["pred_recon_mse"] = ReconMSE(source=LatentSource.Z_PRED, weight=0.0)
+    all_losses.update(losses or {})
     return JEPAWorldModel(
-        image_size=IMG,
-        num_hist=T_HIST,
-        num_pred=T_PRED,
-        encoder=TinyEncoder(),
-        proprio_encoder=TinyTokenizer(2, D_PROPRIO),
-        action_encoder=TinyTokenizer(2, D_ACTION),
+        encoder=encoder,
+        action_encoder=action_encoder,
         predictor=predictor,
-        decoder=TinyDecoder() if decoder == "yes" else None,
-        conditioner=conditioner,
-        target=target or StopGradTarget(),
-        regularizers=regularizers,
-        train_encoder=True,
-        train_predictor=True,
-        train_decoder=train_decoder,
+        heads=all_heads,
+        objective=Objective(losses=all_losses),
+        **flags,
     )
 
 
@@ -86,94 +115,144 @@ def make_batch():
     return obs, act
 
 
-def test_forward_shapes_and_keys():
-    wm = make_world_model(regularizers={"vicreg": VICReg(std_coeff=1.0, cov_coeff=1.0)})
+@pytest.mark.parametrize("fusion", [Fusion.BROADCAST, Fusion.TOKEN])
+def test_forward_shapes_and_keys(fusion):
+    wm = make_world_model(fusion=fusion)
     obs, act = make_batch()
     out = wm(obs, act)
-    width = EMB + D_PROPRIO + D_ACTION
-    assert out.z_pred.shape == (B, T_HIST, PATCHES, width)
-    assert out.visual_pred.shape == (B, T_HIST, 3, IMG, IMG)
-    assert out.visual_recon.shape == (B, T, 3, IMG, IMG)
-    for key in [
-        "z_loss",
-        "z_visual_loss",
-        "z_proprio_loss",
-        "vicreg_std",
-        "vicreg_cov",
-        "vicreg_loss_scaled",
-        "decoder_recon_loss_pred",
-        "decoder_loss_pred",
-        "decoder_loss_reconstructed",
-        "loss",
-    ]:
-        assert key in out.loss_components, key
+    tokens = PATCHES if fusion is Fusion.BROADCAST else PATCHES + 1
+    width = EMB + D_PROPRIO if fusion is Fusion.BROADCAST else EMB
+    assert out.z.shape == (B, T, tokens, width)
+    assert out.z_pred.shape == (B, T_HIST, tokens, width)
+    assert set(out.logs) == {"pred_mse", "var", "covar", "recon_mse", "pred_recon_mse", "loss"}
+    assert wm.num_hist == T_HIST and wm.num_pred == T_PRED
 
 
-def test_total_loss_composition_excludes_decoder_pred():
-    """decoder_loss_pred is logged but must NOT enter the total loss."""
-    wm = make_world_model(regularizers={"vicreg": VICReg(std_coeff=1.0, cov_coeff=1.0)})
+def test_total_loss_is_the_weighted_sum():
+    """Weight-0 terms are logged but never enter the total."""
+    wm = make_world_model(losses={"var": Var(weight=2.5)})
     obs, act = make_batch()
     out = wm(obs, act)
-    c = out.loss_components
-    expected = c["z_loss"] + c["vicreg_loss_scaled"] + c["decoder_loss_reconstructed"]
+    c = out.logs
+    expected = c["pred_mse"] + 2.5 * c["var"] + c["covar"] + c["recon_mse"]
     assert torch.allclose(out.loss, expected, atol=1e-6)
+    assert c["pred_recon_mse"] > 0
 
 
 def test_stop_grad_blocks_target_gradients():
-    wm = make_world_model(target=StopGradTarget())
+    wm = make_world_model(target=TargetMode.SG)
     obs, act = make_batch()
-    out = wm(obs, act)
-    out.loss_components["z_loss"].backward()
-    # With stop-grad, encoder gradients flow only through the prediction branch;
-    # the online-target variant must produce different encoder gradients.
-    grad_stop = wm.encoder.conv.weight.grad.clone()
+    wm(obs, act).logs["pred_mse"].backward()
+    grad_stop = wm.encoder.visual.conv.weight.grad.clone()
 
-    wm_online = make_world_model(target=OnlineTarget())
+    wm_online = make_world_model(target=TargetMode.ONLINE)
     wm_online.load_state_dict(wm.state_dict())
-    out2 = wm_online(obs, act)
-    out2.loss_components["z_loss"].backward()
-    grad_online = wm_online.encoder.conv.weight.grad
+    wm_online(obs, act).logs["pred_mse"].backward()
+    grad_online = wm_online.encoder.visual.conv.weight.grad
     assert not torch.allclose(grad_stop, grad_online, atol=1e-8)
 
 
 def test_decoder_gradient_isolation():
-    """Reconstruction loss must not backprop into the encoder (detached z)."""
+    """Reconstruction on detached latents trains the decoder only."""
     wm = make_world_model()
     obs, act = make_batch()
     out = wm(obs, act)
-    out.loss_components["decoder_loss_reconstructed"].backward(retain_graph=True)
-    assert wm.encoder.conv.weight.grad is None
-    assert wm.decoder.linear.weight.grad is not None
+    out.logs["recon_mse"].backward(retain_graph=True)
+    assert wm.encoder.visual.conv.weight.grad is None
+    assert wm.heads["decoder"].linear.weight.grad is not None
+
+    wm = make_world_model(losses={"recon_mse": ReconMSE(detach=False)})
+    wm(obs, act).logs["recon_mse"].backward()
+    assert wm.encoder.visual.conv.weight.grad is not None
 
 
-def test_regularizers_inactive_without_predictor():
-    wm = make_world_model(regularizers={"vicreg": VICReg(std_coeff=1.0, cov_coeff=1.0)})
-    wm.predictor = None
+def test_pred_recon_scores_the_predicted_frames():
+    wm = make_world_model()
     obs, act = make_batch()
     out = wm(obs, act)
-    assert "vicreg_loss_scaled" not in out.loss_components
-    assert torch.allclose(out.loss, out.loss_components["decoder_loss_reconstructed"])
+    recon_pred = wm.decode(out.z_pred)
+    expected = torch.nn.functional.mse_loss(recon_pred, obs["visual"][:, T_PRED:])
+    assert torch.allclose(out.logs["pred_recon_mse"], expected, atol=1e-6)
 
 
-def test_rollout_shapes():
+def test_rollout_shapes_and_split():
     wm = make_world_model().eval()
     n_init, extra = 2, 3
     obs_0 = {"visual": torch.rand(B, n_init, 3, IMG, IMG), "proprio": torch.randn(B, n_init, 2)}
     act = torch.randn(B, n_init + extra, 2)
     with torch.no_grad():
-        z_obses, z = wm.rollout(obs_0, act)
+        z = wm.rollout(obs_0, act)
     assert z.shape[1] == n_init + extra + 1
-    assert z_obses["visual"].shape[:2] == (B, n_init + extra + 1)
+    z_obses = wm.encoder.split(z)
+    assert z_obses[Modality.VISUAL].shape == (B, n_init + extra + 1, PATCHES, EMB)
+    assert z_obses[Modality.PROPRIO].shape == (B, n_init + extra + 1, 1, D_PROPRIO)
+    assert z_obses["visual"] is z_obses[Modality.VISUAL]  # plain-string keys keep working
+    assert wm.decode(z).shape == (B, n_init + extra + 1, 3, IMG, IMG)
+
+
+def test_rollout_with_fewer_seed_frames_than_history():
+    wm = make_world_model().eval()
+    obs_0 = {"visual": torch.rand(B, 1, 3, IMG, IMG), "proprio": torch.randn(B, 1, 2)}
+    with torch.no_grad():
+        z = wm.rollout(obs_0, torch.randn(B, 1 + 4, 2))
+    assert z.shape[1] == 6
 
 
 def test_predict_rejects_token_count_mismatch():
-    # The predictor's causal mask and positional embeddings are sized from
-    # encoder.latent_ndim at build time; if the encoder emits a different
-    # tokens-per-frame at runtime (e.g. a pooling projector whose __init__
-    # reported a full patch grid), masking degenerates silently — predict
-    # must fail loud instead.
     wm = make_world_model()
-    width = EMB + D_PROPRIO + D_ACTION
-    z_wrong = torch.randn(B, T_HIST, PATCHES + 1, width)
+    z_wrong = torch.randn(B, T_HIST, PATCHES + 1, EMB + D_PROPRIO)
     with pytest.raises(ValueError, match="tokens/frame"):
-        wm.predict(z_wrong)
+        wm.predict(z_wrong, torch.randn(B, T_HIST, 2))
+
+
+def test_missing_head_fails_at_construction():
+    with pytest.raises(ValueError, match="agg"):
+        make_world_model(losses={"curv": Curv(head="agg")})
+
+
+def test_head_name_clash_rejected():
+    with pytest.raises(ValueError, match="clash"):
+        make_world_model(heads={"encoder": TinyDecoder()})
+
+
+def test_unused_trainable_head_warns(caplog):
+    agg = MLPPoolHead(num_tokens=PATCHES, in_dim=EMB, out_dim=6, hidden_dim=12)
+    with caplog.at_level(logging.WARNING):
+        make_world_model(heads={"agg": agg})
+    assert "receive no loss" in caplog.text
+
+
+def test_pooled_curvature_through_a_head():
+    agg = MLPPoolHead(num_tokens=PATCHES, in_dim=EMB, out_dim=6, hidden_dim=12)
+    wm = make_world_model(heads={"agg": agg}, losses={"curv": Curv(head="agg", weight=1.0)})
+    obs, act = make_batch()
+    out = wm(obs, act)
+    assert wm.head("agg", out.z).shape == (B, T, 6)
+    out.logs["curv"].backward()
+    assert wm.encoder.visual.conv.weight.grad is not None  # straightening reaches the encoder
+    assert agg.mlp[0].weight.grad is not None
+    with pytest.raises(KeyError, match="no head"):
+        wm.head("idm", out.z)
+
+
+def test_disabled_terms_are_skipped():
+    wm = make_world_model()
+    wm.objective.term("recon_mse").enabled = False
+    obs, act = make_batch()
+    out = wm(obs, act)
+    assert "recon_mse" not in out.logs
+    assert torch.allclose(out.loss, out.logs["pred_mse"] + out.logs["var"] + out.logs["covar"])
+
+
+def test_trainable_flags_freeze_parameters():
+    wm = make_world_model(
+        train_encoder=False,
+        train_predictor=False,
+        heads={"agg": MLPPoolHead(num_tokens=PATCHES, in_dim=EMB, out_dim=6, trainable=False)},
+        losses={"curv": Curv(head="agg")},
+    )
+    assert not any(p.requires_grad for p in wm.encoder.parameters())
+    assert not any(p.requires_grad for p in wm.predictor.parameters())
+    assert not any(p.requires_grad for p in wm.heads["agg"].parameters())
+    assert all(p.requires_grad for p in wm.action_encoder.parameters())
+    assert all(p.requires_grad for p in wm.heads["decoder"].parameters())
