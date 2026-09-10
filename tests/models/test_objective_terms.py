@@ -127,8 +127,7 @@ def test_pred_mse_is_the_fused_mse_with_target_modes():
     ctx = make_ctx(z=z)
     assert torch.allclose(PredMSE()(ctx), F.mse_loss(ctx.z_pred, ctx.z_tgt))
 
-    sg = PredMSE(target=TargetMode.SG)(ctx)
-    sg.backward()
+    PredMSE(target=TargetMode.SG)(ctx).backward()
     grad_sg = z.grad.clone()
     z.grad = None
     PredMSE(target=TargetMode.ONLINE)(ctx).backward()

@@ -151,7 +151,7 @@ def test_v1_checkpoint_upgrades_on_load(tmp_path):
         "var",
         "covar",
     }
-    assert new_cfg.objective.losses.pred_mse.target == "sg"
+    assert new_cfg.objective.losses.pred_mse.target == "stop-grad"
     assert new_cfg.objective.losses.var.weight == 10.0
     assert new_cfg.heads.decoder._target_ == "jepa_agent.models.TransposedConvDecoder"
     assert new_cfg.heads.decoder.trainable is False

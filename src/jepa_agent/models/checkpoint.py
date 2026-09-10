@@ -128,7 +128,7 @@ def load_jepa_wm(
 # -- format v1 upgrade --------------------------------------------------------
 
 _V1_CONDITIONING_TO_FUSION = {"FeatureConcat": "broadcast", "TokenConcat": "token"}
-_V1_TARGET_TO_MODE = {"StopGradTarget": "sg", "OnlineTarget": "online"}
+_V1_TARGET_TO_MODE = {"StopGradTarget": "stop-grad", "OnlineTarget": "online"}
 _V1_DECODER_TARGETS = {
     "jepa_agent.models.decoders.VQVAE": "jepa_agent.models.VQVAEDecoder",
     "jepa_agent.models.decoders.vqvae.VQVAE": "jepa_agent.models.VQVAEDecoder",

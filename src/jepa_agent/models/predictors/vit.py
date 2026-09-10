@@ -190,8 +190,7 @@ class ViTPredictor(Predictor):
             case _:
                 raise ValueError(f"Unknown {fusion=}")
         self.model_dim = model_dim
-        self.seq_tokens = seq_tokens
-        """Tokens per frame inside the transformer (observation + action)."""
+        self.seq_tokens = seq_tokens  # tokens per frame inside the transformer (obs + action)
 
         self.pos_embedding = nn.Parameter(torch.randn(1, num_hist * seq_tokens, model_dim))
         self.dropout = nn.Dropout(emb_dropout)

@@ -25,17 +25,10 @@ _CORE = ("encoder", "action_encoder", "predictor", "objective")
 
 @dataclass
 class JEPAWorldModelOutput:
-    loss: torch.Tensor
-    """The objective's weighted total."""
-
-    logs: dict[str, torch.Tensor]
-    """Every loss term by name plus ``loss``."""
-
-    z: torch.Tensor
-    """(b, num_hist + num_pred, p, d) encoder latents of the whole window."""
-
-    z_pred: torch.Tensor
-    """(b, num_hist, p, d) one-step predictions from the history."""
+    loss: torch.Tensor  # the objective's weighted total
+    logs: dict[str, torch.Tensor]  # every loss term by name plus "loss"
+    z: torch.Tensor  # (b, num_hist + num_pred, p, d) encoder latents of the whole window
+    z_pred: torch.Tensor  # (b, num_hist, p, d) one-step predictions from the history
 
 
 def _freeze(module: nn.Module) -> None:

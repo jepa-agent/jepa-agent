@@ -20,7 +20,7 @@ def test_baseline_train_composes_without_regularizers():
     assert cfg.dataset._target_ == "jepa_agent.data.envs.point_maze.load_point_maze_slice_train_val"
     assert cfg.wandb.project == "temporal-straightening"
     # baseline arm: stop-grad only
-    assert cfg.model.objective.losses.pred_mse.target == "sg"
+    assert cfg.model.objective.losses.pred_mse.target == "stop-grad"
     assert "curv" not in cfg.model.objective.losses
 
 

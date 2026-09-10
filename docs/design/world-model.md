@@ -89,8 +89,8 @@ construction, and a trainable head no term reads is logged as a warning.
 
 Stop-gradient decisions belong to the term that needs them:
 
-- `PredMSE(target=sg|online)` — the 1-step latent MSE; `sg` detaches the
-  target (**the default anti-collapse**, `model/objective=jepa`), `online` is
+- `PredMSE(target=stop-grad|online)` — the 1-step latent MSE; `stop-grad`
+  detaches the target (**the default anti-collapse**, `model/objective=jepa`), `online` is
   the collapse-prone regime (`model.objective.losses.pred_mse.target=online`).
   An EMA target encoder is the planned third mode.
 - `ReconMSE(head, source=z|z_pred, detach=True)` — decoder pixel MSE; `detach`

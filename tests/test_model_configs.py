@@ -31,10 +31,10 @@ def test_default_model_group():
     assert list(cfg.model.heads) == ["decoder"]
     assert cfg.model.heads.decoder._target_.endswith("VQVAEDecoder")
     assert cfg.model.heads.decoder.trainable is True
-    # stop-grad-only anticollapse by default: pred_mse(sg) + detached reconstruction
+    # stop-grad-only anticollapse by default: pred_mse(stop-grad) + detached reconstruction
     losses = cfg.model.objective.losses
     assert list(losses) == ["pred_mse", "recon_mse", "pred_recon_mse"]
-    assert losses.pred_mse.target == "sg" and losses.pred_mse.weight == 1.0
+    assert losses.pred_mse.target == "stop-grad" and losses.pred_mse.weight == 1.0
     assert losses.recon_mse.detach is True and losses.pred_recon_mse.weight == 0.0
     assert cfg.model.image_size == 224
 

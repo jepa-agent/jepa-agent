@@ -24,24 +24,16 @@ from jepa_agent.models.base import Modality
 class TargetMode(StrEnum):
     """Where the prediction target comes from and whether gradient flows through it."""
 
-    SG = "sg"
-    """The online latents, detached (stop-gradient): the default anti-collapse."""
-
-    ONLINE = "online"
-    """The online latents with gradient (the collapse-prone regime)."""
-
-    EMA = "ema"
-    """An exponential-moving-average encoder's latents (not implemented yet)."""
+    SG = "stop-grad"  # the online latents, detached: the default anti-collapse
+    ONLINE = "online"  # the online latents with gradient: the collapse-prone regime
+    EMA = "ema"  # an exponential-moving-average encoder's latents (not implemented yet)
 
 
 class LatentSource(StrEnum):
     """Which latent a head-scoring term decodes."""
 
-    Z = "z"
-    """The encoder latents of every frame."""
-
-    Z_PRED = "z_pred"
-    """The predictor's one-step predictions."""
+    Z = "z"  # the encoder latents of every frame
+    Z_PRED = "z_pred"  # the predictor's one-step predictions
 
 
 @dataclass(eq=False)
@@ -55,19 +47,11 @@ class LossContext:
 
     obs: Mapping[str, torch.Tensor]
     act: torch.Tensor
-    z: torch.Tensor
-    """(b, T, p, d) encoder latents for the whole window."""
-
-    z_pred: torch.Tensor
-    """(b, num_hist, p, d) one-step predictions."""
-
-    z_tgt: torch.Tensor
-    """(b, num_hist, p, d) the frames the predictions target, attached."""
-
-    heads: Mapping[str, nn.Module]
-    """The model's heads by name; each is a :class:`Head`."""
-
-    split: Callable[[torch.Tensor], dict[Modality, torch.Tensor]]
+    z: torch.Tensor  # (b, T, p, d) encoder latents for the whole window
+    z_pred: torch.Tensor  # (b, num_hist, p, d) one-step predictions
+    z_tgt: torch.Tensor  # (b, num_hist, p, d) the frames the predictions target, attached
+    heads: Mapping[str, nn.Module]  # the model's heads by name; each is a Head
+    split: Callable[[torch.Tensor], dict[Modality, torch.Tensor]]  # encoder.split
 
     @cached_property
     def z_split(self) -> dict[Modality, torch.Tensor]:

@@ -152,7 +152,7 @@ def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> JEPAWorldMode
         encoder=encoder,
         action_encoder=action_encoder,
         predictor=predictor,
-        objective=Objective(losses={"pred_mse": PredMSE(target="sg")}),
+        objective=Objective(losses={"pred_mse": PredMSE(target="stop-grad")}),
     )
 
 
