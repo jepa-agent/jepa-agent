@@ -6,3 +6,4 @@
 # registered together with the pooled curvature term by +model/loss=curv_pooled.
 _target_: jepa_agent.models.encoders.ResNetSpatial
 dim: 8
+image_size: ${model.image_size}

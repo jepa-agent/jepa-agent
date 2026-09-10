@@ -141,14 +141,14 @@ class SmallResNet(Encoder):
 
 
 class ResNetSpatial(Encoder):
-    """From-scratch resnet keeping a 14x14 token grid."""
+    """From-scratch resnet keeping a token grid at stride 16 (14x14 at 224px)."""
 
-    def __init__(self, dim: int = 512) -> None:
+    def __init__(self, dim: int = 512, image_size: int = 224) -> None:
         super().__init__()
-        self.hw = 224
+        self.image_size = image_size
         self.name = "resnet_spatial"
         self.emb_dim = dim
-        self.num_tokens = (self.hw // 16) ** 2
+        self.num_tokens = (image_size // 16) ** 2  # four stride-2 stages
 
         self.rb1_down = ResBlock(3, 32, 3, resample="down")  # 112x112
         self.rb1 = ResBlock(32, 32, 3, resample=None)

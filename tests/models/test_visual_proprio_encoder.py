@@ -115,3 +115,14 @@ def test_vector_encoders_emit_one_token_per_frame():
     out = enc(torch.randn(B, T, 5))
     assert out.shape == (B, T, 1, D)
     assert enc.modality is Modality.ACTION and enc.num_tokens == 1
+
+
+def test_resnet_spatial_tokens_follow_image_size():
+    """The declared num_tokens is what the predictor's mask is sized from, so it
+    must equal the runtime grid for the configured image size."""
+    from jepa_agent.models.encoders import ResNetSpatial
+
+    enc = ResNetSpatial(dim=8, image_size=32)
+    assert enc.num_tokens == (32 // 16) ** 2 == 4
+    out = enc(torch.rand(1, 2, 3, 32, 32))
+    assert out.shape == (1, 2, enc.num_tokens, enc.emb_dim)
