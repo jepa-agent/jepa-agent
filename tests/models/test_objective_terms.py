@@ -11,7 +11,7 @@ import torch.nn.functional as F  # noqa: E402
 from torch import nn  # noqa: E402
 
 from jepa_agent.models import AvgPoolHead, Modality  # noqa: E402
-from jepa_agent.training.losses import (  # noqa: E402
+from jepa_agent.models.objectives import (  # noqa: E402
     Covar,
     Curv,
     LatentSource,

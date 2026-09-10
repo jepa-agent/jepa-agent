@@ -16,9 +16,9 @@ from jepa_agent.models import (
     ProprioceptiveEmbedding,
     VisualProprioEncoder,
 )
+from jepa_agent.models.objectives import Objective, PredMSE
 from jepa_agent.models.predictors.vit import ViTPredictor
 from jepa_agent.planning.planners.base import BasePlanner
-from jepa_agent.training.losses import Objective, PredMSE
 
 RENDER = 32
 STATE_DIM = 2

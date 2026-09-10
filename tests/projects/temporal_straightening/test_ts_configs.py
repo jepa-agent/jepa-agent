@@ -27,7 +27,7 @@ def test_baseline_train_composes_without_regularizers():
 def test_straighten_arm_composes_curvature():
     cfg = make_cfg("straighten")
     curv = cfg.model.objective.losses.curv
-    assert curv._target_ == "jepa_agent.training.losses.Curv"
+    assert curv._target_ == "jepa_agent.models.objectives.Curv"
     assert curv.head is None  # per-token curvature (legacy mode=cos)
     assert curv.weight == 0.1
     # the pooled variant (legacy aggcos) adds the pooling head and points the term at it

@@ -1,4 +1,4 @@
-_target_: jepa_agent.training.losses.ReconMSE
+_target_: jepa_agent.models.objectives.ReconMSE
 head: decoder
 source: z # z | z_pred
 detach: true

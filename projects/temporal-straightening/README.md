@@ -1,7 +1,7 @@
 # Temporal Straightening for Latent Planning
 
 Entry points and configs for the temporal-straightening paper: a curvature
-term on latent trajectories (`jepa_agent.training.losses.Curv`) that makes
+term on latent trajectories (`jepa_agent.models.objectives.Curv`) that makes
 Euclidean distance a better proxy for geodesic distance and stabilizes
 gradient-based planning. All logic lives in the `jepa_agent` package; this
 directory only composes configs and calls into it.

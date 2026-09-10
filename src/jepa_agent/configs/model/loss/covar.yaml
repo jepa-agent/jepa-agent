@@ -1,3 +1,3 @@
 # VICReg covariance term (weight = the legacy cov_coeff).
-_target_: jepa_agent.training.losses.Covar
+_target_: jepa_agent.models.objectives.Covar
 weight: 1.0

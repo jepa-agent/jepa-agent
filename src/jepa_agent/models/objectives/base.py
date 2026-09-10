@@ -1,4 +1,4 @@
-"""The training objective: a weighted sum of loss terms over one batch.
+"""Objective contracts: the loss context, the ``Loss`` term, and the weighted sum.
 
 The world model's ``forward`` produces tensors and packs them into a
 :class:`LossContext`; :class:`Objective` runs every configured :class:`Loss`

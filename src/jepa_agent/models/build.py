@@ -15,7 +15,7 @@ from omegaconf import DictConfig
 from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor
 from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
-from jepa_agent.training.losses.objective import Objective
+from jepa_agent.models.objectives.base import Objective
 
 log = logging.getLogger(__name__)
 

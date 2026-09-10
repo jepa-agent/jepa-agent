@@ -5,7 +5,7 @@ Two layers on purpose (docs/design/agents.md, "Adaptation"):
 - :class:`AdaJEPATrainer` — the weight-update mechanics: the adapted parameter
   subsets (passed in, resolved from :func:`select_params` modes),
   snapshot/restore, and the same 1-step latent prediction loss as training
-  (:func:`jepa_agent.training.losses.prediction_mse`) in a sliding window.
+  (:func:`jepa_agent.models.objectives.prediction_mse`) in a sliding window.
   Defaults follow the paper: one adaptation step on the predictor's last
   transformer block and the encoder's head.
 - :class:`AdaJEPAAdaptation` — the episode-scoped protocol behind the agent's
@@ -36,7 +36,7 @@ from torch import nn
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.core import Feedback
-from jepa_agent.training.losses import PredMSE, TargetMode, prediction_mse
+from jepa_agent.models.objectives import PredMSE, TargetMode, prediction_mse
 
 log = logging.getLogger(__name__)
 

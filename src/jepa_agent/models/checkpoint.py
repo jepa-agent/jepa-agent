@@ -143,7 +143,7 @@ _V1_AGG_HEADS = {
     "mlp": "jepa_agent.models.MLPPoolHead",
 }
 _V1_ENCODER_AGG_KEYS = ("agg_type", "agg_out_dim", "agg_mlp_hidden_dim")
-_LOSSES = "jepa_agent.training.losses"
+_LOSSES = "jepa_agent.models.objectives"
 
 
 def _class_name(target: str) -> str:

@@ -15,8 +15,7 @@ from jepa_agent.models import (  # noqa: E402
     ProprioceptiveEmbedding,
     VisualProprioEncoder,
 )
-from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
-from jepa_agent.training.losses import (  # noqa: E402
+from jepa_agent.models.objectives import (  # noqa: E402
     Covar,
     Curv,
     LatentSource,
@@ -26,6 +25,7 @@ from jepa_agent.training.losses import (  # noqa: E402
     TargetMode,
     Var,
 )
+from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
 
 B, T_HIST, T_PRED = 2, 3, 1
 T = T_HIST + T_PRED

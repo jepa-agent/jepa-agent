@@ -82,7 +82,7 @@ construction, and a trainable head no term reads is logged as a warning.
 
 ## The objective: a weighted sum
 
-`Objective` (`jepa_agent/training/losses/objective.py`) runs every configured
+`Objective` (`jepa_agent/models/objectives/base.py`) runs every configured
 `Loss` term on the `LossContext` that `forward` fills (`obs`, `act`, `z`,
 `z_pred`, `z_tgt`, the heads, and lazily computed split views) and sums
 `weight · value`. Weight 0 logs a term without training on it.

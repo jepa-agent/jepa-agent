@@ -116,10 +116,10 @@ V1_CONFIG = {
         "num_proprio_repeat": 1,
         "num_action_repeat": 1,
     },
-    "target": {"_target_": "jepa_agent.training.losses.StopGradTarget"},
+    "target": {"_target_": "jepa_agent.models.objectives.StopGradTarget"},
     "regularizers": {
         "vicreg": {
-            "_target_": "jepa_agent.training.losses.VICReg",
+            "_target_": "jepa_agent.models.objectives.VICReg",
             "std_coeff": 10.0,
             "cov_coeff": 1.0,
         }
@@ -206,7 +206,7 @@ def test_v1_aggcos_curvature_becomes_a_pooling_head():
         "image_size": 224,
         "regularizers": {
             "curvature": {
-                "_target_": "jepa_agent.training.losses.Curvature",
+                "_target_": "jepa_agent.models.objectives.Curvature",
                 "mode": "aggcos",
                 "weight": 1e-3,
             }
@@ -223,7 +223,7 @@ def test_v1_aggcos_curvature_becomes_a_pooling_head():
         "hidden_dim": 512,
     }
     assert new["objective"]["losses"]["curv"] == {
-        "_target_": "jepa_agent.training.losses.Curv",
+        "_target_": "jepa_agent.models.objectives.Curv",
         "weight": 1e-3,
         "head": "agg",
     }

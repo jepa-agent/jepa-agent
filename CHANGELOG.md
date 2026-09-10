@@ -23,8 +23,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     `VQVAEDecoder`/`TransposedConvDecoder`, and the pooling heads
     `AvgPoolHead`/`FlattenPoolHead`/`MLPPoolHead` that replace the encoders'
     `agg_type` heads. `wm.head(name, z)`, `wm.decode(z)`.
-  - The training objective is a weighted sum of `Loss` terms
-    (`model/objective`, `+model/loss@model.objective.losses.<name>=...`):
+  - The training objective is a weighted sum of `Loss` terms in
+    `jepa_agent.models.objectives` (was `training.losses`; config groups
+    `model/objective`, `+model/loss@model.objective.losses.<name>=...`):
     `pred_mse` (`target: sg|online` replaces `model/target`), `recon_mse` /
     `pred_recon_mse` (replace the in-model decoder losses; the VQ commitment
     term is gone), `var`/`covar` (VICReg), `curv(head=None|agg)` (curvature,

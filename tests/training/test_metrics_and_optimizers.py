@@ -13,9 +13,9 @@ from jepa_agent.models import (  # noqa: E402
     ProprioceptiveEmbedding,
     VisualProprioEncoder,
 )
+from jepa_agent.models.objectives import Loss, Objective, PredMSE, ReconMSE  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
 from jepa_agent.planning.planners.base import NullRun  # noqa: E402
-from jepa_agent.training.losses import Loss, Objective, PredMSE, ReconMSE  # noqa: E402
 from jepa_agent.training.trainer import (  # noqa: E402
     MetricAccumulator,
     build_optimizers,

@@ -1,3 +1,3 @@
-_target_: jepa_agent.training.losses.PredMSE
+_target_: jepa_agent.models.objectives.PredMSE
 target: sg # sg | online
 weight: 1.0
