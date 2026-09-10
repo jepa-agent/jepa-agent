@@ -4,6 +4,11 @@
 The predictor owns the action conditioning: action embeddings are fused into
 the observation tokens per :class:`~jepa_agent.models.base.Fusion` before the
 transformer, and only the observation part of every output token comes back.
+
+The block-causal mask is geometry of the input and is derived from the fused
+tensor's own layout at every forward, so it can never disagree with it. Only
+the learned positional embedding is sized at construction, and ``forward``
+checks the input tiles it exactly.
 """
 
 from typing import cast
@@ -15,15 +20,13 @@ from torch import nn
 from jepa_agent.models.base import Fusion, Predictor
 
 
-def generate_mask_matrix(npatch: int, nwindow: int) -> torch.Tensor:
-    """Block-causal mask: frame i attends to all patches of frames 0..i."""
-    zeros = torch.zeros(npatch, npatch)
-    ones = torch.ones(npatch, npatch)
-    rows = []
-    for i in range(nwindow):
-        row = torch.cat([ones] * (i + 1) + [zeros] * (nwindow - i - 1), dim=1)
-        rows.append(row)
-    return torch.cat(rows, dim=0).unsqueeze(0).unsqueeze(0)
+def block_causal_mask(
+    num_tokens: int, num_frames: int, device: torch.device | None = None
+) -> torch.Tensor:
+    """``(num_frames * num_tokens,)**2`` bool mask: a query in frame i may attend
+    to every token of frames 0..i (True = attend)."""
+    frame = torch.arange(num_frames, device=device).repeat_interleave(num_tokens)
+    return frame[:, None] >= frame[None, :]
 
 
 class FeedForward(nn.Module):
@@ -43,13 +46,9 @@ class FeedForward(nn.Module):
 
 
 class Attention(nn.Module):
-    causal_mask: torch.Tensor
-
     def __init__(
         self,
         dim: int,
-        num_patches: int,
-        num_frames: int,
         heads: int = 8,
         dim_head: int = 64,
         dropout: float = 0.0,
@@ -70,21 +69,16 @@ class Attention(nn.Module):
             if project_out
             else nn.Identity()
         )
-        # Non-persistent: the mask is derived from constructor args, never checkpointed,
-        # and moves with the module across devices.
-        self.register_buffer(
-            "causal_mask", generate_mask_matrix(num_patches, num_frames), persistent=False
-        )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        _, T, _ = x.size()
+    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """x: (b, n, dim); mask: (n, n) bool, True where a query may attend."""
         x = self.norm(x)
 
         qkv = self.to_qkv(x).chunk(3, dim=-1)
         q, k, v = (rearrange(t, "b n (h d) -> b h n d", h=self.heads) for t in qkv)
 
         dots = torch.matmul(q, k.transpose(-1, -2)) * self.scale
-        dots = dots.masked_fill(self.causal_mask[:, :, :T, :T] == 0, float("-inf"))
+        dots = dots.masked_fill(~mask, float("-inf"))
 
         attn = self.attend(dots)
         attn = self.dropout(attn)
@@ -98,8 +92,6 @@ class Transformer(nn.Module):
     def __init__(
         self,
         dim: int,
-        num_patches: int,
-        num_frames: int,
         depth: int,
         heads: int,
         dim_head: int,
@@ -113,23 +105,16 @@ class Transformer(nn.Module):
             self.layers.append(
                 nn.ModuleList(
                     [
-                        Attention(
-                            dim,
-                            num_patches=num_patches,
-                            num_frames=num_frames,
-                            heads=heads,
-                            dim_head=dim_head,
-                            dropout=dropout,
-                        ),
+                        Attention(dim, heads=heads, dim_head=dim_head, dropout=dropout),
                         FeedForward(dim, mlp_dim, dropout=dropout),
                     ]
                 )
             )
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         for pair in self.layers:
             blocks = cast(nn.ModuleList, pair)
-            x = blocks[0](x) + x  # attention
+            x = blocks[0](x, mask) + x  # attention
             x = blocks[1](x) + x  # feed-forward
         return self.norm(x)
 
@@ -196,8 +181,6 @@ class ViTPredictor(Predictor):
         self.dropout = nn.Dropout(emb_dropout)
         self.transformer = Transformer(
             model_dim,
-            num_patches=seq_tokens,
-            num_frames=num_hist,
             depth=depth,
             heads=heads,
             dim_head=dim_head,
@@ -214,21 +197,31 @@ class ViTPredictor(Predictor):
         return torch.cat([z, a], dim=3)
 
     def forward(self, z: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
+        # The checks protect the positional embedding, laid out at construction
+        # as num_hist frames of seq_tokens positions; the mask below is built
+        # from the fused input itself.
         if z.shape[2] != self.num_tokens:
             raise ValueError(
                 f"Predictor was sized for {self.num_tokens} tokens/frame but received "
                 f"{z.shape[2]}: the encoder's build-time num_tokens disagrees with its "
-                "runtime output, so the causal mask and positional embeddings would "
-                "silently degenerate."
+                "runtime output, so the positional embeddings would silently misalign."
             )
-        if a.shape[2] != 1 or a.shape[3] != self.action_emb_dim:
+        if z.shape[1] > self.num_hist:
             raise ValueError(
-                f"Expected action embeddings (b, t, 1, {self.action_emb_dim}), got {tuple(a.shape)}"
+                f"Predictor conditions on at most num_hist={self.num_hist} frames, got "
+                f"{z.shape[1]}: the positional embeddings cover no more."
             )
-        t = z.shape[1]
-        x = rearrange(self.fuse(z, a), "b t p d -> b (t p) d")
+        if a.shape[:2] != z.shape[:2] or a.shape[2] != 1 or a.shape[3] != self.action_emb_dim:
+            raise ValueError(
+                f"Expected action embeddings ({z.shape[0]}, {z.shape[1]}, 1, "
+                f"{self.action_emb_dim}) aligned with the latents, got {tuple(a.shape)}"
+            )
+        fused = self.fuse(z, a)
+        t, tokens = fused.shape[1], fused.shape[2]
+        mask = block_causal_mask(tokens, t, device=fused.device)
+        x = rearrange(fused, "b t p d -> b (t p) d")
         x = x + self.pos_embedding[:, : x.shape[1]]
         x = self.dropout(x)
-        x = self.transformer(x)
+        x = self.transformer(x, mask)
         x = rearrange(x, "b (t p) d -> b t p d", t=t)
         return x[:, :, : self.num_tokens, : self.dim]
