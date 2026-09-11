@@ -1,4 +1,4 @@
-"""PlanningSession: wires model, dataset stats, env, goals, and agent together
+"""PlanningSession: wires model, dataset stats, env, tasks, and agent together
 and runs one planning evaluation.
 
 The session is the evaluation layer of docs/design/agents.md: it samples the
@@ -10,7 +10,7 @@ The per-sample protocol (``agent.per_sample``, the AdaJEPA paper evaluation)
 runs batch-1 episodes over the member envs (``sub_env``) so each trajectory adapts
 independently; the batched protocol runs one episode over the full vector env.
 
-Paths (``logs.json``, ``plan_targets.pkl``, plot/video files) are relative to
+Paths (``logs.json``, ``task_spec.npz``, plot/video files) are relative to
 the current working directory; entry points are expected to chdir into their
 run directory (hydra's default job behavior).
 """
@@ -37,7 +37,7 @@ from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.report import save_latents, save_video, summarize
-from jepa_agent.planning.tasks import GoalContext, prepare_targets
+from jepa_agent.planning.tasks import TaskContext, prepare_task_spec
 
 log = logging.getLogger(__name__)
 
@@ -59,12 +59,12 @@ class PlanningSession:
     """One planning evaluation: tasks -> reset -> run_episode -> metrics.
 
     Args:
-        cfg: plan config mapping with keys ``seed``, ``n_evals``, ``goal_source``,
+        cfg: plan config mapping with keys ``seed``, ``n_evals``, ``task_source``,
             ``goal_H``, ``max_replans``, ``agent`` (mapping: ``n_taken_env_steps``,
             ``per_sample``, ``reuse_actions``, ``adapt``), ``planner`` (flat GD/CEM
             node with ``_target_`` and ``horizon_env_steps``), ``objective`` (node
             with ``_target_``), ``n_plot_samples``, and optional ``decode_for_viz``,
-            ``save_latents``, ``debug_dset_init``, ``goal_file_path``,
+            ``save_latents``, ``debug_dset_init``, ``task_spec_path``,
             ``segments_path``, ``env_kwargs_override``.
         dset: dataset (or stats stub) providing normalization stats + transform.
         env: vectorized eval env with ``n_evals`` member envs; the per-sample
@@ -96,7 +96,7 @@ class PlanningSession:
         self.eval_seed = [self.cfg["seed"] * n + 1 for n in range(self.cfg["n_evals"])]
         log.info("eval_seed: %s", self.eval_seed)
         self.n_evals = self.cfg["n_evals"]
-        self.goal_source = self.cfg["goal_source"]
+        self.task_source = self.cfg["task_source"]
         self.debug_dset_init = bool(self.cfg.get("debug_dset_init", False))
 
         # The single model <-> env action converter; also owns the exact
@@ -121,9 +121,9 @@ class PlanningSession:
             transform=self.dset.transform,
         )
 
-        self.targets = prepare_targets(
-            self.goal_source,
-            GoalContext(
+        self.task_spec = prepare_task_spec(
+            self.task_source,
+            TaskContext(
                 dset=self.dset,
                 env=self.env,
                 env_name=self.env_name,
@@ -133,12 +133,12 @@ class PlanningSession:
                 goal_H=self.cfg["goal_H"],
                 frameskip=self.frameskip,
                 seed=self.cfg["seed"],
-                goal_file_path=self.cfg.get("goal_file_path"),
+                task_spec_path=self.cfg.get("task_spec_path"),
                 segments_path=self.cfg.get("segments_path"),
                 env_kwargs_override=self.cfg.get("env_kwargs_override") or {},
             ),
         )
-        self.goal_H = self.targets.goal_H
+        self.goal_H = self.task_spec.goal_H
 
         self.n_plot_samples = int(self.cfg["n_plot_samples"])
         self.decode_for_viz = bool(self.cfg.get("decode_for_viz", True))
@@ -201,15 +201,15 @@ class PlanningSession:
         self.tag_color = _TAG_COLOR_ADAPTIVE if self.adaptation is not None else _TAG_COLOR_FROZEN
         """Video badge color: red for the adaptive arm, blue for the frozen one."""
 
-        self.targets.save("plan_targets.pkl")
-        log.info("Dumped plan targets to plan_targets.pkl")
+        self.task_spec.save("task_spec.npz")
+        log.info("Saved the task spec to task_spec.npz")
 
         self.episodes: list[BatchEpisode] = []
         """The episodes of the latest ``perform_planning`` call (one per sample
         in the per-sample protocol, a single batched episode otherwise)."""
 
     def perform_planning(self) -> dict[str, Any]:
-        warm_start = self.targets.gt_actions if self.debug_dset_init else None
+        warm_start = self.task_spec.gt_actions if self.debug_dset_init else None
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
             action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])
@@ -253,10 +253,10 @@ class PlanningSession:
         if self.n_plot_samples > 0:
             if self.per_sample:
                 for i, episode in enumerate(episodes[: self.n_plot_samples]):
-                    obs_g = _slice_obs(self.targets.obs_g, i)
+                    obs_g = _slice_obs(self.task_spec.obs_g, i)
                     self._save_artifacts(episode, obs_g, f"output_final_s{i}")
             else:
-                self._save_artifacts(episodes[0], self.targets.obs_g, "output_final")
+                self._save_artifacts(episodes[0], self.task_spec.obs_g, "output_final")
         return logs
 
     def _save_artifacts(self, episode: BatchEpisode, obs_g: ObsDict, filename: str) -> None:
@@ -273,17 +273,17 @@ class PlanningSession:
 
     def _run_batched(self, warm_start: torch.Tensor | None) -> BatchEpisode:
         """One episode over the full vector env. The episode starts from the frame
-        this reset emitted, not from ``targets.obs_0`` (rendered by an earlier
-        reset): under a corruption wrapper drawing fresh noise, the two differ."""
+        this reset emits (not one rendered earlier: under a corruption wrapper
+        drawing fresh noise, the two differ)."""
         self.agent.initial_warm_start = warm_start
-        obs_0, _ = self.env.reset(self.eval_seed, self.targets.state_0, self.targets.params)
+        obs_0, _ = self.env.reset(self.eval_seed, self.task_spec.state_0, self.task_spec.params)
         return run_episode(
             self.agent,
             self.env,
             _as_frame(obs_0),
-            ObsGoal(self.targets.obs_g),
+            ObsGoal(self.task_spec.obs_g),
             self.spec,
-            tasks=self.targets.state_g,
+            tasks=self.task_spec.state_g,
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
         )
@@ -295,8 +295,8 @@ class PlanningSession:
         env_i = SyncVectorAgentEnv([lambda: sub])
         obs_0, _ = env_i.reset(
             [self.eval_seed[index]],
-            self.targets.state_0[index : index + 1],
-            self.targets.params[index : index + 1],
+            self.task_spec.state_0[index : index + 1],
+            self.task_spec.params[index : index + 1],
         )
         self.planner.logging_suffix = f"_s{index}"
         self.agent.initial_warm_start = (
@@ -307,9 +307,9 @@ class PlanningSession:
                 self.agent,
                 env_i,
                 _as_frame(obs_0),
-                ObsGoal(_slice_obs(self.targets.obs_g, index)),
+                ObsGoal(_slice_obs(self.task_spec.obs_g, index)),
                 self.spec,
-                tasks=self.targets.state_g[index : index + 1],
+                tasks=self.task_spec.state_g[index : index + 1],
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,
             )

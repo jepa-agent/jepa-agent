@@ -14,9 +14,9 @@ import planning_helpers as ph  # noqa: E402
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.tasks import (  # noqa: E402
-    GoalContext,
-    PlanTargets,
-    prepare_targets,
+    TaskContext,
+    TaskSpec,
+    prepare_task_spec,
 )
 
 N_EVALS = 3
@@ -44,7 +44,7 @@ def make_ctx(env, **overrides):
         "seed": 7,
     }
     kwargs.update(overrides)
-    return GoalContext(**kwargs)
+    return TaskContext(**kwargs)
 
 
 def assert_reachability(targets):
@@ -57,8 +57,9 @@ def assert_reachability(targets):
 
 def test_from_dset_shapes_and_replay(env):
     random.seed(0)
-    targets = prepare_targets("dset", make_ctx(env))
-    assert targets.obs_0["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
+    targets = prepare_task_spec("dset", make_ctx(env))
+    assert targets.env_name == "dummy"
+    assert targets.obs_g["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
     assert targets.obs_g["proprio"].shape == (N_EVALS, 1, 2)
     assert targets.gt_actions is not None
     assert targets.gt_actions.shape == (N_EVALS, GOAL_H // FRAMESKIP, FRAMESKIP * 2)
@@ -74,9 +75,9 @@ def test_from_dset_shapes_and_replay(env):
 
 def test_from_dset_rng_determinism(env):
     random.seed(0)
-    first = prepare_targets("dset", make_ctx(env))
+    first = prepare_task_spec("dset", make_ctx(env))
     random.seed(0)
-    second = prepare_targets("dset", make_ctx(env))
+    second = prepare_task_spec("dset", make_ctx(env))
     assert np.array_equal(first.state_0, second.state_0)
     assert np.array_equal(first.state_g, second.state_g)
     assert torch.equal(first.gt_actions, second.gt_actions)
@@ -84,9 +85,9 @@ def test_from_dset_rng_determinism(env):
 
 def test_from_random_action_differs_from_dset(env):
     random.seed(0)
-    dset_targets = prepare_targets("dset", make_ctx(env))
+    dset_targets = prepare_task_spec("dset", make_ctx(env))
     random.seed(0)
-    rand_targets = prepare_targets("random_action", make_ctx(env))
+    rand_targets = prepare_task_spec("random_action", make_ctx(env))
     assert np.array_equal(dset_targets.state_0, rand_targets.state_0)
     assert not torch.equal(dset_targets.gt_actions, rand_targets.gt_actions)
     assert_reachability(rand_targets)
@@ -95,9 +96,9 @@ def test_from_random_action_differs_from_dset(env):
 def test_from_random_state(env):
     random.seed(0)
     ctx = make_ctx(env)
-    targets = prepare_targets("random_state", ctx)
+    targets = prepare_task_spec("random_state", ctx)
     assert targets.gt_actions is None
-    assert targets.obs_0["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
+    assert targets.obs_g["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
     # states come from each member env's seeded samplers
     single = ph.DummyAgentEnv()
     for i, seed in enumerate(ctx.eval_seed):
@@ -109,22 +110,44 @@ def test_from_random_state(env):
 
 def test_from_file_round_trip(env, tmp_path):
     random.seed(0)
-    targets = prepare_targets("dset", make_ctx(env))
-    path = tmp_path / "plan_targets.pkl"
+    targets = prepare_task_spec("dset", make_ctx(env))
+    path = tmp_path / "task_spec.npz"
     targets.save(path)
 
-    loaded = prepare_targets("file", make_ctx(env, goal_file_path=str(path)))
+    loaded = prepare_task_spec("file", make_ctx(env, task_spec_path=str(path)))
+    assert loaded.env_name == "dummy"
     assert np.array_equal(loaded.state_0, targets.state_0)
     assert np.array_equal(loaded.state_g, targets.state_g)
+    assert set(loaded.obs_g) == set(targets.obs_g)
     assert np.array_equal(loaded.obs_g["visual"], targets.obs_g["visual"])
     assert torch.equal(loaded.gt_actions, targets.gt_actions)
     assert loaded.goal_H == targets.goal_H
     assert loaded.params == targets.params
 
 
+def test_saved_spec_has_no_pickled_objects(env, tmp_path):
+    random.seed(0)
+    targets = prepare_task_spec("random_state", make_ctx(env))  # gt_actions is None
+    path = tmp_path / "task_spec.npz"
+    targets.save(path)
+    with np.load(path, allow_pickle=False) as data:  # would raise on an object array
+        assert "gt_actions" not in data.files
+    assert TaskSpec.load(path, "dummy").gt_actions is None
+
+
+def test_load_refuses_another_envs_spec(env, tmp_path):
+    random.seed(0)
+    path = tmp_path / "task_spec.npz"
+    prepare_task_spec("dset", make_ctx(env)).save(path)
+    with pytest.raises(ValueError, match="'dummy', not 'pusht'"):
+        TaskSpec.load(path, "pusht")
+    with pytest.raises(ValueError, match="not 'pusht'"):
+        prepare_task_spec("file", make_ctx(env, env_name="pusht", task_spec_path=str(path)))
+
+
 def test_from_file_requires_path(env):
-    with pytest.raises(ValueError, match="goal_file_path"):
-        prepare_targets("file", make_ctx(env))
+    with pytest.raises(ValueError, match="task_spec_path"):
+        prepare_task_spec("file", make_ctx(env))
 
 
 def test_from_segments(env, tmp_path):
@@ -146,7 +169,7 @@ def test_from_segments(env, tmp_path):
         env_kwargs_override={"color": "red", "goal_color": "green"},
         goal_H=999,  # must be overridden by the file's traj_len
     )
-    targets = prepare_targets("segments", ctx)
+    targets = prepare_task_spec("segments", ctx)
     assert targets.goal_H == traj_len
     assert targets.state_0.shape == (N_EVALS, 2)
     assert targets.gt_actions is not None
@@ -175,15 +198,15 @@ def test_segments_determinism_across_calls(env, tmp_path):
         pickle.dump({"segments": segments, "traj_len": 2}, f)
 
     random.seed(11)
-    first = prepare_targets("segments", make_ctx(env, segments_path=str(path)))
+    first = prepare_task_spec("segments", make_ctx(env, segments_path=str(path)))
     random.seed(999)
-    second = prepare_targets("segments", make_ctx(env, segments_path=str(path)))
+    second = prepare_task_spec("segments", make_ctx(env, segments_path=str(path)))
     assert np.array_equal(first.state_0, second.state_0)
 
 
 def test_unknown_source_raises(env):
-    with pytest.raises(ValueError, match="Unknown goal_source"):
-        prepare_targets("maze_dist", make_ctx(env))
+    with pytest.raises(ValueError, match="Unknown task_source"):
+        prepare_task_spec("maze_dist", make_ctx(env))
 
 
 def test_pusht_stats_stub():
@@ -191,4 +214,4 @@ def test_pusht_stats_stub():
     assert stub.action_dim == 2
     assert stub.state_mean.shape == (5,)
     assert stub.proprio_std.shape == (4,)
-    assert isinstance(PlanTargets.__dataclass_fields__, dict)  # sanity: dataclass API
+    assert isinstance(TaskSpec.__dataclass_fields__, dict)  # sanity: dataclass API

@@ -80,7 +80,7 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
                 f"ckpt_path={ckpt_path}",
                 "n_evals=2",
                 "seed=7",
-                "goal_source=random_state",
+                "task_source=random_state",
                 "goal_H=4",
                 "n_plot_samples=1",
                 "max_replans=1",
@@ -102,7 +102,7 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
     logs = plan_entry.run_planning(cfg)
 
     assert "final_eval/success_rate" in logs
-    assert (run_dir / "plan_targets.pkl").exists()
+    assert (run_dir / "task_spec.npz").exists()
     assert (run_dir / "logs.json").exists()
     # decoder viz: final side-by-side grid + per-sample rollout videos
     assert (run_dir / "output_final.png").exists()

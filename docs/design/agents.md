@@ -10,7 +10,7 @@ directly; test-time adaptation is the agent's learning step. The evaluation
 layer calls the driver and summarizes the episode.
 
 ```
-eval layer   tasks.py ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, spec, tasks=state_g, budget)
+eval layer   tasks.py (TaskSpec) ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, spec, tasks=state_g, budget)
                                           │
 agents          reset ─► [ agent.act(episode.active) ─► episode.step ─► agent.adapt ]* ─► BatchEpisode
                                                            │  scatter live episodes (others: no-op) · to_env · env.step · env.evaluate · record
@@ -334,11 +334,11 @@ class Feedback:                         # one executed block as a transition rec
 
 ```python
 # eval layer (session): tasks.py samples the tasks, then defines the episode
-targets = prepare_targets(goal_source, ctx)  # obs_0, obs_g, state_0, state_g, params
-obs_0, _ = env.reset(eval_seed, targets.state_0, targets.params)
+tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, state_g, params, obs_g
+obs_0, _ = env.reset(eval_seed, tasks.state_0, tasks.params)
 # the episode — AFTER task prep (task sampling may park the sim elsewhere)
 episode = run_episode(
-    agent, env, obs_0, ObsGoal(targets.obs_g), spec, tasks=targets.state_g, max_replans=max_replans
+    agent, env, obs_0, ObsGoal(tasks.obs_g), spec, tasks=tasks.state_g, max_replans=max_replans
 )  # eval budget (paper: 20) —
 #   may exceed goal_H env steps
 ```

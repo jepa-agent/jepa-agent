@@ -93,7 +93,7 @@ class PushTAgentEnv(AgentEnv):
         cur_state = np.asarray(state, dtype=np.float64)
         pos_diff = np.linalg.norm(goal_state[:4] - cur_state[:4])
         # Shortest arc between the two angles, normalizing the raw difference to
-        # [-pi, pi) first. Only random goals need this: goal_source=random_state
+        # [-pi, pi) first. Only random goals need this: task_source=random_state
         # draws unwrapped goal angles (randn()*2pi - pi), and the bare
         # min(d, 2pi - d) previously went negative for d > 2pi, silently passing
         # the orientation check (inherited from upstream dino_wm). Goals were

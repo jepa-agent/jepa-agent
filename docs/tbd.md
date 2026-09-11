@@ -67,13 +67,14 @@ reward-shaped objective). Then add rewards to `step`'s return (`(obses,
 states, rewards)`), stack them in the vector envs, and put `reward: (n, T)`
 on `Feedback` from `BatchEpisode.step` — one change, all layers.
 
-## 5. Planning task/segment files are pickles (`planning/tasks.py`)
+## 5. Planning segment files are pickles (`planning/tasks.py`)
 
-`PlanTargets.load` and the segments goal source `pickle.load` their inputs;
-pickle executes arbitrary code on load.
+The `segments` task source `pickle.load`s its input; pickle executes arbitrary
+code on load. (`TaskSpec` itself saves and loads `task_spec.npz` with
+`allow_pickle=False`.)
 
-Why preserved: format compatibility with the files the reference stack and
-existing experiments produce; today all files are self-produced.
+Why preserved: format compatibility with the segment files the reference stack
+and existing experiments produce; today all files are self-produced.
 
 Revisit when: before distributing such files or accepting third-party ones —
 migrate to `npz`/safetensors (this one is a hard requirement for the public

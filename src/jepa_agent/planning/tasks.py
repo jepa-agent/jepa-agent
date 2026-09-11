@@ -1,15 +1,22 @@
-"""Evaluation-task sampling: the (init, goal) pairs a planning run is scored on.
+"""Evaluation tasks: the (start, goal) pairs a planning run is scored on.
 
-Each source is a function ``(GoalContext) -> PlanTargets`` registered in
-``GOAL_SOURCES``; adding a suite-specific source (e.g. maze BFS-distance goals)
-is one new entry. RNG call order inside each source is load-bearing for
-reproducing evaluation sets — do not reorder sampling calls.
+A :class:`TaskSpec` is data — start and goal states, each episode's world
+settings, and the goal as the agent is shown it. A task source is a function
+``(TaskContext) -> TaskSpec`` registered in ``TASK_SOURCES``. Three sources
+create tasks on the spot (``dset`` and ``random_action`` replay actions from a
+dataset start; ``random_state`` draws from the env's own start and task
+distributions), two load them (``segments`` from pre-sampled segment files,
+``file`` from the spec an earlier run saved). Adding a suite-specific source
+(e.g. maze BFS-distance goals) is one new entry. RNG call order inside each
+source is load-bearing for reproducing evaluation sets — do not reorder
+sampling calls.
 
 Visual corruption is NOT applied here: when the env was built with a corruption,
 its observations (including the goal images rendered below) already come
 corrupted from the env-boundary wrapper.
 """
 
+import json
 import pickle
 import random
 from collections.abc import Mapping
@@ -25,63 +32,91 @@ from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import VectorAgentEnv
 
+_OBS_G_PREFIX = "obs_g."
+
 
 @dataclass
-class PlanTargets:
-    """Initial and goal conditions for a batch of planning episodes."""
+class TaskSpec:
+    """A batch of planning tasks: where each episode starts, what it must reach,
+    and under which world settings.
 
-    obs_0: ObsDict
-    """(b, 1, ...) initial observations."""
+    The states are privileged — the env judges each episode against
+    ``state_g`` — and ``obs_g`` is the goal as the agent sees it. There is no
+    start observation: the episode starts from the frame its own reset emits.
+    """
 
-    obs_g: ObsDict
-    """(b, 1, ...) goal observations."""
+    env_name: str
+    """The env these states belong to; :meth:`load` refuses another env's spec."""
 
     state_0: np.ndarray
+    """(b, S) start states, restored with ``env.reset(seeds, state_0, params)``."""
+
     state_g: np.ndarray
+    """(b, S) goal states: the ``task`` the env's ``evaluate`` judges against."""
 
     params: list[dict[str, Any]]
     """One mapping per episode of per-episode env knobs, passed to
     ``env.reset(**params)``: the dataset trajectory's own settings (e.g. a
     PushObj block shape, a two-room layout) plus any eval-time override, so the
-    targets render under the same world they were sampled from."""
+    tasks are restored under the same world they were sampled from."""
+
+    obs_g: ObsDict
+    """(b, 1, ...) goal observations: the frames the sim emitted at ``state_g``.
+    Kept rather than re-rendered because a sim's ``reset`` need not reproduce a
+    frame it emitted mid-trajectory (PushT ticks physics once on reset, which
+    moves an agent that has velocity)."""
+
+    goal_H: int
+    """Env-step horizon; sources loading pre-sampled tasks override the config value."""
 
     gt_actions: torch.Tensor | None
     """(b, t, frameskip * action_dim) normalized actions that reach the goal,
     when the source knows them (dset/segments); used for debug warm starts."""
 
-    goal_H: int
-    """Env-step horizon; sources loading pre-sampled targets override the config value."""
-
     def save(self, path: str | Path) -> None:
-        with open(path, "wb") as f:
-            pickle.dump(
-                {
-                    "obs_0": self.obs_0,
-                    "obs_g": self.obs_g,
-                    "state_0": self.state_0,
-                    "state_g": self.state_g,
-                    "params": self.params,
-                    "gt_actions": self.gt_actions,
-                    "goal_H": self.goal_H,
-                },
-                f,
-            )
+        """Write an ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""
+        meta = {"env_name": self.env_name, "goal_H": self.goal_H, "params": self.params}
+        arrays: dict[str, Any] = {
+            "meta": json.dumps(meta, default=_json_scalar),
+            "state_0": self.state_0,
+            "state_g": self.state_g,
+        }
+        arrays |= {_OBS_G_PREFIX + key: np.asarray(val) for key, val in self.obs_g.items()}
+        if self.gt_actions is not None:
+            arrays["gt_actions"] = self.gt_actions.detach().cpu().numpy()
+        np.savez(path, **arrays)
 
     @classmethod
-    def load(cls, path: str | Path) -> "PlanTargets":
-        # SECURITY: pickle executes arbitrary code on load — only load
-        # self-produced files (docs/tbd.md #5).
-        with open(path, "rb") as f:
-            data = pickle.load(f)
-        return cls(
-            obs_0=data["obs_0"],
-            obs_g=data["obs_g"],
-            state_0=data["state_0"],
-            state_g=data["state_g"],
-            params=data.get("params") or [{} for _ in range(len(data["state_0"]))],
-            gt_actions=data["gt_actions"],
-            goal_H=data["goal_H"],
-        )
+    def load(cls, path: str | Path, env_name: str) -> "TaskSpec":
+        """Read a spec :meth:`save` wrote, refusing one made for another env."""
+        with np.load(path, allow_pickle=False) as data:
+            meta = json.loads(str(data["meta"]))
+            if meta["env_name"] != env_name:
+                raise ValueError(
+                    f"{path} holds tasks for env '{meta['env_name']}', not '{env_name}'"
+                )
+            return cls(
+                env_name=meta["env_name"],
+                state_0=data["state_0"],
+                state_g=data["state_g"],
+                params=meta["params"],
+                obs_g={
+                    key.removeprefix(_OBS_G_PREFIX): data[key]
+                    for key in data.files
+                    if key.startswith(_OBS_G_PREFIX)
+                },
+                goal_H=int(meta["goal_H"]),
+                gt_actions=(
+                    torch.from_numpy(data["gt_actions"]) if "gt_actions" in data.files else None
+                ),
+            )
+
+
+def _json_scalar(obj: Any) -> Any:
+    """JSON hook for the numpy scalars dataset params may carry."""
+    if isinstance(obj, np.generic):
+        return obj.item()
+    raise TypeError(f"{type(obj).__name__} is not JSON serializable")
 
 
 class _TrajDatasetLike(Protocol):
@@ -93,8 +128,8 @@ class _TrajDatasetLike(Protocol):
 
 
 @dataclass
-class GoalContext:
-    """Everything a goal source may need to build :class:`PlanTargets`."""
+class TaskContext:
+    """Everything a task source may need to build a :class:`TaskSpec`."""
 
     dset: _TrajDatasetLike
     env: VectorAgentEnv
@@ -105,13 +140,13 @@ class GoalContext:
     goal_H: int
     frameskip: int
     seed: int
-    goal_file_path: str | None = None
+    task_spec_path: str | None = None
     segments_path: str | None = None
     env_kwargs_override: Mapping[str, Any] = field(default_factory=dict)
 
 
 def _sample_traj_segment_from_dset(
-    ctx: GoalContext, traj_len: int
+    ctx: TaskContext, traj_len: int
 ) -> tuple[list[dict], list[np.ndarray], list[torch.Tensor], list[dict]]:
     """Sample ``n_evals`` segments of ``traj_len`` frames via the global RNG."""
     states = []
@@ -143,8 +178,8 @@ def _sample_traj_segment_from_dset(
     return observations, states, actions, params
 
 
-def _replay_from_dset(ctx: GoalContext, randomize_actions: bool) -> PlanTargets:
-    """Replay dataset (or random) actions in the env; endpoints become init/goal."""
+def _replay_from_dset(ctx: TaskContext, randomize_actions: bool) -> TaskSpec:
+    """Replay dataset (or random) actions in the env; the endpoint becomes the goal."""
     _observations, states, actions, params = _sample_traj_segment_from_dset(
         ctx, traj_len=ctx.goal_H + 1
     )
@@ -154,29 +189,28 @@ def _replay_from_dset(ctx: GoalContext, randomize_actions: bool) -> PlanTargets:
         stacked_actions = torch.randn_like(stacked_actions)
     wm_actions = rearrange(stacked_actions, "b (t f) d -> b t (f d)", f=ctx.frameskip)
     exec_actions = ctx.preprocessor.denormalize_actions(stacked_actions)
-    # replay the actions in the env; the endpoints become the episode's init and goal
-    obs_0, _ = ctx.env.reset(ctx.eval_seed, init_state, params)
+    ctx.env.reset(ctx.eval_seed, init_state, params)
     obses, replayed = ctx.env.step(exec_actions.numpy())
-    return PlanTargets(
-        obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
-        obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
+    return TaskSpec(
+        env_name=ctx.env_name,
         state_0=init_state,
         state_g=replayed[:, -1],
         params=params,
-        gt_actions=wm_actions,
+        obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
         goal_H=ctx.goal_H,
+        gt_actions=wm_actions,
     )
 
 
-def from_dset(ctx: GoalContext) -> PlanTargets:
+def from_dset(ctx: TaskContext) -> TaskSpec:
     return _replay_from_dset(ctx, randomize_actions=False)
 
 
-def from_random_action(ctx: GoalContext) -> PlanTargets:
+def from_random_action(ctx: TaskContext) -> TaskSpec:
     return _replay_from_dset(ctx, randomize_actions=True)
 
 
-def from_random_state(ctx: GoalContext) -> PlanTargets:
+def from_random_state(ctx: TaskContext) -> TaskSpec:
     """Random start states from the env's start distribution and goals from its
     task distribution; the dataset only provides the per-episode params
     (sampled trajectories' world settings)."""
@@ -184,25 +218,24 @@ def from_random_state(ctx: GoalContext) -> PlanTargets:
 
     state_0 = ctx.env.sample_random_start_state(ctx.eval_seed)
     state_g = ctx.env.sample_random_goal_state(ctx.eval_seed, state_0)
-    obs_0, _ = ctx.env.reset(ctx.eval_seed, state_0, params)
     obs_g, _ = ctx.env.reset(ctx.eval_seed, state_g, params)
 
-    return PlanTargets(
-        obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
-        obs_g={key: np.expand_dims(arr, axis=1) for key, arr in obs_g.items()},
+    return TaskSpec(
+        env_name=ctx.env_name,
         state_0=state_0,
         state_g=state_g,
         params=params,
-        gt_actions=None,
+        obs_g={key: np.expand_dims(arr, axis=1) for key, arr in obs_g.items()},
         goal_H=ctx.goal_H,
+        gt_actions=None,
     )
 
 
-def from_file(ctx: GoalContext) -> PlanTargets:
-    """Reload targets previously dumped by :meth:`PlanTargets.save`."""
-    if ctx.goal_file_path is None:
-        raise ValueError("goal_source='file' requires goal_file_path")
-    return PlanTargets.load(ctx.goal_file_path)
+def from_file(ctx: TaskContext) -> TaskSpec:
+    """Reload the spec an earlier run saved with :meth:`TaskSpec.save`."""
+    if ctx.task_spec_path is None:
+        raise ValueError("task_source='file' requires task_spec_path")
+    return TaskSpec.load(ctx.task_spec_path, ctx.env_name)
 
 
 def _apply_color_overrides(params: list[dict[str, Any]], overrides: Mapping[str, Any]) -> None:
@@ -222,12 +255,12 @@ def _apply_color_overrides(params: list[dict[str, Any]], overrides: Mapping[str,
             ei["goal_color"] = goal_color
 
 
-def from_segments(ctx: GoalContext) -> PlanTargets:
+def from_segments(ctx: TaskContext) -> TaskSpec:
     """Load pre-sampled segments (init state + actions), replay in env to get observations."""
     if ctx.segments_path is None:
-        raise ValueError("goal_source='segments' requires segments_path")
+        raise ValueError("task_source='segments' requires segments_path")
     # SECURITY: pickle executes code on load — self-produced files only
-    # (see PlanTargets.load).
+    # (docs/tbd.md #5).
     with open(ctx.segments_path, "rb") as f:
         data = pickle.load(f)
     segments = data["segments"]
@@ -251,7 +284,7 @@ def from_segments(ctx: GoalContext) -> PlanTargets:
     # PushT/PushObj store actions in pixel-space.
     action_scale = 100.0 if ctx.env_name in ("pusht", "pushobj") else 1.0
     env_actions = seg_actions.numpy() / action_scale
-    obs_0, _ = ctx.env.reset(ctx.eval_seed, init_states, params)
+    ctx.env.reset(ctx.eval_seed, init_states, params)
     obses, replayed = ctx.env.step(env_actions)
 
     # stored = denorm * action_scale, denorm = norm * std + mean
@@ -262,18 +295,18 @@ def from_segments(ctx: GoalContext) -> PlanTargets:
     else:
         gt_actions = None
 
-    return PlanTargets(
-        obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
-        obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
+    return TaskSpec(
+        env_name=ctx.env_name,
         state_0=init_states,
         state_g=replayed[:, -1],
         params=params,
-        gt_actions=gt_actions,
+        obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
         goal_H=goal_H,
+        gt_actions=gt_actions,
     )
 
 
-GOAL_SOURCES = {
+TASK_SOURCES = {
     "dset": from_dset,
     "random_action": from_random_action,
     "random_state": from_random_state,
@@ -282,7 +315,7 @@ GOAL_SOURCES = {
 }
 
 
-def prepare_targets(goal_source: str, ctx: GoalContext) -> PlanTargets:
-    if goal_source not in GOAL_SOURCES:
-        raise ValueError(f"Unknown goal_source '{goal_source}'. Choose from: {list(GOAL_SOURCES)}")
-    return GOAL_SOURCES[goal_source](ctx)
+def prepare_task_spec(task_source: str, ctx: TaskContext) -> TaskSpec:
+    if task_source not in TASK_SOURCES:
+        raise ValueError(f"Unknown task_source '{task_source}'. Choose from: {list(TASK_SOURCES)}")
+    return TASK_SOURCES[task_source](ctx)

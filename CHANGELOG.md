@@ -27,6 +27,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `env.evaluate(states, tasks)`, prepends its own acted-on frame, and hands the
   agent `Feedback(obs, success, executed, episode_idx)`, all four fields
   required. Goal-free episodes (all-False verdicts) no longer exist.
+- **`PlanTargets` is `TaskSpec`, and a task is data.** `TaskSpec(env_name,
+  state_0, state_g, params, obs_g, goal_H, gt_actions)`: privileged start and
+  goal states, per-episode env knobs, and the goal as the agent sees it; no
+  start observation (the episode starts from its own reset's frame). It is
+  saved as `task_spec.npz` (arrays plus JSON meta, no pickle) and `load(path,
+  env_name)` refuses another env's spec. Task sources are `TASK_SOURCES` /
+  `prepare_task_spec(task_source, TaskContext)`; the config keys are
+  `task_source` (was `goal_source`) and `task_spec_path` (was
+  `goal_file_path`, which took a `plan_targets.pkl` — those pickles no longer
+  load). Project hydra run dirs interpolate `${task_source}`.
 - **Every env knob is a constructor kwarg** listed in the env's config group
   (PushT: `shape`, `color`, `agent_color`, `goal_color`; PointMaze: `maze` as a
   preset or raw spec, `density_scale`, `damping_scale`; TwoRoom:
@@ -38,13 +48,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   episode; a knob left out reverts to it (TwoRoom accepts either knob alone). The dataset tuple's fourth element is that
   mapping, named `params`; the two-room loader's keys are `wall_location` /
   `door_location`. Goal sources pass the sampled trajectories' params into
-  `reset`, and `PlanTargets` saves them (`params`; older pickles load with
-  empty params).
+  `reset`, and `TaskSpec` saves them (`params`).
 - **The random task distribution is two samplers**: `sample_random_start_state(seed)`
   and `sample_random_goal_state(seed, start_state)` replace the fused
   `sample_random_init_goal_states`, so a task can couple the goal to the start
   (TwoRoom's other room, ManiSkill's goal marker) and a start can be sampled
-  alone. The `random_state` goal source composes them. Every env walks the
+  alone. The `random_state` task source composes them. Every env walks the
   legacy RNG stream, so the (start, goal) pair for a seed is unchanged.
 - **One name per role in `agents` and `envs`.** `EpisodeLike` is gone: agents see
   `EpisodeView` (`BatchEpisode.view` is the full-batch view) and build

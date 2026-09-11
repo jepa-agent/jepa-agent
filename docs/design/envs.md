@@ -15,7 +15,7 @@ state meet; it is also the only thing that builds a `Feedback` and the only
 record of what happened. Nothing is ever re-executed.
 
 ```
- dataset[i] ─► (obs, act, state, params)     goal source ─► PlanTargets(obs_0, obs_g, state_0, state_g, params)
+ dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, state_g, params, obs_g)
                                                                  │
  session   env.reset(seeds, state_0, params)
            run_episode(agent, env, obs_0, ObsGoal(obs_g), spec, tasks=state_g) ▼
@@ -103,13 +103,15 @@ class BatchEpisode:
         record actions, frames (fs stride; env stride if kept), metrics, sticky done, reach step
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
 
-# planning
-PlanTargets(obs_0, obs_g, state_0, state_g, params, gt_actions, goal_H)   # params are saved with the targets
+# planning (planning/tasks.py)
+TaskSpec(env_name, state_0, state_g, params, obs_g, goal_H, gt_actions)   # data: the states are privileged, obs_g is the goal as shown
+  save(path) / load(path, env_name)                                        # task_spec.npz — arrays + JSON meta, no pickle; another env's spec is refused
 data:      dset[i] -> (obs, act, state, params)                            # the fourth element is the env's reset params
-goal sources
-  replay (dset, random_action, segments):  obs_0 = env.reset(seeds, init, params); obses, states = env.step(actions); goal = last
-  random_state:  state_0 = env.sample_random_start_state(seeds); state_g = env.sample_random_goal_state(seeds, state_0); env.reset(...) renders both
-session:   env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, ObsGoal(obs_g), spec, tasks=state_g)
+task sources (TASK_SOURCES; a new suite = one new entry)
+  replay (dset, random_action, segments):  env.reset(seeds, state_0, params); obses, states = env.step(actions); state_g, obs_g = the last
+  random_state:  state_0 = env.sample_random_start_state(seeds); state_g = env.sample_random_goal_state(seeds, state_0); obs_g = env.reset(...)
+  file:          TaskSpec.load(task_spec_path, env_name)
+session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, ObsGoal(obs_g), spec, tasks=state_g)
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
 report (planning/report.py)
   summarize(episode) -> {"success_rate", "mean_<metric>"}     # metrics at the reach block's end, else the last executed step
@@ -135,7 +137,7 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   `Feedback.executed` is the one torch field, and the episode fills it.
 - **The task is a value, not env state.** `evaluate(state, task)` takes both
   and remembers neither, so no call's meaning depends on an earlier one; a
-  replay that has no task (a goal source replaying dataset actions) is `reset`
+  replay that has no task (a task source replaying dataset actions) is `reset`
   then `step` with nothing to evaluate.
 - **`evaluate` never needs a sim.** Lazy-sim envs (ManiSkill) do not boot for
   it, which is what lets the criterion tests — and reward callbacks in

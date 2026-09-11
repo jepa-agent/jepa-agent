@@ -49,7 +49,7 @@ def run_planning(cfg: DictConfig) -> dict:
     from jepa_agent.training import seed_everything
 
     seed_everything(cfg.seed)
-    if cfg.goal_source == "segments":
+    if cfg.task_source == "segments":
         # Segment targets carry states+actions; no training data needed at eval time.
         dset = make_pusht_stats_stub(default_transform(ckpt.config.image_size))
     else:

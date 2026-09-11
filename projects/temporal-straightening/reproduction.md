@@ -43,7 +43,7 @@ the upstream `model_epoch: latest` eval convention).
 The project plan configs, unmodified: `plan_gd` (open-loop, objective
 `last`) and `plan_mpc` (20 replans × 5 env steps, objective `all`); both use
 Adam + cosine, lr 0.1, zero init, 100 steps; horizon and goal_H 25 env steps;
-`goal_source=dset`, 50 episodes. PushT overrides per the paper repo:
+`task_source=dset`, 50 episodes. PushT overrides per the paper repo:
 `objective.alpha=1` open-loop and `objective=staged` for MPC.
 
 ```bash
