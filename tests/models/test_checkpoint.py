@@ -3,7 +3,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from hydra import compose, initialize_config_module  # noqa: E402
-from omegaconf import OmegaConf  # noqa: E402
+from omegaconf import OmegaConf, open_dict  # noqa: E402
 
 from jepa_agent.models import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import (  # noqa: E402
@@ -17,10 +17,10 @@ from jepa_agent.models.checkpoint import (  # noqa: E402
 
 ACTION_DIM, PROPRIO_DIM = 2, 7
 
-# dummy encoder + no decoder avoids network access (torch.hub / weight downloads)
+# identity vector encoder + no decoder avoids network access (torch.hub / weight downloads)
+VECTOR_ENCODER = {"_target_": "training_helpers.SmokeVectorEncoder", "emb_dim": PROPRIO_DIM}
 OVERRIDES = [
     "+model=jepa_wm",
-    "model/encoder=dummy",
     "model/head@model.heads.decoder=none",
     "model/objective=latent",
     "model.image_size=32",
@@ -31,14 +31,17 @@ OVERRIDES = [
 @pytest.fixture(scope="module")
 def cfg():
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        return compose(config_name="config", overrides=OVERRIDES)
+        cfg = compose(config_name="config", overrides=OVERRIDES)
+    with open_dict(cfg):
+        cfg.model.encoder = dict(VECTOR_ENCODER)
+    return cfg
 
 
 def test_build_jepa_wm_from_config(cfg):
     model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
     assert set(model.heads) == set()
     assert set(model.objective.losses) == {"pred_mse", "var"}
-    # dummy encoder: single token; broadcast fusion keeps 1 token and widens it
+    # vector encoder: single token; broadcast fusion keeps 1 token and widens it
     assert model.encoder.num_tokens == 1
     assert model.encoder.emb_dim == 7 + cfg.model.proprio_emb_dim
     assert model.num_hist == cfg.model.predictor.num_hist
@@ -94,7 +97,7 @@ TOKENIZER = {
     "use_layernorm": True,
 }
 V1_CONFIG = {
-    "encoder": {"_target_": "jepa_agent.models.encoders.DummyEncoder", "emb_dim": 7},
+    "encoder": VECTOR_ENCODER,
     "predictor": {
         "_target_": "jepa_agent.models.predictors.ViTPredictor",
         "depth": 1,

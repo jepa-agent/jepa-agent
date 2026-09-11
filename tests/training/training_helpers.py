@@ -28,6 +28,42 @@ class SmokeEncoder(Encoder):
         return self.conv(x.flatten(0, 1)).flatten(2).transpose(1, 2).unflatten(0, (b, t))
 
 
+class FakeDinoBackbone(nn.Module):
+    """Stands in for the torch.hub DINOv2 model: same attributes and `forward_features`
+    contract, one (frozen-in-practice) parameter, no download."""
+
+    num_features = 384
+    patch_size = 14
+
+    def __init__(self):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(1))
+
+    def forward_features(self, x):
+        b, _, h, w = x.shape
+        n = (h // self.patch_size) * (w // self.patch_size)
+        tokens = torch.zeros(b, n, self.num_features) + self.weight
+        return {"x_norm_patchtokens": tokens, "x_norm_clstoken": tokens[:, 0]}
+
+
+def stub_dino_hub(monkeypatch):
+    """Route `torch.hub.load` to :class:`FakeDinoBackbone` for the duration of a test."""
+    monkeypatch.setattr(torch.hub, "load", lambda *args, **kwargs: FakeDinoBackbone())
+
+
+class SmokeVectorEncoder(Encoder):
+    """Identity over a state vector: one token whose width is the state dim.
+    Parameter-free, so it builds offline and the fused width is easy to assert."""
+
+    def __init__(self, emb_dim: int = 7, **kwargs):
+        super().__init__()
+        self.emb_dim = emb_dim
+        self.num_tokens = 1
+
+    def forward(self, x):
+        return x.unsqueeze(2)  # (b, t, d) -> (b, t, 1, d)
+
+
 class SmokeDecoder(Decoder):
     """Linear patch decoder matching SmokeEncoder's 2x2 grid."""
 

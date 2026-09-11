@@ -10,7 +10,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from hydra import compose, initialize_config_module  # noqa: E402
-from torch import nn  # noqa: E402
+from training_helpers import stub_dino_hub  # noqa: E402
 
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.encoders.dino import DinoV2Encoder  # noqa: E402
@@ -23,24 +23,9 @@ from jepa_agent.models.encoders.projectors import (  # noqa: E402
 CONV = {"kernel_size": 3, "stride": 2, "padding": 1, "in_dim": 384, "out_dim": 384}
 
 
-class FakeDinoBackbone(nn.Module):
-    num_features = 384
-    patch_size = 14
-
-    def __init__(self):
-        super().__init__()
-        self.weight = nn.Parameter(torch.ones(1))  # a frozen backbone still has parameters
-
-    def forward_features(self, x):
-        b, _, h, w = x.shape
-        n = (h // self.patch_size) * (w // self.patch_size)
-        tokens = torch.zeros(b, n, self.num_features) + self.weight
-        return {"x_norm_patchtokens": tokens, "x_norm_clstoken": tokens[:, 0]}
-
-
 @pytest.fixture(autouse=True)
 def stub_torch_hub(monkeypatch):
-    monkeypatch.setattr(torch.hub, "load", lambda *args, **kwargs: FakeDinoBackbone())
+    stub_dino_hub(monkeypatch)
 
 
 def projected(projector, image_size=224):

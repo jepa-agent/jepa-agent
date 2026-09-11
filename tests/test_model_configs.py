@@ -12,7 +12,6 @@ ENCODERS = [
     "small_resnet",
     "resnet_spatial",
     "small_resnet_gem",
-    "dummy",
 ]
 
 

@@ -85,7 +85,12 @@ class GlobalProjector(nn.Module):
 
 
 class ChannelProjector(nn.Module):
-    """Conv stack over the token grid that keeps spatial layout, changing channels."""
+    """Conv stack over the token grid that keeps spatial layout, changing channels.
+
+    ``norm_type`` selects the per-layer normalization (``batch``, ``layer``, or
+    none). Only the selected stack is built: a parameter no forward touches
+    never receives a gradient, and DDP refuses to train such a module.
+    """
 
     def __init__(
         self,
@@ -96,15 +101,13 @@ class ChannelProjector(nn.Module):
         **kwargs: Any,
     ) -> None:
         super().__init__()
+        if norm_type not in (None, "batch", "layer"):
+            raise ValueError(f"Unknown norm_type {norm_type!r}; use batch, layer, or null")
         self.norm_type = norm_type
         self.out_dim = out_dim
         self._layer_cfgs = [_as_namespace(c) for c in (conv_layers or [])]
         self.conv_layers = nn.ModuleList()
-        self.batch_norm_layers = nn.ModuleList()
-        self.layer_norm_layers = nn.ModuleList()
-
         for cfg in self._layer_cfgs:
-            out_ch = cfg.out_dim
             self.conv_layers.append(
                 nn.Conv2d(
                     in_channels=cfg.in_dim,
@@ -114,8 +117,15 @@ class ChannelProjector(nn.Module):
                     padding=cfg.padding,
                 )
             )
-            self.batch_norm_layers.append(nn.BatchNorm2d(out_ch))
-            self.layer_norm_layers.append(nn.LayerNorm(out_ch))
+        # the attribute names are the checkpoint prefixes; only one stack exists
+        if norm_type == "batch":
+            self.batch_norm_layers = nn.ModuleList(
+                nn.BatchNorm2d(cfg.out_dim) for cfg in self._layer_cfgs
+            )
+        elif norm_type == "layer":
+            self.layer_norm_layers = nn.ModuleList(
+                nn.LayerNorm(cfg.out_dim) for cfg in self._layer_cfgs
+            )
 
         self.activation = nn.ReLU()
 

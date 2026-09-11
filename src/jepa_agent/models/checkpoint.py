@@ -12,6 +12,7 @@ key remap plus a config rewrite (:func:`upgrade_v1`).
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -114,6 +115,26 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
     )
 
 
+_PROJECTOR_NORM_STACKS = {"batch_norm_layers", "layer_norm_layers"}
+
+
+def _is_projector_norm_key(key: str) -> bool:
+    parts = key.split(".")
+    return "projector" in parts and bool(_PROJECTOR_NORM_STACKS & set(parts))
+
+
+def load_component_state(module: torch.nn.Module, state_dict: Mapping[str, Any]) -> None:
+    """``load_state_dict(strict=True)`` minus one known leftover.
+
+    ``ChannelProjector`` used to build both a BatchNorm and a LayerNorm stack and
+    use one; checkpoints saved then carry the unused stack too. Its keys are
+    dropped when the module has no such stack; every other key stays strict.
+    """
+    own = module.state_dict().keys()
+    kept = {k: v for k, v in state_dict.items() if k in own or not _is_projector_norm_key(k)}
+    module.load_state_dict(kept, strict=True)
+
+
 def load_jepa_wm(
     path: str | Path, device: str | torch.device = "cpu"
 ) -> tuple[JEPAWorldModel, Checkpoint]:
@@ -124,7 +145,7 @@ def load_jepa_wm(
         module = getattr(model, name, None)
         if not isinstance(module, torch.nn.Module):
             raise ValueError(f"Checkpoint has state for '{name}' but the built model does not")
-        module.load_state_dict(state_dict, strict=True)
+        load_component_state(module, state_dict)
     return model.to(device), ckpt
 
 

@@ -41,7 +41,7 @@ from tqdm import tqdm
 
 from jepa_agent.models.base import Modality
 from jepa_agent.models.build import build_jepa_wm
-from jepa_agent.models.checkpoint import load_checkpoint, save_checkpoint
+from jepa_agent.models.checkpoint import load_checkpoint, load_component_state, save_checkpoint
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.planning.planners.base import NullRun, RunLogger
 from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
@@ -220,7 +220,7 @@ class Trainer:
         if Path(LATEST_CKPT).exists():
             ckpt = load_checkpoint(LATEST_CKPT)
             for name, state_dict in ckpt.state_dicts.items():
-                getattr(model, name).load_state_dict(state_dict, strict=True)
+                load_component_state(getattr(model, name), state_dict)
             optim_states = ckpt.optim_state_dicts
             self.epoch = int(ckpt.meta.get("epoch", 0))
             wandb_run_id = ckpt.meta.get("wandb_run_id")
