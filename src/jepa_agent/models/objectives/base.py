@@ -30,7 +30,7 @@ class TargetMode(StrEnum):
 
 
 class LatentSource(StrEnum):
-    """Which latent a head-scoring term decodes."""
+    """Which latent a term scores."""
 
     Z = "z"  # the encoder latents of every frame
     Z_PRED = "z_pred"  # the predictor's one-step predictions
@@ -69,16 +69,26 @@ class LossContext:
 class Loss(nn.Module, ABC):
     """One scalar term of the objective.
 
+    A term scores a ``source`` latent, possibly through a ``head``, against a
+    target. Its gradient knob names the side it cuts: ``target`` for the target
+    side, ``detach`` for the source. Every term uses the fields declared below
+    for these concepts and never introduces another name for the same thing;
+    a term's constructor exposes only the fields it can honor, the rest keep
+    their default (docs/design/objectives.md). The world model fails at
+    construction if a named head does not exist.
+
     Attributes:
         weight: multiplier in the total; 0 logs the term without training on it.
-        head: the head this term scores, or None; the world model fails at
-            construction if the named head does not exist.
         enabled: runtime switch the trainer may flip (e.g. a decoder that starts
             training at a later epoch); a disabled term is neither computed
             nor logged.
     """
 
-    head: str | None = None
+    head: str | None = None  # the head this term scores; None = scores the latent directly
+    source: LatentSource = LatentSource.Z  # the latent scored: z | z_pred
+    modality: Modality | None = None  # the observation stream scored; None = the fused latent
+    target: TargetMode | None = None  # how the target side is built and whether it is cut
+    detach: bool = False  # cut the source from the graph: the term then trains only its head
 
     def __init__(self, *, weight: float = 1.0) -> None:
         super().__init__()

@@ -3,5 +3,5 @@ _target_: jepa_agent.models.objectives.Objective
 losses:
   pred_mse:
     _target_: jepa_agent.models.objectives.PredMSE
-    target: stop-grad # stop-grad | online (ema planned)
+    target: stop-grad # stop-grad: target side detached | online: both sides train (ema planned)
     weight: 1.0

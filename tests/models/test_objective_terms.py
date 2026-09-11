@@ -4,6 +4,8 @@ The reference implementations below are copied verbatim from the original
 codebase (VWorldModel) so any drift in the refactored terms is caught here.
 """
 
+import inspect
+
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -203,3 +205,46 @@ def test_loss_context_splits_lazily_and_once():
 def test_loss_is_abstract():
     with pytest.raises(TypeError):
         Loss()  # type: ignore[abstract]
+
+
+# --- the shared field contract ------------------------------------------------
+
+LOSS_FIELDS = {"head", "source", "modality", "target", "detach"}
+
+
+def all_loss_terms():
+    pending, seen = [Loss], []
+    while pending:
+        cls = pending.pop()
+        for sub in cls.__subclasses__():
+            if sub.__module__.startswith("jepa_agent.") and sub not in seen:
+                seen.append(sub)
+                pending.append(sub)
+    return seen
+
+
+def test_terms_only_expose_the_declared_fields():
+    """A term's constructor takes ``weight`` plus fields declared on ``Loss``, nothing else."""
+    for cls in all_loss_terms():
+        params = set(inspect.signature(cls.__init__).parameters) - {"self"}
+        extra = params - LOSS_FIELDS - {"weight"}
+        assert not extra, f"{cls.__name__} adds {sorted(extra)}: use the fields on Loss"
+
+
+@pytest.mark.parametrize(
+    "term", [PredMSE(), ReconMSE(), Var(), Covar(), Curv()], ids=lambda t: type(t).__name__
+)
+def test_term_fields_have_the_declared_types(term):
+    assert term.head is None or isinstance(term.head, str)
+    assert isinstance(term.source, LatentSource)
+    assert term.modality is None or isinstance(term.modality, Modality)
+    assert term.target is None or isinstance(term.target, TargetMode)
+    assert isinstance(term.detach, bool)
+
+
+def test_term_defaults_state_each_side():
+    assert PredMSE().source is LatentSource.Z_PRED and PredMSE().detach is False
+    assert PredMSE().target is TargetMode.ONLINE
+    assert ReconMSE().modality is Modality.VISUAL and ReconMSE().target is None
+    assert ReconMSE(modality="visual").modality is Modality.VISUAL
+    assert Curv(head="agg").head == "agg" and Curv().source is LatentSource.Z

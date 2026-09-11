@@ -4,7 +4,7 @@ import torch
 import torch.nn.functional as F
 
 from jepa_agent.models.base import Modality
-from jepa_agent.models.objectives.base import Loss, LossContext, TargetMode
+from jepa_agent.models.objectives.base import LatentSource, Loss, LossContext, TargetMode
 
 
 def prediction_mse(z_pred: torch.Tensor, z_tgt: torch.Tensor) -> torch.Tensor:
@@ -15,11 +15,15 @@ def prediction_mse(z_pred: torch.Tensor, z_tgt: torch.Tensor) -> torch.Tensor:
 class PredMSE(Loss):
     """MSE between the one-step predictions and their targets.
 
-    ``target`` decides where the target comes from and whether gradient flows
-    through it (``SG`` detaches). With ``modality`` set, the term scores one
-    stream of the split views instead of the fused latent (typically at
-    weight 0, for monitoring).
+    The source is always ``z_pred`` and is never detached: that side trains
+    the predictor. ``target`` decides how the target side is built and whether
+    gradient flows through it (``SG`` detaches). With ``modality`` set, the
+    term scores one stream of the split views instead of the fused latent
+    (typically at weight 0, for monitoring).
     """
+
+    source = LatentSource.Z_PRED
+    target: TargetMode
 
     def __init__(
         self,
