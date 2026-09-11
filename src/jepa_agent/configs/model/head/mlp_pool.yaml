@@ -6,4 +6,4 @@ num_tokens: 196
 in_dim: 384
 out_dim: 128
 hidden_dim: 512
-trainable: true
+trainable: true # the head's own parameters; whether its loss also trains the encoder is the loss term's detach

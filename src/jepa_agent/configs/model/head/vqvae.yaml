@@ -3,4 +3,4 @@ _target_: jepa_agent.models.VQVAEDecoder
 channel: 384
 n_res_block: 4
 n_res_channel: 128
-trainable: true
+trainable: true # the head's own parameters; whether its loss also trains the encoder is the loss term's detach

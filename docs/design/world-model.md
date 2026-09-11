@@ -21,14 +21,106 @@ any number of named heads, and an objective:
       objective(LossContext) = Σ weight_i · term_i   ──► loss, logs
 ```
 
-Every component satisfies one of the contracts in `jepa_agent/models/base.py`:
+The contracts live in `jepa_agent/models/base.py` and
+`jepa_agent/models/objectives/base.py`; shapes are `(batch, time, tokens,
+width)` throughout. Design axes deliberately left open (predictor carried
+state, compressed context, hook-based logging) are recorded in
+[../tbd.md](../tbd.md).
 
-| contract | shape contract | concrete |
-|---|---|---|
-| `Encoder` | `(b, t, ...)` or obs dict → `(b, t, num_tokens, emb_dim)`; `split(z)` → `{Modality: view}` | `VisualProprioEncoder`, `DinoV2Encoder`, `ResNet*`, `DummyEncoder`, `ProprioceptiveEmbedding`, `DummyRepeatActionEncoder` |
-| `Predictor` | `(z (b,t,p,d), a (b,t,1,d_a))` → `(b, t, p, d)`, causal; owns `num_hist`/`num_pred` | `ViTPredictor` |
-| `Head` | `encoder.split(z)` → one tensor; `trainable` flag | `VQVAEDecoder`, `TransposedConvDecoder` (`Decoder`: → `(b, t, 3, H, W)`), `AvgPoolHead`, `FlattenPoolHead`, `MLPPoolHead` |
-| `Loss` | `LossContext` → unweighted scalar; `weight`, optional `head` | `PredMSE`, `ReconMSE`, `Var`, `Covar`, `Curv` |
+```python
+# models/base.py
+class Modality(StrEnum):  VISUAL = "visual"; PROPRIO = "proprio"; ACTION = "action"
+class Fusion(StrEnum):    BROADCAST = "broadcast"; TOKEN = "token"
+
+class Encoder(nn.Module, ABC):
+    emb_dim: int; num_tokens: int
+    modalities: tuple[Modality, ...]                  # the streams split() returns, in z order
+    @abstractmethod
+    def forward(self, x) -> Tensor                    # (b, t, ...) or obs dict -> (b, t, num_tokens, emb_dim)
+    def split(self, z) -> dict[Modality, Tensor]      # default {modalities[0]: z}; fused encoders undo their fusion
+
+class Predictor(nn.Module, ABC):
+    num_hist: int; num_pred: int
+    @abstractmethod
+    def forward(self, z: (b, t, p, d), a: (b, t, p_a, d_a)) -> (b, t, p, d)   # causal, one step ahead
+
+class Head(nn.Module, ABC):                           # a named readout over the latent
+    trainable: bool = True
+    @abstractmethod
+    def forward(self, z: dict[Modality, Tensor]) -> Tensor                    # receives encoder.split(z)
+
+class Decoder(Head):                                  # forward -> (b, t, 3, H, W)
+```
+
+```python
+# concrete
+VisualProprioEncoder(*, visual: Encoder, proprio: Encoder | None, fusion: Fusion, num_proprio_repeat=1)
+DinoV2Encoder(name, feature_key, image_size)               # frozen DINO-WM backbone: patch grid or CLS token
+ProjectedDinoV2Encoder(name, projector, image_size)        # + ChannelProjector | GlobalProjector (dino_channel / dino_global)
+ResNet18Encoder / SmallResNet / SmallResNetGeM / ResNetSpatial
+ProprioceptiveEmbedding / DummyRepeatActionEncoder                    # -> (b, t, 1, emb_dim)
+ViTPredictor(*, num_hist, num_pred, fusion: Fusion, num_action_repeat, depth, heads, ...)
+VQVAEDecoder / TransposedConvDecoder                                   # Decoder
+AvgPoolHead / FlattenPoolHead / MLPPoolHead                            # Head, z[VISUAL] -> (b, t, d)
+```
+
+```python
+# models/jepa_wm.py
+class JEPAWorldModel(nn.Module):
+    encoder: Encoder; action_encoder: Encoder; predictor: Predictor
+    heads: nn.ModuleDict[str, Head]                   # {"decoder", "agg", ...}, any subset
+    objective: Objective
+    num_hist: int; num_pred: int                      # copied from the predictor at init
+    train_encoder / train_action_encoder / train_predictor    # visual | action + proprio tokenizers | predictor; heads carry their own flag
+
+    def encode(self, obs) -> z                                # (b, t, p, d), observation only
+    def predict(self, z, act) -> z_next                       # predictor(z, action_encoder(act))
+    def rollout(self, obs_0, act) -> z                        # n seed frames, n+T actions -> (b, n+T+1, p, d)
+    def head(self, name, z) -> Tensor                         # heads[name](encoder.split(z))
+    def decode(self, z) -> Tensor                             # head("decoder", z)
+
+    def forward(self, obs, act) -> JEPAWorldModelOutput:
+        z = self.encode(obs)
+        z_pred = self.predict(z[:, :self.num_hist], act[:, :self.num_hist])
+        ctx = LossContext(obs=obs, act=act, z=z, z_pred=z_pred, z_tgt=z[:, self.num_pred:],
+                          heads=self.heads, split=self.encoder.split)
+        logs = self.objective(ctx)
+        return JEPAWorldModelOutput(loss=logs["loss"], logs=logs, z=z, z_pred=z_pred)
+```
+
+```python
+# models/objectives/base.py
+class TargetMode(StrEnum):   SG = "stop-grad"; ONLINE = "online"; EMA = "ema"
+class LatentSource(StrEnum): Z = "z"; Z_PRED = "z_pred"
+
+@dataclass
+class LossContext:
+    obs: dict[Modality, Tensor]; act: Tensor
+    z: Tensor; z_pred: Tensor; z_tgt: Tensor
+    heads: Mapping[str, Head]
+    split: Callable[[Tensor], dict[Modality, Tensor]]
+    z_split / z_pred_split / z_tgt_split               # cached_property, computed on first use
+
+class Loss(nn.Module, ABC):                            # one field vocabulary for every term (objectives.md)
+    head: str | None = None                            # the head this term scores; None = the latent directly
+    source: LatentSource = LatentSource.Z              # the latent scored: z | z_pred
+    modality: Modality | None = None                   # the observation stream scored; None = the fused latent
+    target: TargetMode | None = None                   # how the target side is built and whether it is cut
+    detach: bool = False                               # cut the source: the term then trains only its head
+    def __init__(self, *, weight: float = 1.0)
+    @abstractmethod
+    def forward(self, ctx) -> Tensor                   # unweighted scalar
+
+class Objective(nn.Module):                            # the weighted sum, nothing else
+    def __init__(self, *, losses: Mapping[str, Loss])
+    def forward(self, ctx) -> dict[str, Tensor]:
+        logs = {name: term(ctx) for name, term in self.losses.items()}
+        logs["loss"] = sum(self.losses[n].weight * v for n, v in logs.items())
+        return logs
+```
+
+The terms (`pred_mse`, `recon_mse`, `var`, `covar`, `curv`), what each field
+means, and how to add one are in [objectives.md](objectives.md).
 
 `build_jepa_wm(cfg, action_dim, proprio_dim)` (`jepa_agent/models/build.py`)
 derives every dependent quantity (predictor token count and width, tokenizer
@@ -82,54 +174,24 @@ construction, and so does a trainable head that no term reads (its parameters
 would never receive a gradient, and DDP's reducer would raise on them). A head
 kept for inference only says `trainable: false`.
 
+`trainable` on a head only says whether the head's own parameters train.
+Whether the loss through that head also trains the encoder and predictor is
+the `detach` flag of the loss term. The two are independent: the default
+reconstruction trains the decoder on detached latents, and a frozen head with
+an attached term trains the representation through it.
+
 ## The objective: a weighted sum
 
 `Objective` (`jepa_agent/models/objectives/base.py`) runs every configured
-`Loss` term on the `LossContext` that `forward` fills (`obs`, `act`, `z`,
-`z_pred`, `z_tgt`, the heads, and lazily computed split views) and sums
-`weight · value`. Weight 0 logs a term without training on it.
-
-Stop-gradient decisions belong to the term that needs them:
-
-- `PredMSE(target=stop-grad|online)` — the 1-step latent MSE; `stop-grad`
-  detaches the target (**the default anti-collapse**, `model/objective=jepa`), `online` is
-  the collapse-prone regime (`model.objective.losses.pred_mse.target=online`).
-  An EMA target encoder is the planned third mode.
-- `ReconMSE(head, source=z|z_pred, detach=True)` — decoder pixel MSE; `detach`
-  keeps reconstruction from shaping the representation (today's rule).
-  `source=z_pred` at weight 0 is the logged-only decoded-prediction error.
-- `Var`, `Covar` — the two VICReg terms on the fused latent.
-- `Curv(head=None|agg)` — temporal straightening on visual tokens, or on a
-  pooling head's global feature (legacy `aggcos`). The head name must match a
-  registered head, checked at construction; `+model/loss=curv_pooled` is the
-  one-file recipe that registers the `agg` head and names it in the term, so
-  the name is written once.
-
-Terms compose N-of-a-group from config:
-
-```yaml
-defaults:
-  - /model/loss@model.objective.losses.var: var
-  - /model/loss@model.objective.losses.curv: curv
-```
-
-Ablating one is a CLI delete: `'~model.objective.losses.var'`. Terms are
-`nn.Module`s, so a term that owns parameters (an EMA encoder, an
-inverse-dynamics head) checkpoints with the objective and trains in its own
-optimizer group.
-
-## Loss structure (parity-critical)
-
-- The prediction MSE lives in one place — `PredMSE`, sharing
-  `prediction_mse` with AdaJEPA test-time adaptation — so both optimize the
-  identical objective.
-- The decoder decodes **detached** latents by default: reconstruction never
-  shapes the representation. `pred_recon_mse` (decoded predictions vs. ground
-  truth) is **logged but never added to the total loss** (weight 0); only
-  `recon_mse` trains the decoder. This mirrors the original implementation —
-  do not "fix" it by giving it weight.
-- Before `training.decoder_start_epoch` the trainer disables the terms that
-  read the decoder, so the step neither decodes nor scores reconstructions.
+`Loss` term on the `LossContext` that `forward` fills and sums
+`weight · value`; weight 0 logs a term without training on it. Every term
+uses the same five fields (`head`, `source`, `modality`, `target`, `detach`)
+and owns its gradient decisions: `pred_mse` cuts the target side with
+`target: stop-grad`, a head-scoring term cuts its input with `detach`. Terms
+compose N-of-a-group from config and ablate with a CLI delete. The full
+contract, the per-term table, the parity-critical defaults (`pred_recon_mse`
+stays at weight 0; the decoder decodes detached latents), and the trainer's
+`decoder_start_epoch` gate are in [objectives.md](objectives.md).
 
 ## Checkpoints (format v2)
 

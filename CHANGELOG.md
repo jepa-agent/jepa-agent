@@ -30,12 +30,33 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     `pred_mse` (`target: stop-grad|online` replaces `model/target`), `recon_mse` /
     `pred_recon_mse` (replace the in-model decoder losses; the VQ commitment
     term is gone), `var`/`covar` (VICReg), `curv(head=None|agg)` (curvature,
-    `aggcos` = a pooling head). W&B metric names follow the term names.
+    `aggcos` = a pooling head). Every term uses the same fields (`head`,
+    `source`, `modality`, `target`, `detach`); see `docs/design/objectives.md`.
+    W&B metric names follow the term names.
   - Removed groups: `model/conditioning`, `model/target`, `model/regularizer`,
     `model/decoder`, `model/predictor=none` (a predictor is required).
+    `DinoV2Encoder` is the plain DINO-WM encoder again (patch grid or CLS
+    token, no projector); the temporal-straightening encoders are
+    `ProjectedDinoV2Encoder(projector=ChannelProjector|GlobalProjector)` in
+    `encoders/dino_projected.py`, selected by `model/encoder=dino_channel|dino_global`
+    whose projector node is now `projector` (was the `projector` string plus
+    `projector_config`). Saved configs of either format are normalized on load.
+    Removed `DummyEncoder` / `DummyRepeatActionEncoder` and the `dummy`
+    encoder, action-encoder, and proprio-encoder recipes: unused ablation
+    knobs whose placeholder layer never received a gradient and broke DDP.
     `training.decoder_lr` -> `training.head_lr.decoder`.
+  - DDP: `ChannelProjector` builds only the norm stack `norm_type` selects
+    (the unused stack's parameters never received a gradient, so dino_channel
+    models could not train on more than one GPU); checkpoints that carry both
+    stacks still load. The trainer's decoder gate follows
+    `decoder_start_epoch` only, so a frozen decoder keeps its loss terms.
+    `train_encoder: false` freezes the visual encoder only; the proprio
+    tokenizer follows `train_action_encoder`. The head factory passes
+    `projector_cfg` only to decoders that take it.
   - Consumers: `encode(obs)` (no actions), `rollout` returns the latent
-    tensor, per-modality views come from `wm.encoder.split(z)`.
+    tensor, per-modality views come from `wm.encoder.split(z)`;
+    `encoder.modalities` lists the views it returns, and a term naming any
+    other stream fails at construction.
   - Checkpoint format v2 (components `encoder`, `action_encoder`, `predictor`,
     `heads`, `objective`); v1 checkpoints upgrade on load.
 

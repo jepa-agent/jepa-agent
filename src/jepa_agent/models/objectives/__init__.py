@@ -1,4 +1,4 @@
-"""Training objectives: a weighted sum of loss terms (docs/design/world-model.md).
+"""Training objectives: a weighted sum of loss terms (docs/design/objectives.md).
 
 :class:`Objective` runs every configured :class:`Loss` term on the
 :class:`LossContext` the world model's ``forward`` fills and sums

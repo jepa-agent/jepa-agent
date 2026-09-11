@@ -102,9 +102,12 @@ class Predictor(nn.Module, ABC):
 class Head(nn.Module, ABC):
     """A named readout over a latent's modality views.
 
-    Heads receive ``encoder.split(z)`` and return one tensor. Whether a loss
-    through a head may shape the representation is the loss's decision
-    (``detach`` on the term), not the head's.
+    Heads receive ``encoder.split(z)`` and return one tensor. ``trainable``
+    only says whether the head's own parameters train. Whether a loss through
+    the head also trains the encoder and predictor is the ``detach`` flag of
+    the loss term that scores it. The two are independent: the default
+    reconstruction trains the decoder on detached latents, and a frozen head
+    with an attached term trains the representation through it.
     """
 
     def __init__(self, *, trainable: bool = True) -> None:

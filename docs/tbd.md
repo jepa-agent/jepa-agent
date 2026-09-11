@@ -99,3 +99,67 @@ existing experiments produce; today all files are self-produced.
 Revisit when: before distributing such files or accepting third-party ones —
 migrate to `npz`/safetensors (this one is a hard requirement for the public
 release, not a preference).
+
+# Design axes deferred from the world-model refactor
+
+Raised in the review of the world-model refactor (PR #25) and deliberately
+left out of it. Each is compatible with the contracts in
+[design/world-model.md](design/world-model.md) as they stand and lands as an
+additive change when needed; none blocks current training or planning.
+
+## 7. Predictor carried state (`models/base.py`, `Predictor`)
+
+`Predictor.forward(z, a)` is the teacher-forced window: stateless, recomputed
+each call, ideal for parallel training. `JEPAWorldModel.rollout` re-feeds the
+last `num_hist` frames at every step. Two future needs push past that:
+long-horizon dependence beyond the window, and streaming rollout that does
+not recompute the window per step (a KV cache or a recurrent/SSM state).
+
+What the current design supports: an optional carried state on the predictor,
+without touching the training contract:
+
+```python
+class Predictor(nn.Module, ABC):
+    def forward(self, z, a) -> Tensor                        # teacher-forced window, unchanged
+    def init_state(self, z_hist, a_hist) -> State            # default: the window itself
+    def step(self, z_t, a_t, state) -> tuple[Tensor, State]  # default: append, trim to num_hist, forward
+```
+
+Every existing predictor keeps identical numerics through the defaults; a
+memory predictor overrides `step`. `rollout` switches to `step` and still
+returns one tensor, so the planners, the evaluator, and the open-loop eval,
+which only call `rollout`, are untouched. `num_hist` stays the predictor's own
+policy, so a memory predictor may read it as "context to compress"; the
+dataset slicer sizes training windows from it, so longer context is asked for
+through it. A separate `Memory` component is the heavier alternative.
+
+Revisit when: a predictor needs memory beyond the window, or rollout cost at
+inference matters.
+
+## 8. Historical context: raw stack or compressed (predictor internals)
+
+Whether the past is a raw frame stack or a learned, compressed context is a
+predictor implementation detail today: the encoder emits per-frame tokens and
+the predictor decides what it keeps. Named here as a design axis because a
+compressed context scales to longer horizons and is cheaper than a growing
+window. No contract change; item 7 is where it would surface.
+
+Revisit when: item 7 is built.
+
+## 9. Intermediate logging through trainer-attached hooks (`training/trainer.py`)
+
+The `Objective` composes: named terms, weights, the head/source/detach wiring,
+summed for backprop. Its per-term scalars are a byproduct and the ceiling of
+what it can see. Intermediate statistics (per-layer token variance, attention
+maps, gradient norms) need forward-pass internals, so they belong to forward
+hooks the trainer attaches to `encoder`, `predictor`, and `heads.<name>`,
+whose attribute names are already a stable contract. Component `forward`s
+stay pure; the trainer stays the one logging aggregator, merging the
+objective's terms, hook-captured probes, and cadence-gated artifacts.
+
+What the current design supports: a `training.probes` list naming hook
+targets by attribute path. Two details for when it is built: attach hooks to
+the unwrapped model (DDP calls the inner module, so they fire under it), and
+gather probe values across ranks the way the term logs are gathered.
+
+Revisit when: the first intermediate statistic is wanted on a dashboard.
