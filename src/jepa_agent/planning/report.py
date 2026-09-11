@@ -104,7 +104,9 @@ def save_latents(
         )
         goal_z = _encode_visual(
             wm,
-            move_to_device(preprocessor.transform_obs({k: v[:n] for k, v in obs_g.items()}), device),
+            move_to_device(
+                preprocessor.transform_obs({k: v[:n] for k, v in obs_g.items()}), device
+            ),
         ).cpu()
     executed = episode.executed[:n].detach().cpu()
     np.savez_compressed(
@@ -142,7 +144,9 @@ def save_video(
     device = next(wm.parameters()).device
     frameskip = episode.spec.frameskip
     with torch.no_grad():
-        i_visuals = wm.decode(_imagine(episode, wm, preprocessor, device))[:n]  # (n, T_fs+1, 3, H, W)
+        i_visuals = wm.decode(_imagine(episode, wm, preprocessor, device))[
+            :n
+        ]  # (n, T_fs+1, 3, H, W)
     # stop at the reach frame; rows that never reached run to the episode's end
     reach = episode.env_steps_to_success[:n]
     stop_env = np.where(np.isfinite(reach), reach, episode.num_env_steps)

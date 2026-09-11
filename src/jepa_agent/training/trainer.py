@@ -42,7 +42,6 @@ from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from tqdm import tqdm
 
-from jepa_agent.data.trajdict import slice_trajdict_with_t
 from jepa_agent.logging import NullRun, init_wandb
 from jepa_agent.models.base import Modality
 from jepa_agent.models.build import build_jepa_wm
