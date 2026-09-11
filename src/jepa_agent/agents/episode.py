@@ -36,7 +36,7 @@ seeds, goal, success scorer) — so the driver is a module-level function.
 """
 
 import time
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import torch
@@ -47,34 +47,6 @@ from jepa_agent.envs.vector import VectorAgentEnv
 
 if TYPE_CHECKING:
     from jepa_agent.agents.base import BaseAgent, Goal
-
-
-@runtime_checkable
-class EpisodeLike(Protocol):
-    """What an agent reads at ``act`` time: the observable history at the fs
-    stride, for the episodes it is deciding for. Both :class:`BatchEpisode` (all
-    episodes) and :class:`EpisodeView` (the live ones) satisfy it."""
-
-    @property
-    def spec(self) -> ActionSpaceSpec: ...
-
-    @property
-    def batch_size(self) -> int: ...
-
-    @property
-    def episode_idx(self) -> np.ndarray: ...
-
-    @property
-    def num_fs_actions(self) -> int: ...
-
-    @property
-    def executed(self) -> torch.Tensor: ...
-
-    @property
-    def observed(self) -> ObsDict: ...
-
-    @property
-    def last_obs(self) -> ObsDict: ...
 
 
 class BatchEpisode:
@@ -181,6 +153,11 @@ class BatchEpisode:
         """The live episodes (``~done``) as the agent should see them: planning
         only these is where the batched loop saves its compute."""
         return EpisodeView(self, np.flatnonzero(~self.done))
+
+    @property
+    def view(self) -> "EpisodeView":
+        """Every episode as the agent's read surface (the full-batch view)."""
+        return EpisodeView(self, self.episode_idx)
 
     @property
     def num_fs_actions(self) -> int:
@@ -303,10 +280,11 @@ class BatchEpisode:
 
 
 class EpisodeView:
-    """The live episodes of a :class:`BatchEpisode` at one replan — the read
-    surface ``act`` gets: the same history views as the episode, restricted to
-    ``episode_idx``. Finished episodes are simply absent, so a planner's batch
-    shrinks as episodes succeed (done is sticky, so the set only ever shrinks)."""
+    """The agent's read surface: a subset of a :class:`BatchEpisode`'s episodes
+    (the live ones at one replan, or all of them) with the same history views
+    as the episode, restricted to ``episode_idx``. Finished episodes are simply
+    absent, so a planner's batch shrinks as episodes succeed (done is sticky,
+    so the set only ever shrinks)."""
 
     def __init__(self, episode: BatchEpisode, episode_idx: np.ndarray) -> None:
         self._episode = episode

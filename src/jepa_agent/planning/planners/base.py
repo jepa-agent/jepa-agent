@@ -38,6 +38,9 @@ class NullRun:
 class BasePlanner(ABC):
     """Freezes the world model and holds what every flat planner needs."""
 
+    horizon_fs_actions: int
+    """How far one plan imagines, in frameskip actions; concrete planners set it."""
+
     def __init__(
         self,
         wm: Any,  # structurally a JEPAWorldModel (rollout/encode_obs/...); dummies allowed in tests

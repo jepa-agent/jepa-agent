@@ -1,4 +1,4 @@
-"""PlannerAgent: any flat planner (GD/CEM) driven as an agent.
+"""PlannerAgent: any flat planner (a :class:`BasePlanner`, GD/CEM) driven as an agent.
 
 The 'plan' step of the loop is this agent's ``act``: build the
 :class:`Context` from the episode, replan toward the goal from it,
@@ -8,34 +8,12 @@ MPC is ``PlannerAgent(gd)``; AdaJEPA is ``PlannerAgent(gd, adaptation=...)``
 — the experiment arm is a constructor argument, not a class.
 """
 
-from typing import Protocol, runtime_checkable
-
-import numpy as np
 import torch
 
 from jepa_agent.agents.adaptation import Adaptation
 from jepa_agent.agents.base import BaseAgent, Context, Goal, ObsGoal
-from jepa_agent.agents.episode import EpisodeLike
-
-
-@runtime_checkable
-class PlannerLike(Protocol):
-    """The planner surface this agent needs. Planners accept the
-    :class:`~jepa_agent.agents.base.Goal` variants they support and raise
-    ``TypeError`` on the rest."""
-
-    @property
-    def horizon_fs_actions(self) -> int | None:
-        """How far one plan imagines, in frameskip actions."""
-        ...
-
-    def plan(
-        self,
-        context: Context,
-        goal: Goal,
-        warm_start: torch.Tensor | None = None,
-        step: int | None = None,  # 0-based replan index (staged objectives use it)
-    ) -> tuple[torch.Tensor, np.ndarray]: ...
+from jepa_agent.agents.episode import EpisodeView
+from jepa_agent.planning.planners.base import BasePlanner
 
 
 class PlannerAgent(BaseAgent):
@@ -44,18 +22,17 @@ class PlannerAgent(BaseAgent):
 
     def __init__(
         self,
-        planner: PlannerLike,
+        planner: BasePlanner,
         n_taken_fs_actions: int,
         n_context_fs_actions: int = 0,
         reuse_actions: bool = True,
         adaptation: Adaptation | None = None,
     ) -> None:
         super().__init__(n_taken_fs_actions, adaptation=adaptation)
-        horizon = getattr(planner, "horizon_fs_actions", None)
-        if horizon is not None and n_taken_fs_actions > horizon:
+        if n_taken_fs_actions > planner.horizon_fs_actions:
             raise ValueError(
                 f"n_taken_fs_actions={n_taken_fs_actions} exceeds planner "
-                f"horizon_fs_actions={horizon}"
+                f"horizon_fs_actions={planner.horizon_fs_actions}"
             )
         self.planner = planner
         #: fs actions of history in the Context (0 = single-frame planning)
@@ -77,16 +54,16 @@ class PlannerAgent(BaseAgent):
         self._replan_idx = 0
         super().reset(goal)
 
-    def act(self, episode: EpisodeLike) -> torch.Tensor:
+    def act(self, view: EpisodeView) -> torch.Tensor:
         if self._goal is None:
             raise RuntimeError("PlannerAgent.act() called before reset()")
-        idx = torch.as_tensor(episode.episode_idx)
+        idx = torch.as_tensor(view.episode_idx)
         # The goal was bound for the full batch at reset; the planner sees the
         # episodes in view (skipping the copy when every episode is live).
         goal = (
             self._goal
-            if len(episode.episode_idx) == episode.batch_size
-            else self._goal.select(episode.episode_idx)
+            if len(view.episode_idx) == view.batch_size
+            else self._goal.select(view.episode_idx)
         )
         # The memo is the unexecuted tail of the previous plan, kept for EVERY
         # episode of the full batch and indexed by the episodes in view: replan
@@ -98,7 +75,7 @@ class PlannerAgent(BaseAgent):
         elif self._replan_idx == 0 and self.initial_warm_start is not None:
             warm_start = self.initial_warm_start[idx]
         actions, _ = self.planner.plan(
-            Context.from_episode(episode, self.n_context_fs_actions),
+            Context.from_view(view, self.n_context_fs_actions),
             goal,
             warm_start=warm_start,
             step=self._replan_idx,
@@ -108,7 +85,7 @@ class PlannerAgent(BaseAgent):
             tail = actions[:, self.n_taken_fs_actions :]
             if self._memo is None:
                 self._memo = torch.zeros(
-                    episode.batch_size, *tail.shape[1:], dtype=tail.dtype, device=tail.device
+                    view.batch_size, *tail.shape[1:], dtype=tail.dtype, device=tail.device
                 )
             self._memo[idx.to(self._memo.device)] = tail.to(self._memo.device)
         self._replan_idx += 1

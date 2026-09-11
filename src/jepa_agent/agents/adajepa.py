@@ -33,6 +33,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from jepa_agent.agents.adaptation import Adaptation
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.core import Feedback
@@ -303,7 +304,7 @@ def _cuda_sync() -> None:
         torch.cuda.synchronize()
 
 
-class AdaJEPAAdaptation:
+class AdaJEPAAdaptation(Adaptation):
     """Finetune the world model on executed segments between replans.
 
     ``on_feedback`` turns each executed block into a training segment (the

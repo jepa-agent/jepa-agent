@@ -5,7 +5,8 @@ doing it. Keeping the strategy composable lets the same adaptation (e.g.
 AdaJEPA's replay-buffer finetuning) plug into any agent — planner-backed or
 policy — without inheritance. Continual-learning variants are new
 implementations: a never-reset learner is a ``begin_episode`` that
-deliberately keeps its state.
+deliberately keeps its state. :class:`NullAdaptation` spells out "no
+adaptation": a frozen agent runs the identical loop.
 
 Batch semantics: a strategy sees the episode's *pooled* batch feedback. The
 AdaJEPA paper protocol adapts each trajectory independently — that is a
@@ -16,34 +17,33 @@ The AdaJEPA implementation is :class:`~jepa_agent.agents.adajepa.AdaJEPAAdaptati
 :class:`~jepa_agent.agents.adajepa.AdaJEPATrainer`).
 """
 
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from abc import ABC, abstractmethod
+from typing import Any
 
-if TYPE_CHECKING:
-    from jepa_agent.envs.core import Feedback
+from jepa_agent.envs.core import Feedback
 
 
-@runtime_checkable
-class Adaptation(Protocol):
+class Adaptation(ABC):
     """Consumes per-replan execution feedback; may update model weights in place."""
 
+    @abstractmethod
     def begin_episode(self) -> None:
         """Episode boundary: restore pre-adaptation weights and clear
         feedback state — or deliberately keep it (continual learning)."""
-        ...
 
-    def on_feedback(self, feedback: "Feedback") -> dict[str, Any] | None:
+    @abstractmethod
+    def on_feedback(self, feedback: Feedback) -> dict[str, Any] | None:
         """Learn from one replan's transition record: ``feedback.executed`` is
         the fs actions that actually ran (finished episodes masked), ``feedback.obs``
         the executed ground truth. Strategies count their own replans for
         cadence, reset in ``begin_episode``. Returns optional logs."""
-        ...
 
 
-class NullAdaptation:
-    """The default no-op strategy: a frozen agent runs the identical loop."""
+class NullAdaptation(Adaptation):
+    """No adaptation, spelled out: the frozen agent's default strategy."""
 
     def begin_episode(self) -> None:
         pass
 
-    def on_feedback(self, feedback: "Feedback") -> dict[str, Any] | None:
+    def on_feedback(self, feedback: Feedback) -> dict[str, Any] | None:
         return None

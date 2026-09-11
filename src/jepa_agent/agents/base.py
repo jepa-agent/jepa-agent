@@ -11,10 +11,10 @@ stateless driver the evaluation layer calls; agents never sequence it.
 Agents act in frameskip actions (fs actions): ``frameskip`` consecutive env
 actions flattened into one normalized vector (``action_dim = env_action_dim *
 frameskip``) — see the time-scales and unit-naming glossary in
-docs/design/agents.md. Execution goes through a goal-conditioned env
-(:class:`~jepa_agent.envs.core.AgentEnv`), which holds everything privileged
-(sim state, seeds, the goal, the success scorer) — agents have the authority
-to act but no visibility into env state.
+docs/design/agents.md. Execution goes through the episode, which steps the
+env (:class:`~jepa_agent.envs.core.AgentEnv`: the sim and the bound goal)
+and scores every state with it — agents have the authority to act but see
+only frames and verdicts, never env state.
 
 Design: docs/design/agents.md.
 """
@@ -27,7 +27,7 @@ import numpy as np
 import torch
 
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation
-from jepa_agent.agents.episode import EpisodeLike
+from jepa_agent.agents.episode import EpisodeView
 from jepa_agent.envs.core import Feedback, ObsDict
 
 
@@ -77,13 +77,13 @@ class Context:
     """(B, k, action_dim) executed fs actions between the frames."""
 
     @classmethod
-    def from_episode(cls, episode: EpisodeLike, n_context_fs_actions: int) -> "Context":
+    def from_view(cls, view: EpisodeView, n_context_fs_actions: int) -> "Context":
         """The current frame plus the last ``n_context_fs_actions`` of
         history, truncated at the episode start."""
-        k = min(n_context_fs_actions, episode.num_fs_actions)
+        k = min(n_context_fs_actions, view.num_fs_actions)
         return cls(
-            obs={key: val[:, -(k + 1) :] for key, val in episode.observed.items()},
-            actions=episode.executed[:, episode.num_fs_actions - k :],
+            obs={key: val[:, -(k + 1) :] for key, val in view.observed.items()},
+            actions=view.executed[:, view.num_fs_actions - k :],
         )
 
 
@@ -99,13 +99,13 @@ class BaseAgent(ABC):
         self.adaptation: Adaptation = adaptation if adaptation is not None else NullAdaptation()
 
     @abstractmethod
-    def act(self, episode: EpisodeLike) -> torch.Tensor:
+    def act(self, view: EpisodeView) -> torch.Tensor:
         """One replan's decision for the episodes in view: the next
-        ``(len(episode.episode_idx), n_taken_fs_actions, action_dim)`` frameskip
+        ``(len(view.episode_idx), n_taken_fs_actions, action_dim)`` frameskip
         actions, detached.
 
         The driver passes the live episodes (``episode.active``), so finished
-        episodes are never planned for; ``episode.episode_idx`` says which of
+        episodes are never planned for; ``view.episode_idx`` says which of
         the full batch these are (per-episode agent state, like a planner's
         warm-start memo, indexes by it). The view exposes
         ``last_obs`` (reactive agents read only this) and the ground truth for

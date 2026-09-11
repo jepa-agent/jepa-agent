@@ -171,7 +171,7 @@ def make_spec(frameskip: int = 1) -> ActionSpaceSpec:
 
 
 class ScriptedSubPlanner(BasePlanner):
-    """PlannerLike scripted planner: moves straight at the goal, at most
+    """Scripted BasePlanner: moves straight at the goal, at most
     ``max_step`` per axis, all in the first action of the horizon. Records
     every call for warm-start assertions."""
 

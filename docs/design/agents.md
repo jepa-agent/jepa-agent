@@ -156,7 +156,7 @@ class BatchEpisode:                     # the episode in progress: env + spec + 
                                         #   returns the live episodes' transition record
     def log(self, entry) -> None        # per-replan metrics, stamped with the replan index
 
-class EpisodeView:                      # what act() receives: EpisodeLike over the live episodes
+class EpisodeView:                      # what act() receives: the read surface over the live episodes
     episode_idx: ndarray                # (B_live,) indices into the full batch
     batch_size                          # the FULL batch (per-episode agent state sizes by it)
     spec, num_fs_actions, executed, observed, last_obs   # restricted to episode_idx
@@ -217,7 +217,7 @@ memo) indexes it by `episode.episode_idx`, sizing it by `episode.batch_size`.
 
 ### Concrete agents
 
-- `PlannerAgent(planner: PlannerLike, n_taken_fs_actions,
+- `PlannerAgent(planner: BasePlanner, n_taken_fs_actions,
   n_context_fs_actions=0, reuse_actions, adaptation)` — `act` builds the
   `Context` from the view (seam below) and replans toward
   `goal.select(episode_idx)`, warm-started from the unexecuted tail of the
@@ -238,7 +238,7 @@ class Context:                      # observable history, fs stride
     actions: Tensor                 # (B, k, action_dim) executed fs actions
                                     #   between them
 
-class PlannerLike(Protocol):
+class BasePlanner(ABC):              # planning/planners/base.py: the flat optimizers' base
     horizon_fs_actions: int | None
     def plan(self, context: Context, goal: Goal,
              warm_start: Tensor | None = None,   # unexecuted previous tail
@@ -259,12 +259,12 @@ evaluates the chosen actions in the env, once per episode.
 ## Adaptation (`agents/adaptation.py`)
 
 ```python
-class Adaptation(Protocol):
+class Adaptation(ABC):
     def begin_episode(self) -> None     # restore weights + clear buffers;
                                         #   continual learners keep state here
     def on_feedback(self, feedback) -> dict | None
 
-class NullAdaptation: ...               # both no-ops; the default
+class NullAdaptation(Adaptation): ...   # both no-ops: "no adaptation", spelled out; the default
 ```
 
 - A strategy sees the **live episodes'** transition, pooled across them

@@ -1,4 +1,4 @@
-"""Flat planners behind the native PlannerLike seam: pure optimizers over one
+"""Flat planners behind BasePlanner: pure optimizers over one
 plan — Context/Goal in, actions out; no loop, no env, no evaluator."""
 
 import pytest
@@ -12,8 +12,8 @@ import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.base import Context, ObsGoal, TextGoal  # noqa: E402
-from jepa_agent.agents.planning_agent import PlannerLike  # noqa: E402
 from jepa_agent.planning.objectives import create_objective_fn  # noqa: E402
+from jepa_agent.planning.planners.base import BasePlanner  # noqa: E402
 from jepa_agent.planning.planners.cem import CEMPlanner  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
 
@@ -53,7 +53,7 @@ def make_gd(**overrides):
 
 def test_planners_satisfy_planner_like():
     gd = make_gd()
-    assert isinstance(gd, PlannerLike)
+    assert isinstance(gd, BasePlanner)
     assert gd.horizon_fs_actions == 4
 
 
@@ -155,7 +155,7 @@ def test_cem_converges_to_goal():
         preprocessor=ph.make_preprocessor(),
         spec=ph.make_spec(),
     )
-    assert isinstance(planner, PlannerLike)
+    assert isinstance(planner, BasePlanner)
     actions, action_len = planner.plan(make_context(starts), ObsGoal(make_obs(goals)))
     assert actions.shape == (1, 3, 2)
     assert np.all(action_len == np.inf)
