@@ -9,7 +9,7 @@ evaluated in the env by the eval layer, once per episode.
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 
 import numpy as np
 import torch
@@ -18,21 +18,8 @@ from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.agents.base import Context, Goal, ObsGoal
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
+from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.objectives import ObjectiveFn
-
-
-@runtime_checkable
-class RunLogger(Protocol):
-    """The slice of a wandb run object planners use; satisfied by ``wandb.Run``."""
-
-    def log(self, data: dict[str, Any], /) -> None: ...
-
-
-class NullRun:
-    """No-op stand-in when wandb logging is disabled."""
-
-    def log(self, data: dict[str, Any], **kwargs: Any) -> None:
-        pass
 
 
 class BasePlanner(ABC):

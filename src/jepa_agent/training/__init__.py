@@ -1,5 +1,5 @@
-"""Training: the world-model trainer, the training losses, and
-evaluation/logging utilities.
+"""Training: the world-model trainer, the training losses, and evaluation
+utilities (run logging lives in :mod:`jepa_agent.logging`).
 
 ``jepa_agent.training.losses`` holds the training objectives (prediction
 loss, target strategies, regularizers) — models compose them and test-time
@@ -10,9 +10,9 @@ stack) is imported lazily: importing the losses never pays for it.
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from jepa_agent.training.trainer import Trainer, init_wandb, seed_everything
+    from jepa_agent.training.trainer import Trainer, seed_everything
 
-__all__ = ["Trainer", "init_wandb", "seed_everything"]
+__all__ = ["Trainer", "seed_everything"]
 
 
 def __getattr__(name: str) -> Any:

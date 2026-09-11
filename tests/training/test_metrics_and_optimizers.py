@@ -6,15 +6,11 @@ from types import SimpleNamespace  # noqa: E402
 
 import training_helpers as th  # noqa: E402
 
+from jepa_agent.logging import NullRun, init_wandb  # noqa: E402
 from jepa_agent.models import FeatureConcat, JEPAWorldModel  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
-from jepa_agent.planning.planners.base import NullRun  # noqa: E402
 from jepa_agent.training.losses import StopGradTarget  # noqa: E402
-from jepa_agent.training.trainer import (  # noqa: E402
-    MetricAccumulator,
-    build_optimizers,
-    init_wandb,
-)
+from jepa_agent.training.trainer import MetricAccumulator, build_optimizers  # noqa: E402
 
 TRAINING_CFG = SimpleNamespace(
     encoder_lr=1e-5, predictor_lr=5e-4, action_encoder_lr=5e-4, decoder_lr=3e-4

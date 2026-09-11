@@ -15,6 +15,7 @@ from jepa_agent.data.transforms import default_transform
 from jepa_agent.envs.registration import make_env
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.envs.vector_async import AsyncVectorAgentEnv
+from jepa_agent.logging import init_wandb
 from jepa_agent.models.checkpoint import load_jepa_wm
 from jepa_agent.planning.session import PlanningSession
 
@@ -60,9 +61,6 @@ def run_planning(cfg: DictConfig) -> dict:
             frameskip=frameskip,
         )
         dset = traj_dsets["valid"]
-
-    # deferred: jepa_agent.training's package import pulls the accelerate stack
-    from jepa_agent.training import init_wandb
 
     use_sync = bool(cfg.env.get("sync_only", False)) or bool(cfg.agent.get("per_sample", False))
     env = build_vector_env(cfg, use_sync)

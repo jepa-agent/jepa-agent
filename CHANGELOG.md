@@ -48,6 +48,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `BasePlanner`. `Adaptation` is an ABC with `NullAdaptation` as the explicit
   "no adaptation". The vector env's `_SubEnvView` is gone: `sub_env` returns
   the member env.
+- **Run logging has one home**: `jepa_agent/logging.py` holds `RunLogger` (the
+  `wandb.Run` slice this code uses), `NullRun` (logging off, spelled out), and
+  `init_wandb`; the planners, the session, and the trainer import it from
+  there instead of the trainer reaching into a planner module.
 - **`Feedback.rows` -> `episode_idx`**, on `Feedback`, `EpisodeView`,
   `BatchEpisode.step(actions, episode_idx=...)`, and `Goal.select`.
 - **Reports read the episode ledger** (`planning/report.py` replaces

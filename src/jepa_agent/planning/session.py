@@ -35,7 +35,7 @@ from jepa_agent.agents.planning_agent import PlannerAgent
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
-from jepa_agent.planning.planners.base import NullRun, RunLogger
+from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.report import save_latents, save_video, summarize
 from jepa_agent.planning.tasks import GoalContext, prepare_targets
 

@@ -35,10 +35,10 @@ from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from jepa_agent.data.trajdict import slice_trajdict_with_t
+from jepa_agent.logging import NullRun, init_wandb
 from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.checkpoint import load_checkpoint, save_checkpoint
 from jepa_agent.models.jepa_wm import JEPAWorldModel
-from jepa_agent.planning.planners.base import NullRun, RunLogger
 from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
 
 log = logging.getLogger(__name__)
@@ -100,39 +100,6 @@ class MetricAccumulator:
         means = self.means()
         self._stats = OrderedDict()
         return means
-
-
-def init_wandb(
-    cfg: Any,
-    *,
-    name: str | None = None,
-    run_id: str | None = None,
-    config: dict[str, Any] | None = None,
-) -> RunLogger:
-    """Start a wandb run from the config's ``wandb.*`` keys.
-
-    ``wandb.mode: disabled`` (the default) returns a no-op logger without even
-    importing wandb, so tests and CI never touch the network. Entity/project
-    come from config only — never hardcoded.
-    """
-    wandb_cfg = cfg.get("wandb", None) or {}
-    mode = wandb_cfg.get("mode", "disabled")
-    if mode in (None, "disabled"):
-        return NullRun()
-
-    import wandb
-
-    run = wandb.init(
-        entity=wandb_cfg.get("entity"),
-        project=wandb_cfg.get("project"),
-        mode=mode,
-        name=name,
-        id=run_id,
-        resume="allow",
-        config=config,
-    )
-    log.info("wandb run: %s (mode=%s)", run.id, mode)
-    return run
 
 
 class Trainer:
