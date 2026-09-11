@@ -33,7 +33,7 @@ class Adaptation(Protocol):
 
     def on_feedback(self, feedback: "Feedback") -> dict[str, Any] | None:
         """Learn from one replan's transition record: ``feedback.executed`` is
-        the fs actions that actually ran (done rows masked), ``feedback.obs``
+        the fs actions that actually ran (finished episodes masked), ``feedback.obs``
         the executed ground truth. Strategies count their own replans for
         cadence, reset in ``begin_episode``. Returns optional logs."""
         ...

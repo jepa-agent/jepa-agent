@@ -37,8 +37,8 @@ class Goal:
     formats they accept by raising ``TypeError`` on the rest (mirroring envs
     rejecting unsupported shift axes)."""
 
-    def select(self, rows: np.ndarray) -> "Goal":
-        """The goal for a subset of the batch (the rows in view at ``act``).
+    def select(self, episode_idx: np.ndarray) -> "Goal":
+        """The goal for a subset of the batch (the episodes in view at ``act``).
         Batch-free goals — one instruction shared by every episode — are their
         own selection; batched formats override to index themselves."""
         return self
@@ -51,8 +51,8 @@ class ObsGoal(Goal):
 
     obs: ObsDict
 
-    def select(self, rows: np.ndarray) -> "ObsGoal":
-        return ObsGoal({key: np.asarray(val)[rows] for key, val in self.obs.items()})
+    def select(self, episode_idx: np.ndarray) -> "ObsGoal":
+        return ObsGoal({key: np.asarray(val)[episode_idx] for key, val in self.obs.items()})
 
 
 @dataclass(frozen=True)
@@ -100,14 +100,14 @@ class BaseAgent(ABC):
 
     @abstractmethod
     def act(self, episode: EpisodeLike) -> torch.Tensor:
-        """One replan's decision for the rows in view: the next
-        ``(len(episode.rows), n_taken_fs_actions, action_dim)`` frameskip
+        """One replan's decision for the episodes in view: the next
+        ``(len(episode.episode_idx), n_taken_fs_actions, action_dim)`` frameskip
         actions, detached.
 
-        The driver passes the episode's live rows (``episode.active``), so
-        finished episodes are never planned for; ``episode.rows`` says which
-        rows of the full batch these are (row-indexed agent state, like a
-        planner's warm-start memo, indexes by it). The view exposes
+        The driver passes the live episodes (``episode.active``), so finished
+        episodes are never planned for; ``episode.episode_idx`` says which of
+        the full batch these are (per-episode agent state, like a planner's
+        warm-start memo, indexes by it). The view exposes
         ``last_obs`` (reactive agents read only this) and the ground truth for
         history-conditioned agents (``observed`` / ``executed``) — each agent
         should be explicit about what it reads. Eval bookkeeping (``done``,
@@ -123,7 +123,7 @@ class BaseAgent(ABC):
 
     def adapt(self, feedback: Feedback) -> dict[str, Any] | None:
         """The agent's learning step, after each replan, from the transition
-        record: ``feedback.executed`` is what actually ran (done rows masked),
+        record: ``feedback.executed`` is what actually ran (finished episodes masked),
         ``feedback.obs`` / ``success`` the env's response.
         Default: delegate to the composed adaptation strategy (no-op for
         :class:`NullAdaptation`). Override for bespoke learning rules."""

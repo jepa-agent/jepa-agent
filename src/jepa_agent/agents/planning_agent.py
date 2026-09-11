@@ -80,23 +80,23 @@ class PlannerAgent(BaseAgent):
     def act(self, episode: EpisodeLike) -> torch.Tensor:
         if self._goal is None:
             raise RuntimeError("PlannerAgent.act() called before reset()")
-        rows = torch.as_tensor(episode.rows)
+        idx = torch.as_tensor(episode.episode_idx)
         # The goal was bound for the full batch at reset; the planner sees the
-        # rows in view (skipping the copy when every row is live).
+        # episodes in view (skipping the copy when every episode is live).
         goal = (
             self._goal
-            if len(episode.rows) == episode.batch_size
-            else self._goal.select(episode.rows)
+            if len(episode.episode_idx) == episode.batch_size
+            else self._goal.select(episode.episode_idx)
         )
         # The memo is the unexecuted tail of the previous plan, kept for EVERY
-        # row of the full batch and indexed by the rows in view: replan 0 sees
-        # all rows (nothing is done yet) and done is sticky, so a live row
-        # always has a memo entry from the replan before.
+        # episode of the full batch and indexed by the episodes in view: replan
+        # 0 sees all of them (nothing is done yet) and done is sticky, so a live
+        # episode always has a memo entry from the replan before.
         warm_start: torch.Tensor | None = None
         if self._memo is not None:
-            warm_start = self._memo[rows]
+            warm_start = self._memo[idx]
         elif self._replan_idx == 0 and self.initial_warm_start is not None:
-            warm_start = self.initial_warm_start[rows]
+            warm_start = self.initial_warm_start[idx]
         actions, _ = self.planner.plan(
             Context.from_episode(episode, self.n_context_fs_actions),
             goal,
@@ -110,6 +110,6 @@ class PlannerAgent(BaseAgent):
                 self._memo = torch.zeros(
                     episode.batch_size, *tail.shape[1:], dtype=tail.dtype, device=tail.device
                 )
-            self._memo[rows.to(self._memo.device)] = tail.to(self._memo.device)
+            self._memo[idx.to(self._memo.device)] = tail.to(self._memo.device)
         self._replan_idx += 1
         return actions[:, : self.n_taken_fs_actions]

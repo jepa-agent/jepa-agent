@@ -41,7 +41,7 @@ def make_feedback(seed=0, t_fs=T_FS, frameskip=FRAMESKIP, batch=1):
         obs=obs,
         success=np.zeros((batch, t_env), dtype=bool),
         executed=executed,
-        rows=np.arange(batch),
+        episode_idx=np.arange(batch),
     )
 
 
@@ -118,7 +118,7 @@ def test_extract_segment_rejects_misaligned_feedback():
         obs={k: v[:, :-1] for k, v in feedback.obs.items()},
         success=feedback.success,
         executed=feedback.executed,
-        rows=feedback.rows,
+        episode_idx=feedback.episode_idx,
     )
     with pytest.raises(ValueError, match="env-stride frames"):
         adaptation.on_feedback(truncated)
@@ -187,12 +187,12 @@ def test_hard_buffer_keeps_top_scores_and_unscored():
     adaptation = make_adaptation(replay_buffer="hard2")
     adaptation._obs_buffer = list("abc")
     adaptation._act_buffer = list("ABC")
-    adaptation._rows_buffer = [None, None, None]  # kept in step with the other buffers
+    adaptation._episode_idx_buffer = [np.array([0])] * 3  # kept in step with the other buffers
     adaptation._segment_scores = [5.0, 1.0]  # 'c' unscored -> inf, always kept
     adaptation._trim_buffer()
     assert adaptation._obs_buffer == ["a", "c"]
     assert adaptation._act_buffer == ["A", "C"]
-    assert adaptation._rows_buffer == [None, None]
+    assert len(adaptation._episode_idx_buffer) == 2
     assert adaptation._segment_scores == [5.0, float("inf")]
 
 
@@ -226,20 +226,26 @@ def test_merge_aligns_segments_to_the_live_rows():
     adaptation = make_adaptation(replay_buffer="recent3")
     first = make_feedback(0, batch=3)
     first = Feedback(
-        obs=first.obs, success=first.success, executed=first.executed, rows=np.array([0, 1, 2])
+        obs=first.obs,
+        success=first.success,
+        executed=first.executed,
+        episode_idx=np.array([0, 1, 2]),
     )
     second = make_feedback(1, batch=2)
     second = Feedback(
-        obs=second.obs, success=second.success, executed=second.executed, rows=np.array([0, 2])
+        obs=second.obs,
+        success=second.success,
+        executed=second.executed,
+        episode_idx=np.array([0, 2]),
     )
     adaptation.on_feedback(first)
     logs = adaptation.on_feedback(second)  # would raise from torch.cat without alignment
     assert logs is not None and len(logs["adajepa/step_losses"]) > 0
-    obs_seqs, act_seqs = adaptation._align_rows(
-        adaptation._obs_buffer, adaptation._act_buffer, adaptation._rows_buffer
+    obs_seqs, act_seqs = adaptation._align_episodes(
+        adaptation._obs_buffer, adaptation._act_buffer, adaptation._episode_idx_buffer
     )
     assert [a.shape[0] for a in act_seqs] == [2, 2]
-    # the first segment kept exactly rows 0 and 2
+    # the first segment kept exactly episodes 0 and 2
     assert torch.equal(act_seqs[0], adaptation._act_buffer[0][torch.tensor([0, 2])])
     assert torch.equal(
         obs_seqs[0]["proprio"], adaptation._obs_buffer[0]["proprio"][torch.tensor([0, 2])]

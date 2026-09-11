@@ -54,9 +54,10 @@ class Feedback:
     — the agent's half of the transition, in model currency. Typed ``Any``
     because the env layer is torch-free by design."""
 
-    rows: np.ndarray
-    """(n,) episode rows this record covers — the rows that were live at this
-    replan; finished rows execute the no-op and produce no transition."""
+    episode_idx: np.ndarray
+    """(n,) which of the batch's B episodes each leading-axis entry is: the
+    episodes still live at this replan. Finished ones execute the no-op and
+    produce no transition."""
 
 
 class AgentEnv(ABC):

@@ -43,7 +43,7 @@ def test_summarize_reads_metrics_at_the_reach_step():
     # row 0's goal is one step away, row 1's is five away
     episode, _ = make_episode([[1.0, 0.0], [5.0, 0.0]])
     episode.step(torch.tensor([[[1.0, 0.0]], [[1.0, 0.0]]]))  # row 0 reaches at env step 1
-    episode.step(torch.tensor([[[3.0, 0.0]]]), rows=np.array([1]))  # row 1 moves to 4
+    episode.step(torch.tensor([[[3.0, 0.0]]]), episode_idx=np.array([1]))  # row 1 moves to 4
     logs = summarize(episode)
     assert logs["success_rate"] == 0.5
     # row 0: state_dist at its reach step = 0; row 1: at its last step = |4 - 5| = 1

@@ -119,7 +119,7 @@ class GreedyAgent(BaseAgent):
     def act(self, episode):
         self.seen_obs.append(episode.last_obs)
         cur = torch.as_tensor(episode.last_obs["proprio"][:, -1])
-        goal = self._goal[torch.as_tensor(episode.rows)]  # row-indexed agent state
+        goal = self._goal[torch.as_tensor(episode.episode_idx)]  # per-episode agent state
         return torch.clamp(goal - cur, -0.6, 0.6).unsqueeze(1)
 
 
@@ -136,9 +136,8 @@ class RecordingAdaptation:
         return {"adapt_metric": float(len(self.feedbacks))}
 
 
-def rows_of(feedback):
-    assert feedback.rows is not None
-    return feedback.rows.tolist()
+def episodes_of(feedback):
+    return feedback.episode_idx.tolist()
 
 
 def executed_of(feedback):
@@ -229,9 +228,9 @@ def test_adaptation_events_and_logs():
     assert feedback0.executed.shape == (2, 1, 2)  # what actually ran, fs currency
     assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_fs_actions * frameskip + 1 frames
     assert np.asarray(feedback0.success).ravel().tolist() == [True, False]  # per env step
-    assert rows_of(feedback0) == [0, 1]
+    assert episodes_of(feedback0) == [0, 1]
     # replan 1: sample 0 is done -> the transition covers the live row only
-    assert rows_of(feedback1) == [1]
+    assert episodes_of(feedback1) == [1]
     assert executed_of(feedback1).shape == (1, 1, 2)
     assert feedback1.obs["proprio"].shape[0] == 1
     assert all("adapt_metric" in entry for entry in episode.logs)
@@ -412,19 +411,19 @@ def test_protocol_conformance():
 def test_active_view_shrinks_and_step_scatters_noop():
     env = PointEnv([[0.7, 0.0], [0.0, 0.0], [0.9, 0.0]], [[1.0, 0.0], [1.2, 0.0], [1.0, 0.0]])
     episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=3, n_taken_fs_actions=1)
-    assert episode.active.rows.tolist() == [0, 1, 2] and episode.batch_size == 3
+    assert episode.active.episode_idx.tolist() == [0, 1, 2] and episode.batch_size == 3
     # rows 0 and 2 reach the goal in one step; row 1 does not
     feedback = episode.step(torch.tensor([[[0.3, 0.0]], [[0.6, 0.0]], [[0.1, 0.0]]]))
     assert episode.done.tolist() == [True, False, True]
-    assert rows_of(feedback) == [0, 1, 2]
+    assert episodes_of(feedback) == [0, 1, 2]
     view = episode.active
-    assert isinstance(view, EpisodeView) and view.rows.tolist() == [1]
+    assert isinstance(view, EpisodeView) and view.episode_idx.tolist() == [1]
     assert view.last_obs["proprio"].shape == (1, 1, 2)
     assert view.executed.shape == (1, 1, 2) and view.num_fs_actions == 1
     # planning only the live row: the block still covers the full batch, done
     # rows holding the env no-op, and the env steps all rows in lockstep
-    feedback = episode.step(torch.tensor([[[0.6, 0.0]]]))  # (1, n, d) for rows=[1]
-    assert rows_of(feedback) == [1] and executed_of(feedback).shape == (1, 1, 2)
+    feedback = episode.step(torch.tensor([[[0.6, 0.0]]]))  # (1, n, d) for episode_idx=[1]
+    assert episodes_of(feedback) == [1] and executed_of(feedback).shape == (1, 1, 2)
     assert torch.all(episode.executed[0, 1] == 0) and torch.all(episode.executed[2, 1] == 0)
     assert torch.allclose(episode.executed[1, 1], torch.tensor([0.6, 0.0]))
     assert episode.observed["proprio"].shape == (3, 3, 2)  # every row recorded every block
@@ -437,10 +436,10 @@ def test_step_over_all_rows_masks_done_rows():
     episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=2, n_taken_fs_actions=1)
     episode.step(torch.tensor([[[0.1, 0.0]], [[0.5, 0.0]]]))
     assert episode.done.tolist() == [True, False]
-    with pytest.raises(ValueError, match="rows were addressed"):
-        episode.step(torch.ones(2, 1, 2))  # 2 rows given, 1 live row implied
-    feedback = episode.step(torch.ones(2, 1, 2), rows=episode.rows)
-    assert rows_of(feedback) == [1]  # the done row fell back to the no-op
+    with pytest.raises(ValueError, match="were addressed"):
+        episode.step(torch.ones(2, 1, 2))  # 2 episodes given, 1 live one implied
+    feedback = episode.step(torch.ones(2, 1, 2), episode_idx=episode.episode_idx)
+    assert episodes_of(feedback) == [1]  # the done row fell back to the no-op
     assert torch.all(episode.executed[0, 1] == 0) and torch.all(episode.executed[1, 1] == 1)
 
 
