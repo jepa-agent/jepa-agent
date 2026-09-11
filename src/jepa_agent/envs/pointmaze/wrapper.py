@@ -46,8 +46,8 @@ class PointMazeAgentEnv(AgentEnv):
 
     # -- random task distribution -------------------------------------------------
     # Both samplers walk the same RandomState(seed) stream the legacy pair sampler
-    # used (start draws first, then goal draws), so (sample_start_state(seed),
-    # sample_goal_state(seed, that start)) is the legacy (init, goal) pair.
+    # used (start draws first, then goal draws), so (sample_random_start_state(seed),
+    # sample_random_goal_state(seed, that start)) is the legacy (init, goal) pair.
 
     def _umaze_state(self, rs: np.random.RandomState) -> np.ndarray:
         valid = False
@@ -78,7 +78,7 @@ class PointMazeAgentEnv(AgentEnv):
         qpos = cell + rs.uniform(low=-0.25, high=0.25, size=2)
         return np.concatenate([qpos, self._random_velocity(rs)], axis=0)
 
-    def sample_start_state(self, seed: int) -> np.ndarray:
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
         """U-maze: a uniform position in the corridor; other mazes: a random empty
         cell with +-0.25 jitter. Velocities uniform over the state ranges."""
         rs = np.random.RandomState(seed)
@@ -88,7 +88,7 @@ class PointMazeAgentEnv(AgentEnv):
         self._cell(rs, exclude=tuple(map(float, start_cell)))  # the goal's cell draw
         return self._cell_state(rs, start_cell)
 
-    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """U-maze: an independent corridor position; other mazes: a random empty
         cell other than the start's."""
         rs = np.random.RandomState(seed)

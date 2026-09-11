@@ -55,10 +55,10 @@ class VectorStub(VectorAgentEnv):
     def reset(self, seeds, states, params=None):
         raise NotImplementedError
 
-    def sample_start_state(self, seeds):
+    def sample_random_start_state(self, seeds):
         raise NotImplementedError
 
-    def sample_goal_state(self, seeds, start_states):
+    def sample_random_goal_state(self, seeds, start_states):
         raise NotImplementedError
 
     def sub_env(self, index):

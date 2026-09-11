@@ -94,14 +94,14 @@ class TestSuccessCriterion:
 
 
 def test_goal_is_in_the_other_room(env):
-    init = env.sample_start_state(seed=5)
-    goal = env.sample_goal_state(5, init)
+    init = env.sample_random_start_state(seed=5)
+    goal = env.sample_random_goal_state(5, init)
     xs = sorted([init[0], goal[0]])
     assert xs[0] < WALL_X - 3 and xs[1] > WALL_X + 3  # opposite rooms
-    assert np.array_equal(init, env.sample_start_state(seed=5))
+    assert np.array_equal(init, env.sample_random_start_state(seed=5))
     # a start the sampler did not draw: the goal still lands across the wall from it
     for start_x, other_side in ((10.0, "right"), (55.0, "left")):
-        goal = env.sample_goal_state(5, np.array([start_x, 30.0]))
+        goal = env.sample_random_goal_state(5, np.array([start_x, 30.0]))
         assert (goal[0] > WALL_X) == (other_side == "right")
 
 
@@ -130,8 +130,8 @@ def test_unknown_knob_raises():
 def test_make_env_and_sync_vectorization():
     venv = SyncVectorAgentEnv([lambda: make_env("tworoom", render_size=RENDER) for _ in range(2)])
     try:
-        inits = venv.sample_start_state([1, 2])
-        goals = venv.sample_goal_state([1, 2], inits)
+        inits = venv.sample_random_start_state([1, 2])
+        goals = venv.sample_random_goal_state([1, 2], inits)
         assert inits.shape == (2, 2)
         venv.reset([1, 2], inits)
         obses, states = venv.step(np.zeros((2, 3, 2)))

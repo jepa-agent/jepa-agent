@@ -96,12 +96,12 @@ class AgentEnv(ABC):
         and simulator-free. A goal-state env raises ``RuntimeError`` when no
         goal is bound."""
 
-    def sample_start_state(self, seed: int) -> np.ndarray:
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random start state, drawn from ``seed``; opt-in — envs without a
         random start distribution keep this default and raise."""
         raise NotImplementedError(f"{type(self).__name__} has no random start distribution")
 
-    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """A random goal state for an episode starting at ``start_state``, drawn
         from ``seed``; opt-in. The start is passed because a task may couple the
         two (a goal in the other room, a goal marker that lives in the start's

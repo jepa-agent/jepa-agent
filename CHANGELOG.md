@@ -11,7 +11,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
   `AgentEnv`, with four verbs — `bind_goal(goal_state)`, `reset(seed, state)`,
   `step(actions) -> (frames, states)`, `evaluate(state) -> EvalResult` — plus
-  the opt-in `sample_start_state` / `sample_goal_state` and `close`. `VectorAgentEnv`
+  the opt-in `sample_random_start_state` / `sample_random_goal_state` and `close`. `VectorAgentEnv`
   (an ABC) mirrors it with a leading env axis; `SyncVectorAgentEnv` stays in
   `envs/vector.py` and the subprocess `AsyncVectorAgentEnv` moves to
   `envs/vector_async.py`, so `envs/vector.py` imports without gymnasium.
@@ -36,8 +36,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `door_location`. Goal sources pass the sampled trajectories' params into
   `reset`, and `PlanTargets` saves them (`params`; older pickles load with
   empty params).
-- **The random task distribution is two samplers**: `sample_start_state(seed)`
-  and `sample_goal_state(seed, start_state)` replace the fused
+- **The random task distribution is two samplers**: `sample_random_start_state(seed)`
+  and `sample_random_goal_state(seed, start_state)` replace the fused
   `sample_random_init_goal_states`, so a task can couple the goal to the start
   (TwoRoom's other room, ManiSkill's goal marker) and a start can be sampled
   alone. The `random_state` goal source composes them. Every env walks the

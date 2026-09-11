@@ -56,12 +56,14 @@ class _IndexedCalls(gymnasium.Env):
         return evaluate_states(self._agent_env.evaluate, states[self._index])
 
     def sample_start_state_batched(self, seeds: Sequence[int]) -> np.ndarray:
-        return self._agent_env.sample_start_state(seeds[self._index])
+        return self._agent_env.sample_random_start_state(seeds[self._index])
 
     def sample_goal_state_batched(
         self, seeds: Sequence[int], start_states: np.ndarray
     ) -> np.ndarray:
-        return self._agent_env.sample_goal_state(seeds[self._index], start_states[self._index])
+        return self._agent_env.sample_random_goal_state(
+            seeds[self._index], start_states[self._index]
+        )
 
 
 class AsyncVectorAgentEnv(VectorAgentEnv):
@@ -109,10 +111,12 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
     def evaluate(self, states: np.ndarray) -> dict[str, np.ndarray]:
         return stack_tree(self._call("evaluate_batched", np.asarray(states)))
 
-    def sample_start_state(self, seeds: Sequence[int]) -> np.ndarray:
+    def sample_random_start_state(self, seeds: Sequence[int]) -> np.ndarray:
         return np.stack(self._call("sample_start_state_batched", list(seeds)))
 
-    def sample_goal_state(self, seeds: Sequence[int], start_states: np.ndarray) -> np.ndarray:
+    def sample_random_goal_state(
+        self, seeds: Sequence[int], start_states: np.ndarray
+    ) -> np.ndarray:
         return np.stack(
             self._call("sample_goal_state_batched", list(seeds), np.asarray(start_states))
         )

@@ -56,11 +56,11 @@ class TwoRoomAgentEnv(AgentEnv):
             "proprio": obs["proprio"].cpu().numpy().astype(np.float32),
         }
 
-    def sample_start_state(self, seed: int) -> np.ndarray:
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random position in either room (the env's own sampler)."""
         return self.env.generate_random_state(seed)[0]
 
-    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """A random position in the room the start is NOT in — the cross-wall
         task. The env's sampler yields one point per room; the one across the
         wall from ``start_state`` is the goal (for the sampler's own start, that

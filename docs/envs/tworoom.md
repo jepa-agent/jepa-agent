@@ -4,7 +4,7 @@ Two rooms separated by a vertical wall with a door (the DINO-WM "wall" task);
 a Gaussian dot agent moves by continuous 2-D displacement actions
 (`next = pos + 2·action`) and is clipped against walls, door lips, and borders
 (`jepa_agent.envs.tworoom.TwoRoomAgentEnv`). Goals sampled by
-`sample_goal_state` always lie in the *other* room from the start, so success
+`sample_random_goal_state` always lie in the *other* room from the start, so success
 implies crossing through the door.
 
 | | |

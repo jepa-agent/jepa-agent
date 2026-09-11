@@ -143,22 +143,22 @@ def test_maze_presets():
 
 def test_start_and_goal_samplers_umaze():
     env = PointMazeAgentEnv(maze="u_maze")
-    init = env.sample_start_state(seed=3)
-    goal = env.sample_goal_state(3, init)
+    init = env.sample_random_start_state(seed=3)
+    goal = env.sample_random_goal_state(3, init)
     for state in (init, goal):
         x, y = state[0], state[1]
         assert ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
             (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
         )
         assert np.all(np.abs(state[2:]) <= 5.3)
-    assert np.array_equal(init, env.sample_start_state(seed=3))
+    assert np.array_equal(init, env.sample_random_start_state(seed=3))
     assert not np.array_equal(init, goal)
 
 
 def test_start_and_goal_samplers_medium_use_cells():
     env = PointMazeAgentEnv(maze="medium")
-    init = env.sample_start_state(seed=3)
-    goal = env.sample_goal_state(3, init)
+    init = env.sample_random_start_state(seed=3)
+    goal = env.sample_random_goal_state(3, init)
     # positions are cell centers +- 0.25
     for state in (init, goal):
         cell = np.round(state[:2])
@@ -240,8 +240,8 @@ def test_render_camera_matches_dataset_convention():
 def test_make_env_and_sync_vectorization():
     venv = SyncVectorAgentEnv([lambda: make_env("point_maze", render_size=32) for _ in range(2)])
     try:
-        inits = venv.sample_start_state([1, 2])
-        goals = venv.sample_goal_state([1, 2], inits)
+        inits = venv.sample_random_start_state([1, 2])
+        goals = venv.sample_random_goal_state([1, 2], inits)
         assert inits.shape == (2, 4)
         venv.reset([1, 2], inits)
         obses, states = venv.step(np.zeros((2, 3, 2)))
