@@ -32,7 +32,7 @@ Usage (``tensordict`` is needed to unpickle the raw files: ``uv sync --extra dat
 
     python -m jepa_agent.data.envs.maniskill_convert --raw_root <dir> --task ms-pick-cube \\
         --regimes expert holdout mixed-a mixed-b zeros --val_root <dir>/val \\
-        --out <collections_root>/ms-pick-cube-1k
+        --out <collections_root>/<collection>
 """
 
 import argparse

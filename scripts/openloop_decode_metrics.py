@@ -12,7 +12,7 @@ Usage::
 
     python scripts/openloop_decode_metrics.py \\
         --ckpt outputs/.../decoder/<run>/checkpoints/model_latest.pt \\
-        --data_path <collections_root>/ms-reach-1k --splits val-expert \\
+        --data_path <collections_root>/<collection> --splits val-expert \\
         --out outputs/.../openloop/<run>.json
 """
 

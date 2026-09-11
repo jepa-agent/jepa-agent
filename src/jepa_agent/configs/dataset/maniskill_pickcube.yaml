@@ -2,9 +2,9 @@ _target_: jepa_agent.data.envs.maniskill.load_maniskill_slice_train_val
 env_name: maniskill_pickcube
 n_rollout: null
 normalize_action: true
-# The 1000-episode mmbench2 collection (ms-pick-cube: 5 regimes x 200 episodes) plus its
-# 100 held-out episodes (val-<regime>), converted by jepa_agent.data.envs.maniskill_convert.
-data_path: ${oc.env:DATASET_DIR,data}/maniskill/ms-pick-cube-1k
+# A collection converted by jepa_agent.data.envs.maniskill_convert (five training
+# regimes plus their val-<regime> held-out episodes); pass its path explicitly.
+data_path: ???
 # Train on every regime (TrajSlicerDataset interleaves their windows); validate on
 # the held-out tree. Null both to fall back to an episode-level random split.
 train_splits: [expert, holdout, mixed-a, mixed-b, zeros]

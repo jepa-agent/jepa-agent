@@ -28,7 +28,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   collection layout the loader reads, one collection per task with the
   regimes and a held-out `val-*` tree as named splits; widths come from
   `TASKS` and are checked against the data before anything is written.
-  Dataset configs for all eight tasks default to these `-1k` collections.
+  Dataset configs for all eight tasks take the converted collection's `data_path`.
 - ManiSkill3 tabletop tasks (PickCube / PokeCube / PushCube) as evaluation
   envs (`envs-maniskill` extra, `jepa_agent/envs/maniskill/`): lazy SAPIEN
   construction, state restore from the mmbench2 state layouts, and pure

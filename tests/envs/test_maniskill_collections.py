@@ -1,8 +1,9 @@
 """ManiSkill env against the converted mmbench2 collections (data-gated).
 
-Set ``MANISKILL_COLLECTIONS`` to the directory holding ``ms-<task>-1k`` collections
-(see ``jepa_agent.data.envs.maniskill_convert``) to enable these; they skip
-otherwise. Two tiers:
+Set ``MANISKILL_COLLECTIONS`` to a directory of converted collections (one
+subdirectory per collection, see ``jepa_agent.data.envs.maniskill_convert``) to
+enable these; each collection is matched to its env by the ``env_name`` in its
+manifest, and the tests skip otherwise. Two tiers:
 
 - state-only (no sim): the transcribed success criteria must call the expert
   split's final states successes far more often than the random-ish regimes' —
@@ -24,24 +25,29 @@ torch = pytest.importorskip("torch")
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
 ROOT = os.environ.get("MANISKILL_COLLECTIONS")
-TASK_DIRS = {
-    "maniskill_pickcube": "ms-pick-cube-1k",
-    "maniskill_pokecube": "ms-poke-cube-1k",
-    "maniskill_pushcube": "ms-push-cube-1k",
-    "maniskill_pickbanana": "ms-pick-banana-1k",
-    "maniskill_pullcube": "ms-pull-cube-1k",
-    "maniskill_pullcubetool": "ms-pull-cube-tool-1k",
-    "maniskill_reach": "ms-reach-1k",
-    "maniskill_stackcube": "ms-stack-cube-1k",
-}
+
+
+def _discover() -> dict[str, Path]:
+    """env_name -> collection directory, from the manifests under ``ROOT``."""
+    if ROOT is None:
+        return {}
+    found = {}
+    for manifest_path in sorted(Path(ROOT).glob("*/manifest.json")):
+        env_name = json.loads(manifest_path.read_text()).get("env_name")
+        if env_name in TASKS:
+            found[env_name] = manifest_path.parent
+    return found
+
+
+COLLECTIONS = _discover()
 
 pytestmark = pytest.mark.skipif(ROOT is None, reason="MANISKILL_COLLECTIONS not set")
 
 
 def _collection(task):
-    path = Path(ROOT or "") / TASK_DIRS[task]
-    if not (path / "manifest.json").exists():
-        pytest.skip(f"no collection at {path}")
+    if task not in COLLECTIONS:
+        pytest.skip(f"no collection for {task} under {ROOT}")
+    path = COLLECTIONS[task]
     manifest = json.loads((path / "manifest.json").read_text())
     states = torch.load(path / "states.pth", weights_only=True)
     actions = torch.load(path / "actions.pth", weights_only=True)
@@ -67,7 +73,7 @@ def _final_success_rate(task, split):
     return float(np.mean(hits))
 
 
-@pytest.mark.parametrize("task", sorted(TASK_DIRS))
+@pytest.mark.parametrize("task", sorted(TASKS))
 def test_expert_final_states_succeed(task):
     """The expert policy solves the task; the zero-action regime does not."""
     expert = _final_success_rate(task, "expert")
@@ -77,7 +83,7 @@ def test_expert_final_states_succeed(task):
     assert expert > zeros, f"{task}: criterion does not separate expert from zeros"
 
 
-@pytest.mark.parametrize("task", sorted(TASK_DIRS))
+@pytest.mark.parametrize("task", sorted(TASKS))
 def test_state_layout_matches_collection(task):
     _, _, states, actions, _ = _collection(task)
     spec = TASKS[task]
@@ -94,7 +100,7 @@ def test_state_layout_matches_collection(task):
 
 @pytest.mark.gpu
 @pytest.mark.env
-@pytest.mark.parametrize("task", sorted(TASK_DIRS))
+@pytest.mark.parametrize("task", sorted(TASKS))
 def test_expert_replay_reproduces_collection(task):
     pytest.importorskip("mani_skill", exc_type=ImportError)
     from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
