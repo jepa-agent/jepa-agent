@@ -35,21 +35,22 @@ def test_prepare_is_deterministic():
     assert obs_a["proprio"].shape == (4,)  # x, y + velocities
 
 
-def test_rollout_contract():
+def test_step_multiple_contract():
     env = make()
     init, _ = env.sample_random_init_goal_states(seed=0)
-    actions = np.zeros((5, 2))
-    obses, states = env.rollout(seed=0, init_state=init, actions=actions)
-    assert obses["visual"].shape == (6, RENDER, RENDER, 3)  # T+1 with initial frame
-    assert states.shape[0] == 6
-    assert np.array_equal(states[0][:2], init[:2])
+    _, state_0 = env.prepare(seed=0, init_state=init)
+    obses, states = env.step_multiple(np.zeros((5, 2)))
+    assert obses["visual"].shape == (5, RENDER, RENDER, 3)  # one frame per action
+    assert states.shape[0] == 5
+    assert np.array_equal(state_0[:2], init[:2])
 
 
 def test_physics_moves_the_agent():
     env = make()
     init, _ = env.sample_random_init_goal_states(seed=1)
-    _, states = env.rollout(seed=1, init_state=init, actions=np.full((10, 2), 0.5))
-    assert not np.allclose(states[0][:2], states[-1][:2])
+    _, state_0 = env.prepare(seed=1, init_state=init)
+    _, states = env.step_multiple(np.full((10, 2), 0.5))
+    assert not np.allclose(state_0[:2], states[-1][:2])
 
 
 def test_shape_kwarg_changes_block():

@@ -227,7 +227,7 @@ def test_satisfies_protocol(pushcube_env):
 
 
 @pytest.mark.env
-def test_prepare_step_rollout_shapes(pushcube_env):
+def test_prepare_step_shapes(pushcube_env):
     env = pushcube_env
     init, goal = env.sample_random_init_goal_states(3)
     assert init.shape == (35,) and goal.shape == (35,)
@@ -241,9 +241,10 @@ def test_prepare_step_rollout_shapes(pushcube_env):
     assert feedback.obs["visual"].shape == (5, 64, 64, 3)
     assert feedback.success.shape == (4,)
 
-    obses, states = env.rollout(3, init, actions)
-    assert obses["visual"].shape == (5, 64, 64, 3)
-    assert states.shape == (5, 35)
+    env.prepare(3, init)
+    obses, states = env.step_multiple(actions)
+    assert obses["visual"].shape == (4, 64, 64, 3)
+    assert states.shape == (4, 35)
 
 
 @pytest.mark.env

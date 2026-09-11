@@ -191,7 +191,7 @@ class TestSuccessCriterion:
 
 
 @needs_gl
-def test_wrapper_prepare_and_rollout_render():
+def test_wrapper_prepare_and_step_render():
     env = PointMazeAgentEnv(render_size=32)
     assert isinstance(env, AgentEnv)
     obs, _state = env.prepare(seed=1, init_state=INIT)
@@ -199,9 +199,9 @@ def test_wrapper_prepare_and_rollout_render():
     assert obs["visual"].std() > 1  # not a blank frame
     assert obs["proprio"].shape == (4,)
 
-    obses, states = env.rollout(seed=1, init_state=INIT, actions=np.zeros((3, 2)))
-    assert obses["visual"].shape == (4, 32, 32, 3)
-    assert states.shape == (4, 4)
+    obses, states = env.step_multiple(np.zeros((3, 2)))
+    assert obses["visual"].shape == (3, 32, 32, 3)
+    assert states.shape == (3, 4)
     env.close()
 
 
@@ -235,8 +235,9 @@ def test_make_env_and_sync_vectorization():
     try:
         inits, goals = venv.sample_random_init_goal_states([1, 2])
         assert inits.shape == (2, 4)
-        obses, states = venv.rollout([1, 2], inits, np.zeros((2, 3, 2)))
-        assert obses["visual"].shape == (2, 4, 32, 32, 3)
+        venv.prepare([1, 2], inits)
+        obses, states = venv.step_multiple(np.zeros((2, 3, 2)))
+        assert obses["visual"].shape == (2, 3, 32, 32, 3)
         result = venv.eval_state(goals, states[:, -1])
         assert result["success"].shape == (2,)
     finally:

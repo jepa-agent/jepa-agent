@@ -119,12 +119,12 @@ def test_expert_replay_reproduces_collection(task):
     except Exception as exc:  # no Vulkan on this node
         pytest.skip(f"ManiSkill renderer unavailable: {exc}")
     try:
-        obses, _r, _d, infos = env.step_multiple(rec_actions)
+        obses, stepped = env.step_multiple(rec_actions)
     finally:
         env.close()
 
     lay = spec.layout
-    qpos_err = np.abs(infos["state"][:, lay["qpos"]] - rec_states[1:, lay["qpos"]]).max(axis=1)
+    qpos_err = np.abs(stepped[:, lay["qpos"]] - rec_states[1:, lay["qpos"]]).max(axis=1)
     frame_mae = np.abs(obses["visual"].astype(np.float32) - rec_frames[1:].astype(np.float32)).mean(
         axis=(1, 2, 3)
     )

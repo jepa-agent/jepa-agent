@@ -37,13 +37,7 @@ class VectorAgentEnv(Protocol):
 
     def step(self, actions: np.ndarray) -> Feedback: ...
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]: ...
-
-    def rollout(
-        self, seeds: Sequence[int], init_states: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]: ...
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]: ...
 
     def eval_state(
         self, goal_states: np.ndarray, cur_states: np.ndarray
@@ -108,15 +102,8 @@ class _SubEnvView:
     def step(self, actions: np.ndarray) -> Feedback:
         return self.env.step(actions)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         return self.env.step_multiple(actions)
-
-    def rollout(
-        self, seed: int, init_state: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]:
-        return self.env.rollout(seed, init_state, actions)
 
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> Any:
         return self.env.eval_state(goal_state, cur_state)
@@ -158,23 +145,8 @@ class SyncVectorAgentEnv:
         feedbacks = [env.step(a) for env, a in zip(self.envs, actions, strict=True)]
         return _stack_feedback(feedbacks)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         results = [env.step_multiple(a) for env, a in zip(self.envs, actions, strict=True)]
-        obses = _stack_tree([r[0] for r in results])
-        rewards = np.stack([r[1] for r in results])
-        dones = np.stack([r[2] for r in results])
-        infos = _stack_tree([r[3] for r in results])
-        return obses, rewards, dones, infos
-
-    def rollout(
-        self, seeds: Sequence[int], init_states: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]:
-        results = [
-            env.rollout(s, st, a)
-            for env, s, st, a in zip(self.envs, seeds, init_states, actions, strict=True)
-        ]
         return _stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
 
     def eval_state(self, goal_states: np.ndarray, cur_states: np.ndarray) -> dict[str, np.ndarray]:
@@ -234,17 +206,8 @@ class _IndexedCalls(gymnasium.Env):
     def step_batched(self, actions: np.ndarray) -> Feedback:
         return self._me().step(actions[self._index])
 
-    def step_multiple_batched(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
+    def step_multiple_batched(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         return self._me().step_multiple(actions[self._index])
-
-    def rollout_batched(
-        self, seeds: Sequence[int], init_states: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]:
-        return self._me().rollout(
-            seeds[self._index], init_states[self._index], actions[self._index]
-        )
 
     def eval_state_batched(self, goal_states: np.ndarray, cur_states: np.ndarray) -> Any:
         return self._me().eval_state(goal_states[self._index], cur_states[self._index])
@@ -292,20 +255,8 @@ class AsyncVectorAgentEnv:
         feedbacks = self._call("step_batched", actions)
         return _stack_feedback(feedbacks)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         results = self._call("step_multiple_batched", actions)
-        obses = _stack_tree([r[0] for r in results])
-        rewards = np.stack([r[1] for r in results])
-        dones = np.stack([r[2] for r in results])
-        infos = _stack_tree([r[3] for r in results])
-        return obses, rewards, dones, infos
-
-    def rollout(
-        self, seeds: Sequence[int], init_states: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]:
-        results = self._call("rollout_batched", list(seeds), init_states, actions)
         return _stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
 
     def eval_state(self, goal_states: np.ndarray, cur_states: np.ndarray) -> dict[str, np.ndarray]:

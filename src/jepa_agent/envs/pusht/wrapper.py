@@ -107,17 +107,10 @@ class PushTAgentEnv(BaseEnvWrapper):
         obs, info = self.sim.reset()
         return obs, info["state"]
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
-        obses, rewards, dones, infos = [], [], [], []
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        obses, states = [], []
         for action in actions:
-            obs, reward, terminated, truncated, info = self.sim.step(action)
+            obs, _reward, _terminated, _truncated, info = self.sim.step(action)
             obses.append(obs)
-            rewards.append(reward)
-            dones.append(terminated or truncated)
-            infos.append(info)
-        stacked_infos = {
-            key: np.stack([np.asarray(info[key]) for info in infos]) for key in infos[0]
-        }
-        return stack_obs_dicts(obses), np.stack(rewards), np.stack(dones), stacked_infos
+            states.append(np.asarray(info["state"]))
+        return stack_obs_dicts(obses), np.stack(states)

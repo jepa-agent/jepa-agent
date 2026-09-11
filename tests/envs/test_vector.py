@@ -50,10 +50,9 @@ def test_sync_batched_shapes(sync_env):
     assert states.shape == (N, 7)
 
     actions = np.zeros((N, 4, 2))
-    obses, rewards, _dones, infos = sync_env.step_multiple(actions)
+    obses, stepped = sync_env.step_multiple(actions)
     assert obses["visual"].shape == (N, 4, RENDER, RENDER, 3)
-    assert rewards.shape == (N, 4)
-    assert infos["state"].shape == (N, 4, 7)
+    assert stepped.shape == (N, 4, 7)
 
     result = sync_env.eval_state(goals, states)
     assert result["success"].shape == (N,)
@@ -77,8 +76,9 @@ def test_sub_env_is_agent_env(sync_env):
     sub = sync_env.sub_env(1)
     assert isinstance(sub, AgentEnv)
     init, _ = sub.sample_random_init_goal_states(seed=4)
-    obses, _states = sub.rollout(seed=4, init_state=init, actions=np.zeros((3, 2)))
-    assert obses["visual"].shape == (4, RENDER, RENDER, 3)
+    sub.prepare(seed=4, init_state=init)
+    obses, _states = sub.step_multiple(np.zeros((3, 2)))
+    assert obses["visual"].shape == (3, RENDER, RENDER, 3)
 
 
 def test_async_sub_env_unsupported(async_env):
@@ -95,8 +95,10 @@ def test_async_equals_sync(sync_env, async_env):
 
     rng = np.random.RandomState(0)
     actions = rng.uniform(-0.5, 0.5, size=(N, 5, 2))
-    obs_s, states_s = sync_env.rollout(SEEDS, inits, actions)
-    obs_a, states_a = async_env.rollout(SEEDS, inits, actions)
+    sync_env.prepare(SEEDS, inits)
+    async_env.prepare(SEEDS, inits)
+    obs_s, states_s = sync_env.step_multiple(actions)
+    obs_a, states_a = async_env.step_multiple(actions)
     assert np.array_equal(states_s, states_a)
     assert np.array_equal(obs_s["visual"], obs_a["visual"])
 

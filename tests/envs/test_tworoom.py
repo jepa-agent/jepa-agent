@@ -41,33 +41,34 @@ def test_prepare_shapes_and_determinism(env):
 def test_free_space_step_doubles_action(env):
     env.prepare(seed=0, init_state=np.array([15.0, 15.0]))
     actions = np.array([[1.0, 0.5], [-0.5, 1.0]])
-    obses, _rewards, _dones, infos = env.step_multiple(actions)
+    obses, states = env.step_multiple(actions)
     assert obses["visual"].shape == (2, RENDER, RENDER, 3)
-    assert infos["state"].shape == (2, 2)
+    assert states.shape == (2, 2)
     # transitions move the dot by 2 * action in free space
-    assert np.allclose(infos["state"][0], [17.0, 16.0], atol=1e-5)
-    assert np.allclose(infos["state"][1], [16.0, 18.0], atol=1e-5)
+    assert np.allclose(states[0], [17.0, 16.0], atol=1e-5)
+    assert np.allclose(states[1], [16.0, 18.0], atol=1e-5)
 
 
 def test_wall_blocks_crossing(env):
     # far from the door (y=50), pushing hard toward the right room
     env.prepare(seed=0, init_state=np.array([20.0, 50.0]))
-    _, _, _, infos = env.step_multiple(np.array([[10.0, 0.0]]))
-    assert infos["state"][0][0] < WALL_X - 2  # stopped at the left wall face
+    _, states = env.step_multiple(np.array([[10.0, 0.0]]))
+    assert states[0][0] < WALL_X - 2  # stopped at the left wall face
 
 
 def test_door_lets_dot_through(env):
     # aligned with the door (y=30)
     env.prepare(seed=0, init_state=np.array([25.0, float(DOOR_Y)]))
-    _, _, _, infos = env.step_multiple(np.array([[6.0, 0.0]]))
-    assert infos["state"][0][0] > WALL_X  # crossed to the right room
+    _, states = env.step_multiple(np.array([[6.0, 0.0]]))
+    assert states[0][0] > WALL_X  # crossed to the right room
 
 
-def test_rollout_prepends_initial_frame(env):
-    obses, states = env.rollout(seed=1, init_state=np.array([15.0, 15.0]), actions=np.zeros((4, 2)))
-    assert obses["visual"].shape == (5, RENDER, RENDER, 3)
-    assert states.shape == (5, 2)
-    assert np.allclose(states[0], states[-1])  # zero actions -> no motion
+def test_step_multiple_returns_one_frame_per_action(env):
+    _, state_0 = env.prepare(seed=1, init_state=np.array([15.0, 15.0]))
+    obses, states = env.step_multiple(np.zeros((4, 2)))
+    assert obses["visual"].shape == (4, RENDER, RENDER, 3)
+    assert states.shape == (4, 2)
+    assert np.allclose(state_0, states[-1])  # zero actions -> no motion
 
 
 class TestSuccessCriterion:
@@ -121,8 +122,9 @@ def test_make_env_and_sync_vectorization():
     try:
         inits, goals = venv.sample_random_init_goal_states([1, 2])
         assert inits.shape == (2, 2)
-        obses, states = venv.rollout([1, 2], inits, np.zeros((2, 3, 2)))
-        assert obses["visual"].shape == (2, 4, RENDER, RENDER, 3)
+        venv.prepare([1, 2], inits)
+        obses, states = venv.step_multiple(np.zeros((2, 3, 2)))
+        assert obses["visual"].shape == (2, 3, RENDER, RENDER, 3)
         result = venv.eval_state(goals, states[:, -1])
         assert result["success"].shape == (2,)
         sub = venv.sub_env(0)

@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from typing import Any
 
 import numpy as np
 import pytest
@@ -29,21 +28,12 @@ class ScriptedEnv(BaseEnvWrapper):
         self._state = init_state.astype(np.float64)
         return {"visual": np.zeros(OBS_SHAPE)}, self._state.copy()
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray, dict[str, Any]]:
+    def step_multiple(self, actions: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
         states = []
         for action in actions:
             self._state = self._state + action
             states.append(self._state.copy())
-        num_steps = len(actions)
-        obses = {"visual": np.ones((num_steps, *OBS_SHAPE))}
-        return (
-            obses,
-            np.zeros(num_steps),
-            np.zeros(num_steps, dtype=bool),
-            {"state": np.stack(states)},
-        )
+        return {"visual": np.ones((len(actions), *OBS_SHAPE))}, np.stack(states)
 
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
         dist = float(np.linalg.norm(goal_state - cur_state))
@@ -68,18 +58,18 @@ def test_update_env_opt_in() -> None:
         ScriptedEnv().update_env({"color": "red"})
 
 
-def test_rollout_prepends_initial_frame() -> None:
+def test_prepare_then_step_multiple_returns_frames_and_states() -> None:
     env = ScriptedEnv()
     init_state = np.zeros(STATE_DIM)
-    actions = np.ones((5, STATE_DIM))
-    obses, states = env.rollout(seed=0, init_state=init_state, actions=actions)
-    assert obses["visual"].shape == (6, *OBS_SHAPE)
-    assert states.shape == (6, STATE_DIM)
-    np.testing.assert_array_equal(states[0], init_state)
+    obs_0, state_0 = env.prepare(seed=0, init_state=init_state)
+    obses, states = env.step_multiple(np.ones((5, STATE_DIM)))
+    assert obses["visual"].shape == (5, *OBS_SHAPE)
+    assert states.shape == (5, STATE_DIM)
+    np.testing.assert_array_equal(state_0, init_state)
     np.testing.assert_array_equal(states[-1], np.full(STATE_DIM, 5.0))
-    # first frame comes from prepare (zeros), later frames from step_multiple (ones)
-    assert obses["visual"][0].sum() == 0
-    assert obses["visual"][1:].min() == 1
+    # the initial frame comes from prepare (zeros), stepped frames from step_multiple (ones)
+    assert obs_0["visual"].sum() == 0
+    assert obses["visual"].min() == 1
 
 
 def test_eval_result() -> None:

@@ -60,13 +60,7 @@ class DummyAgentEnv(BaseEnvWrapper):
             self._pos = self._pos + action
             obses.append(self._obs())
             states.append(self._pos.copy())
-        n = len(states)
-        return (
-            stack_obs_dicts(obses),
-            np.zeros(n),
-            np.zeros(n, dtype=bool),
-            {"state": np.stack(states)},
-        )
+        return stack_obs_dicts(obses), np.stack(states)
 
     def eval_state(self, goal_state, cur_state):
         dist = float(np.linalg.norm(np.asarray(goal_state) - np.asarray(cur_state)))

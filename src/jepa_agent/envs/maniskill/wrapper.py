@@ -112,29 +112,21 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
         self._task.restore(self._base, np.asarray(init_state))
         return self._obs_dict(), self._task.build_state(self._base)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         actions = np.asarray(actions, dtype=np.float32)
         if actions.ndim != 2 or actions.shape[1] != self.action_dim:
             raise ValueError(
                 f"{self.task} expects actions (T, {self.action_dim}), got {actions.shape}"
             )
-        frames, proprios, rewards, dones, states = [], [], [], [], []
+        frames, proprios, states = [], [], []
         for action in actions:
-            reward_sum, done = 0.0, False
             for _ in range(self.action_repeat):
-                _obs, reward, terminated, truncated, _info = self.env.step(action)
-                reward_sum += float(_np(reward))
-                done = done or bool(_np(terminated)) or bool(_np(truncated))
+                self.env.step(action)  # reward / termination stay inside the sim
             frames.append(self._frame())
             proprios.append(np.zeros(1, dtype=np.float32))
-            rewards.append(reward_sum)
-            dones.append(done)
             states.append(self._task.build_state(self._base))
         obses: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
-        infos = {"state": np.stack(states)}
-        return obses, np.asarray(rewards), np.asarray(dones), infos
+        return obses, np.stack(states)
 
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
         return self._task.eval(np.asarray(goal_state), np.asarray(cur_state))

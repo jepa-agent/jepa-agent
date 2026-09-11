@@ -154,16 +154,8 @@ class CorruptionWrapper:
         self._last_frame = {key: value[-1] for key, value in obs.items()}
         return Feedback(obs=obs, success=inner.success)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
-        obses, rewards, dones, infos = self.env.step_multiple(actions)
-        return self._corrupt(obses), rewards, dones, infos
-
-    def rollout(
-        self, seed: int, init_state: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]:
-        obses, states = self.env.rollout(seed, init_state, actions)
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        obses, states = self.env.step_multiple(actions)
         return self._corrupt(obses), states
 
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:

@@ -63,22 +63,13 @@ class TwoRoomAgentEnv(BaseEnvWrapper):
         obs, state = self.env.reset()
         return self._to_boundary_obs(obs), state.cpu().numpy().astype(np.float64)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
-        obses, rewards, dones, states = [], [], [], []
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        obses, states = [], []
         for action in np.asarray(actions):
-            obs, reward, done, info = self.env.step(torch.as_tensor(action, dtype=torch.float32))
+            obs, _reward, _done, info = self.env.step(torch.as_tensor(action, dtype=torch.float32))
             obses.append(self._to_boundary_obs(obs))
-            rewards.append(reward)
-            dones.append(done)
             states.append(info["state"].cpu().numpy().astype(np.float64))
-        return (
-            stack_obs_dicts(obses),
-            np.asarray(rewards, dtype=np.float64),
-            np.asarray(dones, dtype=bool),
-            {"state": np.stack(states)},
-        )
+        return stack_obs_dicts(obses), np.stack(states)
 
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)

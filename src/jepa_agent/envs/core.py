@@ -99,18 +99,9 @@ class AgentEnv(Protocol):
         the acted-on one + the success verdict). States never leave the env."""
         ...
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
-        """Execute actions (T, action_dim); return (obses, rewards, dones, infos),
-        each stacked along a leading time axis."""
-        ...
-
-    def rollout(
-        self, seed: int, init_state: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]:
-        """prepare + step_multiple; return (obses, states) of length T+1 including
-        the initial frame."""
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        """Execute actions (T, action_dim) from the current sim state; return
+        (obses, states), each stacked along a leading time axis (T entries)."""
         ...
 
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
@@ -135,8 +126,8 @@ def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
 class BaseEnvWrapper(ABC):
     """Shared implementation for in-repo envs satisfying :class:`AgentEnv`.
 
-    Centralizes episode definition (goal binding + the step-frame cache),
-    incremental ``step``, ``rollout`` composition, and initial-frame prepending.
+    Centralizes episode definition (goal binding + the step-frame cache) and the
+    incremental ``step`` with its initial-frame prepending.
     Every env-specific knob is a constructor kwarg of the concrete wrapper.
     """
 
@@ -174,8 +165,8 @@ class BaseEnvWrapper(ABC):
         exact."""
         if self._last_frame is None:
             raise RuntimeError(f"{type(self).__name__}.step() called before prepare()")
-        obses, _rewards, _dones, infos = self.step_multiple(actions)
-        states = np.asarray(infos["state"])
+        obses, states = self.step_multiple(actions)
+        states = np.asarray(states)
         stacked = {
             key: np.concatenate([self._last_frame[key][None], np.asarray(value)], axis=0)
             for key, value in obses.items()
@@ -188,9 +179,7 @@ class BaseEnvWrapper(ABC):
         return Feedback(obs=stacked, success=success)
 
     @abstractmethod
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]: ...
+    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]: ...
 
     @abstractmethod
     def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult: ...
@@ -199,16 +188,3 @@ class BaseEnvWrapper(ABC):
         raise NotImplementedError(
             f"{type(self).__name__} does not support mid-run updates; override update_env to opt in"
         )
-
-    def rollout(
-        self, seed: int, init_state: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]:
-        """Roll out ``actions`` from ``init_state``; returns T+1 frames (initial
-        frame prepended), with states read from ``infos["state"]``."""
-        obs_0, state_0 = self.prepare(seed, init_state)
-        obses, _rewards, _dones, infos = self.step_multiple(actions)
-        stacked = {
-            key: np.vstack([np.expand_dims(obs_0[key], 0), value]) for key, value in obses.items()
-        }
-        states = np.vstack([np.expand_dims(state_0, 0), np.asarray(infos["state"])])
-        return stacked, states
