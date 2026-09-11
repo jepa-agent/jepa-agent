@@ -52,13 +52,10 @@ class VectorStub(VectorAgentEnv):
     def bind_goal(self, goal_states):
         raise NotImplementedError
 
-    def reset(self, seeds, states):
+    def reset(self, seeds, states, params=None):
         raise NotImplementedError
 
     def sample_random_init_goal_states(self, seeds):
-        raise NotImplementedError
-
-    def update_env(self, env_infos):
         raise NotImplementedError
 
     def sub_env(self, index):

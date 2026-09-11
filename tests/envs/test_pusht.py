@@ -76,12 +76,16 @@ def test_unknown_knob_raises():
         make(density_scale=2.0)  # a dynamics knob PushT does not have
 
 
-def test_update_env_applies_at_next_reset():
+def test_reset_params_set_the_block():
     env = make()
-    env.update_env({"shape": "square", "color": "Crimson"})
     init, _ = env.sample_random_init_goal_states(seed=2)
-    env.reset(seed=2, state=init)
+    obs_t, _ = env.reset(seed=2, state=init)
+    obs_sq, _ = env.reset(seed=2, state=init, shape="square", color="Crimson")
+    assert env.sim.shape == "square" and env.sim.color == "Crimson"
+    assert not np.array_equal(obs_t["visual"], obs_sq["visual"])
+    obs_again, _ = env.reset(seed=2, state=init)  # a knob left out keeps its setting
     assert env.sim.shape == "square"
+    assert np.array_equal(obs_sq["visual"], obs_again["visual"])
 
 
 class TestSuccessCriterion:

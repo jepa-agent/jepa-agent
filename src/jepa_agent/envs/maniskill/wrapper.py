@@ -18,7 +18,6 @@ with objects momentarily at rest — an approximation shared with the dataset's 
 convention (episodes start at rest).
 """
 
-from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -135,9 +134,3 @@ class ManiSkillAgentEnv(AgentEnv):
         if self._goal_state is None:
             raise RuntimeError(f"{type(self).__name__}: bind_goal() before evaluate()")
         return self._task.eval(self._goal_state, np.asarray(state))
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        if env_info:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no updatable parameters; got {sorted(env_info)}"
-            )

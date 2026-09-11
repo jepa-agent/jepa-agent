@@ -1,8 +1,5 @@
 """Push-T / Push-Obj as an :class:`~jepa_agent.envs.core.AgentEnv`."""
 
-from collections.abc import Mapping
-from typing import Any
-
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
@@ -13,8 +10,8 @@ class PushTAgentEnv(AgentEnv):
     """PushT with the planner-facing interface.
 
     The block geometry (``shape``: T/I/L/Z/square/small_tee/+) and the block,
-    agent, and goal colors are constructor kwargs; the same knobs can be set
-    per sample through :meth:`update_env`. Visual *corruption* is not applied
+    agent, and goal colors are constructor kwargs; the same knobs are per-episode
+    parameters of :meth:`reset`. Visual *corruption* is not applied
     here — it is a sensor-level transform installed by ``make_env`` as a wrapper.
 
     The gymnasium-style sim is COMPOSED at ``.sim``, never inherited: the
@@ -74,17 +71,6 @@ class PushTAgentEnv(AgentEnv):
 
         return generate_state(), generate_state()
 
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        """Per-sample overrides from goal-source data; applied at the next reset."""
-        if "shape" in env_info:
-            self.sim.shape = env_info["shape"]
-        if "color" in env_info:
-            self.sim.color = env_info["color"]
-        if "agent_color" in env_info:
-            self.sim.agent_color = env_info["agent_color"]
-        if "goal_color" in env_info:
-            self.sim.goal_color_override = env_info["goal_color"]
-
     def bind_goal(self, goal_state: np.ndarray) -> None:
         self._goal_state = np.asarray(goal_state, dtype=np.float64)
 
@@ -106,7 +92,27 @@ class PushTAgentEnv(AgentEnv):
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
-    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def reset(
+        self,
+        seed: int,
+        state: np.ndarray,
+        *,
+        shape: str | None = None,
+        color: str | None = None,
+        agent_color: str | None = None,
+        goal_color: str | None = None,
+    ) -> tuple[ObsDict, np.ndarray]:
+        """Per-episode knobs (a dataset trajectory's block shape, an eval-time
+        color override) apply to this reset and stay until set again; ``None``
+        keeps the current setting."""
+        if shape is not None:
+            self.sim.shape = shape
+        if color is not None:
+            self.sim.color = color
+        if agent_color is not None:
+            self.sim.agent_color = agent_color
+        if goal_color is not None:
+            self.sim.goal_color_override = goal_color
         self.sim.seed(seed)
         self.sim.reset_to_state = state
         obs, info = self.sim.reset()

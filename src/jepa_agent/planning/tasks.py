@@ -39,6 +39,12 @@ class PlanTargets:
     state_0: np.ndarray
     state_g: np.ndarray
 
+    params: list[dict[str, Any]]
+    """One mapping per episode of per-episode env knobs, passed to
+    ``env.reset(**params)``: the dataset trajectory's own settings (e.g. a
+    PushObj block shape, a two-room layout) plus any eval-time override, so the
+    targets render under the same world they were sampled from."""
+
     gt_actions: torch.Tensor | None
     """(b, t, frameskip * action_dim) normalized actions that reach the goal,
     when the source knows them (dset/segments); used for debug warm starts."""
@@ -54,6 +60,7 @@ class PlanTargets:
                     "obs_g": self.obs_g,
                     "state_0": self.state_0,
                     "state_g": self.state_g,
+                    "params": self.params,
                     "gt_actions": self.gt_actions,
                     "goal_H": self.goal_H,
                 },
@@ -71,6 +78,7 @@ class PlanTargets:
             obs_g=data["obs_g"],
             state_0=data["state_0"],
             state_g=data["state_g"],
+            params=data.get("params") or [{} for _ in range(len(data["state_0"]))],
             gt_actions=data["gt_actions"],
             goal_H=data["goal_H"],
         )
@@ -109,7 +117,7 @@ def _sample_traj_segment_from_dset(
     states = []
     actions = []
     observations = []
-    env_info = []
+    params = []
 
     # Check if any trajectory is long enough (get_seq_length answers without
     # loading — indexing the dataset decodes every episode's video, twice)
@@ -121,7 +129,7 @@ def _sample_traj_segment_from_dset(
         max_offset = -1
         while max_offset < 0:  # filter out traj that are not long enough
             traj_id = random.randint(0, len(ctx.dset) - 1)
-            obs, act, state, e_info = ctx.dset[traj_id]
+            obs, act, state, traj_params = ctx.dset[traj_id]
             max_offset = obs["visual"].shape[0] - traj_len
         state_np = state.numpy()
         offset = random.randint(0, max_offset)
@@ -131,17 +139,15 @@ def _sample_traj_segment_from_dset(
         actions.append(act)
         states.append(state_np)
         observations.append(obs)
-        env_info.append(e_info)
-    return observations, states, actions, env_info
+        params.append(dict(traj_params))
+    return observations, states, actions, params
 
 
 def _replay_from_dset(ctx: GoalContext, randomize_actions: bool) -> PlanTargets:
     """Replay dataset (or random) actions in the env; endpoints become init/goal."""
-    _observations, states, actions, env_info = _sample_traj_segment_from_dset(
+    _observations, states, actions, params = _sample_traj_segment_from_dset(
         ctx, traj_len=ctx.goal_H + 1
     )
-    ctx.env.update_env(env_info)
-
     init_state = np.array([x[0] for x in states])
     stacked_actions = torch.stack(actions)
     if randomize_actions:
@@ -149,13 +155,14 @@ def _replay_from_dset(ctx: GoalContext, randomize_actions: bool) -> PlanTargets:
     wm_actions = rearrange(stacked_actions, "b (t f) d -> b t (f d)", f=ctx.frameskip)
     exec_actions = ctx.preprocessor.denormalize_actions(stacked_actions)
     # replay the actions in the env; the endpoints become the episode's init and goal
-    obs_0, _ = ctx.env.reset(ctx.eval_seed, init_state)
+    obs_0, _ = ctx.env.reset(ctx.eval_seed, init_state, params)
     obses, replayed = ctx.env.step(exec_actions.numpy())
     return PlanTargets(
         obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
         obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
         state_0=init_state,
         state_g=replayed[:, -1],
+        params=params,
         gt_actions=wm_actions,
         goal_H=ctx.goal_H,
     )
@@ -170,20 +177,20 @@ def from_random_action(ctx: GoalContext) -> PlanTargets:
 
 
 def from_random_state(ctx: GoalContext) -> PlanTargets:
-    """Random init/goal states from the env; dataset only provides env_info."""
-    # update env config from val trajs
-    _observations, _states, _actions, env_info = _sample_traj_segment_from_dset(ctx, traj_len=2)
-    ctx.env.update_env(env_info)
+    """Random init/goal states from the env; the dataset only provides the
+    per-episode params (sampled trajectories' world settings)."""
+    _observations, _states, _actions, params = _sample_traj_segment_from_dset(ctx, traj_len=2)
 
     rand_init_state, rand_goal_state = ctx.env.sample_random_init_goal_states(ctx.eval_seed)
-    obs_0, _state_0 = ctx.env.reset(ctx.eval_seed, rand_init_state)
-    obs_g, _state_g = ctx.env.reset(ctx.eval_seed, rand_goal_state)
+    obs_0, _state_0 = ctx.env.reset(ctx.eval_seed, rand_init_state, params)
+    obs_g, _state_g = ctx.env.reset(ctx.eval_seed, rand_goal_state, params)
 
     return PlanTargets(
         obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
         obs_g={key: np.expand_dims(arr, axis=1) for key, arr in obs_g.items()},
         state_0=rand_init_state,
         state_g=rand_goal_state,
+        params=params,
         gt_actions=None,
         goal_H=ctx.goal_H,
     )
@@ -196,15 +203,15 @@ def from_file(ctx: GoalContext) -> PlanTargets:
     return PlanTargets.load(ctx.goal_file_path)
 
 
-def _apply_color_overrides(env_info: list[dict[str, Any]], overrides: Mapping[str, Any]) -> None:
-    """Force eval-time color overrides for block, agent, and goal into
-    per-sample env_info (keys ``color``/``agent_color``/``goal_color``)."""
+def _apply_color_overrides(params: list[dict[str, Any]], overrides: Mapping[str, Any]) -> None:
+    """Force eval-time color overrides for block, agent, and goal into every
+    episode's params (keys ``color``/``agent_color``/``goal_color``)."""
     block_color = overrides.get("color")
     agent_color = overrides.get("agent_color")
     goal_color = overrides.get("goal_color")
     if not block_color and not agent_color and not goal_color:
         return
-    for ei in env_info:
+    for ei in params:
         if block_color:
             ei["color"] = block_color
         if agent_color:
@@ -236,14 +243,13 @@ def from_segments(ctx: GoalContext) -> PlanTargets:
         init_states = raw_init
     seg_actions = torch.stack([torch.tensor(s["actions"], dtype=torch.float32) for s in chosen])
 
-    env_info = [{"shape": s["shape"]} if "shape" in s else {} for s in chosen]
-    _apply_color_overrides(env_info, ctx.env_kwargs_override or {})
-    ctx.env.update_env(env_info)
+    params: list[dict[str, Any]] = [{"shape": s["shape"]} if "shape" in s else {} for s in chosen]
+    _apply_color_overrides(params, ctx.env_kwargs_override or {})
 
     # PushT/PushObj store actions in pixel-space.
     action_scale = 100.0 if ctx.env_name in ("pusht", "pushobj") else 1.0
     env_actions = seg_actions.numpy() / action_scale
-    obs_0, _ = ctx.env.reset(ctx.eval_seed, init_states)
+    obs_0, _ = ctx.env.reset(ctx.eval_seed, init_states, params)
     obses, replayed = ctx.env.step(env_actions)
 
     # stored = denorm * action_scale, denorm = norm * std + mean
@@ -259,6 +265,7 @@ def from_segments(ctx: GoalContext) -> PlanTargets:
         obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
         state_0=init_states,
         state_g=replayed[:, -1],
+        params=params,
         gt_actions=gt_actions,
         goal_H=goal_H,
     )

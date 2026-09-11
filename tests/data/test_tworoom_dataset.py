@@ -26,7 +26,7 @@ def dataset_dir(tmp_path):
     return tmp_path
 
 
-def test_dataset_shapes_and_env_info(dataset_dir):
+def test_dataset_shapes_and_params(dataset_dir):
     ds = TwoRoomDataset(data_path=str(dataset_dir), normalize_action=False)
     assert len(ds) == N_TRAJ
     assert ds.action_dim == 2 and ds.state_dim == 2 and ds.proprio_dim == 2
@@ -37,9 +37,9 @@ def test_dataset_shapes_and_env_info(dataset_dir):
     assert obs["visual"].max() <= 1.0  # frames stored uint8, served /255
     assert obs["proprio"].shape == (T, 2)
     assert act.shape == (T, 2) and state.shape == (T, 2)
-    # per-trajectory layout for env.update_env
-    assert info["fix_wall_location"].item() == 32
-    assert info["fix_door_location"].item() == 30
+    # per-trajectory layout: the two-room env's reset params
+    assert info["wall_location"].item() == 32
+    assert info["door_location"].item() == 30
 
 
 def test_normalization_stats_from_data(dataset_dir):

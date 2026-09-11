@@ -40,8 +40,14 @@ class _IndexedCalls(gymnasium.Env):
     def bind_goal_batched(self, goal_states: np.ndarray) -> None:
         self._agent_env.bind_goal(goal_states[self._index])
 
-    def reset_batched(self, seeds: Sequence[int], states: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        return self._agent_env.reset(seeds[self._index], states[self._index])
+    def reset_batched(
+        self,
+        seeds: Sequence[int],
+        states: np.ndarray,
+        params: Sequence[Mapping[str, Any]] | None,
+    ) -> tuple[ObsDict, np.ndarray]:
+        mine = {} if params is None else params[self._index]
+        return self._agent_env.reset(seeds[self._index], states[self._index], **mine)
 
     def step_batched(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         return self._agent_env.step(actions[self._index])
@@ -53,9 +59,6 @@ class _IndexedCalls(gymnasium.Env):
         self, seeds: Sequence[int]
     ) -> tuple[np.ndarray, np.ndarray]:
         return self._agent_env.sample_random_init_goal_states(seeds[self._index])
-
-    def update_env_batched(self, env_infos: Sequence[Mapping[str, Any]]) -> None:
-        self._agent_env.update_env(env_infos[self._index])
 
 
 class AsyncVectorAgentEnv(VectorAgentEnv):
@@ -86,8 +89,14 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
     def bind_goal(self, goal_states: np.ndarray) -> None:
         self._call("bind_goal_batched", np.asarray(goal_states))
 
-    def reset(self, seeds: Sequence[int], states: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        results = self._call("reset_batched", list(seeds), states)
+    def reset(
+        self,
+        seeds: Sequence[int],
+        states: np.ndarray,
+        params: Sequence[Mapping[str, Any]] | None = None,
+    ) -> tuple[ObsDict, np.ndarray]:
+        per_env = None if params is None else [dict(p) for p in params]
+        results = self._call("reset_batched", list(seeds), states, per_env)
         return stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
@@ -100,9 +109,6 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
     def sample_random_init_goal_states(self, seeds: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
         pairs = self._call("sample_random_init_goal_states_batched", list(seeds))
         return np.stack([p[0] for p in pairs]), np.stack([p[1] for p in pairs])
-
-    def update_env(self, env_infos: Sequence[Mapping[str, Any]]) -> None:
-        self._call("update_env_batched", list(env_infos))
 
     def sub_env(self, index: int) -> AgentEnv:
         raise NotImplementedError(

@@ -65,9 +65,9 @@ def test_incomplete_env_cannot_be_instantiated() -> None:
         HalfAnEnv()  # type: ignore[abstract]
 
 
-def test_update_env_opt_in() -> None:
-    with pytest.raises(NotImplementedError):
-        ScriptedEnv().update_env({"color": "red"})
+def test_reset_rejects_unknown_params() -> None:
+    with pytest.raises(TypeError, match="shape"):
+        ScriptedEnv().reset(seed=0, state=np.zeros(STATE_DIM), shape="L")  # type: ignore[call-arg]
 
 
 def test_random_task_distribution_opt_in() -> None:

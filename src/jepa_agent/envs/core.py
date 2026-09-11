@@ -79,7 +79,10 @@ class AgentEnv(ABC):
     @abstractmethod
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         """Restore the sim to a controlled state; return the initial (obs, state).
-        Leaves the bound goal alone."""
+        Leaves the bound goal alone. An env with per-episode knobs (PushT's
+        block shape, TwoRoom's wall and door) takes them as keyword-only
+        arguments here, so an unknown knob is a ``TypeError`` and a knob left
+        out keeps its current setting."""
 
     @abstractmethod
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
@@ -97,13 +100,6 @@ class AgentEnv(ABC):
         """A random (init_state, goal_state) pair; opt-in — envs without a random
         task distribution keep this default and raise."""
         raise NotImplementedError(f"{type(self).__name__} has no random task distribution")
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        """Apply per-sample env parameters (from goal-source data) before the
-        next reset; opt-in."""
-        raise NotImplementedError(
-            f"{type(self).__name__} has no per-sample parameters; override update_env to opt in"
-        )
 
     def close(self) -> None:  # noqa: B027 — a deliberate no-op default, not a forgotten override
         """Release simulator resources; a no-op unless overridden."""

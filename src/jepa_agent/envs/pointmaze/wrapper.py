@@ -6,9 +6,6 @@ MJCF build time (the dynamics knobs). No gymnasium surface ->
 ``SyncVectorAgentEnv`` only.
 """
 
-from collections.abc import Mapping
-from typing import Any
-
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
@@ -120,9 +117,6 @@ class PointMazeAgentEnv(AgentEnv):
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        pass  # point maze has no per-sample env parameters
 
     def close(self) -> None:
         self.env.close()

@@ -9,7 +9,6 @@ This env has no gymnasium surface, so it vectorizes with
 subprocess workers would buy nothing).
 """
 
-from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
@@ -22,9 +21,13 @@ from jepa_agent.envs.tworoom.env import DotWallEnv, TwoRoomConfig
 SUCCESS_DIST = 4.5  # pixels, on the raw 65px grid
 
 
+def _as_int(value: Any) -> int:
+    return int(value.item() if hasattr(value, "item") else value)
+
+
 class TwoRoomAgentEnv(AgentEnv):
     """``wall_location`` / ``door_location`` are the layout knobs (pixels on the
-    raw grid); the same two can be set per sample through :meth:`update_env`."""
+    raw grid); the same two are per-episode parameters of :meth:`reset`."""
 
     def __init__(
         self,
@@ -60,7 +63,25 @@ class TwoRoomAgentEnv(AgentEnv):
     def bind_goal(self, goal_state: np.ndarray) -> None:
         self._goal_state = np.asarray(goal_state, dtype=np.float64)
 
-    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def reset(
+        self,
+        seed: int,
+        state: np.ndarray,
+        *,
+        wall_location: Any | None = None,
+        door_location: Any | None = None,
+    ) -> tuple[ObsDict, np.ndarray]:
+        """Per-episode layout (the dataset's per-trajectory wall and door; ints
+        or 0-d tensors). A knob left ``None`` keeps its current value."""
+        if wall_location is not None or door_location is not None:
+            self.env.set_layout(
+                wall_location=(
+                    int(self.env.wall_x.item()) if wall_location is None else _as_int(wall_location)
+                ),
+                door_location=(
+                    int(self.env.hole_y.item()) if door_location is None else _as_int(door_location)
+                ),
+            )
         self.env.seed(seed)
         self.env.set_init_state(state)
         obs, state_0 = self.env.reset()
@@ -81,16 +102,3 @@ class TwoRoomAgentEnv(AgentEnv):
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        """Per-sample layout from goal sources: move the wall and door."""
-        if "fix_wall_location" not in env_info and "fix_door_location" not in env_info:
-            return
-
-        def as_int(value: Any) -> int:
-            return int(value.item() if hasattr(value, "item") else value)
-
-        self.env.set_layout(
-            wall_location=as_int(env_info["fix_wall_location"]),
-            door_location=as_int(env_info["fix_door_location"]),
-        )

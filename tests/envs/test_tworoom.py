@@ -101,14 +101,16 @@ def test_sample_random_states_cross_the_wall(env):
     assert np.array_equal(init, init2)
 
 
-def test_update_env_moves_layout(env):
-    obs_before, _ = env.reset(seed=0, state=np.array([15.0, 15.0]))
-    env.update_env({"fix_wall_location": torch.tensor(45), "fix_door_location": 12})
+def test_reset_params_move_the_layout(env):
+    start = np.array([15.0, 15.0])
+    obs_before, _ = env.reset(seed=0, state=start)
+    obs_after, _ = env.reset(seed=0, state=start, wall_location=torch.tensor(45), door_location=12)
     assert env.env.wall_x.item() == 45 and env.env.hole_y.item() == 12
-    obs_after, _ = env.reset(seed=0, state=np.array([15.0, 15.0]))
     assert not np.array_equal(obs_before["visual"], obs_after["visual"])
-    env.update_env({})  # empty per-sample info is a no-op
+    env.reset(seed=0, state=start)  # no params: the layout stays
     assert env.env.wall_x.item() == 45
+    env.reset(seed=0, state=start, door_location=20)  # one knob alone moves only that one
+    assert env.env.wall_x.item() == 45 and env.env.hole_y.item() == 20
 
 
 def test_layout_kwargs_at_construction():

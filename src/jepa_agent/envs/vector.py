@@ -28,8 +28,14 @@ class VectorAgentEnv(ABC):
         """(B, S) target states, one per member env."""
 
     @abstractmethod
-    def reset(self, seeds: Sequence[int], states: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        """Restore every member; return (obs (B, ...), states (B, S))."""
+    def reset(
+        self,
+        seeds: Sequence[int],
+        states: np.ndarray,
+        params: Sequence[Mapping[str, Any]] | None = None,
+    ) -> tuple[ObsDict, np.ndarray]:
+        """Restore every member, each under its own ``params`` mapping (default:
+        none); return (obs (B, ...), states (B, S))."""
 
     @abstractmethod
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
@@ -44,9 +50,6 @@ class VectorAgentEnv(ABC):
     def sample_random_init_goal_states(
         self, seeds: Sequence[int]
     ) -> tuple[np.ndarray, np.ndarray]: ...
-
-    @abstractmethod
-    def update_env(self, env_infos: Sequence[Mapping[str, Any]]) -> None: ...
 
     @abstractmethod
     def sub_env(self, index: int) -> AgentEnv:
@@ -87,8 +90,8 @@ class _SubEnvView(AgentEnv):
     def bind_goal(self, goal_state: np.ndarray) -> None:
         self.env.bind_goal(goal_state)
 
-    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        return self.env.reset(seed, state)
+    def reset(self, seed: int, state: np.ndarray, **params: Any) -> tuple[ObsDict, np.ndarray]:
+        return self.env.reset(seed, state, **params)
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         return self.env.step(actions)
@@ -98,9 +101,6 @@ class _SubEnvView(AgentEnv):
 
     def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
         return self.env.sample_random_init_goal_states(seed)
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        self.env.update_env(env_info)
 
     def close(self) -> None:
         self.env.close()
@@ -123,8 +123,17 @@ class SyncVectorAgentEnv(VectorAgentEnv):
         for env, goal in zip(self.envs, goal_states, strict=True):
             env.bind_goal(goal)
 
-    def reset(self, seeds: Sequence[int], states: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        results = [env.reset(s, st) for env, s, st in zip(self.envs, seeds, states, strict=True)]
+    def reset(
+        self,
+        seeds: Sequence[int],
+        states: np.ndarray,
+        params: Sequence[Mapping[str, Any]] | None = None,
+    ) -> tuple[ObsDict, np.ndarray]:
+        per_env = params if params is not None else [{}] * len(self.envs)
+        results = [
+            env.reset(s, st, **p)
+            for env, s, st, p in zip(self.envs, seeds, states, per_env, strict=True)
+        ]
         return stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
@@ -141,10 +150,6 @@ class SyncVectorAgentEnv(VectorAgentEnv):
             env.sample_random_init_goal_states(s) for env, s in zip(self.envs, seeds, strict=True)
         ]
         return np.stack([p[0] for p in pairs]), np.stack([p[1] for p in pairs])
-
-    def update_env(self, env_infos: Sequence[Mapping[str, Any]]) -> None:
-        for env, info in zip(self.envs, env_infos, strict=True):
-            env.update_env(info)
 
     def sub_env(self, index: int) -> AgentEnv:
         return _SubEnvView(self.envs[index])

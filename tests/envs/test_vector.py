@@ -90,8 +90,9 @@ def test_async_equals_sync(sync_env, async_env):
 
     rng = np.random.RandomState(0)
     actions = rng.uniform(-0.5, 0.5, size=(N, 5, 2))
-    sync_env.reset(SEEDS, inits)
-    async_env.reset(SEEDS, inits)
+    params = [{"shape": "L"}, {"shape": "T"}, {"shape": "Z"}]  # per-row, so the shim must slice
+    sync_env.reset(SEEDS, inits, params)
+    async_env.reset(SEEDS, inits, params)
     obs_s, states_s = sync_env.step(actions)
     obs_a, states_a = async_env.step(actions)
     assert np.array_equal(states_s, states_a)
@@ -111,6 +112,7 @@ def test_envs_actually_differ_across_indices(sync_env):
     assert not np.array_equal(inits[0], inits[1])
 
 
-def test_update_env_per_index(sync_env):
-    sync_env.update_env([{"shape": "L"}, {"shape": "Z"}, {"shape": "T"}])
+def test_reset_applies_per_index_params(sync_env):
+    inits, _ = sync_env.sample_random_init_goal_states(SEEDS)
+    sync_env.reset(SEEDS, inits, [{"shape": "L"}, {"shape": "Z"}, {"shape": "T"}])
     assert [e.sim.shape for e in sync_env.envs] == ["L", "Z", "T"]

@@ -270,7 +270,7 @@ class PlanningSession:
         """One episode over the full vector env."""
         self.agent.initial_warm_start = warm_start
         self.env.bind_goal(self.targets.state_g)
-        self.env.reset(self.eval_seed, self.targets.state_0)
+        self.env.reset(self.eval_seed, self.targets.state_0, self.targets.params)
         return run_episode(
             self.agent,
             self.env,
@@ -287,7 +287,11 @@ class PlanningSession:
         sub = self.env.sub_env(index)
         env_i = SyncVectorAgentEnv([lambda: sub])
         env_i.bind_goal(self.targets.state_g[index : index + 1])
-        env_i.reset([self.eval_seed[index]], self.targets.state_0[index : index + 1])
+        env_i.reset(
+            [self.eval_seed[index]],
+            self.targets.state_0[index : index + 1],
+            self.targets.params[index : index + 1],
+        )
         self.planner.logging_suffix = f"_s{index}"
         self.agent.initial_warm_start = (
             warm_start[index : index + 1] if warm_start is not None else None

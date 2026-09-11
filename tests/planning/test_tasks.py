@@ -66,9 +66,10 @@ def test_from_dset_shapes_and_replay(env):
     assert_reachability(targets)
     # goal obs is the endpoint of the env replay
     assert np.allclose(targets.obs_g["proprio"][:, 0], targets.state_g, atol=1e-5)
-    # env_info from the dataset reached every member env
+    # the dataset's per-trajectory params reached every member env's reset, and ride on the targets
     for member in env.envs:
-        assert member.env_infos and "shape" in member.env_infos[-1]
+        assert member.reset_params and "shape" in member.reset_params[-1]
+    assert len(targets.params) == N_EVALS and all("shape" in p for p in targets.params)
 
 
 def test_from_dset_rng_determinism(env):
@@ -117,6 +118,7 @@ def test_from_file_round_trip(env, tmp_path):
     assert np.array_equal(loaded.obs_g["visual"], targets.obs_g["visual"])
     assert torch.equal(loaded.gt_actions, targets.gt_actions)
     assert loaded.goal_H == targets.goal_H
+    assert loaded.params == targets.params
 
 
 def test_from_file_requires_path(env):
@@ -149,9 +151,9 @@ def test_from_segments(env, tmp_path):
     assert targets.gt_actions is not None
     assert targets.gt_actions.shape == (N_EVALS, traj_len // FRAMESKIP, FRAMESKIP * 2)
     assert_reachability(targets)
-    # color overrides folded into per-sample env_info
+    # color overrides folded into every episode's reset params
     for member in env.envs:
-        info = member.env_infos[-1]
+        info = member.reset_params[-1]
         assert info["color"] == "red"
         assert info["goal_color"] == "green"
         assert info["shape"].startswith("seg_")

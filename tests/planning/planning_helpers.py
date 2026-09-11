@@ -38,7 +38,7 @@ class DummyAgentEnv(AgentEnv):
     def __init__(self):
         self._pos = np.zeros(STATE_DIM)
         self._goal = None
-        self.env_infos: list[dict] = []  # records update_env payloads
+        self.reset_params: list[dict] = []  # records the params of every reset
 
     def _obs(self):
         visual = np.zeros((RENDER, RENDER, 3), dtype=np.uint8)
@@ -53,7 +53,8 @@ class DummyAgentEnv(AgentEnv):
     def bind_goal(self, goal_state):
         self._goal = np.asarray(goal_state, dtype=np.float64)
 
-    def reset(self, seed, state):
+    def reset(self, seed, state, **params):
+        self.reset_params.append(dict(params))
         self._pos = np.asarray(state, dtype=np.float64).copy()
         return self._obs(), self._pos.copy()
 
@@ -70,9 +71,6 @@ class DummyAgentEnv(AgentEnv):
             raise RuntimeError("DummyAgentEnv: bind_goal() before evaluate()")
         dist = float(np.linalg.norm(self._goal - np.asarray(state)))
         return EvalResult(success=dist < SUCCESS_DIST, metrics={"state_dist": dist})
-
-    def update_env(self, env_info):
-        self.env_infos.append(dict(env_info))
 
 
 class LinearWorldModel(nn.Module):
@@ -222,7 +220,7 @@ class ScriptedSubPlanner(BasePlanner):
 
 class DummyDset:
     """Trajectory dataset matching the goals-module contract:
-    dset[i] -> (obs, act, state, env_info) with normalized torch actions,
+    dset[i] -> (obs, act, state, params) with normalized torch actions,
     plus get_seq_length (used for the cheap length check)."""
 
     def get_seq_length(self, idx):
