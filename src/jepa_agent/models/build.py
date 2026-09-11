@@ -13,7 +13,7 @@ from typing import Any
 import hydra
 from omegaconf import DictConfig
 
-from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor
+from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor, freeze
 from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.models.objectives.base import Objective
@@ -89,13 +89,31 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
 
     objective: Objective = hydra.utils.instantiate(cfg.objective, _convert_="all")
 
+    # The train_* flags become requires_grad here, where the encoder's layout is
+    # known: train_encoder is the visual encoder; the proprio tokenizer trains
+    # with the action tokenizer under train_action_encoder, as it always has.
+    if not cfg.train_encoder:
+        freeze(visual)
+    if not cfg.train_action_encoder:
+        freeze(action_encoder)
+        if proprio is not None:
+            freeze(proprio)
+    if not cfg.train_predictor:
+        freeze(predictor)
+
+    log.info(
+        "world model: encoder=%s predictor=%s(num_hist=%d, num_pred=%d) heads=%s objective=%s",
+        type(visual).__name__,
+        type(predictor).__name__,
+        predictor.num_hist,
+        predictor.num_pred,
+        {n: type(h).__name__ for n, h in heads.items()} or "none",
+        {n: type(t).__name__ for n, t in objective.terms()},
+    )
     return JEPAWorldModel(
         encoder=encoder,
         action_encoder=action_encoder,
         predictor=predictor,
         heads=heads,
         objective=objective,
-        train_encoder=bool(cfg.train_encoder),
-        train_action_encoder=bool(cfg.train_action_encoder),
-        train_predictor=bool(cfg.train_predictor),
     )

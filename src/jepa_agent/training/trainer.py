@@ -11,11 +11,11 @@ Multi-GPU runs go through ``accelerate launch``; this class never touches SLURM
 or process groups itself. Paths (``checkpoints/``, plot dirs) are relative to
 the current working directory — entry points chdir into their run directory.
 
-Step gating preserved from the original training code:
+Which parameters train is decided by ``requires_grad``: ``build_jepa_wm``
+applies the ``train_*`` config flags and heads their ``trainable`` flag before
+the trainer sees the model. Optimizers exist only for components with
+trainable parameters, so a frozen component simply has none.
 
-- the encoder optimizer steps only when ``train_encoder``;
-- the predictor optimizer steps only when ``train_predictor``, the
-  action/proprio tokenizer optimizer only when ``train_action_encoder``;
 - the loss terms that read the ``decoder`` head are disabled before
   ``decoder_start_epoch`` (the step neither decodes nor scores
   reconstructions) and enabled from then on, whether or not the head is
@@ -26,11 +26,10 @@ Step gating preserved from the original training code:
   every iteration.
 """
 
-import itertools
 import logging
 import random
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +39,7 @@ import torch
 from accelerate import Accelerator
 from accelerate.utils import DistributedDataParallelKwargs
 from omegaconf import DictConfig, OmegaConf
+from torch import nn
 from tqdm import tqdm
 
 from jepa_agent.models.base import Modality
@@ -64,11 +64,15 @@ def seed_everything(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def _trainable(*modules: nn.Module | None) -> list[torch.nn.Parameter]:
+    return [p for m in modules if m is not None for p in m.parameters() if p.requires_grad]
+
+
 def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torch.optim.Optimizer]:
-    """Per-component optimizers: visual encoder Adam / predictor AdamW /
-    action+proprio tokenizers AdamW / one Adam per trainable head / Adam for
-    objective parameters. The trainer steps each one only when its component
-    is trainable this epoch, and every state_dict is checkpointed.
+    """Per-component optimizers over the parameters that require gradients:
+    visual encoder Adam / predictor AdamW / action+proprio tokenizers AdamW /
+    one Adam per head / Adam for objective parameters. A component with nothing
+    trainable gets no optimizer. Every state_dict is checkpointed.
 
     The proprio tokenizer lives inside the observation encoder but trains with
     the action tokenizer, at ``action_encoder_lr``, as it always has.
@@ -76,27 +80,28 @@ def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torc
     encoder_lr = training_cfg.encoder_lr
     visual = getattr(model.encoder, "visual", model.encoder)
     proprio = getattr(model.encoder, "proprio", None)
-    optimizers: dict[str, torch.optim.Optimizer] = {
-        "encoder": torch.optim.Adam(visual.parameters(), lr=encoder_lr),
-        "predictor": torch.optim.AdamW(model.predictor.parameters(), lr=training_cfg.predictor_lr),
-        "action_proprio": torch.optim.AdamW(
-            itertools.chain(
-                model.action_encoder.parameters(),
-                proprio.parameters() if proprio is not None else [],
-            ),
-            lr=training_cfg.action_encoder_lr,
-        ),
-    }
     head_lr = getattr(training_cfg, "head_lr", None) or {}
-    for name, head in model.heads.items():
-        if head.trainable:
-            optimizers[name] = torch.optim.Adam(head.parameters(), lr=head_lr.get(name, encoder_lr))
-    objective_params = list(model.objective.parameters())
-    if objective_params:
-        optimizers["objective"] = torch.optim.Adam(
-            objective_params, lr=getattr(training_cfg, "objective_lr", encoder_lr)
-        )
-    return optimizers
+    groups: list[tuple[str, Callable[..., torch.optim.Optimizer], list[nn.Parameter], float]] = [
+        ("encoder", torch.optim.Adam, _trainable(visual), encoder_lr),
+        ("predictor", torch.optim.AdamW, _trainable(model.predictor), training_cfg.predictor_lr),
+        (
+            "action_proprio",
+            torch.optim.AdamW,
+            _trainable(model.action_encoder, proprio),
+            training_cfg.action_encoder_lr,
+        ),
+        *[
+            (name, torch.optim.Adam, _trainable(head), head_lr.get(name, encoder_lr))
+            for name, head in model.heads.items()
+        ],
+        (
+            "objective",
+            torch.optim.Adam,
+            _trainable(model.objective),
+            getattr(training_cfg, "objective_lr", encoder_lr),
+        ),
+    ]
+    return {name: cls(params, lr=lr) for name, cls, params, lr in groups if params}
 
 
 class MetricAccumulator:
@@ -340,19 +345,8 @@ class Trainer:
         return {key: value.mean().item() for key, value in gathered.items()}
 
     def _active_optimizers(self, decoder_active: bool) -> list[str]:
-        active = []
-        if self.wm.train_encoder:
-            active.append("encoder")
-        if self.wm.train_predictor:
-            active.append("predictor")
-        if self.wm.train_action_encoder:
-            active.append("action_proprio")
-        for name in self.wm.heads:
-            if name in self.optimizers and (name != DECODER or decoder_active):
-                active.append(name)
-        if "objective" in self.optimizers:
-            active.append("objective")
-        return active
+        """Every optimizer steps, except the decoder's before its start epoch."""
+        return [name for name in self.optimizers if name != DECODER or decoder_active]
 
     def _step_optimizers(self, loss: torch.Tensor, decoder_active: bool) -> None:
         for opt in self.optimizers.values():

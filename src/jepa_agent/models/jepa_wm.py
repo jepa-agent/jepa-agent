@@ -8,17 +8,14 @@ and hand every tensor to the objective, which is a weighted sum of loss terms
 from ``encoder.split``.
 """
 
-import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 import torch
 from torch import nn
 
-from jepa_agent.models.base import Encoder, Head, Modality, Predictor
+from jepa_agent.models.base import Encoder, Head, Modality, Predictor, freeze
 from jepa_agent.models.objectives.base import LossContext, Objective
-
-log = logging.getLogger(__name__)
 
 _CORE = ("encoder", "action_encoder", "predictor", "objective")
 
@@ -31,9 +28,30 @@ class JEPAWorldModelOutput:
     z_pred: torch.Tensor  # (b, num_hist, p, d) one-step predictions from the history
 
 
-def _freeze(module: nn.Module) -> None:
-    for param in module.parameters():
-        param.requires_grad = False
+def _check_wiring(encoder: Encoder, heads: Mapping[str, Head], objective: Objective) -> None:
+    """Fail at construction for what DDP or the first forward would fail on later."""
+    terms = list(objective.terms())
+    clashes = set(heads) & set(_CORE)
+    missing = {n: t.head for n, t in terms if t.head is not None and t.head not in heads}
+    unknown = {n: t.modality for n, t in terms if t.modality not in (None, *encoder.modalities)}
+    unscored = {n for n, h in heads.items() if h.trainable} - objective.required_heads
+    if clashes:
+        raise ValueError(f"head names clash with core components: {sorted(clashes)}")
+    if missing:
+        raise ValueError(
+            f"objective terms read heads the model does not have: {missing}; "
+            f"available heads: {sorted(heads)}"
+        )
+    if unknown:
+        raise ValueError(
+            f"objective terms read modalities the encoder does not produce: {unknown}; "
+            f"encoder produces {encoder.modalities}"
+        )
+    if unscored:  # never receive a gradient; DDP's reducer raises on them at the first backward
+        raise ValueError(
+            f"trainable heads {sorted(unscored)} are read by no loss term; set "
+            "trainable: false to keep them for inference only, or add a term that reads them"
+        )
 
 
 class JEPAWorldModel(nn.Module):
@@ -43,11 +61,10 @@ class JEPAWorldModel(nn.Module):
     ``heads``, ``objective``) are a stable contract: checkpoint components map
     onto them, and test-time adaptation reaches parameters through them.
 
-    ``train_encoder`` governs the visual encoder; the proprio tokenizer inside
-    the observation encoder trains with the action tokenizer under
-    ``train_action_encoder``, as it always has. Heads carry their own
-    ``trainable`` flag. A flag that is off freezes the parameters, so DDP and
-    the optimizers never see them.
+    Which parameters train is decided before composition: ``requires_grad`` is
+    the single source of truth, set by :func:`~jepa_agent.models.build.build_jepa_wm`
+    from the ``train_*`` config flags (it knows the encoder's layout) and here
+    for heads whose ``trainable`` flag is off.
     """
 
     def __init__(
@@ -58,81 +75,19 @@ class JEPAWorldModel(nn.Module):
         predictor: Predictor,
         objective: Objective,
         heads: Mapping[str, Head] | None = None,
-        train_encoder: bool = True,
-        train_action_encoder: bool = True,
-        train_predictor: bool = True,
     ) -> None:
         super().__init__()
         self.encoder = encoder
         self.action_encoder = action_encoder
         self.predictor = predictor
-        heads_typed: dict[str, Head] = dict(heads or {})
-        self.heads = nn.ModuleDict(heads_typed)
         self.objective = objective
-        self.train_encoder = train_encoder
-        self.train_action_encoder = train_action_encoder
-        self.train_predictor = train_predictor
-
-        self.num_hist: int = predictor.num_hist
+        self.heads = nn.ModuleDict(dict(heads or {}))
+        self.num_hist: int = predictor.num_hist  # plain ints, readable through a DDP wrapper
         self.num_pred: int = predictor.num_pred
-
-        clashes = set(self.heads) & set(_CORE)
-        if clashes:
-            raise ValueError(f"head names clash with core components: {sorted(clashes)}")
-        missing = {
-            name: term.head
-            for name, term in objective.terms()
-            if term.head is not None and term.head not in self.heads
-        }
-        if missing:
-            raise ValueError(
-                f"objective terms read heads the model does not have: {missing}; "
-                f"available heads: {sorted(self.heads)}"
-            )
-        unknown = {
-            name: term.modality
-            for name, term in objective.terms()
-            if term.modality is not None and term.modality not in encoder.modalities
-        }
-        if unknown:
-            raise ValueError(
-                f"objective terms read modalities the encoder does not produce: {unknown}; "
-                f"encoder produces {encoder.modalities}"
-            )
-        unused = {
-            name for name, head in heads_typed.items() if head.trainable
-        } - objective.required_heads
-        if unused:
-            # Unscored trainable parameters never receive a gradient, and DDP's
-            # reducer raises on them at the first backward.
-            raise ValueError(
-                f"trainable heads {sorted(unused)} are read by no loss term; set "
-                "trainable: false to keep them for inference only, or add a term that "
-                "reads them"
-            )
-
-        if not train_encoder:
-            _freeze(getattr(encoder, "visual", encoder))
-        if not train_action_encoder:
-            _freeze(action_encoder)
-            proprio = getattr(encoder, "proprio", None)
-            if proprio is not None:
-                _freeze(proprio)
-        if not train_predictor:
-            _freeze(predictor)
-        for head in heads_typed.values():
+        _check_wiring(encoder, dict(heads or {}), objective)
+        for head in (heads or {}).values():
             if not head.trainable:
-                _freeze(head)
-
-        log.info("encoder: %s", type(encoder).__name__)
-        log.info(
-            "predictor: %s (num_hist=%d, num_pred=%d)",
-            type(predictor).__name__,
-            self.num_hist,
-            self.num_pred,
-        )
-        log.info("heads: %s", {n: type(h).__name__ for n, h in heads_typed.items()} or "none")
-        log.info("objective: %s", {n: type(t).__name__ for n, t in objective.terms()})
+                freeze(head)
 
     # -- inference surface ------------------------------------------------
 

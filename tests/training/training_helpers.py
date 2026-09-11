@@ -124,3 +124,30 @@ def load_synthetic_dataset(
         "valid": TrajSlicerDataset(val, num_frames, frameskip),
     }
     return slicers, {"train": train, "valid": val}
+
+
+def smoke_train_cfg(*overrides):
+    """The `train` config on the smoke encoder/decoder, for factory- and trainer-level tests."""
+    from hydra import compose, initialize_config_module
+    from omegaconf import open_dict
+
+    base = [
+        "model.image_size=32",
+        "model.predictor.num_hist=2",
+        "model.predictor.num_pred=1",
+        "model.predictor.depth=1",
+        "model.predictor.heads=2",
+        "model.predictor.mlp_dim=16",
+        "model.action_emb_dim=4",
+        "model.proprio_emb_dim=3",
+    ]
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(config_name="train", overrides=[*base, *overrides])
+    with open_dict(cfg):
+        cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
+        if cfg.model.get("heads") and cfg.model.heads.get("decoder"):
+            cfg.model.heads.decoder = {
+                "_target_": "training_helpers.SmokeDecoder",
+                "trainable": bool(cfg.model.heads.decoder.get("trainable", True)),
+            }
+    return cfg

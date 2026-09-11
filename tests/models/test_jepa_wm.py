@@ -255,23 +255,11 @@ def test_disabled_terms_are_skipped():
     assert torch.allclose(out.loss, out.logs["pred_mse"] + out.logs["var"] + out.logs["covar"])
 
 
-def test_trainable_flags_freeze_parameters():
+def test_frozen_heads_have_no_trainable_parameters():
     wm = make_world_model(
-        train_encoder=False,
-        train_predictor=False,
         heads={"agg": MLPPoolHead(num_tokens=PATCHES, in_dim=EMB, out_dim=6, trainable=False)},
         losses={"curv": Curv(head="agg")},
     )
-    assert not any(p.requires_grad for p in wm.encoder.visual.parameters())
-    assert all(p.requires_grad for p in wm.encoder.proprio.parameters())  # follows the action flag
-    assert not any(p.requires_grad for p in wm.predictor.parameters())
     assert not any(p.requires_grad for p in wm.heads["agg"].parameters())
-    assert all(p.requires_grad for p in wm.action_encoder.parameters())
     assert all(p.requires_grad for p in wm.heads["decoder"].parameters())
-
-
-def test_action_flag_freezes_both_tokenizers():
-    wm = make_world_model(train_action_encoder=False)
-    assert not any(p.requires_grad for p in wm.action_encoder.parameters())
-    assert not any(p.requires_grad for p in wm.encoder.proprio.parameters())
-    assert all(p.requires_grad for p in wm.encoder.visual.parameters())
+    assert all(p.requires_grad for p in wm.encoder.parameters())

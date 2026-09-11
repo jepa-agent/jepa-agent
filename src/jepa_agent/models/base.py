@@ -27,6 +27,12 @@ import torch
 from torch import nn
 
 
+def freeze(module: nn.Module) -> None:
+    """Turn off ``requires_grad`` on every parameter: optimizers and DDP then never see them."""
+    for param in module.parameters():
+        param.requires_grad = False
+
+
 class Modality(StrEnum):
     """Keys of observation and latent dicts. ``StrEnum`` members hash and
     compare equal to their string values, so ``obs[Modality.VISUAL]`` reads the

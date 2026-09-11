@@ -177,3 +177,15 @@ def test_decoder_terms_follow_the_schedule_not_the_trainable_flag(tmp_path, monk
     later._gate_decoder_terms(later.decoder_active())
     assert later.wm.objective.term("recon_mse").enabled
     assert "decoder" in later._active_optimizers(later.decoder_active())
+
+
+def test_frozen_components_get_no_optimizer(tmp_path, monkeypatch):
+    """requires_grad decides: a frozen predictor has no optimizer and its weights hold."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["model.train_predictor=false"]))
+    assert set(trainer.optimizers) == {"encoder", "action_proprio"}
+    before = [p.detach().clone() for p in trainer.wm.predictor.parameters()]
+    trainer.run()
+    assert all(
+        torch.equal(p, b) for p, b in zip(trainer.wm.predictor.parameters(), before, strict=True)
+    )

@@ -71,7 +71,9 @@ class JEPAWorldModel(nn.Module):
     heads: nn.ModuleDict[str, Head]                   # {"decoder", "agg", ...}, any subset
     objective: Objective
     num_hist: int; num_pred: int                      # copied from the predictor at init
-    train_encoder / train_action_encoder / train_predictor    # visual | action + proprio tokenizers | predictor; heads carry their own flag
+    # which parameters train is requires_grad, set before composition: build_jepa_wm applies the
+    # train_encoder / train_action_encoder / train_predictor config flags (visual | action + proprio
+    # tokenizers | predictor); a head with trainable=False is frozen here
 
     def encode(self, obs) -> z                                # (b, t, p, d), observation only
     def predict(self, z, act) -> z_next                       # predictor(z, action_encoder(act))

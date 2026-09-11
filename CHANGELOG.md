@@ -51,8 +51,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     stacks still load. The trainer's decoder gate follows
     `decoder_start_epoch` only, so a frozen decoder keeps its loss terms.
     `train_encoder: false` freezes the visual encoder only; the proprio
-    tokenizer follows `train_action_encoder`. The head factory passes
-    `projector_cfg` only to decoders that take it.
+    tokenizer follows `train_action_encoder`. The flags are applied by
+    `build_jepa_wm` (which knows the encoder's layout) by setting
+    `requires_grad`; `JEPAWorldModel` no longer takes them, and the trainer
+    builds optimizers only over parameters that require gradients. The head
+    factory passes `projector_cfg` only to decoders that take it.
   - Consumers: `encode(obs)` (no actions), `rollout` returns the latent
     tensor, per-modality views come from `wm.encoder.split(z)`;
     `encoder.modalities` lists the views it returns, and a term naming any
