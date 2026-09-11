@@ -16,9 +16,12 @@ Step gating preserved from the original training code:
 - the encoder optimizer steps only when ``train_encoder``;
 - the predictor optimizer steps only when ``train_predictor``, the
   action/proprio tokenizer optimizer only when ``train_action_encoder``;
-- the ``decoder`` head steps only from ``decoder_start_epoch`` on, and the
-  loss terms that read it are disabled before then (so the step neither
-  decodes nor scores reconstructions);
+- the loss terms that read the ``decoder`` head are disabled before
+  ``decoder_start_epoch`` (the step neither decodes nor scores
+  reconstructions) and enabled from then on, whether or not the head is
+  trainable: a frozen decoder still scores, and an attached term still trains
+  the representation through it. The head's optimizer, which exists only for
+  a trainable head, steps from that epoch on;
 - every other trainable head, and the objective's own parameters, step
   every iteration.
 """
@@ -259,17 +262,15 @@ class Trainer:
     def has_decoder(self) -> bool:
         return DECODER in self.wm.heads
 
-    def decoder_training_active(self) -> bool:
-        return (
-            self.has_decoder
-            and self.wm.heads[DECODER].trainable
-            and self.epoch >= self.decoder_start_epoch
-        )
+    def decoder_active(self) -> bool:
+        """The decoder is scored (and, when trainable, stepped) from ``decoder_start_epoch`` on."""
+        return self.has_decoder and self.epoch >= self.decoder_start_epoch
 
     def _gate_decoder_terms(self, active: bool) -> None:
         """Before ``decoder_start_epoch`` the decoder is neither trained nor
         scored: the terms reading it are switched off, so the step skips the
-        decode entirely (and the total loss excludes reconstruction)."""
+        decode entirely (and the total loss excludes reconstruction). The gate
+        follows the schedule only; a frozen decoder keeps its terms."""
         for _name, term in self.wm.objective.terms():
             if term.head == DECODER:
                 term.enabled = active
@@ -312,7 +313,7 @@ class Trainer:
                 log.info(
                     "Epoch %s decoder_active=%s (decoder_start_epoch=%s)",
                     epoch,
-                    self.decoder_training_active(),
+                    self.decoder_active(),
                     self.decoder_start_epoch,
                 )
             self.accelerator.wait_for_everyone()
@@ -365,7 +366,7 @@ class Trainer:
         for i, (obs, act, _state) in enumerate(
             tqdm(self.dataloaders["train"], desc=f"Epoch {self.epoch} Train")
         ):
-            decoder_active = self.decoder_training_active()
+            decoder_active = self.decoder_active()
             self._gate_decoder_terms(decoder_active)
             self.model.train()
             out = self.model(obs, act)
@@ -415,7 +416,7 @@ class Trainer:
 
     @torch.no_grad()
     def val_epoch(self) -> None:
-        decoder_active = self.decoder_training_active()
+        decoder_active = self.decoder_active()
         self._gate_decoder_terms(decoder_active)
         self.model.eval()
 

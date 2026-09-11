@@ -40,7 +40,11 @@ def make_cfg(extra_overrides=(), decoder=False):
     with open_dict(cfg):
         cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
         if decoder:
-            cfg.model.heads.decoder = {"_target_": "training_helpers.SmokeDecoder"}
+            trainable = bool(cfg.model.heads.decoder.get("trainable", True))
+            cfg.model.heads.decoder = {
+                "_target_": "training_helpers.SmokeDecoder",
+                "trainable": trainable,
+            }
         cfg.dataset = {"_target_": "training_helpers.load_synthetic_dataset"}
     return cfg
 
@@ -104,7 +108,7 @@ def test_trainer_decoder_epoch_gating(tmp_path, monkeypatch):
     decoder_before = [p.detach().clone() for p in trainer.wm.heads["decoder"].parameters()]
     trainer.run()
 
-    assert not trainer.decoder_training_active()
+    assert not trainer.decoder_active()
     assert all(
         torch.equal(p, b)
         for p, b in zip(trainer.wm.heads["decoder"].parameters(), decoder_before, strict=True)
@@ -141,3 +145,35 @@ def test_trainer_steps_change_trainable_params(tmp_path, monkeypatch):
         not torch.equal(p, b)
         for p, b in zip(trainer.wm.encoder.parameters(), enc_before, strict=True)
     )
+
+
+def test_decoder_terms_follow_the_schedule_not_the_trainable_flag(tmp_path, monkeypatch):
+    """A frozen decoder keeps its terms (an attached term trains the representation
+    through it); before decoder_start_epoch the terms are off for any decoder."""
+    monkeypatch.chdir(tmp_path)
+    frozen = Trainer(
+        make_cfg(
+            [
+                "model.heads.decoder.trainable=false",
+                "model.objective.losses.recon_mse.detach=false",
+            ],
+            decoder=True,
+        )
+    )
+    assert "decoder" not in frozen.optimizers  # nothing to step
+    frozen.run()  # one epoch, decoder_start_epoch=1
+    assert frozen.decoder_active()
+    assert frozen.wm.objective.term("recon_mse").enabled
+    assert "decoder" not in frozen._active_optimizers(frozen.decoder_active())
+    assert Path("checkpoints/model_1.pt").exists()
+
+    (tmp_path / "later").mkdir()
+    monkeypatch.chdir(tmp_path / "later")
+    later = Trainer(make_cfg(["training.decoder_start_epoch=2"], decoder=True))
+    later.epoch = 1
+    later._gate_decoder_terms(later.decoder_active())
+    assert not later.wm.objective.term("recon_mse").enabled
+    later.epoch = 2
+    later._gate_decoder_terms(later.decoder_active())
+    assert later.wm.objective.term("recon_mse").enabled
+    assert "decoder" in later._active_optimizers(later.decoder_active())

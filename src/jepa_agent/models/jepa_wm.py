@@ -42,6 +42,12 @@ class JEPAWorldModel(nn.Module):
     Submodule attribute names (``encoder``, ``action_encoder``, ``predictor``,
     ``heads``, ``objective``) are a stable contract: checkpoint components map
     onto them, and test-time adaptation reaches parameters through them.
+
+    ``train_encoder`` governs the visual encoder; the proprio tokenizer inside
+    the observation encoder trains with the action tokenizer under
+    ``train_action_encoder``, as it always has. Heads carry their own
+    ``trainable`` flag. A flag that is off freezes the parameters, so DDP and
+    the optimizers never see them.
     """
 
     def __init__(
@@ -106,9 +112,12 @@ class JEPAWorldModel(nn.Module):
             )
 
         if not train_encoder:
-            _freeze(encoder)
+            _freeze(getattr(encoder, "visual", encoder))
         if not train_action_encoder:
             _freeze(action_encoder)
+            proprio = getattr(encoder, "proprio", None)
+            if proprio is not None:
+                _freeze(proprio)
         if not train_predictor:
             _freeze(predictor)
         for head in heads_typed.values():
