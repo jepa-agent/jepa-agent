@@ -32,7 +32,6 @@ class PushTAgentEnv(AgentEnv):
         agent_color: str = "RoyalBlue",
         goal_color: str | None = None,
     ) -> None:
-        self._goal_state: np.ndarray | None = None
         #: the env's setting; a reset may override any of them for one episode
         self._knobs: dict[str, Any] = dict(
             shape=shape, color=color, agent_color=agent_color, goal_color=goal_color
@@ -85,14 +84,13 @@ class PushTAgentEnv(AgentEnv):
         self._draw_state(rs)  # the start's draw
         return self._draw_state(rs)
 
-    def bind_goal(self, goal_state: np.ndarray) -> None:
-        self._goal_state = np.asarray(goal_state, dtype=np.float64)
-
-    def evaluate(self, state: np.ndarray) -> EvalResult:
-        """State layout: [agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]."""
-        if self._goal_state is None:
-            raise RuntimeError(f"{type(self).__name__}: bind_goal() before evaluate()")
-        goal_state, cur_state = self._goal_state, np.asarray(state, dtype=np.float64)
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        """``task`` is the goal state. State layout: [agent_x, agent_y, block_x,
+        block_y, angle, (vel_x, vel_y)]."""
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        goal_state = np.asarray(task, dtype=np.float64)
+        cur_state = np.asarray(state, dtype=np.float64)
         pos_diff = np.linalg.norm(goal_state[:4] - cur_state[:4])
         # Shortest arc between the two angles, normalizing the raw difference to
         # [-pi, pi) first. Only random goals need this: goal_source=random_state

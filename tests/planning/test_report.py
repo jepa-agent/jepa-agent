@@ -25,13 +25,13 @@ def make_episode(goal_states, keep_frames=False, budget_replans=3):
     goals = np.asarray(goal_states, dtype=np.float64)
     obs_g, _ = env.reset(SEEDS, goals)
     obs_g = {key: val[:, None] for key, val in obs_g.items()}
-    env.bind_goal(goals)
     obs_0, _ = env.reset(SEEDS, np.zeros((2, 2)))
     obs_0 = {key: val[:, None] for key, val in obs_0.items()}
     episode = BatchEpisode(
         env,
         obs_0,
         ph.make_spec(),
+        tasks=goals,
         budget_replans=budget_replans,
         n_taken_fs_actions=1,
         keep_env_stride_frames=keep_frames,

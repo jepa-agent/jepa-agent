@@ -6,6 +6,8 @@ MJCF build time (the dynamics knobs). No gymnasium surface ->
 ``SyncVectorAgentEnv`` only.
 """
 
+from typing import Any
+
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
@@ -31,7 +33,6 @@ class PointMazeAgentEnv(AgentEnv):
         density_scale: float = 1.0,
         damping_scale: float = 1.0,
     ) -> None:
-        self._goal_state: np.ndarray | None = None
         maze_spec = MAZE_SPECS.get(maze, maze)  # preset name or a raw spec string
         self.env = PointMazeEnv(
             maze_spec=maze_spec,
@@ -100,9 +101,6 @@ class PointMazeAgentEnv(AgentEnv):
         self._cell_state(rs, start_cell)  # the start's jitter + velocity draws
         return self._cell_state(rs, goal_cell)
 
-    def bind_goal(self, goal_state: np.ndarray) -> None:
-        self._goal_state = np.asarray(goal_state, dtype=np.float64)
-
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.prepare_for_render()
         self.env.seed(seed)
@@ -118,10 +116,11 @@ class PointMazeAgentEnv(AgentEnv):
             states.append(np.asarray(info["state"]))
         return stack_obs_dicts(obses), np.stack(states)
 
-    def evaluate(self, state: np.ndarray) -> EvalResult:
-        if self._goal_state is None:
-            raise RuntimeError(f"{type(self).__name__}: bind_goal() before evaluate()")
-        goal_state, cur_state = self._goal_state, np.asarray(state, dtype=np.float64)
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        goal_state = np.asarray(task, dtype=np.float64)
+        cur_state = np.asarray(state, dtype=np.float64)
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})

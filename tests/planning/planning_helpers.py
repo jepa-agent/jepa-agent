@@ -43,7 +43,6 @@ class DummyAgentEnv(AgentEnv):
 
     def __init__(self):
         self._pos = np.zeros(STATE_DIM)
-        self._goal = None
         self.reset_params: list[dict] = []  # records the params of every reset
 
     def _obs(self):
@@ -60,9 +59,6 @@ class DummyAgentEnv(AgentEnv):
         rng.uniform(-1, 1, STATE_DIM)  # the start's draw
         return rng.uniform(-1, 1, STATE_DIM)
 
-    def bind_goal(self, goal_state):
-        self._goal = np.asarray(goal_state, dtype=np.float64)
-
     def reset(self, seed, state, **params):
         self.reset_params.append(dict(params))
         self._pos = np.asarray(state, dtype=np.float64).copy()
@@ -76,10 +72,10 @@ class DummyAgentEnv(AgentEnv):
             states.append(self._pos.copy())
         return stack_obs_dicts(obses), np.stack(states)
 
-    def evaluate(self, state):
-        if self._goal is None:
-            raise RuntimeError("DummyAgentEnv: bind_goal() before evaluate()")
-        dist = float(np.linalg.norm(self._goal - np.asarray(state)))
+    def evaluate(self, state, task):
+        if task is None:
+            raise TypeError("DummyAgentEnv.evaluate() judges a goal state; got None")
+        dist = float(np.linalg.norm(np.asarray(task, dtype=np.float64) - np.asarray(state)))
         return EvalResult(success=dist < SUCCESS_DIST, metrics={"state_dist": dist})
 
 

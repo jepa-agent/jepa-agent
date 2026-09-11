@@ -52,11 +52,10 @@ def test_sync_batched_shapes(sync_env):
     assert obses["visual"].shape == (N, 4, RENDER, RENDER, 3)
     assert stepped.shape == (N, 4, 7)
 
-    sync_env.bind_goal(goals)
-    result = sync_env.evaluate(states)  # (N, S) -> (N,)
+    result = sync_env.evaluate(states, goals)  # (N, S) -> (N,)
     assert result["success"].shape == (N,)
     assert result["state_dist"].shape == (N,)
-    per_step = sync_env.evaluate(stepped)  # (N, T, S) -> (N, T): one verdict per env step
+    per_step = sync_env.evaluate(stepped, goals)  # (N, T, S) -> (N, T): one verdict per env step
     assert per_step["success"].shape == (N, 4) and per_step["success"].dtype == bool
     assert per_step["state_dist"].shape == (N, 4)
 
@@ -64,9 +63,8 @@ def test_sync_batched_shapes(sync_env):
 def test_evaluate_at_the_goal_is_a_success(sync_env):
     inits = sync_env.sample_random_start_state(SEEDS)
     goals = sync_env.sample_random_goal_state(SEEDS, inits)
-    sync_env.bind_goal(goals)
-    assert sync_env.evaluate(goals)["success"].all()
-    assert not sync_env.evaluate(inits)["success"].all()
+    assert sync_env.evaluate(goals, goals)["success"].all()
+    assert not sync_env.evaluate(inits, goals)["success"].all()
 
 
 def test_sub_env_is_agent_env(sync_env):
@@ -103,10 +101,8 @@ def test_async_equals_sync(sync_env, async_env):
     assert np.array_equal(states_s, states_a)
     assert np.array_equal(obs_s["visual"], obs_a["visual"])
 
-    sync_env.bind_goal(goals)
-    async_env.bind_goal(goals)
-    eval_s = sync_env.evaluate(states_s[:, -1])
-    eval_a = async_env.evaluate(states_a[:, -1])
+    eval_s = sync_env.evaluate(states_s[:, -1], goals)
+    eval_a = async_env.evaluate(states_a[:, -1], goals)
     assert np.array_equal(eval_s["success"], eval_a["success"])
     assert np.allclose(eval_s["state_dist"], eval_a["state_dist"])
 

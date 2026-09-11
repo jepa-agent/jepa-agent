@@ -232,7 +232,6 @@ def test_prepare_step_shapes(pushcube_env):
     init = env.sample_random_start_state(3)
     goal = env.sample_random_goal_state(3, init)
     assert init.shape == (35,) and goal.shape == (35,)
-    env.bind_goal(goal)
     obs, state = env.reset(3, init)
     assert obs["visual"].shape == (64, 64, 3) and obs["visual"].dtype == np.uint8
     assert obs["proprio"].shape == (1,)
@@ -242,7 +241,7 @@ def test_prepare_step_shapes(pushcube_env):
     obses, states = env.step(actions)
     assert obses["visual"].shape == (4, 64, 64, 3)
     assert states.shape == (4, 35)
-    assert isinstance(env.evaluate(states[-1]).success, bool)
+    assert isinstance(env.evaluate(states[-1], goal).success, bool)
 
 
 @pytest.mark.env

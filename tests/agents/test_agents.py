@@ -46,9 +46,6 @@ class VectorStub(VectorAgentEnv):
     def num_envs(self) -> int:
         return 1
 
-    def bind_goal(self, goal_states):
-        raise NotImplementedError
-
     def reset(self, seeds, states, params=None):
         raise NotImplementedError
 
@@ -94,9 +91,11 @@ class PointEnv(VectorStub):
         obs = {key: np.concatenate([f[key] for f in frames], axis=1) for key in frames[0]}
         return obs, np.stack(states, axis=1)  # (B, T, ...), (B, T, 2)
 
-    def evaluate(self, states):
+    def evaluate(self, states, tasks):
         states = np.asarray(states)
-        goal = self.goal.reshape(len(self.goal), *([1] * (states.ndim - 2)), -1)
+        goal = np.asarray(tasks, dtype=np.float32).reshape(
+            len(tasks), *([1] * (states.ndim - 2)), -1
+        )
         return {"success": np.linalg.norm(states - goal, axis=-1) < SUCCESS_DIST}
 
 
@@ -155,6 +154,7 @@ def drive(agent, env, max_replans=MAX_REPLANS):
         make_obs(env.state),
         ObsGoal(make_obs(env.goal)),
         SPEC,
+        tasks=env.goal,
         max_replans=max_replans,
     )
 
@@ -266,7 +266,7 @@ def test_budget_in_env_steps_and_loud_validation():
             proprio = np.arange(1, t_env + 1, dtype=np.float32).reshape(1, -1, 1)
             return {"proprio": proprio}, np.zeros((1, t_env, 1))
 
-        def evaluate(self, states):
+        def evaluate(self, states, tasks):
             return {"success": np.zeros(np.asarray(states).shape[:-1], dtype=bool)}
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
@@ -274,19 +274,19 @@ def test_budget_in_env_steps_and_loud_validation():
     args = (StubAgent(n_taken_fs_actions=1), StubEnv(), obs_0, goal, spec)
 
     with pytest.raises(ValueError, match="max_replans or max_env_steps"):
-        run_episode(*args)  # no budget at all
+        run_episode(*args, tasks=[None])  # no budget at all
     with pytest.raises(ValueError, match="whole number of replans"):
-        run_episode(*args, max_env_steps=3)
+        run_episode(*args, tasks=[None], max_env_steps=3)
     with pytest.raises(ValueError, match="disagree"):
-        run_episode(*args, max_replans=2, max_env_steps=2)  # 2 env steps = 1 replan
+        run_episode(*args, tasks=[None], max_replans=2, max_env_steps=2)  # 2 env steps = 1 replan
 
-    episode = run_episode(*args, max_replans=1, max_env_steps=2)  # consistent pair
+    episode = run_episode(*args, tasks=[None], max_replans=1, max_env_steps=2)  # consistent pair
     assert episode.num_replans == 1
     # env-stride feedback (3 frames at frameskip 2) subsampled to fs stride
     assert episode.observed["proprio"].shape == (1, 2, 1)
     assert episode.last_obs["proprio"][0, 0, 0] == 2.0  # frame index 2 of the segment
 
-    episode = run_episode(*args, max_env_steps=4)
+    episode = run_episode(*args, tasks=[None], max_env_steps=4)
     assert episode.num_replans == 2
 
 
@@ -319,7 +319,7 @@ def test_mid_block_success_attribution():
             arr = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
             return {"proprio": arr}, arr.astype(np.float64)
 
-        def evaluate(self, states):
+        def evaluate(self, states, tasks):
             return {"success": np.asarray(states)[..., 0] >= 3.0}
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
@@ -329,6 +329,7 @@ def test_mid_block_success_attribution():
         obs_0,
         ObsGoal({"proprio": np.full((1, 1, 1), 3.0, dtype=np.float32)}),
         spec,
+        tasks=[None],
         max_replans=4,
     )
     # reach at env step 3 = the 1st env step of fs action 2 (block 2 of 2-step blocks)
@@ -404,14 +405,18 @@ def test_types_conform():
     assert isinstance(PointEnv([[0.0, 0.0]], [[1.0, 0.0]]), VectorAgentEnv)
     assert isinstance(ScriptedContextPlanner(horizon_fs_actions=3), BasePlanner)
     env = PointEnv([[0.0, 0.0]], [[1.0, 0.0]])
-    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=1, n_taken_fs_actions=1)
+    episode = BatchEpisode(
+        env, make_obs(env.state), SPEC, tasks=env.goal, budget_replans=1, n_taken_fs_actions=1
+    )
     assert isinstance(episode.active, EpisodeView) and isinstance(episode.view, EpisodeView)
     assert episode.view.episode_idx.tolist() == [0]
 
 
 def test_active_view_shrinks_and_step_scatters_noop():
     env = PointEnv([[0.7, 0.0], [0.0, 0.0], [0.9, 0.0]], [[1.0, 0.0], [1.2, 0.0], [1.0, 0.0]])
-    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=3, n_taken_fs_actions=1)
+    episode = BatchEpisode(
+        env, make_obs(env.state), SPEC, tasks=env.goal, budget_replans=3, n_taken_fs_actions=1
+    )
     assert episode.active.episode_idx.tolist() == [0, 1, 2] and episode.batch_size == 3
     # rows 0 and 2 reach the goal in one step; row 1 does not
     feedback = episode.step(torch.tensor([[[0.3, 0.0]], [[0.6, 0.0]], [[0.1, 0.0]]]))
@@ -434,7 +439,9 @@ def test_step_over_all_rows_masks_done_rows():
     """Addressing the full batch (legacy full-batch planning) still never
     executes a planned action on a finished row."""
     env = PointEnv([[0.9, 0.0], [0.0, 0.0]], [[1.0, 0.0], [5.0, 0.0]])
-    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=2, n_taken_fs_actions=1)
+    episode = BatchEpisode(
+        env, make_obs(env.state), SPEC, tasks=env.goal, budget_replans=2, n_taken_fs_actions=1
+    )
     episode.step(torch.tensor([[[0.1, 0.0]], [[0.5, 0.0]]]))
     assert episode.done.tolist() == [True, False]
     with pytest.raises(ValueError, match="were addressed"):
@@ -480,7 +487,9 @@ def test_planner_agent_warm_start_and_goals():
 
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(env.goal)))
-    fresh = BatchEpisode(env, make_obs([[0.0, 0.0]]), SPEC, budget_replans=1, n_taken_fs_actions=1)
+    fresh = BatchEpisode(
+        env, make_obs([[0.0, 0.0]]), SPEC, tasks=env.goal, budget_replans=1, n_taken_fs_actions=1
+    )
     agent.act(fresh.view)
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0
 

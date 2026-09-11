@@ -2,6 +2,7 @@
 the obs helper."""
 
 from collections.abc import Mapping
+from typing import Any
 
 import numpy as np
 import pytest
@@ -18,7 +19,6 @@ class ScriptedEnv(AgentEnv):
 
     def __init__(self) -> None:
         self._state = np.zeros(STATE_DIM)
-        self._goal: np.ndarray | None = None
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         return np.random.RandomState(seed).rand(STATE_DIM)
@@ -27,9 +27,6 @@ class ScriptedEnv(AgentEnv):
         rs = np.random.RandomState(seed)
         rs.rand(STATE_DIM)  # the start's draw
         return rs.rand(STATE_DIM)
-
-    def bind_goal(self, goal_state: np.ndarray) -> None:
-        self._goal = np.asarray(goal_state, dtype=np.float64)
 
     def reset(self, seed: int, state: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
         self._state = np.asarray(state, dtype=np.float64).copy()
@@ -42,10 +39,10 @@ class ScriptedEnv(AgentEnv):
             states.append(self._state.copy())
         return {"visual": np.ones((len(actions), *OBS_SHAPE))}, np.stack(states)
 
-    def evaluate(self, state: np.ndarray) -> EvalResult:
-        if self._goal is None:
-            raise RuntimeError("ScriptedEnv.evaluate() needs a goal: call bind_goal() first")
-        dist = float(np.linalg.norm(self._goal - state))
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
+            raise TypeError("ScriptedEnv.evaluate() judges a goal state; got None")
+        dist = float(np.linalg.norm(np.asarray(task, dtype=np.float64) - state))
         return EvalResult(success=dist < 0.1, metrics={"state_dist": dist})
 
 
@@ -118,30 +115,28 @@ def test_step_is_incremental() -> None:
     np.testing.assert_array_equal(states[-1], np.full(STATE_DIM, 2.0))
 
 
-def test_evaluate_scores_the_bound_goal() -> None:
+def test_evaluate_scores_a_state_under_a_task() -> None:
     env = ScriptedEnv()
     goal = np.zeros(STATE_DIM)
-    env.bind_goal(goal)
-    result = env.evaluate(np.zeros(STATE_DIM))
+    result = env.evaluate(np.zeros(STATE_DIM), goal)
     assert result.success
     assert result.metrics["state_dist"] == 0.0
-    assert not env.evaluate(np.ones(STATE_DIM)).success
+    assert not env.evaluate(np.ones(STATE_DIM), goal).success
 
 
-def test_evaluate_before_bind_goal_raises() -> None:
-    with pytest.raises(RuntimeError, match="bind_goal"):
-        ScriptedEnv().evaluate(np.zeros(STATE_DIM))
+def test_evaluate_without_a_task_raises() -> None:
+    with pytest.raises(TypeError, match="goal state"):
+        ScriptedEnv().evaluate(np.zeros(STATE_DIM), None)
 
 
-def test_bind_goal_is_independent_of_reset() -> None:
+def test_evaluate_is_pure() -> None:
     env = ScriptedEnv()
     goal = np.full(STATE_DIM, 2.0)
-    env.bind_goal(goal)
     env.reset(seed=0, state=np.zeros(STATE_DIM))
     _, states = env.step(np.ones((2, STATE_DIM)))
-    assert [env.evaluate(s).success for s in states] == [False, True]
-    env.reset(seed=1, state=np.zeros(STATE_DIM))  # the goal survives a reset
-    assert env.evaluate(goal).success
+    assert [env.evaluate(s, goal).success for s in states] == [False, True]
+    env.reset(seed=1, state=np.ones(STATE_DIM))  # the sim moved; the verdicts did not
+    assert [env.evaluate(s, goal).success for s in states] == [False, True]
 
 
 def test_stack_obs_dicts() -> None:

@@ -61,25 +61,20 @@ class Feedback:
 
 
 class AgentEnv(ABC):
-    """One environment: the world (a sim behind ``reset`` / ``step``) plus its
-    task (``bind_goal`` / ``evaluate``). Numpy in, numpy out.
+    """One environment: a world (a sim behind ``reset`` / ``step``) and how to
+    judge a state under a task (``evaluate``). Numpy in, numpy out.
 
-    The task is judged on privileged state, which never crosses the agent
-    seam: the episode calls ``step`` and ``evaluate`` and hands the agent a
-    :class:`Feedback`. ``evaluate`` must not need the simulator, so criterion
-    tests and reward callbacks can score stored states without booting one.
+    The env remembers nothing about an episode. The episode holds the tasks,
+    calls ``step`` and ``evaluate(state, task)``, and hands the agent a
+    :class:`Feedback`; privileged state never crosses that seam. ``evaluate``
+    must not need the simulator, so criterion tests and reward callbacks can
+    score stored states without booting one.
     """
-
-    @abstractmethod
-    def bind_goal(self, goal_state: np.ndarray) -> None:
-        """Set this episode's target state for ``evaluate``. Independent of
-        ``reset``: bind once, reset as often as needed. An env whose task lives
-        in the world may store nothing."""
 
     @abstractmethod
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         """Restore the sim to a controlled state; return the initial (obs, state).
-        Leaves the bound goal alone. An env with per-episode knobs (PushT's
+        An env with per-episode knobs (PushT's
         block shape, TwoRoom's wall and door) takes them as keyword-only
         arguments here: a knob given overrides the constructor value for this
         episode, a knob left out reverts to it, an unknown knob is a
@@ -91,11 +86,13 @@ class AgentEnv(ABC):
         and T states, each stacked along a leading time axis."""
 
     @abstractmethod
-    def evaluate(self, state: np.ndarray) -> EvalResult:
-        """Judge one state under the bound task: this env's success criterion
-        (a science constant, see docs/envs/) plus its diagnostic metrics. Pure
-        and simulator-free. A goal-state env raises ``RuntimeError`` when no
-        goal is bound."""
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        """Judge one state under ``task``: this env's success criterion (a
+        science constant, see docs/envs/) plus its diagnostic metrics. Pure and
+        simulator-free; nothing is remembered between calls. ``task`` is what
+        this env judges against, the privileged twin of the agent-side
+        ``Goal``: a goal state for the envs here, an instruction or image for a
+        future task env. A goal-state env raises ``TypeError`` on ``None``."""
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random start state, drawn from ``seed``; opt-in — envs without a

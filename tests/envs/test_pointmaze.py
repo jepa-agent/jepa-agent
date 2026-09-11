@@ -175,21 +175,17 @@ class TestSuccessCriterion:
 
     GOAL = np.array([1.0, 1.0, 2.0, -3.0])
 
-    def score(self, env, cur):
-        env.bind_goal(self.GOAL)
-        return env.evaluate(cur)
-
     @pytest.fixture(scope="class")
     def env(self):
         return PointMazeAgentEnv()  # evaluate needs no rendering
 
     def test_distance_threshold_is_half_a_cell(self, env):
-        assert self.score(env, self.GOAL + np.array([0.49, 0, 0, 0])).success
-        assert not self.score(env, self.GOAL + np.array([0.51, 0, 0, 0])).success
+        assert env.evaluate(self.GOAL + np.array([0.49, 0, 0, 0]), self.GOAL).success
+        assert not env.evaluate(self.GOAL + np.array([0.51, 0, 0, 0]), self.GOAL).success
 
     def test_velocities_excluded_from_success_but_in_state_dist(self, env):
         cur = self.GOAL + np.array([0.0, 0.0, 5.0, 5.0])  # same position, very different velocity
-        result = self.score(env, cur)
+        result = env.evaluate(cur, self.GOAL)
         assert result.success
         assert result.metrics["state_dist"] == pytest.approx(np.sqrt(50))
 
@@ -246,8 +242,7 @@ def test_make_env_and_sync_vectorization():
         venv.reset([1, 2], inits)
         obses, states = venv.step(np.zeros((2, 3, 2)))
         assert obses["visual"].shape == (2, 3, 32, 32, 3)
-        venv.bind_goal(goals)
-        result = venv.evaluate(states[:, -1])
+        result = venv.evaluate(states[:, -1], goals)
         assert result["success"].shape == (2,)
     finally:
         venv.close()

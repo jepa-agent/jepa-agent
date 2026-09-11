@@ -112,10 +112,6 @@ class TestSuccessCriterion:
 
     GOAL = np.array([100.0, 100.0, 200.0, 200.0, 1.0, 0.0, 0.0])
 
-    def score(self, env, cur):
-        env.bind_goal(self.GOAL)
-        return env.evaluate(cur)
-
     @pytest.fixture(scope="class")
     def env(self):
         return make()
@@ -128,38 +124,42 @@ class TestSuccessCriterion:
         return cur
 
     def test_position_threshold_is_20px(self, env):
-        assert self.score(env, self.at(pos_diff=19.9)).success
-        assert not self.score(env, self.at(pos_diff=20.1)).success
+        assert env.evaluate(self.at(pos_diff=19.9), self.GOAL).success
+        assert not env.evaluate(self.at(pos_diff=20.1), self.GOAL).success
 
     def test_position_is_joint_over_agent_and_block(self, env):
         cur = self.GOAL.copy()
         cur[:4] += 10.1  # each of the 4 position dims off by ~10 -> joint norm > 20
-        assert not self.score(env, cur).success
+        assert not env.evaluate(cur, self.GOAL).success
 
     def test_angle_threshold_is_pi_over_9(self, env):
-        assert self.score(env, self.at(angle_diff=np.pi / 9 - 1e-3)).success
-        assert not self.score(env, self.at(angle_diff=np.pi / 9 + 1e-3)).success
+        assert env.evaluate(self.at(angle_diff=np.pi / 9 - 1e-3), self.GOAL).success
+        assert not env.evaluate(self.at(angle_diff=np.pi / 9 + 1e-3), self.GOAL).success
 
     def test_angle_difference_wraps(self, env):
         # 2*pi - 0.1 apart on the raw values is only 0.1 apart on the circle
-        assert self.score(env, self.at(angle_diff=2 * np.pi - 0.1)).success
+        assert env.evaluate(self.at(angle_diff=2 * np.pi - 0.1), self.GOAL).success
 
     def test_unwrapped_goal_angle_does_not_bypass_orientation(self, env):
         # Goal angles can arrive unwrapped (the random start/goal samplers draw
         # randn()*2pi - pi). A raw difference above 2pi made min(d, 2pi - d)
         # negative, so any orientation passed the check vacuously.
-        assert not self.score(env, self.at(angle_diff=2 * np.pi + np.pi / 2)).success
+        assert not env.evaluate(self.at(angle_diff=2 * np.pi + np.pi / 2), self.GOAL).success
         # a genuinely aligned unwrapped angle still succeeds
-        assert self.score(env, self.at(angle_diff=-2 * np.pi + 0.05)).success
+        assert env.evaluate(self.at(angle_diff=-2 * np.pi + 0.05), self.GOAL).success
 
     def test_success_requires_both_conditions(self, env):
-        assert not self.score(env, self.at(pos_diff=19.9, angle_diff=np.pi / 9 + 1e-3)).success
-        assert not self.score(env, self.at(pos_diff=20.1, angle_diff=np.pi / 9 - 1e-3)).success
-        assert self.score(env, self.at(pos_diff=19.9, angle_diff=np.pi / 9 - 1e-3)).success
+        assert not env.evaluate(
+            self.at(pos_diff=19.9, angle_diff=np.pi / 9 + 1e-3), self.GOAL
+        ).success
+        assert not env.evaluate(
+            self.at(pos_diff=20.1, angle_diff=np.pi / 9 - 1e-3), self.GOAL
+        ).success
+        assert env.evaluate(self.at(pos_diff=19.9, angle_diff=np.pi / 9 - 1e-3), self.GOAL).success
 
     def test_velocities_excluded_from_success_but_in_state_dist(self, env):
-        still = self.score(env, self.at())
-        racing = self.score(env, self.at(vel=100.0))
+        still = env.evaluate(self.at(), self.GOAL)
+        racing = env.evaluate(self.at(vel=100.0), self.GOAL)
         assert still.success and racing.success
         assert racing.metrics["state_dist"] > still.metrics["state_dist"] + 100
 

@@ -79,16 +79,12 @@ class TestSuccessCriterion:
 
     GOAL = np.array([40.0, 30.0])
 
-    def score(self, env, cur):
-        env.bind_goal(self.GOAL)
-        return env.evaluate(cur)
-
     def test_distance_threshold_is_4_5px(self, env):
-        assert self.score(env, self.GOAL + np.array([4.49, 0.0])).success
-        assert not self.score(env, self.GOAL + np.array([4.51, 0.0])).success
+        assert env.evaluate(self.GOAL + np.array([4.49, 0.0]), self.GOAL).success
+        assert not env.evaluate(self.GOAL + np.array([4.51, 0.0]), self.GOAL).success
 
     def test_state_dist_metric_is_full_distance(self, env):
-        result = self.score(env, self.GOAL + np.array([3.0, 4.0]))
+        result = env.evaluate(self.GOAL + np.array([3.0, 4.0]), self.GOAL)
         assert result.metrics["state_dist"] == pytest.approx(5.0)
         assert not result.success  # 5.0 > 4.5
 
@@ -138,8 +134,7 @@ def test_make_env_and_sync_vectorization():
         venv.reset([1, 2], inits)
         obses, states = venv.step(np.zeros((2, 3, 2)))
         assert obses["visual"].shape == (2, 3, RENDER, RENDER, 3)
-        venv.bind_goal(goals)
-        result = venv.evaluate(states[:, -1])
+        result = venv.evaluate(states[:, -1], goals)
         assert result["success"].shape == (2,)
         sub = venv.sub_env(0)
         assert isinstance(sub, AgentEnv)

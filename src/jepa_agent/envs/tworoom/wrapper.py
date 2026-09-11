@@ -37,7 +37,6 @@ class TwoRoomAgentEnv(AgentEnv):
         door_location: int = 30,
         device: str = "cpu",
     ) -> None:
-        self._goal_state: np.ndarray | None = None
         self._layout = (int(wall_location), int(door_location))  # the env's setting
         config = TwoRoomConfig(
             img_size=img_size,
@@ -70,9 +69,6 @@ class TwoRoomAgentEnv(AgentEnv):
         left, right = sorted(self.env.generate_random_state(seed), key=lambda p: p[0])
         return right if start_state[0] < wall else left
 
-    def bind_goal(self, goal_state: np.ndarray) -> None:
-        self._goal_state = np.asarray(goal_state, dtype=np.float64)
-
     def reset(
         self,
         seed: int,
@@ -101,10 +97,11 @@ class TwoRoomAgentEnv(AgentEnv):
             states.append(info["state"].cpu().numpy().astype(np.float64))
         return stack_obs_dicts(obses), np.stack(states)
 
-    def evaluate(self, state: np.ndarray) -> EvalResult:
-        if self._goal_state is None:
-            raise RuntimeError(f"{type(self).__name__}: bind_goal() before evaluate()")
-        goal_state, cur_state = self._goal_state, np.asarray(state, dtype=np.float64)
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        goal_state = np.asarray(task, dtype=np.float64)
+        cur_state = np.asarray(state, dtype=np.float64)
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})

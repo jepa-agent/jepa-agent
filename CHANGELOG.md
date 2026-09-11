@@ -9,18 +9,22 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 ### Changed
 
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
-  `AgentEnv`, with four verbs — `bind_goal(goal_state)`, `reset(seed, state)`,
-  `step(actions) -> (frames, states)`, `evaluate(state) -> EvalResult` — plus
+  `AgentEnv`, with three verbs — `reset(seed, state)`, `step(actions) ->
+  (frames, states)`, `evaluate(state, task) -> EvalResult` — plus
   the opt-in `sample_random_start_state` / `sample_random_goal_state` and `close`. `VectorAgentEnv`
   (an ABC) mirrors it with a leading env axis; `SyncVectorAgentEnv` stays in
   `envs/vector.py` and the subprocess `AsyncVectorAgentEnv` moves to
   `envs/vector_async.py`, so `envs/vector.py` imports without gymnasium.
   `CorruptionWrapper` implements the same ABC over an inner env.
-- **Goals bind on the env, apart from the world reset.** `bind_goal` sets the
-  episode's target and `evaluate` judges one state under it (pure and sim-free;
-  raises when a goal-state env has no goal bound). The env no longer builds
-  `Feedback`: `BatchEpisode.step` calls `env.step`, scores every state of the
-  block with `env.evaluate`, prepends its own acted-on frame, and hands the
+- **The task is a value.** `evaluate(state, task)` is pure: the env remembers
+  nothing about an episode (no bound goal, no stored start or state). `task` is
+  what the env judges against — a goal state for the four envs here, `None` for
+  an env whose task lives in the world, an instruction or image later; a
+  goal-state env raises `TypeError` on `None`. The episode holds one task per
+  episode (`BatchEpisode(..., tasks=)`, `run_episode(..., tasks=)`) and is the
+  only place a task and a live state meet. The env no longer builds `Feedback`:
+  `BatchEpisode.step` calls `env.step`, scores every state of the block with
+  `env.evaluate(states, tasks)`, prepends its own acted-on frame, and hands the
   agent `Feedback(obs, success, executed, episode_idx)`, all four fields
   required. Goal-free episodes (all-False verdicts) no longer exist.
 - **Every env knob is a constructor kwarg** listed in the env's config group

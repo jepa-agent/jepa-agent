@@ -37,9 +37,6 @@ class _IndexedCalls(gymnasium.Env):
     def close(self) -> None:
         self._agent_env.close()
 
-    def bind_goal_batched(self, goal_states: np.ndarray) -> None:
-        self._agent_env.bind_goal(goal_states[self._index])
-
     def reset_batched(
         self,
         seeds: Sequence[int],
@@ -52,8 +49,10 @@ class _IndexedCalls(gymnasium.Env):
     def step_batched(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         return self._agent_env.step(actions[self._index])
 
-    def evaluate_batched(self, states: np.ndarray) -> dict[str, np.ndarray]:
-        return evaluate_states(self._agent_env.evaluate, states[self._index])
+    def evaluate_batched(
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+    ) -> dict[str, np.ndarray]:
+        return evaluate_states(self._agent_env.evaluate, states[self._index], tasks[self._index])
 
     def sample_random_start_state_batched(self, seeds: Sequence[int]) -> np.ndarray:
         return self._agent_env.sample_random_start_state(seeds[self._index])
@@ -91,9 +90,6 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
     def _call(self, name: str, *args: Any) -> list[Any]:
         return list(self._venv.call(name, *args))
 
-    def bind_goal(self, goal_states: np.ndarray) -> None:
-        self._call("bind_goal_batched", np.asarray(goal_states))
-
     def reset(
         self,
         seeds: Sequence[int],
@@ -108,8 +104,10 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
         results = self._call("step_batched", actions)
         return stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
 
-    def evaluate(self, states: np.ndarray) -> dict[str, np.ndarray]:
-        return stack_tree(self._call("evaluate_batched", np.asarray(states)))
+    def evaluate(
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+    ) -> dict[str, np.ndarray]:
+        return stack_tree(self._call("evaluate_batched", np.asarray(states), list(tasks)))
 
     def sample_random_start_state(self, seeds: Sequence[int]) -> np.ndarray:
         return np.stack(self._call("sample_random_start_state_batched", list(seeds)))

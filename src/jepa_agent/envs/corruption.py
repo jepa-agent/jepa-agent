@@ -130,9 +130,6 @@ class CorruptionWrapper(AgentEnv):
     def _corrupt(self, obs: Mapping[str, np.ndarray]) -> ObsDict:
         return corrupt_obs_dict(obs, self.corruption, self.level, self.seed)
 
-    def bind_goal(self, goal_state: np.ndarray) -> None:
-        self.env.bind_goal(goal_state)
-
     def reset(self, seed: int, state: np.ndarray, **params: Any) -> tuple[ObsDict, np.ndarray]:
         obs, state_0 = self.env.reset(seed, state, **params)
         return self._corrupt(obs), state_0
@@ -141,8 +138,8 @@ class CorruptionWrapper(AgentEnv):
         obses, states = self.env.step(actions)
         return self._corrupt(obses), states
 
-    def evaluate(self, state: np.ndarray) -> EvalResult:
-        return self.env.evaluate(state)
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        return self.env.evaluate(state, task)
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         return self.env.sample_random_start_state(seed)

@@ -30,12 +30,13 @@ finished rows hold the env no-op, converts currency, steps the
 goal-conditioned env in lockstep, records — one atomic call that returns the
 :class:`~jepa_agent.envs.core.Feedback` transition record for the live episodes),
 and the agent *adapts* from that record. :func:`run_episode` alternates them. The loop has
-no state of its own — state lives in the :class:`BatchEpisode`, the agent
-(its verbs' internals), and the env (everything privileged: sim state,
-seeds, goal, success scorer) — so the driver is a module-level function.
+no state of its own — state lives in the :class:`BatchEpisode` (the ledger and
+the tasks), the agent (its verbs' internals), and the env (the sim) — so the
+driver is a module-level function.
 """
 
 import time
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -50,8 +51,9 @@ if TYPE_CHECKING:
 
 
 class BatchEpisode:
-    """The episode in progress: a reset env with goals bound, the action-space
-    spec, a replan budget, and the ledger of what ran and what was observed.
+    """The episode in progress: a reset env, one task per episode, the
+    action-space spec, a replan budget, and the ledger of what ran and what was
+    observed.
 
     ``step`` is the only way to advance the env, and it always records —
     finished rows are masked to the env no-op inside it, so no caller can
@@ -63,9 +65,9 @@ class BatchEpisode:
     ran. Obs retention is at the fs stride; env-stride history is transient in
     the returned :class:`~jepa_agent.envs.core.Feedback`.
 
-    The episode is the seam between privileged state and the agent: it reads
-    the env's states, scores them with the env's own ``evaluate``, and hands
-    the agent only frames and verdicts.
+    The episode is the seam between privileged state and the agent: it holds
+    the tasks, reads the env's states, scores them with the env's own
+    ``evaluate(state, task)``, and hands the agent only frames and verdicts.
     """
 
     def __init__(
@@ -74,13 +76,19 @@ class BatchEpisode:
         obs_0: ObsDict,
         spec: ActionSpaceSpec,
         *,
+        tasks: Sequence[Any] | np.ndarray,
         budget_replans: int,
         n_taken_fs_actions: int,
         keep_env_stride_frames: bool = False,
     ) -> None:
         batch = next(iter(obs_0.values())).shape[0]
+        if len(tasks) != batch:
+            raise ValueError(f"{len(tasks)} tasks for a batch of {batch} episodes")
         self.env = env
         self.spec = spec
+        self.tasks = tasks
+        """One task per episode — what the env judges each state against (a
+        goal state for the envs here). Privileged: never handed to the agent."""
         self.budget_replans = budget_replans
         """Replans this episode may execute (the caller's evaluation budget)."""
         self.budget_fs_actions = budget_replans * n_taken_fs_actions
@@ -223,7 +231,7 @@ class BatchEpisode:
         full = self.spec.fs_noop.to(actions.dtype).expand(self.batch_size, num_taken, -1).clone()
         full[torch.as_tensor(idx)] = actions.to(full.device)
         obses, states = self.env.step(self.spec.to_env(full))
-        verdicts = self.env.evaluate(states)  # {"success": (B, T), <metric>: (B, T)}
+        verdicts = self.env.evaluate(states, self.tasks)  # {"success": (B, T), <metric>: (B, T)}
         success = np.asarray(verdicts["success"], dtype=bool)
         # the acted-on frame in front: env-stride T + 1 frames per row
         obs = {
@@ -327,6 +335,7 @@ def run_episode(
     goal: "Goal",
     spec: ActionSpaceSpec,
     *,
+    tasks: Sequence[Any] | np.ndarray,
     max_replans: int | None = None,
     max_env_steps: int | None = None,
     keep_env_stride_frames: bool = False,
@@ -335,9 +344,11 @@ def run_episode(
     act -> step -> adapt until every episode has succeeded, the agent stops
     itself, or the budget runs out.
 
-    The env must already have its goals bound and be reset to the initial
-    states by the caller. The budget is the caller's (an evaluation-protocol fact, not an
-    agent property), given as ``max_replans`` and/or ``max_env_steps``
+    The env must already be reset to the initial states by the caller;
+    ``tasks`` are what the env judges each episode against (``goal`` is the
+    agent's view of the same target). The budget is the caller's (an
+    evaluation-protocol fact, not an agent property), given as ``max_replans``
+    and/or ``max_env_steps``
     (= ``max_replans * n_taken_fs_actions * frameskip``). ``max_env_steps``
     must be a whole number of replans; providing both is a consistency check
     and they must agree exactly. ``keep_env_stride_frames`` retains every
@@ -366,6 +377,7 @@ def run_episode(
         env,
         obs_0,
         spec,
+        tasks=tasks,
         budget_replans=max_replans,
         n_taken_fs_actions=agent.n_taken_fs_actions,
         keep_env_stride_frames=keep_env_stride_frames,

@@ -24,10 +24,6 @@ class VectorAgentEnv(ABC):
     def num_envs(self) -> int: ...
 
     @abstractmethod
-    def bind_goal(self, goal_states: np.ndarray) -> None:
-        """(B, S) target states, one per member env."""
-
-    @abstractmethod
     def reset(
         self,
         seeds: Sequence[int],
@@ -42,9 +38,11 @@ class VectorAgentEnv(ABC):
         """(B, T, A) actions -> (obses (B, T, ...), states (B, T, S))."""
 
     @abstractmethod
-    def evaluate(self, states: np.ndarray) -> dict[str, np.ndarray]:
-        """(B, *, S) states -> ``{"success": (B, *), <metric>: (B, *)}`` under each
-        member's bound task; ``*`` is any leading shape (none, or T for a block)."""
+    def evaluate(
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+    ) -> dict[str, np.ndarray]:
+        """(B, *, S) states and one task per member -> ``{"success": (B, *),
+        <metric>: (B, *)}``; ``*`` is any leading shape (none, or T for a block)."""
 
     @abstractmethod
     def sample_random_start_state(self, seeds: Sequence[int]) -> np.ndarray:
@@ -73,12 +71,13 @@ def stack_tree(results: Sequence[Any]) -> Any:
 
 
 def evaluate_states(
-    evaluate: Callable[[np.ndarray], EvalResult], states: np.ndarray
+    evaluate: Callable[[np.ndarray, Any], EvalResult], states: np.ndarray, task: Any
 ) -> dict[str, np.ndarray]:
-    """Apply one env's criterion over ``(*, S)`` states -> ``{"success": (*), <metric>: (*)}``."""
+    """Apply one env's criterion over ``(*, S)`` states under one task ->
+    ``{"success": (*), <metric>: (*)}``."""
     states = np.asarray(states)
     lead = states.shape[:-1]
-    results = [evaluate(s) for s in states.reshape(-1, states.shape[-1])]
+    results = [evaluate(s, task) for s in states.reshape(-1, states.shape[-1])]
     out = {"success": np.array([r.success for r in results], dtype=bool).reshape(lead)}
     for key in results[0].metrics if results else ():
         out[key] = np.array([r.metrics[key] for r in results], dtype=np.float64).reshape(lead)
@@ -94,10 +93,6 @@ class SyncVectorAgentEnv(VectorAgentEnv):
     @property
     def num_envs(self) -> int:
         return len(self.envs)
-
-    def bind_goal(self, goal_states: np.ndarray) -> None:
-        for env, goal in zip(self.envs, goal_states, strict=True):
-            env.bind_goal(goal)
 
     def reset(
         self,
@@ -116,9 +111,14 @@ class SyncVectorAgentEnv(VectorAgentEnv):
         results = [env.step(a) for env, a in zip(self.envs, actions, strict=True)]
         return stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
 
-    def evaluate(self, states: np.ndarray) -> dict[str, np.ndarray]:
+    def evaluate(
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+    ) -> dict[str, np.ndarray]:
         return stack_tree(
-            [evaluate_states(env.evaluate, s) for env, s in zip(self.envs, states, strict=True)]
+            [
+                evaluate_states(env.evaluate, s, t)
+                for env, s, t in zip(self.envs, states, tasks, strict=True)
+            ]
         )
 
     def sample_random_start_state(self, seeds: Sequence[int]) -> np.ndarray:

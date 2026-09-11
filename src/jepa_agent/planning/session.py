@@ -2,7 +2,7 @@
 and runs one planning evaluation.
 
 The session is the evaluation layer of docs/design/agents.md: it samples the
-task set, binds each episode's goal and resets the env, calls the stateless
+task set, resets the env and hands the episode its tasks, calls the stateless
 driver :func:`~jepa_agent.agents.episode.run_episode`, and summarizes the
 episodes from their ledgers (:mod:`jepa_agent.planning.report`) — per-replan
 records on disk, final metrics, plots, and videos. Nothing is re-executed.
@@ -56,7 +56,7 @@ def _as_frame(obs: ObsDict) -> ObsDict:
 
 
 class PlanningSession:
-    """One planning evaluation: goals -> bind_goal + reset -> run_episode -> metrics.
+    """One planning evaluation: tasks -> reset -> run_episode -> metrics.
 
     Args:
         cfg: plan config mapping with keys ``seed``, ``n_evals``, ``goal_source``,
@@ -276,7 +276,6 @@ class PlanningSession:
         this reset emitted, not from ``targets.obs_0`` (rendered by an earlier
         reset): under a corruption wrapper drawing fresh noise, the two differ."""
         self.agent.initial_warm_start = warm_start
-        self.env.bind_goal(self.targets.state_g)
         obs_0, _ = self.env.reset(self.eval_seed, self.targets.state_0, self.targets.params)
         return run_episode(
             self.agent,
@@ -284,6 +283,7 @@ class PlanningSession:
             _as_frame(obs_0),
             ObsGoal(self.targets.obs_g),
             self.spec,
+            tasks=self.targets.state_g,
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
         )
@@ -293,7 +293,6 @@ class PlanningSession:
         the agent's ``reset`` restores pre-adaptation weights per episode)."""
         sub = self.env.sub_env(index)
         env_i = SyncVectorAgentEnv([lambda: sub])
-        env_i.bind_goal(self.targets.state_g[index : index + 1])
         obs_0, _ = env_i.reset(
             [self.eval_seed[index]],
             self.targets.state_0[index : index + 1],
@@ -310,6 +309,7 @@ class PlanningSession:
                 _as_frame(obs_0),
                 ObsGoal(_slice_obs(self.targets.obs_g, index)),
                 self.spec,
+                tasks=self.targets.state_g[index : index + 1],
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,
             )

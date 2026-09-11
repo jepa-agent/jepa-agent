@@ -36,7 +36,6 @@ class ManiSkillAgentEnv(AgentEnv):
         action_repeat: int = 2,
         max_episode_steps: int = 1000,
     ) -> None:
-        self._goal_state: np.ndarray | None = None
         if task not in TASKS:
             raise ValueError(f"Unknown ManiSkill task '{task}'. Known: {sorted(TASKS)}")
         self.task = task
@@ -110,9 +109,6 @@ class ManiSkillAgentEnv(AgentEnv):
         """A success state of the start's world (its goal marker), at rest."""
         return self._task.goal_from_init(np.asarray(start_state))
 
-    def bind_goal(self, goal_state: np.ndarray) -> None:
-        self._goal_state = np.asarray(goal_state, dtype=np.float64)
-
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.reset(seed=int(seed))
         self._task.restore(self._base, np.asarray(state))
@@ -134,7 +130,7 @@ class ManiSkillAgentEnv(AgentEnv):
         obses: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
         return obses, np.stack(states)
 
-    def evaluate(self, state: np.ndarray) -> EvalResult:
-        if self._goal_state is None:
-            raise RuntimeError(f"{type(self).__name__}: bind_goal() before evaluate()")
-        return self._task.eval(self._goal_state, np.asarray(state))
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        return self._task.eval(np.asarray(task), np.asarray(state))
