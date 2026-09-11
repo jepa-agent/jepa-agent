@@ -104,6 +104,7 @@ class BatchEpisode:
         *,
         budget_replans: int,
         n_taken_fs_actions: int,
+        keep_env_stride_frames: bool = False,
     ) -> None:
         batch = next(iter(obs_0.values())).shape[0]
         self.env = env
@@ -112,6 +113,7 @@ class BatchEpisode:
         """Replans this episode may execute (the caller's evaluation budget)."""
         self.budget_fs_actions = budget_replans * n_taken_fs_actions
         """Ledger size: ``budget_replans * n_taken_fs_actions`` frameskip actions."""
+        self.budget_env_steps = self.budget_fs_actions * spec.frameskip
         self.actions = torch.zeros(batch, self.budget_fs_actions, spec.action_dim)
         self.obs: ObsDict = {
             key: np.zeros((batch, self.budget_fs_actions + 1, *val.shape[2:]), dtype=val.dtype)
@@ -122,6 +124,21 @@ class BatchEpisode:
         actions (frame 0 is ``obs_0``)."""
         for key, val in obs_0.items():
             self.obs[key][:, :1] = val
+        self.frames: ObsDict | None = None
+        """Env-stride frames, ``(B, budget_env_steps + 1, ...)`` per key, kept
+        only on request (``keep_env_stride_frames``) for videos and latent dumps;
+        the ledger the agent reads is :attr:`obs`, at the fs stride."""
+        if keep_env_stride_frames:
+            self.frames = {
+                key: np.zeros((batch, self.budget_env_steps + 1, *val.shape[2:]), dtype=val.dtype)
+                for key, val in obs_0.items()
+            }
+            for key, val in obs_0.items():
+                self.frames[key][:, :1] = val
+        self.metrics: dict[str, np.ndarray] = {}
+        """Per-env-step diagnostics from the env's ``evaluate`` (everything but
+        ``success``), ``(B, budget_env_steps)`` per metric; allocated at the
+        first block, when the env's metric names are known."""
         self.done = np.zeros(batch, dtype=bool)
         """(B,) STICKY success: the episode ORs the env's instantaneous
         verdicts, so momentum drift after first reach never un-succeeds."""
@@ -171,6 +188,22 @@ class BatchEpisode:
         return self._cursor
 
     @property
+    def num_env_steps(self) -> int:
+        """Total env steps executed so far (``num_fs_actions * frameskip``)."""
+        return self._cursor * self.spec.frameskip
+
+    @property
+    def env_frames(self) -> ObsDict:
+        """(B, num_env_steps + 1, ...) per key: every simulator frame of the
+        episode. Only available when constructed with ``keep_env_stride_frames``."""
+        if self.frames is None:
+            raise RuntimeError(
+                "env-stride frames were not kept; construct the episode with "
+                "keep_env_stride_frames=True"
+            )
+        return {key: val[:, : self.num_env_steps + 1] for key, val in self.frames.items()}
+
+    @property
     def executed(self) -> torch.Tensor:
         """(B, num_fs_actions, action_dim) view of the executed action prefix."""
         return self.actions[:, : self._cursor]
@@ -213,13 +246,14 @@ class BatchEpisode:
         full = self.spec.fs_noop.to(actions.dtype).expand(self.batch_size, num_taken, -1).clone()
         full[torch.as_tensor(rows)] = actions.to(full.device)
         obses, states = self.env.step(self.spec.to_env(full))
-        success = np.asarray(self.env.evaluate(states)["success"], dtype=bool)  # (B, T)
+        verdicts = self.env.evaluate(states)  # {"success": (B, T), <metric>: (B, T)}
+        success = np.asarray(verdicts["success"], dtype=bool)
         # the acted-on frame in front: env-stride T + 1 frames per row
         obs = {
             key: np.concatenate([self.last_obs[key], np.asarray(val)], axis=1)
             for key, val in obses.items()
         }
-        self._record(full, obs, success)
+        self._record(full, obs, verdicts)
         return Feedback(
             obs={key: val[rows] for key, val in obs.items()},
             success=success[rows],
@@ -231,17 +265,31 @@ class BatchEpisode:
         """Append one replan's metrics, stamped with the replan index."""
         self.logs.append({"replan": self.num_replans, **(entry or {})})
 
-    def _record(self, executed: torch.Tensor, obs: ObsDict, success: np.ndarray) -> None:
-        """Append one full executed block (all rows) and update the done /
-        success bookkeeping from the full-batch frames and verdicts."""
+    def _record(
+        self, executed: torch.Tensor, obs: ObsDict, verdicts: dict[str, np.ndarray]
+    ) -> None:
+        """Append one full executed block (all rows): actions, frames at both
+        strides, per-step metrics, and the done / success bookkeeping from the
+        full-batch verdicts."""
         num_taken = executed.shape[1]
+        num_env = num_taken * self.spec.frameskip
+        env_cursor = self.num_env_steps
         self.actions[:, self._cursor : self._cursor + num_taken] = executed
         for key, buf in self.obs.items():
             # env-stride segment -> frameskip stride; frame 0 repeats buf[cursor]
             buf[:, self._cursor + 1 : self._cursor + 1 + num_taken] = obs[key][
                 :, self.spec.frameskip :: self.spec.frameskip
             ]
-        # (B, num_taken * frameskip) per env step
+        if self.frames is not None:
+            for key, buf in self.frames.items():
+                buf[:, env_cursor + 1 : env_cursor + 1 + num_env] = obs[key][:, 1:]
+        for key, values in verdicts.items():
+            if key == "success":
+                continue
+            if key not in self.metrics:
+                self.metrics[key] = np.full((self.batch_size, self.budget_env_steps), np.nan)
+            self.metrics[key][:, env_cursor : env_cursor + num_env] = values
+        success = np.asarray(verdicts["success"], dtype=bool)  # (B, num_env) per env step
         reached = success.any(axis=1)
         newly_done = reached & ~self.done
         first_reach = success.argmax(axis=1)  # index of the first True, valid where reached
@@ -303,6 +351,7 @@ def run_episode(
     *,
     max_replans: int | None = None,
     max_env_steps: int | None = None,
+    keep_env_stride_frames: bool = False,
 ) -> BatchEpisode:
     """Drive a batch of goal-reaching episodes: reset, then alternate
     act -> step -> adapt until every episode has succeeded, the agent stops
@@ -313,8 +362,9 @@ def run_episode(
     agent property), given as ``max_replans`` and/or ``max_env_steps``
     (= ``max_replans * n_taken_fs_actions * frameskip``). ``max_env_steps``
     must be a whole number of replans; providing both is a consistency check
-    and they must agree exactly. Returns the final episode; the evaluation
-    layer summarizes it (metrics, and one closing ``env.rollout`` for plots).
+    and they must agree exactly. ``keep_env_stride_frames`` retains every
+    simulator frame for videos and latent dumps. Returns the final episode;
+    the evaluation layer summarizes it (:mod:`jepa_agent.planning.report`).
     """
     env_steps_per_replan = agent.n_taken_fs_actions * spec.frameskip
     if max_env_steps is not None:
@@ -340,6 +390,7 @@ def run_episode(
         spec,
         budget_replans=max_replans,
         n_taken_fs_actions=agent.n_taken_fs_actions,
+        keep_env_stride_frames=keep_env_stride_frames,
     )
     while episode.replans_left and episode.any_active and not agent.should_stop():
         view = episode.active

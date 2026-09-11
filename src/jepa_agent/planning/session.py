@@ -1,11 +1,11 @@
-"""PlanningSession: wires model, dataset stats, env, goals, evaluator, and
-agent together and runs one planning evaluation.
+"""PlanningSession: wires model, dataset stats, env, goals, and agent together
+and runs one planning evaluation.
 
 The session is the evaluation layer of docs/design/agents.md: it samples the
-task set, binds each episode's goal and resets the env, calls
-the stateless driver :func:`~jepa_agent.agents.episode.run_episode`, and
-summarizes the episodes — per-replan records on disk plus one closing
-``env.rollout`` (inside the evaluator) for final metrics, plots, and videos.
+task set, binds each episode's goal and resets the env, calls the stateless
+driver :func:`~jepa_agent.agents.episode.run_episode`, and summarizes the
+episodes from their ledgers (:mod:`jepa_agent.planning.report`) — per-replan
+records on disk, final metrics, plots, and videos. Nothing is re-executed.
 The per-sample protocol (``agent.per_sample``, the AdaJEPA paper evaluation)
 runs batch-1 episodes over ``sub_env`` views so each trajectory adapts
 independently; the batched protocol runs one episode over the full vector env.
@@ -35,8 +35,8 @@ from jepa_agent.agents.planning_agent import PlannerAgent
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
-from jepa_agent.planning.evaluator import PlanEvaluator
 from jepa_agent.planning.planners.base import NullRun, RunLogger
+from jepa_agent.planning.report import save_latents, save_video, summarize
 from jepa_agent.planning.tasks import GoalContext, prepare_targets
 
 log = logging.getLogger(__name__)
@@ -59,8 +59,8 @@ class PlanningSession:
             ``per_sample``, ``reuse_actions``, ``adapt``), ``planner`` (flat GD/CEM
             node with ``_target_`` and ``horizon_env_steps``), ``objective`` (node
             with ``_target_``), ``n_plot_samples``, and optional ``decode_for_viz``,
-            ``debug_dset_init``, ``goal_file_path``, ``segments_path``,
-            ``env_kwargs_override``.
+            ``save_latents``, ``debug_dset_init``, ``goal_file_path``,
+            ``segments_path``, ``env_kwargs_override``.
         dset: dataset (or stats stub) providing normalization stats + transform.
         env: vectorized eval env with ``n_evals`` member envs; the per-sample
             protocol additionally needs ``sub_env`` (``SyncVectorAgentEnv``).
@@ -135,20 +135,11 @@ class PlanningSession:
         )
         self.goal_H = self.targets.goal_H
 
-        self.evaluator = PlanEvaluator(
-            obs_0=self.targets.obs_0,
-            obs_g=self.targets.obs_g,
-            state_0=self.targets.state_0,
-            state_g=self.targets.state_g,
-            env=self.env,
-            wm=self.wm,
-            frameskip=self.frameskip,
-            seed=self.eval_seed,
-            preprocessor=self.preprocessor,
-            n_plot_samples=self.cfg["n_plot_samples"],
-            decode_for_viz=self.cfg.get("decode_for_viz", True),
-            save_latents=self.cfg.get("save_latents", True),
-        )
+        self.n_plot_samples = int(self.cfg["n_plot_samples"])
+        self.decode_for_viz = bool(self.cfg.get("decode_for_viz", True))
+        self.save_latents = bool(self.cfg.get("save_latents", True))
+        # env-stride frames are only needed for the video / latent artifacts
+        self.keep_env_stride_frames = self.n_plot_samples > 0
 
         self.log_filename = "logs.json"  # per-step and final eval logs are dumped here
         self.max_replans = int(self.cfg["max_replans"])
@@ -202,9 +193,8 @@ class PlanningSession:
             adaptation=self.adaptation,
         )
 
-        self.evaluator.viz_tag_color = (
-            _TAG_COLOR_ADAPTIVE if self.adaptation is not None else _TAG_COLOR_FROZEN
-        )
+        self.tag_color = _TAG_COLOR_ADAPTIVE if self.adaptation is not None else _TAG_COLOR_FROZEN
+        """Video badge color: red for the adaptive arm, blue for the frozen one."""
 
         self.targets.save("plan_targets.pkl")
         log.info("Dumped plan targets to plan_targets.pkl")
@@ -217,10 +207,7 @@ class PlanningSession:
         warm_start = self.targets.gt_actions if self.debug_dset_init else None
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
-            actions, action_len = self._assemble_per_sample(episodes)
-            env_steps_to_success = np.concatenate(
-                [episode.env_steps_to_success for episode in episodes]
-            )
+            action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])
             records = [
                 rec
                 for i, episode in enumerate(episodes)
@@ -229,33 +216,56 @@ class PlanningSession:
         else:
             episode = self._run_batched(warm_start)
             episodes = [episode]
-            actions = episode.executed
             action_len = episode.fs_actions_to_success.copy()
-            env_steps_to_success = episode.env_steps_to_success.copy()
             records = self._episode_records(episode, sample_idx=None)
         self.episodes = episodes
         if self.adaptation is not None:
-            # final metrics come from the model exactly as it entered planning
+            # final artifacts come from the model exactly as it entered planning
             self.adaptation.restore()
         self._write_reports(records, action_len)
 
-        # One source of truth for success: the episodes' sticky per-env-step
-        # verdicts, not a re-scoring of the frame at action_len (which would
-        # miss reach-then-leave successes inside a block).
-        # The episode buffers live on CPU; the evaluator contract wants
-        # actions on the model device (its wm.rollout runs there).
-        logs, _successes, _, _ = self.evaluator.eval_actions(
-            actions.detach().to(self.device),
-            action_len,
-            save_video=True,
-            filename="output_final",
-            successes=np.isfinite(action_len),
-            env_steps_to_success=env_steps_to_success,
-        )
-        logs = {f"final_eval/{k}": v for k, v in logs.items()}
+        # One source of truth: the episodes' ledgers — sticky per-env-step
+        # verdicts and the metrics recorded at the reach step, never a
+        # re-execution of the actions.
+        logs = {f"final_eval/{k}": v for k, v in self._final_report(episodes).items()}
         self.wandb_run.log(logs)
         self._dump_logs(logs)
         return logs
+
+    def _final_report(self, episodes: list[BatchEpisode]) -> dict[str, float]:
+        """Pool the episodes' summaries with one weight per sample (a batched
+        run is one episode of ``n_evals`` rows; a per-sample run is ``n_evals``
+        episodes of one row) and write the video / latent artifacts for the
+        first ``n_plot_samples`` samples."""
+        summaries = [summarize(episode) for episode in episodes]
+        weights = np.array([episode.batch_size for episode in episodes], dtype=np.float64)
+        keys = [key for key in summaries[0] if all(key in s for s in summaries)]
+        logs = {
+            key: float(np.sum([s[key] * w for s, w in zip(summaries, weights, strict=True)]))
+            / float(weights.sum())
+            for key in keys
+        }
+        if self.n_plot_samples > 0:
+            if self.per_sample:
+                for i, episode in enumerate(episodes[: self.n_plot_samples]):
+                    self._save_artifacts(
+                        episode, _slice_obs(self.targets.obs_g, i), f"output_final_s{i}"
+                    )
+            else:
+                self._save_artifacts(episodes[0], self.targets.obs_g, "output_final")
+        return logs
+
+    def _save_artifacts(self, episode: BatchEpisode, obs_g: ObsDict, filename: str) -> None:
+        common = dict(
+            obs_g=obs_g,
+            wm=self.wm,
+            preprocessor=self.preprocessor,
+            filename=filename,
+            n_plot_samples=self.n_plot_samples,
+        )
+        save_video(episode, tag_color=self.tag_color, decode=self.decode_for_viz, **common)
+        if self.save_latents:
+            save_latents(episode, **common)
 
     def _run_batched(self, warm_start: torch.Tensor | None) -> BatchEpisode:
         """One episode over the full vector env."""
@@ -269,6 +279,7 @@ class PlanningSession:
             ObsGoal(self.targets.obs_g),
             self.spec,
             max_replans=self.max_replans,
+            keep_env_stride_frames=self.keep_env_stride_frames,
         )
 
     def _run_sample(self, index: int, warm_start: torch.Tensor | None) -> BatchEpisode:
@@ -290,22 +301,10 @@ class PlanningSession:
                 ObsGoal(_slice_obs(self.targets.obs_g, index)),
                 self.spec,
                 max_replans=self.max_replans,
+                keep_env_stride_frames=self.keep_env_stride_frames,
             )
         finally:
             self.planner.logging_suffix = ""
-
-    def _assemble_per_sample(self, episodes: list[BatchEpisode]) -> tuple[torch.Tensor, np.ndarray]:
-        """Stack per-sample episodes: pad executed prefixes to a common length
-        with the env NO-OP (``spec.fs_noop`` — a normalized zero would
-        denormalize to the MEAN action and drift in the final re-roll's
-        videos); the true per-sample extent stays in
-        ``fs_actions_to_success``."""
-        max_t = max(episode.num_fs_actions for episode in episodes)
-        actions = self.spec.fs_noop.expand(len(episodes), max_t, -1).clone()
-        for i, episode in enumerate(episodes):
-            actions[i, : episode.num_fs_actions] = episode.executed[0]
-        action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])
-        return actions, action_len
 
     def _episode_records(
         self, episode: BatchEpisode, sample_idx: int | None
