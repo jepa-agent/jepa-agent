@@ -14,6 +14,7 @@ pytest.importorskip("hydra")
 import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
+from jepa_agent.envs.corruption import CorruptionWrapper  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
 from jepa_agent.planning.session import PlanningSession  # noqa: E402
@@ -223,6 +224,53 @@ def test_session_per_sample_adaptation_end_to_end(env, tmp_path, monkeypatch):
     entries = [json.loads(line) for line in (tmp_path / "logs.json").read_text().splitlines()]
     curve = [e for e in entries if "mpc/success_rate" in e]
     assert curve and curve[-1]["mpc/success_rate"] == 1.0
+
+
+class NoisyRecordingEnv(CorruptionWrapper):
+    """Fresh salt-and-pepper noise on every frame, remembering the last frame
+    its ``reset`` emitted."""
+
+    def __init__(self):
+        super().__init__(ph.DummyAgentEnv(), corruption="snp5", seed=None)
+        self.last_reset_obs: dict[str, np.ndarray] = {}
+
+    def reset(self, seed, state, **params):
+        obs, state_0 = super().reset(seed, state, **params)
+        self.last_reset_obs = obs
+        return obs, state_0
+
+
+@pytest.mark.parametrize("per_sample", [False, True])
+def test_episode_starts_from_the_frame_the_live_env_emitted(tmp_path, monkeypatch, per_sample):
+    """Goal sources render targets.obs_0 with an earlier reset; under fresh-noise
+    corruption that frame differs from the one the episode's own reset emits,
+    and the agent must start from the latter."""
+    monkeypatch.chdir(tmp_path)
+    random.seed(0)
+    env = SyncVectorAgentEnv([NoisyRecordingEnv for _ in range(N_EVALS)])
+    cfg = make_cfg(
+        goal_source="random_state",
+        max_replans=1,
+        planner=copy.deepcopy(SCRIPTED_CFG),
+        agent={**copy.deepcopy(FROZEN_AGENT_CFG), "per_sample": per_sample},
+    )
+    session = PlanningSession(
+        cfg,
+        wm=ph.LinearWorldModel(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    session.perform_planning()
+    for i, episode in enumerate(session.episodes):
+        rows = range(N_EVALS) if not per_sample else [i]
+        for row, member in zip(rows, [env.envs[r] for r in rows], strict=True):
+            assert isinstance(member, NoisyRecordingEnv)
+            first = episode.observed["visual"][row if not per_sample else 0, 0]
+            assert np.array_equal(first, member.last_reset_obs["visual"])  # a member's own frame
+            assert not np.array_equal(first, session.targets.obs_0["visual"][row, 0])
+    env.close()
 
 
 def test_session_accepts_omegaconf(env, tmp_path, monkeypatch):

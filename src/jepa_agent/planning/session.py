@@ -50,6 +50,11 @@ def _slice_obs(obs: ObsDict, index: int) -> ObsDict:
     return {key: value[index : index + 1] for key, value in obs.items()}
 
 
+def _as_frame(obs: ObsDict) -> ObsDict:
+    """A reset's ``(B, ...)`` observation as the episode's ``(B, 1, ...)`` first frame."""
+    return {key: np.asarray(value)[:, None] for key, value in obs.items()}
+
+
 class PlanningSession:
     """One planning evaluation: goals -> bind_goal + reset -> run_episode -> metrics.
 
@@ -267,14 +272,16 @@ class PlanningSession:
             save_latents(episode, **common)
 
     def _run_batched(self, warm_start: torch.Tensor | None) -> BatchEpisode:
-        """One episode over the full vector env."""
+        """One episode over the full vector env. The episode starts from the frame
+        this reset emitted, not from ``targets.obs_0`` (rendered by an earlier
+        reset): under a corruption wrapper drawing fresh noise, the two differ."""
         self.agent.initial_warm_start = warm_start
         self.env.bind_goal(self.targets.state_g)
-        self.env.reset(self.eval_seed, self.targets.state_0, self.targets.params)
+        obs_0, _ = self.env.reset(self.eval_seed, self.targets.state_0, self.targets.params)
         return run_episode(
             self.agent,
             self.env,
-            self.targets.obs_0,
+            _as_frame(obs_0),
             ObsGoal(self.targets.obs_g),
             self.spec,
             max_replans=self.max_replans,
@@ -287,7 +294,7 @@ class PlanningSession:
         sub = self.env.sub_env(index)
         env_i = SyncVectorAgentEnv([lambda: sub])
         env_i.bind_goal(self.targets.state_g[index : index + 1])
-        env_i.reset(
+        obs_0, _ = env_i.reset(
             [self.eval_seed[index]],
             self.targets.state_0[index : index + 1],
             self.targets.params[index : index + 1],
@@ -300,7 +307,7 @@ class PlanningSession:
             return run_episode(
                 self.agent,
                 env_i,
-                _slice_obs(self.targets.obs_0, index),
+                _as_frame(obs_0),
                 ObsGoal(_slice_obs(self.targets.obs_g, index)),
                 self.spec,
                 max_replans=self.max_replans,
