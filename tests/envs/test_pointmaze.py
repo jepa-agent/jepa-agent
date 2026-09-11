@@ -172,17 +172,21 @@ class TestSuccessCriterion:
 
     GOAL = np.array([1.0, 1.0, 2.0, -3.0])
 
+    def score(self, env, cur):
+        env.bind_goal(self.GOAL)
+        return env.evaluate(cur)
+
     @pytest.fixture(scope="class")
     def env(self):
-        return PointMazeAgentEnv()  # eval_state needs no rendering
+        return PointMazeAgentEnv()  # evaluate needs no rendering
 
     def test_distance_threshold_is_half_a_cell(self, env):
-        assert env.eval_state(self.GOAL, self.GOAL + np.array([0.49, 0, 0, 0])).success
-        assert not env.eval_state(self.GOAL, self.GOAL + np.array([0.51, 0, 0, 0])).success
+        assert self.score(env, self.GOAL + np.array([0.49, 0, 0, 0])).success
+        assert not self.score(env, self.GOAL + np.array([0.51, 0, 0, 0])).success
 
     def test_velocities_excluded_from_success_but_in_state_dist(self, env):
         cur = self.GOAL + np.array([0.0, 0.0, 5.0, 5.0])  # same position, very different velocity
-        result = env.eval_state(self.GOAL, cur)
+        result = self.score(env, cur)
         assert result.success
         assert result.metrics["state_dist"] == pytest.approx(np.sqrt(50))
 
@@ -194,12 +198,12 @@ class TestSuccessCriterion:
 def test_wrapper_prepare_and_step_render():
     env = PointMazeAgentEnv(render_size=32)
     assert isinstance(env, AgentEnv)
-    obs, _state = env.prepare(seed=1, init_state=INIT)
+    obs, _state = env.reset(seed=1, state=INIT)
     assert obs["visual"].shape == (32, 32, 3) and obs["visual"].dtype == np.uint8
     assert obs["visual"].std() > 1  # not a blank frame
     assert obs["proprio"].shape == (4,)
 
-    obses, states = env.step_multiple(np.zeros((3, 2)))
+    obses, states = env.step(np.zeros((3, 2)))
     assert obses["visual"].shape == (3, 32, 32, 3)
     assert states.shape == (3, 4)
     env.close()
@@ -235,10 +239,11 @@ def test_make_env_and_sync_vectorization():
     try:
         inits, goals = venv.sample_random_init_goal_states([1, 2])
         assert inits.shape == (2, 4)
-        venv.prepare([1, 2], inits)
-        obses, states = venv.step_multiple(np.zeros((2, 3, 2)))
+        venv.reset([1, 2], inits)
+        obses, states = venv.step(np.zeros((2, 3, 2)))
         assert obses["visual"].shape == (2, 3, 32, 32, 3)
-        result = venv.eval_state(goals, states[:, -1])
+        venv.bind_goal(goals)
+        result = venv.evaluate(states[:, -1])
         assert result["success"].shape == (2,)
     finally:
         venv.close()

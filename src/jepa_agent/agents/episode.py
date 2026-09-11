@@ -36,7 +36,6 @@ seeds, goal, success scorer) — so the driver is a module-level function.
 """
 
 import time
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import numpy as np
@@ -44,6 +43,7 @@ import torch
 
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.envs.core import Feedback, ObsDict
+from jepa_agent.envs.vector import VectorAgentEnv
 
 if TYPE_CHECKING:
     from jepa_agent.agents.base import BaseAgent, Goal
@@ -77,18 +77,9 @@ class EpisodeLike(Protocol):
     def last_obs(self) -> ObsDict: ...
 
 
-@runtime_checkable
-class EnvLike(Protocol):
-    """The env surface the episode needs — step alone. The episode-defining
-    calls (``prepare`` with seed / init state / goal) belong to the eval
-    layer; states, ``eval_state``, and ``rollout`` never cross this seam."""
-
-    def step(self, env_actions: np.ndarray) -> Feedback: ...
-
-
 class BatchEpisode:
-    """The episode in progress: a prepared env, the action-space spec, a
-    replan budget, and the ledger of what ran and what was observed.
+    """The episode in progress: a reset env with goals bound, the action-space
+    spec, a replan budget, and the ledger of what ran and what was observed.
 
     ``step`` is the only way to advance the env, and it always records —
     finished rows are masked to the env no-op inside it, so no caller can
@@ -99,11 +90,15 @@ class BatchEpisode:
     cadence-agnostic: each ``step`` appends whatever block length actually
     ran. Obs retention is at the fs stride; env-stride history is transient in
     the returned :class:`~jepa_agent.envs.core.Feedback`.
+
+    The episode is the seam between privileged state and the agent: it reads
+    the env's states, scores them with the env's own ``evaluate``, and hands
+    the agent only frames and verdicts.
     """
 
     def __init__(
         self,
-        env: EnvLike,
+        env: VectorAgentEnv,
         obs_0: ObsDict,
         spec: ActionSpaceSpec,
         *,
@@ -200,9 +195,10 @@ class BatchEpisode:
         block whose other rows — finished ones, and any done row among
         ``rows`` — hold the env no-op, so the batch steps in lockstep and a
         finished episode can never receive a planned action. The block is
-        converted to env currency, stepped, and recorded before anyone else
-        sees it. Returns the transition record for the rows that actually
-        ran a plan: their ``executed`` actions and the env's response, with
+        converted to env currency, stepped, scored with the env's ``evaluate``
+        at EVERY state of the block, and recorded before anyone else sees it.
+        Returns the transition record for the rows that actually ran a plan:
+        their ``executed`` actions and the env's response, with
         ``feedback.rows`` naming them.
         """
         rows = np.flatnonzero(~self.done) if rows is None else np.asarray(rows)
@@ -216,35 +212,36 @@ class BatchEpisode:
         num_taken = actions.shape[1]
         full = self.spec.fs_noop.to(actions.dtype).expand(self.batch_size, num_taken, -1).clone()
         full[torch.as_tensor(rows)] = actions.to(full.device)
-        response = self.env.step(self.spec.to_env(full))
-        self._record(full, response)
-        return (
-            replace(
-                response,
-                executed=actions,
-                obs={key: np.asarray(val)[rows] for key, val in response.obs.items()},
-                success=np.asarray(response.success)[rows],
-                rows=rows,
-            )
-            if len(rows)
-            else replace(response, executed=actions, rows=rows)
+        obses, states = self.env.step(self.spec.to_env(full))
+        success = np.asarray(self.env.evaluate(states)["success"], dtype=bool)  # (B, T)
+        # the acted-on frame in front: env-stride T + 1 frames per row
+        obs = {
+            key: np.concatenate([self.last_obs[key], np.asarray(val)], axis=1)
+            for key, val in obses.items()
+        }
+        self._record(full, obs, success)
+        return Feedback(
+            obs={key: val[rows] for key, val in obs.items()},
+            success=success[rows],
+            executed=actions,
+            rows=rows,
         )
 
     def log(self, entry: dict[str, Any] | None) -> None:
         """Append one replan's metrics, stamped with the replan index."""
         self.logs.append({"replan": self.num_replans, **(entry or {})})
 
-    def _record(self, executed: torch.Tensor, feedback: Feedback) -> None:
+    def _record(self, executed: torch.Tensor, obs: ObsDict, success: np.ndarray) -> None:
         """Append one full executed block (all rows) and update the done /
-        success bookkeeping from the env's full-batch response."""
+        success bookkeeping from the full-batch frames and verdicts."""
         num_taken = executed.shape[1]
         self.actions[:, self._cursor : self._cursor + num_taken] = executed
         for key, buf in self.obs.items():
             # env-stride segment -> frameskip stride; frame 0 repeats buf[cursor]
-            buf[:, self._cursor + 1 : self._cursor + 1 + num_taken] = np.asarray(feedback.obs[key])[
+            buf[:, self._cursor + 1 : self._cursor + 1 + num_taken] = obs[key][
                 :, self.spec.frameskip :: self.spec.frameskip
             ]
-        success = np.asarray(feedback.success)  # (B, num_taken * frameskip) per env step
+        # (B, num_taken * frameskip) per env step
         reached = success.any(axis=1)
         newly_done = reached & ~self.done
         first_reach = success.argmax(axis=1)  # index of the first True, valid where reached
@@ -299,7 +296,7 @@ class EpisodeView:
 
 def run_episode(
     agent: "BaseAgent",
-    env: EnvLike,
+    env: VectorAgentEnv,
     obs_0: ObsDict,
     goal: "Goal",
     spec: ActionSpaceSpec,
@@ -311,8 +308,8 @@ def run_episode(
     act -> step -> adapt until every episode has succeeded, the agent stops
     itself, or the budget runs out.
 
-    The env must already be prepared (seed, init state, goal bound) by the
-    caller. The budget is the caller's (an evaluation-protocol fact, not an
+    The env must already have its goals bound and be reset to the initial
+    states by the caller. The budget is the caller's (an evaluation-protocol fact, not an
     agent property), given as ``max_replans`` and/or ``max_env_steps``
     (= ``max_replans * n_taken_fs_actions * frameskip``). ``max_env_steps``
     must be a whole number of replans; providing both is a consistency check

@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict, stack_obs_dicts
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pointmaze.env import (
     MAZE_SPECS,
     STATE_RANGES,
@@ -23,7 +23,7 @@ from jepa_agent.envs.pointmaze.env import (
 SUCCESS_DIST = 0.5
 
 
-class PointMazeAgentEnv(BaseEnvWrapper):
+class PointMazeAgentEnv(AgentEnv):
     def __init__(
         self,
         maze: str = "u_maze",
@@ -34,7 +34,7 @@ class PointMazeAgentEnv(BaseEnvWrapper):
         density_scale: float = 1.0,
         damping_scale: float = 1.0,
     ) -> None:
-        super().__init__()
+        self._goal_state: np.ndarray | None = None
         maze_spec = MAZE_SPECS.get(maze, maze)  # preset name or a raw spec string
         self.env = PointMazeEnv(
             maze_spec=maze_spec,
@@ -95,14 +95,17 @@ class PointMazeAgentEnv(BaseEnvWrapper):
 
         return loc_to_state(init_loc), loc_to_state(goal_loc)
 
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def bind_goal(self, goal_state: np.ndarray) -> None:
+        self._goal_state = np.asarray(goal_state, dtype=np.float64)
+
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.prepare_for_render()
         self.env.seed(seed)
-        self.env.set_init_state(init_state)
+        self.env.set_init_state(state)
         obs, state = self.env.reset()
         return dict(obs), np.asarray(state)
 
-    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         obses, states = [], []
         for action in np.asarray(actions):
             obs, _reward, _done, info = self.env.step(action)
@@ -110,7 +113,10 @@ class PointMazeAgentEnv(BaseEnvWrapper):
             states.append(np.asarray(info["state"]))
         return stack_obs_dicts(obses), np.stack(states)
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
+    def evaluate(self, state: np.ndarray) -> EvalResult:
+        if self._goal_state is None:
+            raise RuntimeError(f"{type(self).__name__}: bind_goal() before evaluate()")
+        goal_state, cur_state = self._goal_state, np.asarray(state, dtype=np.float64)
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})

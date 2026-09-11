@@ -149,8 +149,8 @@ def _replay_from_dset(ctx: GoalContext, randomize_actions: bool) -> PlanTargets:
     wm_actions = rearrange(stacked_actions, "b (t f) d -> b t (f d)", f=ctx.frameskip)
     exec_actions = ctx.preprocessor.denormalize_actions(stacked_actions)
     # replay the actions in the env; the endpoints become the episode's init and goal
-    obs_0, _ = ctx.env.prepare(ctx.eval_seed, init_state)
-    obses, replayed = ctx.env.step_multiple(exec_actions.numpy())
+    obs_0, _ = ctx.env.reset(ctx.eval_seed, init_state)
+    obses, replayed = ctx.env.step(exec_actions.numpy())
     return PlanTargets(
         obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
         obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
@@ -176,8 +176,8 @@ def from_random_state(ctx: GoalContext) -> PlanTargets:
     ctx.env.update_env(env_info)
 
     rand_init_state, rand_goal_state = ctx.env.sample_random_init_goal_states(ctx.eval_seed)
-    obs_0, _state_0 = ctx.env.prepare(ctx.eval_seed, rand_init_state)
-    obs_g, _state_g = ctx.env.prepare(ctx.eval_seed, rand_goal_state)
+    obs_0, _state_0 = ctx.env.reset(ctx.eval_seed, rand_init_state)
+    obs_g, _state_g = ctx.env.reset(ctx.eval_seed, rand_goal_state)
 
     return PlanTargets(
         obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
@@ -243,8 +243,8 @@ def from_segments(ctx: GoalContext) -> PlanTargets:
     # PushT/PushObj store actions in pixel-space.
     action_scale = 100.0 if ctx.env_name in ("pusht", "pushobj") else 1.0
     env_actions = seg_actions.numpy() / action_scale
-    obs_0, _ = ctx.env.prepare(ctx.eval_seed, init_states)
-    obses, replayed = ctx.env.step_multiple(env_actions)
+    obs_0, _ = ctx.env.reset(ctx.eval_seed, init_states)
+    obses, replayed = ctx.env.step(env_actions)
 
     # stored = denorm * action_scale, denorm = norm * std + mean
     denorm = seg_actions / action_scale

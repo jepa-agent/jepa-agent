@@ -14,13 +14,13 @@ from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E40
 from jepa_agent.agents.base import BaseAgent, Context, ObsGoal, TextGoal  # noqa: E402
 from jepa_agent.agents.episode import (  # noqa: E402
     BatchEpisode,
-    EnvLike,
     EpisodeLike,
     EpisodeView,
     run_episode,
 )
 from jepa_agent.agents.planning_agent import PlannerAgent, PlannerLike  # noqa: E402
 from jepa_agent.envs.core import Feedback  # noqa: E402
+from jepa_agent.envs.vector import VectorAgentEnv  # noqa: E402
 
 SUCCESS_DIST = 0.1
 MAX_REPLANS = 8
@@ -41,16 +41,46 @@ def make_obs(positions):
     }
 
 
-class PointEnv:
-    """Batched point mass satisfying ``EnvLike``: state += env action (+ drift);
-    success within SUCCESS_DIST of goal, INSTANTANEOUS — the episode owns
-    stickiness. Steps incrementally and caches its last frame."""
+class VectorStub(VectorAgentEnv):
+    """A ``VectorAgentEnv`` whose subclasses supply only what the episode calls:
+    ``step`` and ``evaluate``. Everything else is the eval layer's business."""
+
+    @property
+    def num_envs(self) -> int:
+        return 1
+
+    def bind_goal(self, goal_states):
+        raise NotImplementedError
+
+    def reset(self, seeds, states):
+        raise NotImplementedError
+
+    def sample_random_init_goal_states(self, seeds):
+        raise NotImplementedError
+
+    def update_env(self, env_infos):
+        raise NotImplementedError
+
+    def sub_env(self, index):
+        raise NotImplementedError
+
+    def close(self) -> None:
+        pass
+
+
+class PointEnv(VectorStub):
+    """Batched point mass: state += env action (+ drift); success within
+    SUCCESS_DIST of the goal, INSTANTANEOUS — the episode owns stickiness and
+    prepends the acted-on frame itself."""
 
     def __init__(self, init_states, goal_states, drift=0.0):
         self.state = np.asarray(init_states, dtype=np.float32)
         self.goal = np.asarray(goal_states, dtype=np.float32)
         self.drift = np.asarray(drift, dtype=np.float32)
-        self._last = self._frame()
+
+    @property
+    def num_envs(self) -> int:
+        return len(self.state)
 
     def _frame(self):
         return {
@@ -58,16 +88,19 @@ class PointEnv:
             "proprio": self.state[:, None, :].copy(),
         }
 
-    def step(self, env_actions: np.ndarray) -> Feedback:
-        frames = [self._last]
-        success = []
+    def step(self, env_actions):
+        frames, states = [], []
         for t in range(env_actions.shape[1]):
             self.state = self.state + env_actions[:, t] + self.drift
             frames.append(self._frame())
-            success.append(np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST)
+            states.append(self.state.copy())
         obs = {key: np.concatenate([f[key] for f in frames], axis=1) for key in frames[0]}
-        self._last = {key: val[:, -1:] for key, val in obs.items()}
-        return Feedback(obs=obs, success=np.stack(success, axis=1))
+        return obs, np.stack(states, axis=1)  # (B, T, ...), (B, T, 2)
+
+    def evaluate(self, states):
+        states = np.asarray(states)
+        goal = self.goal.reshape(len(self.goal), *([1] * (states.ndim - 2)), -1)
+        return {"success": np.linalg.norm(states - goal, axis=-1) < SUCCESS_DIST}
 
 
 class GreedyAgent(BaseAgent):
@@ -231,11 +264,14 @@ def test_budget_in_env_steps_and_loud_validation():
         def act(self, episode):
             return torch.zeros(1, self.n_taken_fs_actions, episode.spec.action_dim)
 
-    class StubEnv:
+    class StubEnv(VectorStub):
         def step(self, env_actions):
             t_env = env_actions.shape[1]
-            proprio = np.arange(t_env + 1, dtype=np.float32).reshape(1, -1, 1)
-            return Feedback(obs={"proprio": proprio}, success=np.zeros((1, t_env), dtype=bool))
+            proprio = np.arange(1, t_env + 1, dtype=np.float32).reshape(1, -1, 1)
+            return {"proprio": proprio}, np.zeros((1, t_env, 1))
+
+        def evaluate(self, states):
+            return {"success": np.zeros(np.asarray(states).shape[:-1], dtype=bool)}
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
     goal = ObsGoal({"proprio": np.ones((1, 1, 1), dtype=np.float32)})
@@ -273,20 +309,22 @@ def test_mid_block_success_attribution():
         def act(self, episode):
             return torch.ones(1, self.n_taken_fs_actions, episode.spec.action_dim)
 
-    class LineEnv:
+    class LineEnv(VectorStub):
         """state += 1 per env step; success once state >= 3."""
 
         def __init__(self):
             self.state = 0.0
 
         def step(self, env_actions):
-            frames, success = [self.state], []
+            frames = []
             for t in range(env_actions.shape[1]):
                 self.state += float(env_actions[0, t, 0])
                 frames.append(self.state)
-                success.append(self.state >= 3.0)
-            proprio = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
-            return Feedback(obs={"proprio": proprio}, success=np.asarray(success).reshape(1, -1))
+            arr = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
+            return {"proprio": arr}, arr.astype(np.float64)
+
+        def evaluate(self, states):
+            return {"success": np.asarray(states)[..., 0] >= 3.0}
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
     episode = run_episode(
@@ -364,7 +402,7 @@ class ScriptedContextPlanner:
 
 
 def test_protocol_conformance():
-    assert isinstance(PointEnv([[0.0, 0.0]], [[1.0, 0.0]]), EnvLike)
+    assert isinstance(PointEnv([[0.0, 0.0]], [[1.0, 0.0]]), VectorAgentEnv)
     assert isinstance(ScriptedContextPlanner(horizon_fs_actions=3), PlannerLike)
     env = PointEnv([[0.0, 0.0]], [[1.0, 0.0]])
     episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=1, n_taken_fs_actions=1)

@@ -1,56 +1,68 @@
+"""The env contract on a scripted env: the four verbs, the two opt-ins, and
+the obs helper."""
+
 from collections.abc import Mapping
 
 import numpy as np
 import pytest
 
-from jepa_agent.envs import (
-    AgentEnv,
-    BaseEnvWrapper,
-    EvalResult,
-    Feedback,
-    stack_obs_dicts,
-)
+from jepa_agent.envs import AgentEnv, EvalResult, stack_obs_dicts
 
 STATE_DIM = 3
 OBS_SHAPE = (4, 4, 3)
 
 
-class ScriptedEnv(BaseEnvWrapper):
-    """Deterministic dummy env: state increments by the action each step."""
+class ScriptedEnv(AgentEnv):
+    """Deterministic dummy env: the state increments by the action each step;
+    ``reset`` renders zeros, ``step`` renders ones."""
+
+    def __init__(self) -> None:
+        self._state = np.zeros(STATE_DIM)
+        self._goal: np.ndarray | None = None
 
     def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
         rs = np.random.RandomState(seed)
         return rs.rand(STATE_DIM), rs.rand(STATE_DIM)
 
-    def _prepare(
-        self, seed: int, init_state: np.ndarray
-    ) -> tuple[dict[str, np.ndarray], np.ndarray]:
-        self._state = init_state.astype(np.float64)
+    def bind_goal(self, goal_state: np.ndarray) -> None:
+        self._goal = np.asarray(goal_state, dtype=np.float64)
+
+    def reset(self, seed: int, state: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
+        self._state = np.asarray(state, dtype=np.float64).copy()
         return {"visual": np.zeros(OBS_SHAPE)}, self._state.copy()
 
-    def step_multiple(self, actions: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
+    def step(self, actions: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
         states = []
         for action in actions:
             self._state = self._state + action
             states.append(self._state.copy())
         return {"visual": np.ones((len(actions), *OBS_SHAPE))}, np.stack(states)
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        dist = float(np.linalg.norm(goal_state - cur_state))
+    def evaluate(self, state: np.ndarray) -> EvalResult:
+        if self._goal is None:
+            raise RuntimeError("ScriptedEnv.evaluate() needs a goal: call bind_goal() first")
+        dist = float(np.linalg.norm(self._goal - state))
         return EvalResult(success=dist < 0.1, metrics={"state_dist": dist})
 
 
-class NotAnEnv:
-    def prepare(self, seed: int, init_state: np.ndarray) -> None:
-        pass
+class NoTaskDistribution(ScriptedEnv):
+    """An env that keeps the base class's opt-in defaults."""
+
+    sample_random_init_goal_states = AgentEnv.sample_random_init_goal_states
 
 
-def test_scripted_env_satisfies_protocol() -> None:
+class HalfAnEnv(AgentEnv):
+    def reset(self, seed: int, state: np.ndarray) -> tuple[dict[str, np.ndarray], np.ndarray]:
+        return {}, state
+
+
+def test_scripted_env_is_an_agent_env() -> None:
     assert isinstance(ScriptedEnv(), AgentEnv)
 
 
-def test_incomplete_class_fails_protocol() -> None:
-    assert not isinstance(NotAnEnv(), AgentEnv)
+def test_incomplete_env_cannot_be_instantiated() -> None:
+    with pytest.raises(TypeError, match="abstract"):
+        HalfAnEnv()  # type: ignore[abstract]
 
 
 def test_update_env_opt_in() -> None:
@@ -58,76 +70,61 @@ def test_update_env_opt_in() -> None:
         ScriptedEnv().update_env({"color": "red"})
 
 
-def test_prepare_then_step_multiple_returns_frames_and_states() -> None:
+def test_random_task_distribution_opt_in() -> None:
+    with pytest.raises(NotImplementedError, match="random task distribution"):
+        NoTaskDistribution().sample_random_init_goal_states(0)
+
+
+def test_close_is_a_no_op_by_default() -> None:
+    ScriptedEnv().close()
+
+
+def test_reset_then_step_returns_frames_and_states() -> None:
     env = ScriptedEnv()
     init_state = np.zeros(STATE_DIM)
-    obs_0, state_0 = env.prepare(seed=0, init_state=init_state)
-    obses, states = env.step_multiple(np.ones((5, STATE_DIM)))
+    obs_0, state_0 = env.reset(seed=0, state=init_state)
+    obses, states = env.step(np.ones((5, STATE_DIM)))
     assert obses["visual"].shape == (5, *OBS_SHAPE)
     assert states.shape == (5, STATE_DIM)
     np.testing.assert_array_equal(state_0, init_state)
     np.testing.assert_array_equal(states[-1], np.full(STATE_DIM, 5.0))
-    # the initial frame comes from prepare (zeros), stepped frames from step_multiple (ones)
+    # the initial frame comes from reset (zeros), stepped frames from step (ones)
     assert obs_0["visual"].sum() == 0
     assert obses["visual"].min() == 1
 
 
-def test_eval_result() -> None:
+def test_step_is_incremental() -> None:
+    env = ScriptedEnv()
+    env.reset(seed=0, state=np.zeros(STATE_DIM))
+    env.step(np.ones((1, STATE_DIM)))
+    _, states = env.step(np.ones((1, STATE_DIM)))  # continues from 1, not from 0
+    np.testing.assert_array_equal(states[-1], np.full(STATE_DIM, 2.0))
+
+
+def test_evaluate_scores_the_bound_goal() -> None:
     env = ScriptedEnv()
     goal = np.zeros(STATE_DIM)
-    result = env.eval_state(goal, np.zeros(STATE_DIM))
+    env.bind_goal(goal)
+    result = env.evaluate(np.zeros(STATE_DIM))
     assert result.success
     assert result.metrics["state_dist"] == 0.0
-    assert not env.eval_state(goal, np.ones(STATE_DIM)).success
+    assert not env.evaluate(np.ones(STATE_DIM)).success
 
 
-def test_step_is_incremental_and_goal_conditioned() -> None:
+def test_evaluate_before_bind_goal_raises() -> None:
+    with pytest.raises(RuntimeError, match="bind_goal"):
+        ScriptedEnv().evaluate(np.zeros(STATE_DIM))
+
+
+def test_bind_goal_is_independent_of_reset() -> None:
     env = ScriptedEnv()
     goal = np.full(STATE_DIM, 2.0)
-    env.prepare(seed=0, init_state=np.zeros(STATE_DIM), goal=goal)
-
-    fb = env.step(np.ones((1, STATE_DIM)))  # state 0 -> 1
-    assert isinstance(fb, Feedback)
-    # T+1 frames incl. the acted-on frame (prepare's zeros, then step's ones)
-    assert fb.obs["visual"].shape == (2, *OBS_SHAPE)
-    assert fb.obs["visual"][0].sum() == 0 and fb.obs["visual"][1].min() == 1
-    assert not fb.success.any()
-
-    fb = env.step(np.ones((1, STATE_DIM)))  # continues: state 1 -> 2 == goal
-    assert fb.success.any()
-    # incremental == re-simulating the full prefix from scratch
-    replay = ScriptedEnv()
-    replay.prepare(seed=0, init_state=np.zeros(STATE_DIM), goal=goal)
-    replayed = replay.step(np.ones((2, STATE_DIM)))
-    assert replayed.success.tolist() == [False, True]
-    np.testing.assert_array_equal(replay._state, env._state)
-
-
-def test_step_success_checks_every_state_in_the_block() -> None:
-    # reach-then-leave inside one block still counts: the block passes through
-    # the goal at its first state and ends far away.
-    env = ScriptedEnv()
-    goal = np.ones(STATE_DIM)
-    env.prepare(seed=0, init_state=np.zeros(STATE_DIM), goal=goal)
-    # states 1, 2, 3; the goal is hit at state 1 only — and the verdicts say where
-    assert env.step(np.ones((3, STATE_DIM))).success.tolist() == [True, False, False]
-
-
-def test_step_without_goal_runs_to_budget() -> None:
-    env = ScriptedEnv()
-    env.prepare(seed=0, init_state=np.zeros(STATE_DIM))  # goal-free episode
-    success = env.step(np.ones((3, STATE_DIM))).success
-    assert success.shape == (3,) and not success.any()
-
-
-def test_step_before_prepare_raises() -> None:
-    with pytest.raises(RuntimeError, match="before prepare"):
-        ScriptedEnv().step(np.ones((1, STATE_DIM)))
-
-
-def test_prepare_rejects_unscorable_goal_format() -> None:
-    with pytest.raises(TypeError, match="cannot score goal format"):
-        ScriptedEnv().prepare(seed=0, init_state=np.zeros(STATE_DIM), goal="reach the corner")
+    env.bind_goal(goal)
+    env.reset(seed=0, state=np.zeros(STATE_DIM))
+    _, states = env.step(np.ones((2, STATE_DIM)))
+    assert [env.evaluate(s).success for s in states] == [False, True]
+    env.reset(seed=1, state=np.zeros(STATE_DIM))  # the goal survives a reset
+    assert env.evaluate(goal).success
 
 
 def test_stack_obs_dicts() -> None:

@@ -25,23 +25,23 @@ def test_satisfies_protocol(env):
     assert isinstance(env, AgentEnv)
 
 
-def test_prepare_shapes_and_determinism(env):
-    obs, state = env.prepare(seed=3, init_state=np.array([15.0, 15.0]))
+def test_reset_shapes_and_determinism(env):
+    obs, state = env.reset(seed=3, state=np.array([15.0, 15.0]))
     assert obs["visual"].shape == (RENDER, RENDER, 3)
     assert obs["visual"].dtype == np.float32
     assert obs["visual"].min() >= 0 and obs["visual"].max() <= 255
     assert obs["proprio"].shape == (2,)
     assert np.allclose(state, [15.0, 15.0])
 
-    obs2, state2 = env.prepare(seed=3, init_state=np.array([15.0, 15.0]))
+    obs2, state2 = env.reset(seed=3, state=np.array([15.0, 15.0]))
     assert np.array_equal(obs["visual"], obs2["visual"])
     assert np.array_equal(state, state2)
 
 
 def test_free_space_step_doubles_action(env):
-    env.prepare(seed=0, init_state=np.array([15.0, 15.0]))
+    env.reset(seed=0, state=np.array([15.0, 15.0]))
     actions = np.array([[1.0, 0.5], [-0.5, 1.0]])
-    obses, states = env.step_multiple(actions)
+    obses, states = env.step(actions)
     assert obses["visual"].shape == (2, RENDER, RENDER, 3)
     assert states.shape == (2, 2)
     # transitions move the dot by 2 * action in free space
@@ -51,21 +51,21 @@ def test_free_space_step_doubles_action(env):
 
 def test_wall_blocks_crossing(env):
     # far from the door (y=50), pushing hard toward the right room
-    env.prepare(seed=0, init_state=np.array([20.0, 50.0]))
-    _, states = env.step_multiple(np.array([[10.0, 0.0]]))
+    env.reset(seed=0, state=np.array([20.0, 50.0]))
+    _, states = env.step(np.array([[10.0, 0.0]]))
     assert states[0][0] < WALL_X - 2  # stopped at the left wall face
 
 
 def test_door_lets_dot_through(env):
     # aligned with the door (y=30)
-    env.prepare(seed=0, init_state=np.array([25.0, float(DOOR_Y)]))
-    _, states = env.step_multiple(np.array([[6.0, 0.0]]))
+    env.reset(seed=0, state=np.array([25.0, float(DOOR_Y)]))
+    _, states = env.step(np.array([[6.0, 0.0]]))
     assert states[0][0] > WALL_X  # crossed to the right room
 
 
-def test_step_multiple_returns_one_frame_per_action(env):
-    _, state_0 = env.prepare(seed=1, init_state=np.array([15.0, 15.0]))
-    obses, states = env.step_multiple(np.zeros((4, 2)))
+def test_step_returns_one_frame_per_action(env):
+    _, state_0 = env.reset(seed=1, state=np.array([15.0, 15.0]))
+    obses, states = env.step(np.zeros((4, 2)))
     assert obses["visual"].shape == (4, RENDER, RENDER, 3)
     assert states.shape == (4, 2)
     assert np.allclose(state_0, states[-1])  # zero actions -> no motion
@@ -79,12 +79,16 @@ class TestSuccessCriterion:
 
     GOAL = np.array([40.0, 30.0])
 
+    def score(self, env, cur):
+        env.bind_goal(self.GOAL)
+        return env.evaluate(cur)
+
     def test_distance_threshold_is_4_5px(self, env):
-        assert env.eval_state(self.GOAL, self.GOAL + np.array([4.49, 0.0])).success
-        assert not env.eval_state(self.GOAL, self.GOAL + np.array([4.51, 0.0])).success
+        assert self.score(env, self.GOAL + np.array([4.49, 0.0])).success
+        assert not self.score(env, self.GOAL + np.array([4.51, 0.0])).success
 
     def test_state_dist_metric_is_full_distance(self, env):
-        result = env.eval_state(self.GOAL, self.GOAL + np.array([3.0, 4.0]))
+        result = self.score(env, self.GOAL + np.array([3.0, 4.0]))
         assert result.metrics["state_dist"] == pytest.approx(5.0)
         assert not result.success  # 5.0 > 4.5
 
@@ -98,10 +102,10 @@ def test_sample_random_states_cross_the_wall(env):
 
 
 def test_update_env_moves_layout(env):
-    obs_before, _ = env.prepare(seed=0, init_state=np.array([15.0, 15.0]))
+    obs_before, _ = env.reset(seed=0, state=np.array([15.0, 15.0]))
     env.update_env({"fix_wall_location": torch.tensor(45), "fix_door_location": 12})
     assert env.env.wall_x.item() == 45 and env.env.hole_y.item() == 12
-    obs_after, _ = env.prepare(seed=0, init_state=np.array([15.0, 15.0]))
+    obs_after, _ = env.reset(seed=0, state=np.array([15.0, 15.0]))
     assert not np.array_equal(obs_before["visual"], obs_after["visual"])
     env.update_env({})  # empty per-sample info is a no-op
     assert env.env.wall_x.item() == 45
@@ -122,10 +126,11 @@ def test_make_env_and_sync_vectorization():
     try:
         inits, goals = venv.sample_random_init_goal_states([1, 2])
         assert inits.shape == (2, 2)
-        venv.prepare([1, 2], inits)
-        obses, states = venv.step_multiple(np.zeros((2, 3, 2)))
+        venv.reset([1, 2], inits)
+        obses, states = venv.step(np.zeros((2, 3, 2)))
         assert obses["visual"].shape == (2, 3, RENDER, RENDER, 3)
-        result = venv.eval_state(goals, states[:, -1])
+        venv.bind_goal(goals)
+        result = venv.evaluate(states[:, -1])
         assert result["success"].shape == (2,)
         sub = venv.sub_env(0)
         assert isinstance(sub, AgentEnv)

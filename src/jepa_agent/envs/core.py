@@ -1,4 +1,4 @@
-"""Core environment interface: the contract between planners/evaluators and envs.
+"""Core environment interface: the contract between the episode/eval layer and envs.
 
 Design rationale and porting notes: docs/design/envs.md.
 
@@ -10,18 +10,18 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 
 import numpy as np
 
 ObsDict = dict[str, np.ndarray]
 """Observation dict (e.g. {"visual": ..., "proprio": ...}). Single-frame when returned
-by ``prepare``; stacked along a leading time axis in trajectories."""
+by ``reset``; stacked along a leading time axis by ``step``."""
 
 
 @dataclass(frozen=True)
 class EvalResult:
-    """Outcome of comparing a current state against a goal state."""
+    """Outcome of judging one state under an env's bound task."""
 
     success: bool
     metrics: dict[str, float]
@@ -29,88 +29,83 @@ class EvalResult:
 
 @dataclass
 class Feedback:
-    """One executed block as a transition record: the env's response to one
-    :meth:`AgentEnv.step` call, completed by the episode with the actions that
-    ran.
+    """One executed block as a transition record: what the agent's ``adapt``
+    consumes after each replan.
 
-    Agent-visible (it is what the agent's ``adapt`` consumes, and what the
-    episode records), so only agent-legitimate signals may ride on it: the
-    executed actions, sensor obs channels, and the task's ``success`` verdict.
+    Built by :meth:`~jepa_agent.agents.episode.BatchEpisode.step`, never by an
+    env. Agent-visible, so only agent-legitimate signals ride on it: the
+    executed actions, sensor obs channels, and the task's success verdicts.
     States, rewards, and infos NEVER — the JEPA world models are reward-free,
     so rewards stay inside the env until a task or model needs them
-    (docs/tbd.md); ``step`` exists to strip them.
+    (docs/tbd.md).
     """
 
     obs: ObsDict
-    """Env-stride frames for the executed actions: ``T + 1`` frames per key for
-    ``T`` env actions, INCLUDING the frame acted on (the env caches its last
-    frame across ``step`` calls; ``prepare`` seeds the cache)."""
+    """(n, T + 1, ...) env-stride frames per key for ``T`` executed env actions,
+    INCLUDING the frame acted on."""
 
     success: np.ndarray
-    """Per-env-step verdicts against the goal bound at ``prepare``: one bool
-    per executed env action (``T`` entries for ``T`` env actions), so first
-    reach counts even if the block passes through the goal region and leaves
-    again, and the exact reach step is known (metrics attribute it, plots
-    stop at it). The episode owns stickiness across blocks. All ``False``
-    when no goal is bound (goal-free episodes run to their budget)."""
+    """(n, T) per-env-step verdicts, so first reach counts even if the block
+    passes through the goal region and leaves again, and the exact reach step
+    is known. The episode owns stickiness across blocks."""
 
-    executed: Any | None = None
-    """(B, T_fs, action_dim) ``torch.Tensor`` of the frameskip actions that
-    actually ran (done rows masked to the env no-op) — the agent's half of the
-    transition, in model currency. Envs return ``None``;
-    :meth:`~jepa_agent.agents.episode.BatchEpisode.step` fills it. Typed
-    ``Any`` because the env layer is torch-free by design."""
+    executed: Any
+    """(n, T_fs, action_dim) ``torch.Tensor`` of the frameskip actions that ran
+    — the agent's half of the transition, in model currency. Typed ``Any``
+    because the env layer is torch-free by design."""
 
-    rows: np.ndarray | None = None
-    """(B,) episode rows this record covers. Envs return ``None`` (every row
-    they stepped); the episode restricts the record to the rows that were
-    still live — finished rows execute the no-op and produce no transition."""
+    rows: np.ndarray
+    """(n,) episode rows this record covers — the rows that were live at this
+    replan; finished rows execute the no-op and produce no transition."""
 
 
-@runtime_checkable
-class AgentEnv(Protocol):
-    """Structural interface every evaluation environment satisfies.
+class AgentEnv(ABC):
+    """One environment: the world (a sim behind ``reset`` / ``step``) plus its
+    task (``bind_goal`` / ``evaluate``). Numpy in, numpy out.
 
-    The env is world + task: it holds the sim, defines the task distribution
-    (``sample_random_init_goal_states``), and owns success end to end — the
-    criterion (``eval_state``, a pure function) and its episode-time
-    evaluation against the env's own live state (``step``). External
-    implementations (e.g. a future real-robot interface) only need these
-    methods; in-repo envs get most of them from :class:`BaseEnvWrapper`.
+    The task is judged on privileged state, which never crosses the agent
+    seam: the episode calls ``step`` and ``evaluate`` and hands the agent a
+    :class:`Feedback`. ``evaluate`` must not need the simulator, so criterion
+    tests and reward callbacks can score stored states without booting one.
     """
 
+    @abstractmethod
+    def bind_goal(self, goal_state: np.ndarray) -> None:
+        """Set this episode's target state for ``evaluate``. Independent of
+        ``reset``: bind once, reset as often as needed. An env whose task lives
+        in the world may store nothing."""
+
+    @abstractmethod
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        """Restore the sim to a controlled state; return the initial (obs, state).
+        Leaves the bound goal alone."""
+
+    @abstractmethod
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        """Advance the live sim by ``actions`` (T, action_dim); return T frames
+        and T states, each stacked along a leading time axis."""
+
+    @abstractmethod
+    def evaluate(self, state: np.ndarray) -> EvalResult:
+        """Judge one state under the bound task: this env's success criterion
+        (a science constant, see docs/envs/) plus its diagnostic metrics. Pure
+        and simulator-free. A goal-state env raises ``RuntimeError`` when no
+        goal is bound."""
+
     def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
-        """Return a random (init_state, goal_state) pair for episode construction."""
-        ...
-
-    def prepare(
-        self, seed: int, init_state: np.ndarray, goal: Any = None
-    ) -> tuple[ObsDict, np.ndarray]:
-        """Define the episode: reset to a controlled state, bind the goal, and
-        return the initial (obs, state). ``goal`` is format-open — a privileged
-        state vector for state-predicate envs, an instruction or image for
-        future task envs; each env accepts what it can score (``TypeError``
-        otherwise). ``None`` is legal: the episode runs goal-free."""
-        ...
-
-    def step(self, actions: np.ndarray) -> Feedback:
-        """Execute actions (T, action_dim) INCREMENTALLY, continuing from the
-        current sim state; return the env's :class:`Feedback` (obs frames incl.
-        the acted-on one + the success verdict). States never leave the env."""
-        ...
-
-    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        """Execute actions (T, action_dim) from the current sim state; return
-        (obses, states), each stacked along a leading time axis (T entries)."""
-        ...
-
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        """Compare a state against the goal."""
-        ...
+        """A random (init_state, goal_state) pair; opt-in — envs without a random
+        task distribution keep this default and raise."""
+        raise NotImplementedError(f"{type(self).__name__} has no random task distribution")
 
     def update_env(self, env_info: Mapping[str, Any]) -> None:
-        """Apply per-sample env parameters (from goal-source data) before the next reset."""
-        ...
+        """Apply per-sample env parameters (from goal-source data) before the
+        next reset; opt-in."""
+        raise NotImplementedError(
+            f"{type(self).__name__} has no per-sample parameters; override update_env to opt in"
+        )
+
+    def close(self) -> None:  # noqa: B027 — a deliberate no-op default, not a forgotten override
+        """Release simulator resources; a no-op unless overridden."""
 
 
 def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
@@ -121,70 +116,3 @@ def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
     if not dcts:
         raise ValueError("cannot stack an empty sequence of obs dicts")
     return {key: np.stack([np.asarray(dct[key]) for dct in dcts]) for key in dcts[0]}
-
-
-class BaseEnvWrapper(ABC):
-    """Shared implementation for in-repo envs satisfying :class:`AgentEnv`.
-
-    Centralizes episode definition (goal binding + the step-frame cache) and the
-    incremental ``step`` with its initial-frame prepending.
-    Every env-specific knob is a constructor kwarg of the concrete wrapper.
-    """
-
-    def __init__(self) -> None:
-        self._goal: Any = None
-        self._last_frame: ObsDict | None = None
-
-    @abstractmethod
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]: ...
-
-    def prepare(
-        self, seed: int, init_state: np.ndarray, goal: Any = None
-    ) -> tuple[ObsDict, np.ndarray]:
-        """Define the episode: bind the goal, reset the sim, seed the step cache."""
-        self._goal = self._validate_goal(goal)
-        obs, state = self._prepare(seed, init_state)
-        self._last_frame = {key: np.asarray(value) for key, value in obs.items()}
-        return obs, state
-
-    def _validate_goal(self, goal: Any) -> Any:
-        """Accept the goal formats this env can score; state vectors by default."""
-        if goal is None or isinstance(goal, np.ndarray):
-            return goal
-        raise TypeError(f"{type(self).__name__} cannot score goal format {type(goal).__name__}")
-
-    @abstractmethod
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        """Reset the sim to a controlled state; return the initial (obs, state)."""
-
-    def step(self, actions: np.ndarray) -> Feedback:
-        """Step incrementally from the current sim state; states/rewards/infos
-        never leave the env — only frames and the success verdicts do. Success
-        is checked at EVERY state in the block and disclosed per env step, so
-        a reach-then-leave inside a block still counts and the reach step is
-        exact."""
-        if self._last_frame is None:
-            raise RuntimeError(f"{type(self).__name__}.step() called before prepare()")
-        obses, states = self.step_multiple(actions)
-        states = np.asarray(states)
-        stacked = {
-            key: np.concatenate([self._last_frame[key][None], np.asarray(value)], axis=0)
-            for key, value in obses.items()
-        }
-        self._last_frame = {key: value[-1] for key, value in stacked.items()}
-        if self._goal is None:
-            success = np.zeros(len(states), dtype=bool)
-        else:
-            success = np.array([self.eval_state(self._goal, state).success for state in states])
-        return Feedback(obs=stacked, success=success)
-
-    @abstractmethod
-    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]: ...
-
-    @abstractmethod
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult: ...
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        raise NotImplementedError(
-            f"{type(self).__name__} does not support mid-run updates; override update_env to opt in"
-        )

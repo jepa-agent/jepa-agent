@@ -13,7 +13,8 @@ from omegaconf import DictConfig, OmegaConf
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub
 from jepa_agent.data.transforms import default_transform
 from jepa_agent.envs.registration import make_env
-from jepa_agent.envs.vector import AsyncVectorAgentEnv, SyncVectorAgentEnv, VectorAgentEnv
+from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
+from jepa_agent.envs.vector_async import AsyncVectorAgentEnv
 from jepa_agent.models.checkpoint import load_jepa_wm
 from jepa_agent.planning.session import PlanningSession
 

@@ -8,7 +8,6 @@ here so this package imports cleanly without simulator dependencies.
 
 from jepa_agent.envs.core import (
     AgentEnv,
-    BaseEnvWrapper,
     EvalResult,
     Feedback,
     ObsDict,
@@ -17,7 +16,6 @@ from jepa_agent.envs.core import (
 
 __all__ = [
     "AgentEnv",
-    "BaseEnvWrapper",
     "EvalResult",
     "Feedback",
     "ObsDict",

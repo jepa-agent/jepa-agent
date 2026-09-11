@@ -7,7 +7,7 @@ manifest, and the tests skip otherwise. Two tiers:
 
 - state-only (no sim): the transcribed success criteria must call the expert
   split's final states successes far more often than the random-ish regimes' —
-  the only check of ``eval_state`` against ground truth that runs on CPU nodes.
+  the only check of ``evaluate`` against ground truth that runs on CPU nodes.
 - ``gpu``/``env``: replay an expert episode's recorded actions from its recorded
   initial state and compare the sim's states and frames with the collection's.
   This is the acceptance test for controller / action-repeat / camera fidelity.
@@ -115,11 +115,11 @@ def test_expert_replay_reproduces_collection(task):
 
     env = ManiSkillAgentEnv(task=task, image_size=224)
     try:
-        _obs0, state0 = env.prepare(seed=0, init_state=rec_states[0])
+        _obs0, state0 = env.reset(seed=0, state=rec_states[0])
     except Exception as exc:  # no Vulkan on this node
         pytest.skip(f"ManiSkill renderer unavailable: {exc}")
     try:
-        obses, stepped = env.step_multiple(rec_actions)
+        obses, stepped = env.step(rec_actions)
     finally:
         env.close()
 

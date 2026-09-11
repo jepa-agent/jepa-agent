@@ -16,13 +16,13 @@ import numpy as np
 import torch
 from torchvision import transforms
 
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict, stack_obs_dicts
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.tworoom.env import DotWallEnv, TwoRoomConfig
 
 SUCCESS_DIST = 4.5  # pixels, on the raw 65px grid
 
 
-class TwoRoomAgentEnv(BaseEnvWrapper):
+class TwoRoomAgentEnv(AgentEnv):
     """``wall_location`` / ``door_location`` are the layout knobs (pixels on the
     raw grid); the same two can be set per sample through :meth:`update_env`."""
 
@@ -34,7 +34,7 @@ class TwoRoomAgentEnv(BaseEnvWrapper):
         door_location: int = 30,
         device: str = "cpu",
     ) -> None:
-        super().__init__()
+        self._goal_state: np.ndarray | None = None
         config = TwoRoomConfig(
             img_size=img_size,
             fix_wall=True,
@@ -57,13 +57,16 @@ class TwoRoomAgentEnv(BaseEnvWrapper):
         """(start, goal) on opposite sides of the wall — the cross-wall task."""
         return self.env.generate_random_state(seed)
 
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        self.env.seed(seed)
-        self.env.set_init_state(init_state)
-        obs, state = self.env.reset()
-        return self._to_boundary_obs(obs), state.cpu().numpy().astype(np.float64)
+    def bind_goal(self, goal_state: np.ndarray) -> None:
+        self._goal_state = np.asarray(goal_state, dtype=np.float64)
 
-    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        self.env.seed(seed)
+        self.env.set_init_state(state)
+        obs, state_0 = self.env.reset()
+        return self._to_boundary_obs(obs), state_0.cpu().numpy().astype(np.float64)
+
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         obses, states = [], []
         for action in np.asarray(actions):
             obs, _reward, _done, info = self.env.step(torch.as_tensor(action, dtype=torch.float32))
@@ -71,7 +74,10 @@ class TwoRoomAgentEnv(BaseEnvWrapper):
             states.append(info["state"].cpu().numpy().astype(np.float64))
         return stack_obs_dicts(obses), np.stack(states)
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
+    def evaluate(self, state: np.ndarray) -> EvalResult:
+        if self._goal_state is None:
+            raise RuntimeError(f"{type(self).__name__}: bind_goal() before evaluate()")
+        goal_state, cur_state = self._goal_state, np.asarray(state, dtype=np.float64)
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})

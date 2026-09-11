@@ -8,7 +8,7 @@ from torch import nn
 
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.data.preprocessor import Preprocessor
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, stack_obs_dicts
+from jepa_agent.envs.core import AgentEnv, EvalResult, stack_obs_dicts
 from jepa_agent.models import FeatureConcat, JEPAWorldModel
 from jepa_agent.models.predictors.vit import ViTPredictor
 from jepa_agent.planning.planners.base import BasePlanner
@@ -32,12 +32,12 @@ def make_preprocessor(action_dim: int = 2) -> Preprocessor:
     )
 
 
-class DummyAgentEnv(BaseEnvWrapper):
+class DummyAgentEnv(AgentEnv):
     """Point mass on the plane: state == proprio == position, moved by the action."""
 
     def __init__(self):
-        super().__init__()
         self._pos = np.zeros(STATE_DIM)
+        self._goal = None
         self.env_infos: list[dict] = []  # records update_env payloads
 
     def _obs(self):
@@ -50,11 +50,14 @@ class DummyAgentEnv(BaseEnvWrapper):
         rng = np.random.RandomState(seed)
         return rng.uniform(-1, 1, STATE_DIM), rng.uniform(-1, 1, STATE_DIM)
 
-    def _prepare(self, seed, init_state):
-        self._pos = np.asarray(init_state, dtype=np.float64).copy()
+    def bind_goal(self, goal_state):
+        self._goal = np.asarray(goal_state, dtype=np.float64)
+
+    def reset(self, seed, state):
+        self._pos = np.asarray(state, dtype=np.float64).copy()
         return self._obs(), self._pos.copy()
 
-    def step_multiple(self, actions):
+    def step(self, actions):
         obses, states = [], []
         for action in np.asarray(actions):
             self._pos = self._pos + action
@@ -62,8 +65,10 @@ class DummyAgentEnv(BaseEnvWrapper):
             states.append(self._pos.copy())
         return stack_obs_dicts(obses), np.stack(states)
 
-    def eval_state(self, goal_state, cur_state):
-        dist = float(np.linalg.norm(np.asarray(goal_state) - np.asarray(cur_state)))
+    def evaluate(self, state):
+        if self._goal is None:
+            raise RuntimeError("DummyAgentEnv: bind_goal() before evaluate()")
+        dist = float(np.linalg.norm(self._goal - np.asarray(state)))
         return EvalResult(success=dist < SUCCESS_DIST, metrics={"state_dist": dist})
 
     def update_env(self, env_info):

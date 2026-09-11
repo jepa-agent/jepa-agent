@@ -5,11 +5,11 @@ from typing import Any
 
 import numpy as np
 
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict, stack_obs_dicts
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pusht.env import PushTEnv
 
 
-class PushTAgentEnv(BaseEnvWrapper):
+class PushTAgentEnv(AgentEnv):
     """PushT with the planner-facing interface.
 
     The block geometry (``shape``: T/I/L/Z/square/small_tee/+) and the block,
@@ -18,10 +18,9 @@ class PushTAgentEnv(BaseEnvWrapper):
     here — it is a sensor-level transform installed by ``make_env`` as a wrapper.
 
     The gymnasium-style sim is COMPOSED at ``.sim``, never inherited: the
-    episode-facing ``step`` (Feedback semantics) and the sim's single-action
-    gym ``step`` never share a class, so there is no MRO to pin. The async
-    vectorizer reads the sim's spaces through :attr:`observation_space` /
-    :attr:`action_space`.
+    block-wise ``step`` here and the sim's single-action gym ``step`` never
+    share a class, so there is no MRO to pin. The async vectorizer reads the
+    sim's spaces through :attr:`observation_space` / :attr:`action_space`.
     """
 
     def __init__(
@@ -34,7 +33,7 @@ class PushTAgentEnv(BaseEnvWrapper):
         agent_color: str = "RoyalBlue",
         goal_color: str | None = None,
     ) -> None:
-        super().__init__()
+        self._goal_state: np.ndarray | None = None
         self.sim = PushTEnv(
             with_velocity=with_velocity,
             with_target=with_target,
@@ -86,8 +85,14 @@ class PushTAgentEnv(BaseEnvWrapper):
         if "goal_color" in env_info:
             self.sim.goal_color_override = env_info["goal_color"]
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
+    def bind_goal(self, goal_state: np.ndarray) -> None:
+        self._goal_state = np.asarray(goal_state, dtype=np.float64)
+
+    def evaluate(self, state: np.ndarray) -> EvalResult:
         """State layout: [agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]."""
+        if self._goal_state is None:
+            raise RuntimeError(f"{type(self).__name__}: bind_goal() before evaluate()")
+        goal_state, cur_state = self._goal_state, np.asarray(state, dtype=np.float64)
         pos_diff = np.linalg.norm(goal_state[:4] - cur_state[:4])
         # Shortest arc between the two angles, normalizing the raw difference to
         # [-pi, pi) first. Only random goals need this: goal_source=random_state
@@ -101,13 +106,13 @@ class PushTAgentEnv(BaseEnvWrapper):
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.sim.seed(seed)
-        self.sim.reset_to_state = init_state
+        self.sim.reset_to_state = state
         obs, info = self.sim.reset()
         return obs, info["state"]
 
-    def step_multiple(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         obses, states = [], []
         for action in actions:
             obs, _reward, _terminated, _truncated, info = self.sim.step(action)

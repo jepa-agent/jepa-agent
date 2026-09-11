@@ -23,11 +23,11 @@ def test_satisfies_agent_env_protocol():
     assert isinstance(make(), AgentEnv)
 
 
-def test_prepare_is_deterministic():
+def test_reset_is_deterministic():
     env = make()
     init, _goal = env.sample_random_init_goal_states(seed=7)
-    obs_a, state_a = env.prepare(seed=3, init_state=init)
-    obs_b, state_b = env.prepare(seed=3, init_state=init)
+    obs_a, state_a = env.reset(seed=3, state=init)
+    obs_b, state_b = env.reset(seed=3, state=init)
     assert np.array_equal(state_a, state_b)
     assert np.array_equal(obs_a["visual"], obs_b["visual"])
     assert obs_a["visual"].dtype == np.uint8
@@ -35,11 +35,11 @@ def test_prepare_is_deterministic():
     assert obs_a["proprio"].shape == (4,)  # x, y + velocities
 
 
-def test_step_multiple_contract():
+def test_step_contract():
     env = make()
     init, _ = env.sample_random_init_goal_states(seed=0)
-    _, state_0 = env.prepare(seed=0, init_state=init)
-    obses, states = env.step_multiple(np.zeros((5, 2)))
+    _, state_0 = env.reset(seed=0, state=init)
+    obses, states = env.step(np.zeros((5, 2)))
     assert obses["visual"].shape == (5, RENDER, RENDER, 3)  # one frame per action
     assert states.shape[0] == 5
     assert np.array_equal(state_0[:2], init[:2])
@@ -48,8 +48,8 @@ def test_step_multiple_contract():
 def test_physics_moves_the_agent():
     env = make()
     init, _ = env.sample_random_init_goal_states(seed=1)
-    _, state_0 = env.prepare(seed=1, init_state=init)
-    _, states = env.step_multiple(np.full((10, 2), 0.5))
+    _, state_0 = env.reset(seed=1, state=init)
+    _, states = env.step(np.full((10, 2), 0.5))
     assert not np.allclose(state_0[:2], states[-1][:2])
 
 
@@ -58,16 +58,16 @@ def test_shape_kwarg_changes_block():
     shifted = make(shape="L")
     assert shifted.sim.shape == "L"
     init, _ = base.sample_random_init_goal_states(seed=5)
-    obs_t, _ = base.prepare(seed=5, init_state=init)
-    obs_l, _ = shifted.prepare(seed=5, init_state=init)
+    obs_t, _ = base.reset(seed=5, state=init)
+    obs_l, _ = shifted.reset(seed=5, state=init)
     assert not np.array_equal(obs_t["visual"], obs_l["visual"])
 
 
 def test_color_kwargs_change_colors():
     init, _ = make().sample_random_init_goal_states(seed=5)
-    obs_a, _ = make().prepare(seed=5, init_state=init)
+    obs_a, _ = make().reset(seed=5, state=init)
     shifted = make(color="Crimson", agent_color="Gold")
-    obs_b, _ = shifted.prepare(seed=5, init_state=init)
+    obs_b, _ = shifted.reset(seed=5, state=init)
     assert not np.array_equal(obs_a["visual"], obs_b["visual"])
 
 
@@ -76,11 +76,11 @@ def test_unknown_knob_raises():
         make(density_scale=2.0)  # a dynamics knob PushT does not have
 
 
-def test_update_env_applies_at_next_prepare():
+def test_update_env_applies_at_next_reset():
     env = make()
     env.update_env({"shape": "square", "color": "Crimson"})
     init, _ = env.sample_random_init_goal_states(seed=2)
-    env.prepare(seed=2, init_state=init)
+    env.reset(seed=2, state=init)
     assert env.sim.shape == "square"
 
 
@@ -91,6 +91,10 @@ class TestSuccessCriterion:
     """
 
     GOAL = np.array([100.0, 100.0, 200.0, 200.0, 1.0, 0.0, 0.0])
+
+    def score(self, env, cur):
+        env.bind_goal(self.GOAL)
+        return env.evaluate(cur)
 
     @pytest.fixture(scope="class")
     def env(self):
@@ -104,44 +108,38 @@ class TestSuccessCriterion:
         return cur
 
     def test_position_threshold_is_20px(self, env):
-        assert env.eval_state(self.GOAL, self.at(pos_diff=19.9)).success
-        assert not env.eval_state(self.GOAL, self.at(pos_diff=20.1)).success
+        assert self.score(env, self.at(pos_diff=19.9)).success
+        assert not self.score(env, self.at(pos_diff=20.1)).success
 
     def test_position_is_joint_over_agent_and_block(self, env):
         cur = self.GOAL.copy()
         cur[:4] += 10.1  # each of the 4 position dims off by ~10 -> joint norm > 20
-        assert not env.eval_state(self.GOAL, cur).success
+        assert not self.score(env, cur).success
 
     def test_angle_threshold_is_pi_over_9(self, env):
-        assert env.eval_state(self.GOAL, self.at(angle_diff=np.pi / 9 - 1e-3)).success
-        assert not env.eval_state(self.GOAL, self.at(angle_diff=np.pi / 9 + 1e-3)).success
+        assert self.score(env, self.at(angle_diff=np.pi / 9 - 1e-3)).success
+        assert not self.score(env, self.at(angle_diff=np.pi / 9 + 1e-3)).success
 
     def test_angle_difference_wraps(self, env):
         # 2*pi - 0.1 apart on the raw values is only 0.1 apart on the circle
-        assert env.eval_state(self.GOAL, self.at(angle_diff=2 * np.pi - 0.1)).success
+        assert self.score(env, self.at(angle_diff=2 * np.pi - 0.1)).success
 
     def test_unwrapped_goal_angle_does_not_bypass_orientation(self, env):
         # Goal angles can arrive unwrapped (sample_random_init_goal_states draws
         # randn()*2pi - pi). A raw difference above 2pi made min(d, 2pi - d)
         # negative, so any orientation passed the check vacuously.
-        assert not env.eval_state(self.GOAL, self.at(angle_diff=2 * np.pi + np.pi / 2)).success
+        assert not self.score(env, self.at(angle_diff=2 * np.pi + np.pi / 2)).success
         # a genuinely aligned unwrapped angle still succeeds
-        assert env.eval_state(self.GOAL, self.at(angle_diff=-2 * np.pi + 0.05)).success
+        assert self.score(env, self.at(angle_diff=-2 * np.pi + 0.05)).success
 
     def test_success_requires_both_conditions(self, env):
-        assert not env.eval_state(
-            self.GOAL, self.at(pos_diff=19.9, angle_diff=np.pi / 9 + 1e-3)
-        ).success
-        assert not env.eval_state(
-            self.GOAL, self.at(pos_diff=20.1, angle_diff=np.pi / 9 - 1e-3)
-        ).success
-        assert env.eval_state(
-            self.GOAL, self.at(pos_diff=19.9, angle_diff=np.pi / 9 - 1e-3)
-        ).success
+        assert not self.score(env, self.at(pos_diff=19.9, angle_diff=np.pi / 9 + 1e-3)).success
+        assert not self.score(env, self.at(pos_diff=20.1, angle_diff=np.pi / 9 - 1e-3)).success
+        assert self.score(env, self.at(pos_diff=19.9, angle_diff=np.pi / 9 - 1e-3)).success
 
     def test_velocities_excluded_from_success_but_in_state_dist(self, env):
-        still = env.eval_state(self.GOAL, self.at())
-        racing = env.eval_state(self.GOAL, self.at(vel=100.0))
+        still = self.score(env, self.at())
+        racing = self.score(env, self.at(vel=100.0))
         assert still.success and racing.success
         assert racing.metrics["state_dist"] > still.metrics["state_dist"] + 100
 
@@ -159,8 +157,8 @@ def test_make_env_installs_corruption_wrapper():
     inner = env.env
     assert isinstance(inner, PushTAgentEnv)
     init, _ = env.sample_random_init_goal_states(seed=0)
-    obs, _ = env.prepare(seed=0, init_state=init)
-    inner_obs, _ = inner.prepare(seed=0, init_state=init)
+    obs, _ = env.reset(seed=0, state=init)
+    inner_obs, _ = inner.reset(seed=0, state=init)
     assert np.array_equal(obs["visual"], corrupt_frames(inner_obs["visual"], "dark"))
 
 

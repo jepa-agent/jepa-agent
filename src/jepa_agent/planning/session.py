@@ -2,7 +2,7 @@
 agent together and runs one planning evaluation.
 
 The session is the evaluation layer of docs/design/agents.md: it samples the
-task set, binds each episode on the goal-conditioned env (``prepare``), calls
+task set, binds each episode's goal and resets the env, calls
 the stateless driver :func:`~jepa_agent.agents.episode.run_episode`, and
 summarizes the episodes — per-replan records on disk plus one closing
 ``env.rollout`` (inside the evaluator) for final metrics, plots, and videos.
@@ -51,7 +51,7 @@ def _slice_obs(obs: ObsDict, index: int) -> ObsDict:
 
 
 class PlanningSession:
-    """One planning evaluation: goals -> env.prepare -> run_episode -> metrics.
+    """One planning evaluation: goals -> bind_goal + reset -> run_episode -> metrics.
 
     Args:
         cfg: plan config mapping with keys ``seed``, ``n_evals``, ``goal_source``,
@@ -258,9 +258,10 @@ class PlanningSession:
         return logs
 
     def _run_batched(self, warm_start: torch.Tensor | None) -> BatchEpisode:
-        """One episode over the full vector env (goals bound at prepare)."""
+        """One episode over the full vector env."""
         self.agent.initial_warm_start = warm_start
-        self.env.prepare(self.eval_seed, self.targets.state_0, goals=self.targets.state_g)
+        self.env.bind_goal(self.targets.state_g)
+        self.env.reset(self.eval_seed, self.targets.state_0)
         return run_episode(
             self.agent,
             self.env,
@@ -275,11 +276,8 @@ class PlanningSession:
         the agent's ``reset`` restores pre-adaptation weights per episode)."""
         sub = self.env.sub_env(index)
         env_i = SyncVectorAgentEnv([lambda: sub])
-        env_i.prepare(
-            [self.eval_seed[index]],
-            self.targets.state_0[index : index + 1],
-            goals=self.targets.state_g[index : index + 1],
-        )
+        env_i.bind_goal(self.targets.state_g[index : index + 1])
+        env_i.reset([self.eval_seed[index]], self.targets.state_0[index : index + 1])
         self.planner.logging_suffix = f"_s{index}"
         self.agent.initial_warm_start = (
             warm_start[index : index + 1] if warm_start is not None else None

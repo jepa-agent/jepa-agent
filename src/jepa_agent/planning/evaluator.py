@@ -134,8 +134,8 @@ class PlanEvaluator:
         # rollout in env
         exec_actions = rearrange(actions.cpu(), "b t (f d) -> b (t f) d", f=self.frameskip)
         exec_actions = self.preprocessor.denormalize_actions(exec_actions).numpy()
-        obs_0, state_0 = self.env.prepare(self.seed, self.state_0)
-        obses, states = self.env.step_multiple(exec_actions)
+        obs_0, state_0 = self.env.reset(self.seed, self.state_0)
+        obses, states = self.env.step(exec_actions)
         e_obses = {
             key: np.concatenate([obs_0[key][:, None], val], axis=1) for key, val in obses.items()
         }
@@ -237,7 +237,8 @@ class PlanEvaluator:
         Returns:
             logs, successes
         """
-        eval_results = dict(self.env.eval_state(self.state_g, e_state))
+        self.env.bind_goal(self.state_g)
+        eval_results = dict(self.env.evaluate(e_state))
         if successes is None:
             successes = eval_results["success"]
         else:
@@ -257,7 +258,7 @@ class PlanEvaluator:
         # axis=1 is the singleton frame axis, so despite the name these are
         # elementwise |diff| means, not per-sample L2 — kept byte-identical to the
         # reference evaluator for old-vs-new comparability (docs/tbd.md #3).
-        # Success metrics come from env.eval_state.
+        # Success metrics come from env.evaluate.
         visual_dists = np.linalg.norm(e_obs["visual"] - self.obs_g["visual"], axis=1)
         mean_visual_dist = np.mean(visual_dists)
         proprio_dists = np.linalg.norm(e_obs["proprio"] - self.obs_g["proprio"], axis=1)

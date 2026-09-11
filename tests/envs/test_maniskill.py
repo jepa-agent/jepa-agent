@@ -231,26 +231,23 @@ def test_prepare_step_shapes(pushcube_env):
     env = pushcube_env
     init, goal = env.sample_random_init_goal_states(3)
     assert init.shape == (35,) and goal.shape == (35,)
-    obs, state = env.prepare(3, init, goal=goal)
+    env.bind_goal(goal)
+    obs, state = env.reset(3, init)
     assert obs["visual"].shape == (64, 64, 3) and obs["visual"].dtype == np.uint8
     assert obs["proprio"].shape == (1,)
     np.testing.assert_allclose(state[:18], init[:18], atol=1e-4)  # qpos/qvel restored
 
     actions = np.zeros((4, env.action_dim), dtype=np.float32)
-    feedback = env.step(actions)
-    assert feedback.obs["visual"].shape == (5, 64, 64, 3)
-    assert feedback.success.shape == (4,)
-
-    env.prepare(3, init)
-    obses, states = env.step_multiple(actions)
+    obses, states = env.step(actions)
     assert obses["visual"].shape == (4, 64, 64, 3)
     assert states.shape == (4, 35)
+    assert isinstance(env.evaluate(states[-1]).success, bool)
 
 
 @pytest.mark.env
 def test_restore_is_deterministic(pushcube_env):
     env = pushcube_env
     init, _ = env.sample_random_init_goal_states(7)
-    _, s1 = env.prepare(7, init)
-    _, s2 = env.prepare(7, init)
+    _, s1 = env.reset(7, init)
+    _, s2 = env.reset(7, init)
     np.testing.assert_allclose(s1, s2, atol=1e-5)

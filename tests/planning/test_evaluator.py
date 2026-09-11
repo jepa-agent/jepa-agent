@@ -20,8 +20,8 @@ def setup():
     seeds = [0, 1]
     init_states = np.array([[0.0, 0.0], [0.0, 0.0]])
     goal_states = np.array([[5.0, 0.0], [5.0, 0.0]])  # far: final-state scoring fails
-    obs_0_flat, state_0 = env.prepare(seeds, init_states)
-    obs_g_flat, state_g = env.prepare(seeds, goal_states)
+    obs_0_flat, state_0 = env.reset(seeds, init_states)
+    obs_g_flat, state_g = env.reset(seeds, goal_states)
     evaluator = PlanEvaluator(
         obs_0={k: np.expand_dims(v, 1) for k, v in obs_0_flat.items()},
         obs_g={k: np.expand_dims(v, 1) for k, v in obs_g_flat.items()},
