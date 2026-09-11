@@ -6,6 +6,63 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Changed
+
+- **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
+  `AgentEnv`, with four verbs — `bind_goal(goal_state)`, `reset(seed, state)`,
+  `step(actions) -> (frames, states)`, `evaluate(state) -> EvalResult` — plus
+  the opt-in `sample_random_init_goal_states` and `close`. `VectorAgentEnv`
+  (an ABC) mirrors it with a leading env axis; `SyncVectorAgentEnv` stays in
+  `envs/vector.py` and the subprocess `AsyncVectorAgentEnv` moves to
+  `envs/vector_async.py`, so `envs/vector.py` imports without gymnasium.
+  `CorruptionWrapper` implements the same ABC over an inner env.
+- **Goals bind on the env, apart from the world reset.** `bind_goal` sets the
+  episode's target and `evaluate` judges one state under it (pure and sim-free;
+  raises when a goal-state env has no goal bound). The env no longer builds
+  `Feedback`: `BatchEpisode.step` calls `env.step`, scores every state of the
+  block with `env.evaluate`, prepends its own acted-on frame, and hands the
+  agent `Feedback(obs, success, executed, episode_idx)`, all four fields
+  required. Goal-free episodes (all-False verdicts) no longer exist.
+- **Every env knob is a constructor kwarg** listed in the env's config group
+  (PushT: `shape`, `color`, `agent_color`, `goal_color`; PointMaze: `maze` as a
+  preset or raw spec, `density_scale`, `damping_scale`; TwoRoom:
+  `wall_location`, `door_location`), so `env.kwargs.shape=L` is a shape shift
+  and an unknown knob is a `TypeError`. Image corruption is
+  `make_env(name, corruption=...)` / the plan-level `corruption:` key.
+- **Per-episode params ride on `reset`.** PushT and TwoRoom take their knobs as
+  keyword-only `reset` arguments (a knob left out keeps its setting; TwoRoom
+  accepts either knob alone). The dataset tuple's fourth element is that
+  mapping, named `params`; the two-room loader's keys are `wall_location` /
+  `door_location`. Goal sources pass the sampled trajectories' params into
+  `reset`, and `PlanTargets` saves them (`params`; older pickles load with
+  empty params).
+- **`Feedback.rows` -> `episode_idx`**, on `Feedback`, `EpisodeView`,
+  `BatchEpisode.step(actions, episode_idx=...)`, and `Goal.select`.
+- **Reports read the episode ledger** (`planning/report.py` replaces
+  `PlanEvaluator`): `BatchEpisode` records per-step `evaluate` metrics and,
+  when built with `keep_env_stride_frames`, every simulator frame;
+  `summarize` gives `success_rate` and `mean_<metric>` at the reach step (else
+  the last executed step); `save_video` / `save_latents` render from the kept
+  frames and the model's imagined rollout of the executed actions. Nothing is
+  re-executed after an episode. Per-sample runs pool one weight per sample;
+  their videos are named `output_final_s<i>_*.mp4`.
+- ManiSkill dataset configs take `data_path` explicitly (no default collection
+  name); the collection tests find collections through the `env_name` in each
+  manifest.
+
+### Removed
+
+- `ShiftSpec` and the shift dataclasses (`envs/shifts.py`),
+  `SUPPORTED_SHIFT_AXES`, the `shift:` block of `plan.yaml`, and `build_shift`.
+- `BaseEnvWrapper`, the episode's `EnvLike` protocol, `prepare`, `_prepare`,
+  `step_multiple`, `eval_state`, `rollout`, `update_env`, and the env-side
+  frame cache.
+- `PlanEvaluator` (`planning/evaluator.py`) and the `final_eval/mean_visual_dist`,
+  `mean_proprio_dist`, `mean_div_visual_emb`, `mean_div_proprio_emb` metrics,
+  which existed to check the port against the reference evaluator's numbers.
+- Rewards, dones, and infos from the env boundary (`step` returns frames and
+  states).
+
 ### Added
 
 - `docs/design/datasets.md`: the design for one trajectory-collection layout

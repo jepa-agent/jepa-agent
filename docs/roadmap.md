@@ -11,8 +11,8 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
 
 ## Phase 1 — Environments
 
-- [x] `jepa_agent/envs/core.py`: `AgentEnv` Protocol, `BaseEnvWrapper` ABC, typed
-      `ShiftSpec` (design: [docs/design/envs.md](design/envs.md))
+- [x] `jepa_agent/envs/core.py`: the `AgentEnv` ABC (`bind_goal` / `reset` / `step` /
+      `evaluate`) and its `VectorAgentEnv` mirror (design: [docs/design/envs.md](design/envs.md))
 - [x] Port PushT/PushObj (pymunk — no MuJoCo, physics reproduces exactly);
       `[envs-pusht]` extra
       [also: sensor-level `CorruptionWrapper` installed at the env boundary]
@@ -90,8 +90,8 @@ upstream and ported — `envs-tworoom` extra]
       adaptation-side config choice (`select_params` modes via
       `agent.adapt.*`), never a component method; now composed into agents
       as the `AdaJEPAAdaptation` strategy, not welded to a planner]
-- [x] `PlanEvaluator`: world-model vs. simulator rollouts, success metrics,
-      comparison videos; `[eval]` extra
+- [x] `planning/report.py`: success and metrics from the episode ledger,
+      simulator-vs-decoder comparison videos; `[eval]` extra
 
 ## Phase 4 — Training and cluster
 

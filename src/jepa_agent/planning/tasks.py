@@ -70,7 +70,7 @@ class PlanTargets:
     @classmethod
     def load(cls, path: str | Path) -> "PlanTargets":
         # SECURITY: pickle executes arbitrary code on load — only load
-        # self-produced files (docs/tbd.md #4).
+        # self-produced files (docs/tbd.md #5).
         with open(path, "rb") as f:
             data = pickle.load(f)
         return cls(

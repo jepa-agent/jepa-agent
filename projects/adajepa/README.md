@@ -40,8 +40,8 @@ uv run python projects/adajepa/plan.py --config-name=pushobj_eval \
 uv run python projects/adajepa/plan.py --config-name=pushobj_eval agent=planner \
     ckpt_path=... segments_path=...
 
-# distribution shifts at the env boundary
-uv run python projects/adajepa/plan.py ... 'shift.visual={corruption: blur}' 'shift.shape={shape: L}'
+# distribution shifts: a sensor-level corruption, or any env knob
+uv run python projects/adajepa/plan.py ... corruption=blur env.kwargs.shape=L
 ```
 
 The agent group (`agent=adajepa|planner`) carries the replan cadence and the
