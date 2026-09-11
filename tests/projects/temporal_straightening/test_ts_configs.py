@@ -113,6 +113,9 @@ def test_maniskill_arms_compose():
     )
     assert cfg.env.name == "maniskill_pokecube"
     assert cfg.dataset.env_name == "maniskill_pokecube"
+    # the pooled head trains in its own group at the encoder rate, as the paper code did
+    assert list(cfg.training.optimizers.agg.modules) == ["heads.agg"]
+    assert cfg.training.optimizers.agg.lr == cfg.training.encoder_lr
     curv = cfg.model.objective.losses.curv
     assert curv.head == "agg" and curv.weight == 1e-3
     assert cfg.model.heads.agg.in_dim == 8 and not cfg.model.heads.decoder

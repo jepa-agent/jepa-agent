@@ -184,9 +184,12 @@ gradient on every step; a module that builds a layer its `forward` never uses
 fails at the second iteration. `tests/models/test_ddp_readiness.py` checks
 this for every shipped recipe.
 
-Terms are `nn.Module`s and checkpoint with the objective. A term that owns
-parameters trains in its own optimizer group at `training.objective_lr`; heads
-train at `training.head_lr.<name>`, falling back to `encoder_lr`.
+Terms are `nn.Module`s and checkpoint with the objective. Optimizer groups
+are config, `training.optimizers`: world-model attribute paths, a `torch.optim`
+class, an lr. Heads are groups like everything else, so the recipe that adds a
+head adds its group (`+model/loss=curv_pooled` registers `agg` and its
+optimizer in one file). No shipped term owns parameters; one that did would
+need a group too, and the trainer's coverage check says so at startup.
 
 ## Adding a term
 

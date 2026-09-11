@@ -351,10 +351,12 @@ def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
     )
     optim = payload.get("optim_state_dicts")
     if optim is not None:
+        # v1 stepped the action and proprio tokenizers together; that state
+        # cannot be split over the two groups they have now, so it is dropped.
         optim = {
-            ("decoder" if name == "decoder" else name): state
+            name: state
             for name, state in optim.items()
-            if name in ("encoder", "predictor", "action_proprio", "decoder")
+            if name in ("encoder", "predictor", "decoder")
         }
     return {
         **payload,

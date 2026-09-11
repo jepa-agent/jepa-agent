@@ -44,7 +44,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     Removed `DummyEncoder` / `DummyRepeatActionEncoder` and the `dummy`
     encoder, action-encoder, and proprio-encoder recipes: unused ablation
     knobs whose placeholder layer never received a gradient and broke DDP.
-    `training.decoder_lr` -> `training.head_lr.decoder`.
+    `training.decoder_lr` feeds the `decoder` optimizer group.
   - DDP: `ChannelProjector` builds only the norm stack `norm_type` selects
     (the unused stack's parameters never received a gradient, so dino_channel
     models could not train on more than one GPU); checkpoints that carry both
@@ -53,8 +53,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     `train_encoder: false` freezes the visual encoder only; the proprio
     tokenizer follows `train_action_encoder`. The flags are applied by
     `build_jepa_wm` (which knows the encoder's layout) by setting
-    `requires_grad`; `JEPAWorldModel` no longer takes them, and the trainer
-    builds optimizers only over parameters that require gradients. The head
+    `requires_grad`; `JEPAWorldModel` no longer takes them. Optimizer groups
+    are config (`training.optimizers`: world-model attribute paths, a
+    `torch.optim` class, an lr), heads included; the action and proprio
+    tokenizers are separate groups (`action_encoder_lr`, `proprio_encoder_lr`),
+    the decoder's is `decoder_lr`, `head_lr` and `objective_lr` are gone, and
+    every trainable parameter must land in exactly one group. The head
     factory passes `projector_cfg` only to decoders that take it.
   - Consumers: `encode(obs)` (no actions), `rollout` returns the latent
     tensor, per-modality views come from `wm.encoder.split(z)`;

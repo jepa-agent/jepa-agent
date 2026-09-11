@@ -1,8 +1,8 @@
 import pytest
+from omegaconf import OmegaConf
 
 torch = pytest.importorskip("torch")
 
-from types import SimpleNamespace  # noqa: E402
 
 import training_helpers as th  # noqa: E402
 
@@ -22,12 +22,16 @@ from jepa_agent.training.trainer import (  # noqa: E402
     init_wandb,
 )
 
-TRAINING_CFG = SimpleNamespace(
-    encoder_lr=1e-5,
-    predictor_lr=5e-4,
-    action_encoder_lr=5e-4,
-    head_lr={"decoder": 3e-4},
-    objective_lr=1e-5,
+TRAINING_CFG = OmegaConf.create(
+    {
+        "optimizers": {
+            "encoder": {"modules": ["encoder.visual"], "optimizer": "Adam", "lr": 1e-5},
+            "proprio_encoder": {"modules": ["encoder.proprio"], "optimizer": "AdamW", "lr": 5e-4},
+            "action_encoder": {"modules": ["action_encoder"], "optimizer": "AdamW", "lr": 5e-4},
+            "predictor": {"modules": ["predictor"], "optimizer": "AdamW", "lr": 5e-4},
+            "decoder": {"modules": ["heads.decoder"], "optimizer": "Adam", "lr": 3e-4},
+        },
+    }
 )
 
 
@@ -85,33 +89,47 @@ def test_init_wandb_disabled_is_offline_noop():
     assert isinstance(run, NullRun)
 
 
+def params_of(opt):
+    return {id(p) for g in opt.param_groups for p in g["params"]}
+
+
 def test_build_optimizers_full_model():
     wm = make_wm()
     opts = build_optimizers(wm, TRAINING_CFG)
-    assert set(opts) == {"encoder", "predictor", "action_proprio", "decoder"}
+    assert set(opts) == {"encoder", "proprio_encoder", "action_encoder", "predictor", "decoder"}
     assert isinstance(opts["encoder"], torch.optim.Adam)
     assert isinstance(opts["predictor"], torch.optim.AdamW)
     assert opts["encoder"].param_groups[0]["lr"] == pytest.approx(1e-5)
     assert opts["decoder"].param_groups[0]["lr"] == pytest.approx(3e-4)
-    # the visual backbone alone is in the encoder group; proprio trains with the action tokenizer
-    encoder_params = {id(p) for g in opts["encoder"].param_groups for p in g["params"]}
-    assert encoder_params == {id(p) for p in wm.encoder.visual.parameters()}
-    tokenizer_params = {id(p) for g in opts["action_proprio"].param_groups for p in g["params"]}
-    assert tokenizer_params == {id(p) for p in wm.action_encoder.parameters()} | {
-        id(p) for p in wm.encoder.proprio.parameters()
-    }
+    assert params_of(opts["encoder"]) == {id(p) for p in wm.encoder.visual.parameters()}
+    assert params_of(opts["proprio_encoder"]) == {id(p) for p in wm.encoder.proprio.parameters()}
+    assert params_of(opts["action_encoder"]) == {id(p) for p in wm.action_encoder.parameters()}
 
 
-def test_build_optimizers_component_gating():
-    opts = build_optimizers(make_wm(decoder=False), TRAINING_CFG)
-    assert set(opts) == {"encoder", "predictor", "action_proprio"}
+def test_build_optimizers_skips_absent_modules_and_frozen_heads():
+    assert "decoder" not in build_optimizers(make_wm(decoder=False), TRAINING_CFG)
+    assert "proprio_encoder" not in build_optimizers(make_wm(proprio=False), TRAINING_CFG)
+    assert "decoder" not in build_optimizers(make_wm(decoder_trainable=False), TRAINING_CFG)
 
-    # proprio-ablated: the action/proprio optimizer covers only the action tokenizer
-    wm = make_wm(proprio=False)
-    opts = build_optimizers(wm, TRAINING_CFG)
-    n_params = sum(len(g["params"]) for g in opts["action_proprio"].param_groups)
-    assert n_params == len(list(wm.action_encoder.parameters()))
 
-    # a frozen head gets no optimizer
-    opts = build_optimizers(make_wm(decoder_trainable=False), TRAINING_CFG)
-    assert "decoder" not in opts
+def test_build_optimizers_every_trainable_parameter_lands_in_one_group():
+    wm = make_wm()
+    missing_predictor = OmegaConf.create(TRAINING_CFG)
+    del missing_predictor.optimizers["predictor"]
+    with pytest.raises(ValueError, match=r"no optimizer group.*predictor"):
+        build_optimizers(wm, missing_predictor)
+
+    twice = OmegaConf.create(TRAINING_CFG)
+    twice.optimizers["also_predictor"] = {"modules": ["predictor"], "optimizer": "Adam", "lr": 1e-3}
+    with pytest.raises(ValueError, match=r"groups 'predictor' and 'also_predictor'"):
+        build_optimizers(wm, twice)
+
+    typo = OmegaConf.create(TRAINING_CFG)
+    typo.optimizers["predictor"]["modules"] = ["predictr"]  # resolves to nothing, then uncovered
+    with pytest.raises(ValueError, match=r"no optimizer group"):
+        build_optimizers(wm, typo)
+
+    no_head_group = OmegaConf.create(TRAINING_CFG)
+    del no_head_group.optimizers["decoder"]  # a head nobody assigned a group
+    with pytest.raises(ValueError, match=r"no optimizer group.*heads\.decoder"):
+        build_optimizers(wm, no_head_group)

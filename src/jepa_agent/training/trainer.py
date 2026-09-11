@@ -13,23 +13,23 @@ the current working directory — entry points chdir into their run directory.
 
 Which parameters train is decided by ``requires_grad``: ``build_jepa_wm``
 applies the ``train_*`` config flags and heads their ``trainable`` flag before
-the trainer sees the model. Optimizers exist only for components with
-trainable parameters, so a frozen component simply has none.
+the trainer sees the model. Optimizer groups come from ``training.optimizers``
+(world-model attribute paths, an optimizer class, an lr), heads included; a
+group with nothing trainable is not built, and every trainable parameter must
+land in exactly one group.
 
-- the loss terms that read the ``decoder`` head are disabled before
-  ``decoder_start_epoch`` (the step neither decodes nor scores
-  reconstructions) and enabled from then on, whether or not the head is
-  trainable: a frozen decoder still scores, and an attached term still trains
-  the representation through it. The head's optimizer, which exists only for
-  a trainable head, steps from that epoch on;
-- every other trainable head, and the objective's own parameters, step
-  every iteration.
+The loss terms that read the ``decoder`` head are disabled before
+``decoder_start_epoch`` (the step neither decodes nor scores reconstructions)
+and enabled from then on, whether or not the head is trainable: a frozen
+decoder still scores, and an attached term still trains the representation
+through it. The decoder's optimizer steps from that epoch on; every other
+optimizer steps every iteration.
 """
 
 import logging
 import random
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -64,44 +64,53 @@ def seed_everything(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def _trainable(*modules: nn.Module | None) -> list[torch.nn.Parameter]:
-    return [p for m in modules if m is not None for p in m.parameters() if p.requires_grad]
+def _trainable(module: nn.Module) -> list[nn.Parameter]:
+    return [p for p in module.parameters() if p.requires_grad]
 
 
 def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torch.optim.Optimizer]:
-    """Per-component optimizers over the parameters that require gradients:
-    visual encoder Adam / predictor AdamW / action+proprio tokenizers AdamW /
-    one Adam per head / Adam for objective parameters. A component with nothing
-    trainable gets no optimizer. Every state_dict is checkpointed.
+    """Optimizers from ``training.optimizers``.
 
-    The proprio tokenizer lives inside the observation encoder but trains with
-    the action tokenizer, at ``action_encoder_lr``, as it always has.
+    Each group names world-model attribute paths (``encoder.visual``,
+    ``heads.decoder``, ...), a class in ``torch.optim``, and an lr; a path that
+    resolves to nothing (``encoder.proprio`` without a proprio tokenizer) is
+    skipped, and a group with nothing trainable is not built. Every trainable
+    parameter must land in exactly one group: anything uncovered or covered
+    twice is an error, which is what catches a misspelled path or a head nobody
+    assigned a group.
     """
-    encoder_lr = training_cfg.encoder_lr
-    visual = getattr(model.encoder, "visual", model.encoder)
-    proprio = getattr(model.encoder, "proprio", None)
-    head_lr = getattr(training_cfg, "head_lr", None) or {}
-    groups: list[tuple[str, Callable[..., torch.optim.Optimizer], list[nn.Parameter], float]] = [
-        ("encoder", torch.optim.Adam, _trainable(visual), encoder_lr),
-        ("predictor", torch.optim.AdamW, _trainable(model.predictor), training_cfg.predictor_lr),
-        (
-            "action_proprio",
-            torch.optim.AdamW,
-            _trainable(model.action_encoder, proprio),
-            training_cfg.action_encoder_lr,
-        ),
-        *[
-            (name, torch.optim.Adam, _trainable(head), head_lr.get(name, encoder_lr))
-            for name, head in model.heads.items()
-        ],
-        (
-            "objective",
-            torch.optim.Adam,
-            _trainable(model.objective),
-            getattr(training_cfg, "objective_lr", encoder_lr),
-        ),
-    ]
-    return {name: cls(params, lr=lr) for name, cls, params, lr in groups if params}
+    owner: dict[int, str] = {}  # id(parameter) -> group name
+
+    def claim(name: str, params: list[nn.Parameter]) -> None:
+        for p in params:
+            if id(p) in owner:
+                raise ValueError(
+                    f"a parameter is in optimizer groups {owner[id(p)]!r} and {name!r}"
+                )
+            owner[id(p)] = name
+
+    optimizers: dict[str, torch.optim.Optimizer] = {}
+    for name, spec in training_cfg.optimizers.items():
+        params: list[nn.Parameter] = []
+        for path in spec.modules:
+            try:
+                module = model.get_submodule(path)
+            except AttributeError:
+                log.info("optimizer %r: nothing at %r, skipped", name, path)
+                continue
+            params += _trainable(module)
+        claim(name, params)
+        if params:
+            optimizers[name] = getattr(torch.optim, spec.optimizer)(params, lr=float(spec.lr))
+
+    uncovered = [n for n, p in model.named_parameters() if p.requires_grad and id(p) not in owner]
+    if uncovered:
+        shown = ", ".join(uncovered[:5]) + (" ..." if len(uncovered) > 5 else "")
+        raise ValueError(
+            f"trainable parameters in no optimizer group: {shown}; add their module to "
+            "training.optimizers"
+        )
+    return optimizers
 
 
 class MetricAccumulator:

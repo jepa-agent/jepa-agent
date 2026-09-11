@@ -63,7 +63,12 @@ def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
     assert ckpt.meta["frameskip"] == 1
     assert ckpt.action_dim == 2 and ckpt.proprio_dim == 2
     assert ckpt.optim_state_dicts is not None
-    assert set(ckpt.optim_state_dicts) == {"encoder", "predictor", "action_proprio"}
+    assert set(ckpt.optim_state_dicts) == {
+        "encoder",
+        "proprio_encoder",
+        "action_encoder",
+        "predictor",
+    }
     assert "decoder" not in model.heads
 
     # epoch metrics were flushed (accumulator empty between epochs)
@@ -183,7 +188,7 @@ def test_frozen_components_get_no_optimizer(tmp_path, monkeypatch):
     """requires_grad decides: a frozen predictor has no optimizer and its weights hold."""
     monkeypatch.chdir(tmp_path)
     trainer = Trainer(make_cfg(["model.train_predictor=false"]))
-    assert set(trainer.optimizers) == {"encoder", "action_proprio"}
+    assert set(trainer.optimizers) == {"encoder", "proprio_encoder", "action_encoder"}
     before = [p.detach().clone() for p in trainer.wm.predictor.parameters()]
     trainer.run()
     assert all(
