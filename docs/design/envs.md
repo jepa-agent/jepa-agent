@@ -44,7 +44,8 @@ class AgentEnv(ABC):                           # one env = world + task; every w
     def reset(self, seed: int, state: (S,)) -> (ObsDict, (S,))   # world: restore; envs with per-episode knobs add them as keyword-only args
     def step(self, actions: (T, A)) -> (ObsDict, (T, S))         # advance the live sim; T frames, T states
     def evaluate(self, state: (S,)) -> EvalResult                # the criterion, pure and sim-free; raises if it needs a goal and none is bound
-    def sample_random_init_goal_states(self, seed) -> ((S,), (S,))   # opt-in default: raises where there is no random task distribution
+    def sample_start_state(self, seed) -> (S,)                    # opt-in: a random start; raises where there is no start distribution
+    def sample_goal_state(self, seed, start_state: (S,)) -> (S,)   # opt-in: a random goal for that start (tasks may couple the two)
     def close(self) -> None                                      # default: no-op
 
 def stack_obs_dicts(dcts) -> ObsDict
@@ -68,7 +69,7 @@ make_env(name, corruption: str | None = None, **kwargs) -> AgentEnv    # factory
 # envs/corruption.py
 CorruptionWrapper(env: AgentEnv, corruption, level=None, seed=None)    # an AgentEnv over an AgentEnv
     reset, step:                              corrupt the "visual" frames
-    bind_goal, evaluate, sample_…, close:     delegate
+    bind_goal, evaluate, sample_*, close:     delegate
 ```
 
 ```python
@@ -79,7 +80,8 @@ class VectorAgentEnv(ABC):
     def reset(self, seeds, states: (B, S), params: Sequence[Mapping] | None = None) -> (ObsDict, (B, S))
     def step(self, actions: (B, T, A)) -> (ObsDict (B, T, ...), (B, T, S))
     def evaluate(self, states: (B, *, S)) -> dict[str, np.ndarray]      # {"success": (B, *), <metric>: (B, *)}; * = any leading shape
-    def sample_random_init_goal_states(self, seeds) -> ((B, S), (B, S))
+    def sample_start_state(self, seeds) -> (B, S)
+    def sample_goal_state(self, seeds, start_states: (B, S)) -> (B, S)
     def sub_env(self, index: int) -> AgentEnv                            # batch-1 view for per-sample protocols
     def close(self) -> None
 
@@ -106,7 +108,7 @@ PlanTargets(obs_0, obs_g, state_0, state_g, params, gt_actions, goal_H)   # para
 data:      dset[i] -> (obs, act, state, params)                            # the fourth element is the env's reset params
 goal sources
   replay (dset, random_action, segments):  obs_0 = env.reset(seeds, init, params); obses, states = env.step(actions); goal = last
-  render (random_state, file):             env.reset(seeds, states, params) for obs_0 and obs_g
+  random_state:  state_0 = env.sample_start_state(seeds); state_g = env.sample_goal_state(seeds, state_0); env.reset(...) renders both
 session:   env.bind_goal(state_g); env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, ObsGoal(obs_g), spec)
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
 report (planning/report.py)
@@ -158,8 +160,8 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   installs `CorruptionWrapper` around whatever env it built when `corruption`
   is set (plan-level `corruption:` key). Each frame is rendered and corrupted
   once; the episode prepends its own copy of the acted-on frame.
-- **Adding an env** is one wrapper with the four verbs (plus the sampler if it
-  has a random task distribution), one `register_env` entry, one criterion
+- **Adding an env** is one wrapper with the four verbs (plus the two samplers if
+  it has a random task distribution), one `register_env` entry, one criterion
   test pinning `evaluate` against dataset states, and one page under
   `docs/envs/`.
 

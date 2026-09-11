@@ -54,22 +54,30 @@ class PushTAgentEnv(AgentEnv):
     def close(self) -> None:
         self.sim.close()
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    def _draw_state(self, rs: np.random.RandomState) -> np.ndarray:
+        """One state from the sim's legacy reset distribution (the same draws
+        ``PushTEnv.reset`` makes when no state is given)."""
+        state = [
+            rs.randint(50, 450),
+            rs.randint(50, 450),
+            rs.randint(100, 400),
+            rs.randint(100, 400),
+            rs.randn() * 2 * np.pi - np.pi,
+        ]
+        if self.sim.with_velocity:
+            state += [0, 0]  # agent velocities default 0
+        return np.array(state)
+
+    def sample_start_state(self, seed: int) -> np.ndarray:
+        """The first draw of ``RandomState(seed)``: the sim's own random start."""
+        return self._draw_state(np.random.RandomState(seed))
+
+    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        """An independent random pose — the second draw of the same stream, so the
+        (start, goal) pair for a seed is the legacy pair."""
         rs = np.random.RandomState(seed)
-
-        def generate_state() -> np.ndarray:
-            state = [
-                rs.randint(50, 450),
-                rs.randint(50, 450),
-                rs.randint(100, 400),
-                rs.randint(100, 400),
-                rs.randn() * 2 * np.pi - np.pi,
-            ]
-            if self.sim.with_velocity:
-                state += [0, 0]  # agent velocities default 0
-            return np.array(state)
-
-        return generate_state(), generate_state()
+        self._draw_state(rs)  # the start's draw
+        return self._draw_state(rs)
 
     def bind_goal(self, goal_state: np.ndarray) -> None:
         self._goal_state = np.asarray(goal_state, dtype=np.float64)

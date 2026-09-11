@@ -47,9 +47,12 @@ class VectorAgentEnv(ABC):
         member's bound task; ``*`` is any leading shape (none, or T for a block)."""
 
     @abstractmethod
-    def sample_random_init_goal_states(
-        self, seeds: Sequence[int]
-    ) -> tuple[np.ndarray, np.ndarray]: ...
+    def sample_start_state(self, seeds: Sequence[int]) -> np.ndarray:
+        """(B, S) random start states, one per member."""
+
+    @abstractmethod
+    def sample_goal_state(self, seeds: Sequence[int], start_states: np.ndarray) -> np.ndarray:
+        """(B, S) random goal states for the given starts, one per member."""
 
     @abstractmethod
     def sub_env(self, index: int) -> AgentEnv:
@@ -99,8 +102,11 @@ class _SubEnvView(AgentEnv):
     def evaluate(self, state: np.ndarray) -> EvalResult:
         return self.env.evaluate(state)
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
-        return self.env.sample_random_init_goal_states(seed)
+    def sample_start_state(self, seed: int) -> np.ndarray:
+        return self.env.sample_start_state(seed)
+
+    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        return self.env.sample_goal_state(seed, start_state)
 
     def close(self) -> None:
         self.env.close()
@@ -145,11 +151,18 @@ class SyncVectorAgentEnv(VectorAgentEnv):
             [evaluate_states(env.evaluate, s) for env, s in zip(self.envs, states, strict=True)]
         )
 
-    def sample_random_init_goal_states(self, seeds: Sequence[int]) -> tuple[np.ndarray, np.ndarray]:
-        pairs = [
-            env.sample_random_init_goal_states(s) for env, s in zip(self.envs, seeds, strict=True)
-        ]
-        return np.stack([p[0] for p in pairs]), np.stack([p[1] for p in pairs])
+    def sample_start_state(self, seeds: Sequence[int]) -> np.ndarray:
+        return np.stack(
+            [env.sample_start_state(s) for env, s in zip(self.envs, seeds, strict=True)]
+        )
+
+    def sample_goal_state(self, seeds: Sequence[int], start_states: np.ndarray) -> np.ndarray:
+        return np.stack(
+            [
+                env.sample_goal_state(s, st)
+                for env, s, st in zip(self.envs, seeds, start_states, strict=True)
+            ]
+        )
 
     def sub_env(self, index: int) -> AgentEnv:
         return _SubEnvView(self.envs[index])

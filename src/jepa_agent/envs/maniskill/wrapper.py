@@ -101,10 +101,14 @@ class ManiSkillAgentEnv(AgentEnv):
 
     # -- AgentEnv surface ---------------------------------------------------------
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    def sample_start_state(self, seed: int) -> np.ndarray:
+        """The task's own episode initialization for ``seed``."""
         self.env.reset(seed=int(seed))
-        init = self._task.build_state(self._base)
-        return init, self._task.goal_from_init(init)
+        return self._task.build_state(self._base)
+
+    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        """A success state of the start's world (its goal marker), at rest."""
+        return self._task.goal_from_init(np.asarray(start_state))
 
     def bind_goal(self, goal_state: np.ndarray) -> None:
         self._goal_state = np.asarray(goal_state, dtype=np.float64)

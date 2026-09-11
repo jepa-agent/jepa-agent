@@ -177,19 +177,21 @@ def from_random_action(ctx: GoalContext) -> PlanTargets:
 
 
 def from_random_state(ctx: GoalContext) -> PlanTargets:
-    """Random init/goal states from the env; the dataset only provides the
-    per-episode params (sampled trajectories' world settings)."""
+    """Random start states from the env's start distribution and goals from its
+    task distribution; the dataset only provides the per-episode params
+    (sampled trajectories' world settings)."""
     _observations, _states, _actions, params = _sample_traj_segment_from_dset(ctx, traj_len=2)
 
-    rand_init_state, rand_goal_state = ctx.env.sample_random_init_goal_states(ctx.eval_seed)
-    obs_0, _state_0 = ctx.env.reset(ctx.eval_seed, rand_init_state, params)
-    obs_g, _state_g = ctx.env.reset(ctx.eval_seed, rand_goal_state, params)
+    state_0 = ctx.env.sample_start_state(ctx.eval_seed)
+    state_g = ctx.env.sample_goal_state(ctx.eval_seed, state_0)
+    obs_0, _ = ctx.env.reset(ctx.eval_seed, state_0, params)
+    obs_g, _ = ctx.env.reset(ctx.eval_seed, state_g, params)
 
     return PlanTargets(
         obs_0={key: np.expand_dims(arr, axis=1) for key, arr in obs_0.items()},
         obs_g={key: np.expand_dims(arr, axis=1) for key, arr in obs_g.items()},
-        state_0=rand_init_state,
-        state_g=rand_goal_state,
+        state_0=state_0,
+        state_g=state_g,
         params=params,
         gt_actions=None,
         goal_H=ctx.goal_H,

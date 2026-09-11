@@ -98,10 +98,11 @@ def test_from_random_state(env):
     targets = prepare_targets("random_state", ctx)
     assert targets.gt_actions is None
     assert targets.obs_0["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
-    # states come from each member env's seeded sampler
+    # states come from each member env's seeded samplers
     single = ph.DummyAgentEnv()
     for i, seed in enumerate(ctx.eval_seed):
-        init, goal = single.sample_random_init_goal_states(seed)
+        init = single.sample_start_state(seed)
+        goal = single.sample_goal_state(seed, init)
         assert np.allclose(targets.state_0[i], init)
         assert np.allclose(targets.state_g[i], goal)
 

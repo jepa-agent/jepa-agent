@@ -40,8 +40,9 @@ def test_sync_is_a_vector_env(sync_env):
 
 
 def test_sync_batched_shapes(sync_env):
-    inits, goals = sync_env.sample_random_init_goal_states(SEEDS)
-    assert inits.shape == (N, 7)
+    inits = sync_env.sample_start_state(SEEDS)
+    goals = sync_env.sample_goal_state(SEEDS, inits)
+    assert inits.shape == (N, 7) and goals.shape == (N, 7)
     obses, states = sync_env.reset(SEEDS, inits)
     assert obses["visual"].shape == (N, RENDER, RENDER, 3)
     assert states.shape == (N, 7)
@@ -61,7 +62,8 @@ def test_sync_batched_shapes(sync_env):
 
 
 def test_evaluate_at_the_goal_is_a_success(sync_env):
-    inits, goals = sync_env.sample_random_init_goal_states(SEEDS)
+    inits = sync_env.sample_start_state(SEEDS)
+    goals = sync_env.sample_goal_state(SEEDS, inits)
     sync_env.bind_goal(goals)
     assert sync_env.evaluate(goals)["success"].all()
     assert not sync_env.evaluate(inits)["success"].all()
@@ -70,8 +72,7 @@ def test_evaluate_at_the_goal_is_a_success(sync_env):
 def test_sub_env_is_agent_env(sync_env):
     sub = sync_env.sub_env(1)
     assert isinstance(sub, AgentEnv)
-    init, _ = sub.sample_random_init_goal_states(seed=4)
-    sub.reset(seed=4, state=init)
+    sub.reset(seed=4, state=sub.sample_start_state(seed=4))
     obses, _states = sub.step(np.zeros((3, 2)))
     assert obses["visual"].shape == (3, RENDER, RENDER, 3)
 
@@ -83,8 +84,9 @@ def test_async_sub_env_unsupported(async_env):
 
 def test_async_equals_sync(sync_env, async_env):
     """The index-slicing shim must give every worker its own seed/state/actions."""
-    inits, goals = sync_env.sample_random_init_goal_states(SEEDS)
-    inits_a, goals_a = async_env.sample_random_init_goal_states(SEEDS)
+    inits, inits_a = sync_env.sample_start_state(SEEDS), async_env.sample_start_state(SEEDS)
+    goals = sync_env.sample_goal_state(SEEDS, inits)
+    goals_a = async_env.sample_goal_state(SEEDS, inits_a)
     assert np.array_equal(inits, inits_a)
     assert np.array_equal(goals, goals_a)
 
@@ -108,11 +110,11 @@ def test_async_equals_sync(sync_env, async_env):
 
 def test_envs_actually_differ_across_indices(sync_env):
     """Guard against broadcast bugs: different seeds must give different states."""
-    inits, _ = sync_env.sample_random_init_goal_states(SEEDS)
+    inits = sync_env.sample_start_state(SEEDS)
     assert not np.array_equal(inits[0], inits[1])
 
 
 def test_reset_applies_per_index_params(sync_env):
-    inits, _ = sync_env.sample_random_init_goal_states(SEEDS)
+    inits = sync_env.sample_start_state(SEEDS)
     sync_env.reset(SEEDS, inits, [{"shape": "L"}, {"shape": "Z"}, {"shape": "T"}])
     assert [e.sim.shape for e in sync_env.envs] == ["L", "Z", "T"]

@@ -298,7 +298,7 @@ class AgentEnv(ABC):                    # numpy in, numpy out
     def step(actions) -> (obses, states)              # INCREMENTAL: T frames, T states
     def evaluate(state) -> EvalResult   # the pure criterion under the bound goal;
                                         #   raises if a goal-state env has none bound
-    def sample_random_init_goal_states(seed)          # opt-in
+    def sample_start_state(seed), sample_goal_state(seed, start_state)   # opt-in
     def close()
 
 @dataclass

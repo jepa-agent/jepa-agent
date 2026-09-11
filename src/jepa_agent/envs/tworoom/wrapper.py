@@ -56,9 +56,18 @@ class TwoRoomAgentEnv(AgentEnv):
             "proprio": obs["proprio"].cpu().numpy().astype(np.float32),
         }
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
-        """(start, goal) on opposite sides of the wall — the cross-wall task."""
-        return self.env.generate_random_state(seed)
+    def sample_start_state(self, seed: int) -> np.ndarray:
+        """A random position in either room (the env's own sampler)."""
+        return self.env.generate_random_state(seed)[0]
+
+    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        """A random position in the room the start is NOT in — the cross-wall
+        task. The env's sampler yields one point per room; the one across the
+        wall from ``start_state`` is the goal (for the sampler's own start, that
+        is the legacy pair's goal)."""
+        wall = float(self.env.wall_x.item())
+        left, right = sorted(self.env.generate_random_state(seed), key=lambda p: p[0])
+        return right if start_state[0] < wall else left
 
     def bind_goal(self, goal_state: np.ndarray) -> None:
         self._goal_state = np.asarray(goal_state, dtype=np.float64)

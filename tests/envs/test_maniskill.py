@@ -212,7 +212,7 @@ def pushcube_env():
 
     env = ManiSkillAgentEnv(task="maniskill_pushcube", image_size=64)
     try:
-        env.sample_random_init_goal_states(0)
+        env.sample_start_state(0)
     except Exception as exc:  # no Vulkan/GPU on this node
         pytest.skip(f"ManiSkill renderer unavailable: {exc}")
     yield env
@@ -229,7 +229,8 @@ def test_satisfies_protocol(pushcube_env):
 @pytest.mark.env
 def test_prepare_step_shapes(pushcube_env):
     env = pushcube_env
-    init, goal = env.sample_random_init_goal_states(3)
+    init = env.sample_start_state(3)
+    goal = env.sample_goal_state(3, init)
     assert init.shape == (35,) and goal.shape == (35,)
     env.bind_goal(goal)
     obs, state = env.reset(3, init)
@@ -247,7 +248,7 @@ def test_prepare_step_shapes(pushcube_env):
 @pytest.mark.env
 def test_restore_is_deterministic(pushcube_env):
     env = pushcube_env
-    init, _ = env.sample_random_init_goal_states(7)
+    init = env.sample_start_state(7)
     _, s1 = env.reset(7, init)
     _, s2 = env.reset(7, init)
     np.testing.assert_allclose(s1, s2, atol=1e-5)

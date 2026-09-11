@@ -44,53 +44,61 @@ class PointMazeAgentEnv(AgentEnv):
         )
         self.action_dim = self.env.action_dim
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
-        rs = np.random.RandomState(seed)
-        env = self.env
+    # -- random task distribution -------------------------------------------------
+    # Both samplers walk the same RandomState(seed) stream the legacy pair sampler
+    # used (start draws first, then goal draws), so (sample_start_state(seed),
+    # sample_goal_state(seed, that start)) is the legacy (init, goal) pair.
 
-        if env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
-
-            def generate_state_umaze() -> np.ndarray:
-                valid = False
-                x = y = 0.0
-                while not valid:
-                    x = rs.uniform(0.5, 3.1)
-                    y = rs.uniform(0.5, 3.1)
-                    valid = ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
-                        (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
-                    )
-                return np.array(
-                    [
-                        x,
-                        y,
-                        rs.uniform(low=STATE_RANGES[2][0], high=STATE_RANGES[2][1]),
-                        rs.uniform(low=STATE_RANGES[3][0], high=STATE_RANGES[3][1]),
-                    ]
-                )
-
-            return generate_state_umaze(), generate_state_umaze()
-
-        def sample_location(exclude=None) -> np.ndarray:
-            locations = env.empty_and_goal_locations
-            loc = locations[rs.randint(len(locations))]
-            if exclude is not None and tuple(loc) == tuple(exclude):
-                loc = locations[rs.randint(len(locations))]
-            return np.array(loc)
-
-        init_loc = sample_location()
-        goal_loc = sample_location(exclude=init_loc)
-
-        def loc_to_state(loc_xy: np.ndarray) -> np.ndarray:
-            qpos = loc_xy + rs.uniform(low=-0.25, high=0.25, size=2)
-            qvel = np.array(
-                [
-                    rs.uniform(low=STATE_RANGES[2][0], high=STATE_RANGES[2][1]),
-                    rs.uniform(low=STATE_RANGES[3][0], high=STATE_RANGES[3][1]),
-                ]
+    def _umaze_state(self, rs: np.random.RandomState) -> np.ndarray:
+        valid = False
+        x = y = 0.0
+        while not valid:
+            x = rs.uniform(0.5, 3.1)
+            y = rs.uniform(0.5, 3.1)
+            valid = ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
+                (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
             )
-            return np.concatenate([qpos, qvel], axis=0)
+        return np.array([x, y, *self._random_velocity(rs)])
 
-        return loc_to_state(init_loc), loc_to_state(goal_loc)
+    @staticmethod
+    def _random_velocity(rs: np.random.RandomState) -> list[float]:
+        return [
+            rs.uniform(low=STATE_RANGES[2][0], high=STATE_RANGES[2][1]),
+            rs.uniform(low=STATE_RANGES[3][0], high=STATE_RANGES[3][1]),
+        ]
+
+    def _cell(self, rs: np.random.RandomState, exclude: tuple[float, ...] | None) -> np.ndarray:
+        locations = self.env.empty_and_goal_locations
+        loc = locations[rs.randint(len(locations))]
+        if exclude is not None and tuple(map(float, loc)) == exclude:
+            loc = locations[rs.randint(len(locations))]
+        return np.array(loc)
+
+    def _cell_state(self, rs: np.random.RandomState, cell: np.ndarray) -> np.ndarray:
+        qpos = cell + rs.uniform(low=-0.25, high=0.25, size=2)
+        return np.concatenate([qpos, self._random_velocity(rs)], axis=0)
+
+    def sample_start_state(self, seed: int) -> np.ndarray:
+        """U-maze: a uniform position in the corridor; other mazes: a random empty
+        cell with +-0.25 jitter. Velocities uniform over the state ranges."""
+        rs = np.random.RandomState(seed)
+        if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
+            return self._umaze_state(rs)
+        start_cell = self._cell(rs, exclude=None)
+        self._cell(rs, exclude=tuple(map(float, start_cell)))  # the goal's cell draw
+        return self._cell_state(rs, start_cell)
+
+    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        """U-maze: an independent corridor position; other mazes: a random empty
+        cell other than the start's."""
+        rs = np.random.RandomState(seed)
+        if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
+            self._umaze_state(rs)  # the start's draw
+            return self._umaze_state(rs)
+        start_cell = self._cell(rs, exclude=None)  # the start's cell draw
+        goal_cell = self._cell(rs, exclude=tuple(map(float, np.round(start_state[:2]))))
+        self._cell_state(rs, start_cell)  # the start's jitter + velocity draws
+        return self._cell_state(rs, goal_cell)
 
     def bind_goal(self, goal_state: np.ndarray) -> None:
         self._goal_state = np.asarray(goal_state, dtype=np.float64)

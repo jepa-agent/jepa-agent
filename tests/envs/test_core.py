@@ -20,9 +20,13 @@ class ScriptedEnv(AgentEnv):
         self._state = np.zeros(STATE_DIM)
         self._goal: np.ndarray | None = None
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    def sample_start_state(self, seed: int) -> np.ndarray:
+        return np.random.RandomState(seed).rand(STATE_DIM)
+
+    def sample_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         rs = np.random.RandomState(seed)
-        return rs.rand(STATE_DIM), rs.rand(STATE_DIM)
+        rs.rand(STATE_DIM)  # the start's draw
+        return rs.rand(STATE_DIM)
 
     def bind_goal(self, goal_state: np.ndarray) -> None:
         self._goal = np.asarray(goal_state, dtype=np.float64)
@@ -48,7 +52,8 @@ class ScriptedEnv(AgentEnv):
 class NoTaskDistribution(ScriptedEnv):
     """An env that keeps the base class's opt-in defaults."""
 
-    sample_random_init_goal_states = AgentEnv.sample_random_init_goal_states
+    sample_start_state = AgentEnv.sample_start_state
+    sample_goal_state = AgentEnv.sample_goal_state
 
 
 class HalfAnEnv(AgentEnv):
@@ -71,8 +76,20 @@ def test_reset_rejects_unknown_params() -> None:
 
 
 def test_random_task_distribution_opt_in() -> None:
+    env = NoTaskDistribution()
+    with pytest.raises(NotImplementedError, match="random start distribution"):
+        env.sample_start_state(0)
     with pytest.raises(NotImplementedError, match="random task distribution"):
-        NoTaskDistribution().sample_random_init_goal_states(0)
+        env.sample_goal_state(0, np.zeros(STATE_DIM))
+
+
+def test_samplers_are_seeded_and_distinct() -> None:
+    env = ScriptedEnv()
+    start = env.sample_start_state(3)
+    np.testing.assert_array_equal(start, env.sample_start_state(3))
+    goal = env.sample_goal_state(3, start)
+    np.testing.assert_array_equal(goal, env.sample_goal_state(3, start))
+    assert not np.array_equal(start, goal)
 
 
 def test_close_is_a_no_op_by_default() -> None:

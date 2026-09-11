@@ -25,7 +25,7 @@ def test_satisfies_agent_env_protocol():
 
 def test_reset_is_deterministic():
     env = make()
-    init, _goal = env.sample_random_init_goal_states(seed=7)
+    init = env.sample_start_state(seed=7)
     obs_a, state_a = env.reset(seed=3, state=init)
     obs_b, state_b = env.reset(seed=3, state=init)
     assert np.array_equal(state_a, state_b)
@@ -37,7 +37,7 @@ def test_reset_is_deterministic():
 
 def test_step_contract():
     env = make()
-    init, _ = env.sample_random_init_goal_states(seed=0)
+    init = env.sample_start_state(seed=0)
     _, state_0 = env.reset(seed=0, state=init)
     obses, states = env.step(np.zeros((5, 2)))
     assert obses["visual"].shape == (5, RENDER, RENDER, 3)  # one frame per action
@@ -47,7 +47,7 @@ def test_step_contract():
 
 def test_physics_moves_the_agent():
     env = make()
-    init, _ = env.sample_random_init_goal_states(seed=1)
+    init = env.sample_start_state(seed=1)
     _, state_0 = env.reset(seed=1, state=init)
     _, states = env.step(np.full((10, 2), 0.5))
     assert not np.allclose(state_0[:2], states[-1][:2])
@@ -57,14 +57,14 @@ def test_shape_kwarg_changes_block():
     base = make()
     shifted = make(shape="L")
     assert shifted.sim.shape == "L"
-    init, _ = base.sample_random_init_goal_states(seed=5)
+    init = base.sample_start_state(seed=5)
     obs_t, _ = base.reset(seed=5, state=init)
     obs_l, _ = shifted.reset(seed=5, state=init)
     assert not np.array_equal(obs_t["visual"], obs_l["visual"])
 
 
 def test_color_kwargs_change_colors():
-    init, _ = make().sample_random_init_goal_states(seed=5)
+    init = make().sample_start_state(seed=5)
     obs_a, _ = make().reset(seed=5, state=init)
     shifted = make(color="Crimson", agent_color="Gold")
     obs_b, _ = shifted.reset(seed=5, state=init)
@@ -76,9 +76,25 @@ def test_unknown_knob_raises():
         make(density_scale=2.0)  # a dynamics knob PushT does not have
 
 
+def test_start_and_goal_samplers_follow_the_sim_stream():
+    env = make()
+    start = env.sample_start_state(seed=3)
+    # the start is the sim's own random reset for that seed
+    env.sim.reset_to_state = None
+    env.sim.seed(3)
+    _, info = env.sim.reset()
+    np.testing.assert_allclose(start[:4], info["state"][:4])
+    # the sim reports the block angle wrapped to [0, 2pi); the draw is unwrapped
+    angle_diff = (start[4] - info["state"][4] + np.pi) % (2 * np.pi) - np.pi
+    assert abs(angle_diff) < 1e-6
+    goal = env.sample_goal_state(3, start)
+    assert goal.shape == start.shape and not np.array_equal(goal[:4], start[:4])
+    np.testing.assert_array_equal(goal, env.sample_goal_state(3, start))
+
+
 def test_reset_params_set_the_block():
     env = make()
-    init, _ = env.sample_random_init_goal_states(seed=2)
+    init = env.sample_start_state(seed=2)
     obs_t, _ = env.reset(seed=2, state=init)
     obs_sq, _ = env.reset(seed=2, state=init, shape="square", color="Crimson")
     assert env.sim.shape == "square" and env.sim.color == "Crimson"
@@ -129,7 +145,7 @@ class TestSuccessCriterion:
         assert self.score(env, self.at(angle_diff=2 * np.pi - 0.1)).success
 
     def test_unwrapped_goal_angle_does_not_bypass_orientation(self, env):
-        # Goal angles can arrive unwrapped (sample_random_init_goal_states draws
+        # Goal angles can arrive unwrapped (the random start/goal samplers draw
         # randn()*2pi - pi). A raw difference above 2pi made min(d, 2pi - d)
         # negative, so any orientation passed the check vacuously.
         assert not self.score(env, self.at(angle_diff=2 * np.pi + np.pi / 2)).success
@@ -160,7 +176,7 @@ def test_make_env_installs_corruption_wrapper():
     assert isinstance(env, CorruptionWrapper)
     inner = env.env
     assert isinstance(inner, PushTAgentEnv)
-    init, _ = env.sample_random_init_goal_states(seed=0)
+    init = env.sample_start_state(seed=0)
     obs, _ = env.reset(seed=0, state=init)
     inner_obs, _ = inner.reset(seed=0, state=init)
     assert np.array_equal(obs["visual"], corrupt_frames(inner_obs["visual"], "dark"))
