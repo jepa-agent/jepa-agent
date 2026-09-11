@@ -97,7 +97,8 @@ def test_maniskill_arms_compose():
     assert cfg.frameskip == 1
     assert cfg.training.epochs == 60 and cfg.training.batch_size == 8
     # TS ManiSkill spec: dino_channel encoder, no decoder, no proprio
-    assert cfg.model.encoder.projector == "channel"
+    assert cfg.model.encoder._target_.endswith("ProjectedDinoV2Encoder")
+    assert cfg.model.encoder.projector._target_.endswith("ChannelProjector")
     assert not cfg.model.heads.decoder and cfg.model.proprio_encoder is None
     assert list(cfg.model.objective.losses) == ["pred_mse"]
 

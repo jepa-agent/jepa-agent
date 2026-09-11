@@ -3,6 +3,7 @@ observation encoder — all under the :class:`~jepa_agent.models.base.Encoder`
 contract, ``(b, t, ...) -> (b, t, num_tokens, emb_dim)``."""
 
 from jepa_agent.models.encoders.dino import DinoV2Encoder
+from jepa_agent.models.encoders.dino_projected import ProjectedDinoV2Encoder
 from jepa_agent.models.encoders.dummy import DummyEncoder
 from jepa_agent.models.encoders.projectors import ChannelProjector, GlobalProjector
 from jepa_agent.models.encoders.resnet import (
@@ -20,6 +21,7 @@ __all__ = [
     "DummyEncoder",
     "DummyRepeatActionEncoder",
     "GlobalProjector",
+    "ProjectedDinoV2Encoder",
     "ProprioceptiveEmbedding",
     "ResNet18Encoder",
     "ResNetSpatial",

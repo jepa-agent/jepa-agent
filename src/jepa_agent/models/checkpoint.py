@@ -99,7 +99,10 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
         raise ValueError(
             f"Unsupported checkpoint format_version={version!r} (expected {FORMAT_VERSION})"
         )
-    config = OmegaConf.create(payload["config_yaml"])
+    raw = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]))
+    container = cast(dict[str, Any], raw)
+    container["encoder"] = normalize_encoder_config(container["encoder"])
+    config = OmegaConf.create(container)
     assert isinstance(config, DictConfig)
     return Checkpoint(
         config=config,
@@ -150,6 +153,32 @@ def _class_name(target: str) -> str:
     return target.rsplit(".", 1)[-1]
 
 
+_PROJECTED_DINO = "jepa_agent.models.encoders.ProjectedDinoV2Encoder"
+
+
+def normalize_encoder_config(encoder: dict[str, Any]) -> dict[str, Any]:
+    """Map the pre-split DINO encoder config onto the split classes.
+
+    Older configs selected the projector twice on ``DinoV2Encoder``: a string
+    (``projector: channel|global|none``) plus a ``projector_config`` node. Those
+    become ``ProjectedDinoV2Encoder`` with the node under ``projector``, or the
+    plain ``DinoV2Encoder`` without either key. Idempotent on current configs.
+    """
+    enc = dict(encoder)
+    if _class_name(str(enc.get("_target_", ""))) != "DinoV2Encoder":
+        return enc
+    kind = enc.get("projector")
+    if not isinstance(kind, str):  # already the split layout (or no projector at all)
+        return enc
+    del enc["projector"]
+    node = enc.pop("projector_config", None)
+    if kind != "none":
+        enc["_target_"] = _PROJECTED_DINO
+        enc["projector"] = node
+        enc.pop("feature_key", None)  # projected encoders always use the patch tokens
+    return enc
+
+
 def _v1_agg_head(encoder: dict[str, Any], image_size: int) -> dict[str, Any]:
     """The pooling head a v1 ``aggcos`` curvature reached through ``encoder.agg``."""
     agg_type = encoder.get("agg_type", "flatten")
@@ -159,6 +188,8 @@ def _v1_agg_head(encoder: dict[str, Any], image_size: int) -> dict[str, Any]:
     if agg_type != "mlp":
         return {"_target_": target}
     projector_cfg = encoder.get("projector_config") or {}
+    if not projector_cfg and isinstance(encoder.get("projector"), dict):
+        projector_cfg = encoder["projector"]
     in_dim = projector_cfg.get("out_dim") or encoder.get("dim") or 384
     return {
         "_target_": target,
@@ -180,8 +211,10 @@ def upgrade_v1_config(old: dict[str, Any]) -> dict[str, Any]:
     target_mode = _V1_TARGET_TO_MODE[_class_name((old.get("target") or {})["_target_"])]
     image_size = int(old["image_size"])
 
-    encoder = {k: v for k, v in dict(old["encoder"]).items() if k not in _V1_ENCODER_AGG_KEYS}
-    if _class_name(encoder["_target_"]) == "DinoV2Encoder":
+    encoder = normalize_encoder_config(
+        {k: v for k, v in dict(old["encoder"]).items() if k not in _V1_ENCODER_AGG_KEYS}
+    )
+    if _class_name(encoder["_target_"]).endswith("DinoV2Encoder"):
         encoder["image_size"] = image_size
 
     predictor = dict(old["predictor"])

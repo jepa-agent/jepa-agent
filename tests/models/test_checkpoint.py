@@ -9,6 +9,7 @@ from jepa_agent.models import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import (  # noqa: E402
     load_checkpoint,
     load_jepa_wm,
+    normalize_encoder_config,
     save_checkpoint,
     upgrade_v1_config,
     upgrade_v1_state_dicts,
@@ -215,6 +216,10 @@ def test_v1_aggcos_curvature_becomes_a_pooling_head():
     new = upgrade_v1_config(old)
     assert new["encoder"]["image_size"] == 224
     assert not any(k.startswith("agg") for k in new["encoder"])
+    # the pre-split DINO config (string `projector` + `projector_config`) lands on the split class
+    assert new["encoder"]["_target_"].endswith("ProjectedDinoV2Encoder")
+    assert new["encoder"]["projector"] == {"out_dim": 8, "conv_layers": []}
+    assert "projector_config" not in new["encoder"] and "feature_key" not in new["encoder"]
     assert new["heads"]["agg"] == {
         "_target_": "jepa_agent.models.MLPPoolHead",
         "num_tokens": 196,
@@ -246,3 +251,23 @@ def test_v1_aggcos_curvature_becomes_a_pooling_head():
 def test_v1_decoder_only_is_unsupported():
     with pytest.raises(ValueError, match="predictor"):
         upgrade_v1_config({**V1_CONFIG, "predictor": None})
+
+
+def test_normalize_encoder_config_handles_every_pre_split_shape():
+    plain_old = {
+        "_target_": "jepa_agent.models.encoders.DinoV2Encoder",
+        "projector": "none",
+        "projector_config": None,
+        "feature_key": "x_norm_clstoken",
+    }
+    assert normalize_encoder_config(plain_old) == {
+        "_target_": "jepa_agent.models.encoders.DinoV2Encoder",
+        "feature_key": "x_norm_clstoken",
+    }
+    projected_new = {
+        "_target_": "jepa_agent.models.encoders.ProjectedDinoV2Encoder",
+        "projector": {"_target_": "x"},
+    }
+    assert normalize_encoder_config(projected_new) == projected_new  # idempotent
+    other = {"_target_": "jepa_agent.models.encoders.ResNetSpatial", "dim": 8}
+    assert normalize_encoder_config(other) == other

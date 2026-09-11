@@ -6,6 +6,7 @@ single home. The factory takes only ``(cfg, action_dim, proprio_dim)`` — never
 a dataset object — so models can be rebuilt in any context.
 """
 
+import inspect
 import logging
 from typing import Any
 
@@ -21,12 +22,19 @@ log = logging.getLogger(__name__)
 
 
 def _build_head(head_cfg: DictConfig, *, visual: Encoder, encoder_cfg: DictConfig) -> Head:
-    """Decoders are sized from the visual encoder; every other head sizes itself from config."""
+    """Decoders are sized from the visual encoder; every other head sizes itself from config.
+
+    A decoder that can invert the encoder's projector (``projector_cfg`` in its
+    signature, e.g. ``VQVAEDecoder``) receives the projector's conv layers; any
+    other decoder is built from ``emb_dim`` alone.
+    """
     kwargs: dict[str, Any] = {}
-    if issubclass(hydra.utils.get_class(head_cfg._target_), Decoder):
+    cls = hydra.utils.get_class(head_cfg._target_)
+    if issubclass(cls, Decoder):
         kwargs["emb_dim"] = visual.emb_dim
-        projector_cfg = encoder_cfg.get("projector_config")
-        if projector_cfg is not None and "conv_layers" in projector_cfg:
+        projector_cfg = encoder_cfg.get("projector")
+        inverts_projector = "projector_cfg" in inspect.signature(cls.__init__).parameters
+        if projector_cfg is not None and "conv_layers" in projector_cfg and inverts_projector:
             kwargs["projector_cfg"] = projector_cfg
             log.info("Passing projector_cfg to the decoder")
     return hydra.utils.instantiate(head_cfg, _recursive_=False, **kwargs)

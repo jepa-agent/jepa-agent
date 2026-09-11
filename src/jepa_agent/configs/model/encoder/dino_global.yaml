@@ -1,13 +1,13 @@
-_target_: jepa_agent.models.encoders.DinoV2Encoder
+# Frozen DINOv2 patch tokens through a global projector: strided convs then
+# pooling to a projector_target_hw x projector_target_hw grid (1 = one token).
+_target_: jepa_agent.models.encoders.ProjectedDinoV2Encoder
 name: dinov2_vits14
-feature_key: x_norm_patchtokens
 image_size: ${model.image_size}
-projector: global
 
-projector_out_dim: 384
+projector_out_dim: 384 # anchor; +model/loss=curv_pooled reads it too
 hidden_dim: 384
 projector_target_hw: 1
-projector_config:
+projector:
   _target_: jepa_agent.models.encoders.GlobalProjector
   in_dim: 384
   out_dim: ${model.encoder.projector_out_dim}

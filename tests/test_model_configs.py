@@ -48,8 +48,9 @@ def test_every_encoder_option_composes(encoder):
 
 def test_projector_interpolations_resolve():
     cfg = compose_model(["model/encoder=dino_channel"])
-    assert cfg.model.encoder.projector_config.out_dim == 8
-    assert cfg.model.encoder.projector_config.conv_layers[0].out_dim == 192
+    assert cfg.model.encoder._target_.endswith("ProjectedDinoV2Encoder")
+    assert cfg.model.encoder.projector.out_dim == 8
+    assert cfg.model.encoder.projector.conv_layers[0].out_dim == 192
 
 
 def test_no_decoder_recipe():
