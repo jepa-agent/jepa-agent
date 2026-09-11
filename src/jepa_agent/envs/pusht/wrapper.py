@@ -1,5 +1,7 @@
 """Push-T / Push-Obj as an :class:`~jepa_agent.envs.core.AgentEnv`."""
 
+from typing import Any
+
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
@@ -10,8 +12,8 @@ class PushTAgentEnv(AgentEnv):
     """PushT with the planner-facing interface.
 
     The block geometry (``shape``: T/I/L/Z/square/small_tee/+) and the block,
-    agent, and goal colors are constructor kwargs; the same knobs are per-episode
-    parameters of :meth:`reset`. Visual *corruption* is not applied
+    agent, and goal colors are constructor kwargs; :meth:`reset` may override any
+    of them for one episode. Visual *corruption* is not applied
     here — it is a sensor-level transform installed by ``make_env`` as a wrapper.
 
     The gymnasium-style sim is COMPOSED at ``.sim``, never inherited: the
@@ -31,6 +33,10 @@ class PushTAgentEnv(AgentEnv):
         goal_color: str | None = None,
     ) -> None:
         self._goal_state: np.ndarray | None = None
+        #: the env's setting; a reset may override any of them for one episode
+        self._knobs: dict[str, Any] = dict(
+            shape=shape, color=color, agent_color=agent_color, goal_color=goal_color
+        )
         self.sim = PushTEnv(
             with_velocity=with_velocity,
             with_target=with_target,
@@ -111,16 +117,14 @@ class PushTAgentEnv(AgentEnv):
         goal_color: str | None = None,
     ) -> tuple[ObsDict, np.ndarray]:
         """Per-episode knobs (a dataset trajectory's block shape, an eval-time
-        color override) apply to this reset and stay until set again; ``None``
-        keeps the current setting."""
-        if shape is not None:
-            self.sim.shape = shape
-        if color is not None:
-            self.sim.color = color
-        if agent_color is not None:
-            self.sim.agent_color = agent_color
-        if goal_color is not None:
-            self.sim.goal_color_override = goal_color
+        color override) apply to this episode only; a knob left out reverts to
+        the constructor value."""
+        given = dict(shape=shape, color=color, agent_color=agent_color, goal_color=goal_color)
+        knobs = self._knobs | {key: val for key, val in given.items() if val is not None}
+        self.sim.shape = knobs["shape"]
+        self.sim.color = knobs["color"]
+        self.sim.agent_color = knobs["agent_color"]
+        self.sim.goal_color_override = knobs["goal_color"]
         self.sim.seed(seed)
         self.sim.reset_to_state = state
         obs, info = self.sim.reset()

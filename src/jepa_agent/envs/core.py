@@ -81,8 +81,9 @@ class AgentEnv(ABC):
         """Restore the sim to a controlled state; return the initial (obs, state).
         Leaves the bound goal alone. An env with per-episode knobs (PushT's
         block shape, TwoRoom's wall and door) takes them as keyword-only
-        arguments here, so an unknown knob is a ``TypeError`` and a knob left
-        out keeps its current setting."""
+        arguments here: a knob given overrides the constructor value for this
+        episode, a knob left out reverts to it, an unknown knob is a
+        ``TypeError``."""
 
     @abstractmethod
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:

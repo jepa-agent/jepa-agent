@@ -41,7 +41,7 @@ class Feedback:                                # the agent's transition record; 
 
 class AgentEnv(ABC):                           # one env = world + task; every wrapper implements it directly
     def bind_goal(self, goal_state: (S,)) -> None                # task: this episode's target; an env whose task lives in the world stores nothing
-    def reset(self, seed: int, state: (S,)) -> (ObsDict, (S,))   # world: restore; envs with per-episode knobs add them as keyword-only args
+    def reset(self, seed: int, state: (S,)) -> (ObsDict, (S,))   # world: restore; per-episode knobs are keyword-only args, reverting to the constructor value when left out
     def step(self, actions: (T, A)) -> (ObsDict, (T, S))         # advance the live sim; T frames, T states
     def evaluate(self, state: (S,)) -> EvalResult                # the criterion, pure and sim-free; raises if it needs a goal and none is bound
     def sample_random_start_state(self, seed) -> (S,)                    # opt-in: a random start; raises where there is no start distribution
@@ -155,7 +155,8 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   maze spec and dynamics scales, wall and door — is a constructor argument
   listed in the env's config group, so `env.kwargs.shape=L` is a shape shift
   and an unknown knob is a `TypeError`. Per-episode knobs repeat as
-  keyword-only arguments of `reset`; a knob left out keeps its setting.
+  keyword-only arguments of `reset`, overriding the constructor value for that
+  episode; a knob left out reverts to it.
 - **Corruption is a sensor property**, identical for every env: `make_env`
   installs `CorruptionWrapper` around whatever env it built when `corruption`
   is set (plan-level `corruption:` key). Each frame is rendered and corrupted

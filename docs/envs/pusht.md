@@ -13,7 +13,7 @@ dataset/goal segments and the block shapes exercised at eval time.
 | action | 2-D agent target position (PD-controlled), pixel space |
 | observation | `visual` uint8 HWC (`render_size`, default 224), `proprio` = agent position (+velocity) |
 | knobs (constructor kwargs) | `shape` (block: T/I/L/Z/square/small_tee), `color`, `agent_color`, `goal_color`; image corruption is `make_env(..., corruption=...)` (env-boundary wrapper) |
-| per-episode `reset` params | `shape`, `color`, `agent_color`, `goal_color` (a knob left out keeps its setting) |
+| per-episode `reset` params | `shape`, `color`, `agent_color`, `goal_color` (override the constructor value for one episode; a knob left out reverts to it) |
 | dataset | `jepa_agent.data.envs.pusht` — mp4 episodes via torchcodec + precomputed stats |
 | vectorization | gymnasium surface -> Sync or Async |
 

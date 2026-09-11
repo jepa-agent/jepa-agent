@@ -27,7 +27,7 @@ def _as_int(value: Any) -> int:
 
 class TwoRoomAgentEnv(AgentEnv):
     """``wall_location`` / ``door_location`` are the layout knobs (pixels on the
-    raw grid); the same two are per-episode parameters of :meth:`reset`."""
+    raw grid); :meth:`reset` may override either for one episode."""
 
     def __init__(
         self,
@@ -38,6 +38,7 @@ class TwoRoomAgentEnv(AgentEnv):
         device: str = "cpu",
     ) -> None:
         self._goal_state: np.ndarray | None = None
+        self._layout = (int(wall_location), int(door_location))  # the env's setting
         config = TwoRoomConfig(
             img_size=img_size,
             fix_wall=True,
@@ -81,16 +82,12 @@ class TwoRoomAgentEnv(AgentEnv):
         door_location: Any | None = None,
     ) -> tuple[ObsDict, np.ndarray]:
         """Per-episode layout (the dataset's per-trajectory wall and door; ints
-        or 0-d tensors). A knob left ``None`` keeps its current value."""
-        if wall_location is not None or door_location is not None:
-            self.env.set_layout(
-                wall_location=(
-                    int(self.env.wall_x.item()) if wall_location is None else _as_int(wall_location)
-                ),
-                door_location=(
-                    int(self.env.hole_y.item()) if door_location is None else _as_int(door_location)
-                ),
-            )
+        or 0-d tensors) for this episode only; a knob left out reverts to the
+        constructor value."""
+        wall = self._layout[0] if wall_location is None else _as_int(wall_location)
+        door = self._layout[1] if door_location is None else _as_int(door_location)
+        if (wall, door) != (int(self.env.wall_x.item()), int(self.env.hole_y.item())):
+            self.env.set_layout(wall_location=wall, door_location=door)
         self.env.seed(seed)
         self.env.set_init_state(state)
         obs, state_0 = self.env.reset()

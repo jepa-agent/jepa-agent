@@ -99,9 +99,9 @@ def test_reset_params_set_the_block():
     obs_sq, _ = env.reset(seed=2, state=init, shape="square", color="Crimson")
     assert env.sim.shape == "square" and env.sim.color == "Crimson"
     assert not np.array_equal(obs_t["visual"], obs_sq["visual"])
-    obs_again, _ = env.reset(seed=2, state=init)  # a knob left out keeps its setting
-    assert env.sim.shape == "square"
-    assert np.array_equal(obs_sq["visual"], obs_again["visual"])
+    obs_again, _ = env.reset(seed=2, state=init)  # knobs left out revert to the constructor values
+    assert env.sim.shape == "T" and env.sim.color == "LightSlateGray"
+    assert np.array_equal(obs_t["visual"], obs_again["visual"])
 
 
 class TestSuccessCriterion:

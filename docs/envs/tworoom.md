@@ -14,7 +14,7 @@ implies crossing through the door.
 | action | 2-D displacement (doubled by the transition function) |
 | observation | `visual` float32 HWC in [0, 255] (`render_size`, default 224 — float resize matches the data-collection pipeline exactly), `proprio` = dot position |
 | knobs (constructor kwargs) | `wall_location`, `door_location` |
-| per-episode `reset` params | `wall_location`, `door_location` (the dataset's per-trajectory layouts; either alone is fine) |
+| per-episode `reset` params | `wall_location`, `door_location` (the dataset's per-trajectory layouts; either alone, the other reverts to the constructor value) |
 | dataset | `jepa_agent.data.envs.tworoom` — tensor episodes on disk, no video decoding |
 | vectorization | no gymnasium surface -> `SyncVectorAgentEnv` only (`env.sync_only`) |
 

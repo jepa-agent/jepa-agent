@@ -30,8 +30,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   and an unknown knob is a `TypeError`. Image corruption is
   `make_env(name, corruption=...)` / the plan-level `corruption:` key.
 - **Per-episode params ride on `reset`.** PushT and TwoRoom take their knobs as
-  keyword-only `reset` arguments (a knob left out keeps its setting; TwoRoom
-  accepts either knob alone). The dataset tuple's fourth element is that
+  keyword-only `reset` arguments that override the constructor value for that
+  episode; a knob left out reverts to it (TwoRoom accepts either knob alone). The dataset tuple's fourth element is that
   mapping, named `params`; the two-room loader's keys are `wall_location` /
   `door_location`. Goal sources pass the sampled trajectories' params into
   `reset`, and `PlanTargets` saves them (`params`; older pickles load with
