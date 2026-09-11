@@ -24,6 +24,7 @@ from jepa_agent.models.objectives import (  # noqa: E402
     ReconMSE,
     TargetMode,
     Var,
+    cos_curvature,
 )
 
 B, T, P, D, D_PROPRIO = 2, 5, 4, 6, 2
@@ -115,6 +116,19 @@ def test_curvature_through_a_pooling_head_matches_reference():
     curv = Curv(head="agg")
     assert curv.head == "agg"
     assert torch.allclose(curv(ctx), ref_cos_curvature(v1, v2))
+
+
+def test_curvature_is_zero_not_nan_when_every_step_is_stationary():
+    still = torch.ones(2, 5, 3, 6, requires_grad=True)  # no motion: every step masked out
+    value = cos_curvature(still)
+    assert torch.isfinite(value) and value.item() == 0.0
+    value.backward()
+    assert torch.all(still.grad == 0)
+    # a partly stationary batch still averages over the moving steps only
+    moving = torch.randn(2, 5, 3, 6)
+    moving[0] = 1.0  # sample 0 stationary, sample 1 moving
+    v1, v2 = moving[:, 1:-1] - moving[:, :-2], moving[:, 2:] - moving[:, 1:-1]
+    assert torch.allclose(cos_curvature(moving), ref_cos_curvature(v1, v2))
 
 
 def test_curvature_needs_three_frames():

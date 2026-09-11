@@ -11,7 +11,8 @@ def cos_curvature(
     features: torch.Tensor, eps: float = 1e-6, step_thresh: float = 1e-6
 ) -> torch.Tensor:
     """Mean ``1 - cos`` between successive temporal differences of ``features``
-    ``(b, T, ..., d)``, skipping (near-)stationary steps whose direction is noise."""
+    ``(b, T, ..., d)``, skipping (near-)stationary steps whose direction is noise.
+    A batch in which every step is stationary contributes 0, not NaN."""
     if features.shape[1] < 3:
         raise ValueError(
             "Features must have at least 3 frames for curvature calculation, "
@@ -23,7 +24,7 @@ def cos_curvature(
     loss = 1.0 - cos
     if step_thresh > 0:
         mask = (v1.norm(dim=-1) > step_thresh) & (v2.norm(dim=-1) > step_thresh)
-        loss = loss[mask]
+        return (loss * mask).sum() / mask.sum().clamp(min=1)
     return loss.mean()
 
 
