@@ -60,7 +60,7 @@ def test_env_frames_are_opt_in():
     episode, _ = make_episode([[5.0, 0.0], [5.0, 0.0]])
     episode.step(torch.zeros(2, 1, 2))
     with pytest.raises(RuntimeError, match="keep_env_stride_frames"):
-        episode.env_frames
+        _ = episode.env_frames
     kept, _ = make_episode([[5.0, 0.0], [5.0, 0.0]], keep_frames=True)
     kept.step(torch.ones(2, 1, 2))
     kept.step(torch.ones(2, 1, 2))

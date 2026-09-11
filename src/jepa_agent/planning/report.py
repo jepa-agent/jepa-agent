@@ -133,11 +133,8 @@ def save_video(
     with torch.no_grad():
         i_visuals = wm.decode_obs(_imagine(episode, wm, preprocessor, device))[0]["visual"][:n]
     # stop at the reach frame; rows that never reached run to the episode's end
-    stop_env = np.where(
-        np.isfinite(episode.env_steps_to_success),
-        episode.env_steps_to_success,
-        episode.num_env_steps,
-    )[:n]
+    reach = episode.env_steps_to_success[:n]
+    stop_env = np.where(np.isfinite(reach), reach, episode.num_env_steps)
     # decoder frames exist at the fs stride: stop at the frame containing the reach
     i_visuals = _mask_after(i_visuals, np.ceil(stop_env / frameskip) + 1)
     e_visuals = preprocessor.transform_obs_visual(episode.env_frames["visual"][:n])
@@ -245,8 +242,7 @@ def _draw_tags(
     for text, x, y in tags:
         bb = draw.textbbox((0, 0), text, font=font)
         tw, th = bb[2] - bb[0], bb[3] - bb[1]
-        draw.rectangle(
-            [x + 4, y + 4, x + 4 + tw + 2 * pad, y + 4 + th + 2 * pad], fill=tuple(color)
-        )
+        box = [x + 4, y + 4, x + 4 + tw + 2 * pad, y + 4 + th + 2 * pad]
+        draw.rectangle(box, fill=tuple(color))
         draw.text((x + 4 + pad, y + 4 + pad - bb[1]), text, fill=(255, 255, 255), font=font)
     return np.asarray(pil)

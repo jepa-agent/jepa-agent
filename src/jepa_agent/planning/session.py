@@ -248,9 +248,8 @@ class PlanningSession:
         if self.n_plot_samples > 0:
             if self.per_sample:
                 for i, episode in enumerate(episodes[: self.n_plot_samples]):
-                    self._save_artifacts(
-                        episode, _slice_obs(self.targets.obs_g, i), f"output_final_s{i}"
-                    )
+                    obs_g = _slice_obs(self.targets.obs_g, i)
+                    self._save_artifacts(episode, obs_g, f"output_final_s{i}")
             else:
                 self._save_artifacts(episodes[0], self.targets.obs_g, "output_final")
         return logs
