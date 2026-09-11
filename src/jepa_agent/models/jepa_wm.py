@@ -83,6 +83,16 @@ class JEPAWorldModel(nn.Module):
                 f"objective terms read heads the model does not have: {missing}; "
                 f"available heads: {sorted(self.heads)}"
             )
+        unknown = {
+            name: term.modality
+            for name, term in objective.terms()
+            if term.modality is not None and term.modality not in encoder.modalities
+        }
+        if unknown:
+            raise ValueError(
+                f"objective terms read modalities the encoder does not produce: {unknown}; "
+                f"encoder produces {encoder.modalities}"
+            )
         unused = {
             name for name, head in heads_typed.items() if head.trainable
         } - objective.required_heads

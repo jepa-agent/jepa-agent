@@ -38,7 +38,9 @@ class VisualProprioEncoder(Encoder):
         self.proprio = proprio
         self.fusion = Fusion(fusion)
         self.num_proprio_repeat = num_proprio_repeat
-        self.modality = Modality.VISUAL
+        self.modalities = (
+            (Modality.VISUAL,) if proprio is None else (Modality.VISUAL, Modality.PROPRIO)
+        )
 
         # width proprio occupies in z under BROADCAST (0 = no proprio)
         self.proprio_dim = 0 if proprio is None else proprio.emb_dim * num_proprio_repeat

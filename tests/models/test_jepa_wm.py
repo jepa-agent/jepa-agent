@@ -208,6 +208,15 @@ def test_missing_head_fails_at_construction():
         make_world_model(losses={"curv": Curv(head="agg")})
 
 
+def test_unknown_modality_fails_at_construction():
+    """A term that names a stream the encoder does not produce fails at build,
+    not with a KeyError inside the first forward."""
+    with pytest.raises(ValueError, match="does not produce"):
+        make_world_model(losses={"pred_mse_action": PredMSE(modality=Modality.ACTION)})
+    wm = make_world_model(losses={"pred_mse_proprio": PredMSE(modality=Modality.PROPRIO)})
+    assert wm.encoder.modalities == (Modality.VISUAL, Modality.PROPRIO)
+
+
 def test_head_name_clash_rejected():
     with pytest.raises(ValueError, match="clash"):
         make_world_model(heads={"encoder": TinyDecoder()})

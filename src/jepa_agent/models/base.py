@@ -56,13 +56,13 @@ class Encoder(nn.Module, ABC):
     Attributes:
         emb_dim: width of each output token.
         num_tokens: tokens per frame (1 for vectors and global codes).
-        modality: the stream a single-stream encoder produces; the key
-            :meth:`split` returns its latent under.
+        modalities: the streams :meth:`split` returns, in the order they sit
+            in ``z``; one entry for a single-stream encoder.
     """
 
     emb_dim: int
     num_tokens: int
-    modality: Modality = Modality.VISUAL
+    modalities: tuple[Modality, ...] = (Modality.VISUAL,)
 
     @abstractmethod
     def forward(self, x: Any) -> torch.Tensor:
@@ -74,7 +74,11 @@ class Encoder(nn.Module, ABC):
         Single-stream encoders return the whole latent under their modality;
         fused encoders override to undo their fusion.
         """
-        return {self.modality: z}
+        if len(self.modalities) != 1:
+            raise NotImplementedError(
+                f"{type(self).__name__} fuses {self.modalities}; override split to undo it"
+            )
+        return {self.modalities[0]: z}
 
 
 class Predictor(nn.Module, ABC):

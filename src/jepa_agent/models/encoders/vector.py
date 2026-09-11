@@ -31,7 +31,7 @@ class ProprioceptiveEmbedding(Encoder):
         self.in_chans = in_chans
         self.emb_dim = emb_dim
         self.num_tokens = 1
-        self.modality = Modality(modality)
+        self.modalities = (Modality(modality),)
 
         self.patch_embed = nn.Conv1d(
             in_chans, emb_dim, kernel_size=tubelet_size, stride=tubelet_size
@@ -61,7 +61,7 @@ class DummyRepeatActionEncoder(Encoder):
         self.in_chans = in_chans
         self.emb_dim = emb_dim
         self.num_tokens = 1
-        self.modality = Modality(modality)
+        self.modalities = (Modality(modality),)
         self.fc = nn.Linear(in_chans, 1)  # unused; keeps the module non-empty
         self.norm = nn.LayerNorm(emb_dim) if use_layernorm else nn.Identity()
 

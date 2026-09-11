@@ -35,7 +35,7 @@ class FakeProprio(Encoder):
         self.emb = emb
         self.emb_dim = emb.shape[-1]
         self.num_tokens = 1
-        self.modality = Modality.PROPRIO
+        self.modalities = (Modality.PROPRIO,)
         self.dummy = nn.Linear(1, 1)
 
     def forward(self, x):
@@ -103,18 +103,34 @@ def test_fusion_accepts_strings():
     assert enc.fusion is Fusion.TOKEN
 
 
-def test_single_stream_split_default_uses_modality():
+def test_single_stream_split_default_uses_modalities():
     enc = FakeProprio(torch.randn(B, T, 1, D))
     z = torch.randn(B, T, 1, D)
     assert enc.split(z) == {Modality.PROPRIO: z}
     assert FakeVisual(torch.randn(B, T, P, D)).split(z) == {Modality.VISUAL: z}
 
 
+def test_fused_encoder_declares_the_streams_split_returns():
+    visual, proprio = FakeVisual(torch.randn(B, T, P, D)), FakeProprio(torch.randn(B, T, 1, D))
+    fused = VisualProprioEncoder(visual=visual, proprio=proprio)
+    assert fused.modalities == (Modality.VISUAL, Modality.PROPRIO)
+    assert tuple(fused.split(fused(make_obs()))) == fused.modalities
+    assert VisualProprioEncoder(visual=visual).modalities == (Modality.VISUAL,)
+
+
+def test_default_split_refuses_to_guess_a_fusion():
+    class TwoStream(FakeVisual):
+        modalities = (Modality.VISUAL, Modality.PROPRIO)
+
+    with pytest.raises(NotImplementedError, match="override split"):
+        TwoStream(torch.randn(B, T, P, D)).split(torch.randn(B, T, P, D))
+
+
 def test_vector_encoders_emit_one_token_per_frame():
     enc = ProprioceptiveEmbedding(in_chans=5, emb_dim=D, modality="action")
     out = enc(torch.randn(B, T, 5))
     assert out.shape == (B, T, 1, D)
-    assert enc.modality is Modality.ACTION and enc.num_tokens == 1
+    assert enc.modalities == (Modality.ACTION,) and enc.num_tokens == 1
 
 
 def test_resnet_spatial_tokens_follow_image_size():
