@@ -65,6 +65,64 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - ManiSkill dataset configs take `data_path` explicitly (no default collection
   name); the collection tests find collections through the `env_name` in each
   manifest.
+- **World-model refactor (breaking).** `JEPAWorldModel` is now three core
+  components under minimal contracts (`jepa_agent.models.base`) plus named
+  heads and an objective:
+  - One `Encoder` contract for visual backbones, vector encoders, and the
+    fused observation encoder (`(b, t, ...) -> (b, t, num_tokens, emb_dim)`,
+    `split(z) -> {Modality: view}`). `VisualProprioEncoder` replaces the
+    separate `proprio_encoder` and the `ActionConditioner`; proprio fusion is
+    `model.fusion: broadcast|token` (legacy `concat_dim` 1/0).
+  - The `Predictor` owns `num_hist`/`num_pred` (now under `model.predictor`)
+    and the action fusion; `z` no longer carries action dims and
+    `predict(z, act)` takes raw actions.
+  - Readouts are named `Head`s (`model/head@model.heads.<name>=...`):
+    `VQVAEDecoder`/`TransposedConvDecoder`, and the pooling heads
+    `AvgPoolHead`/`FlattenPoolHead`/`MLPPoolHead` that replace the encoders'
+    `agg_type` heads. `wm.head(name, z)`, `wm.decode(z)`. A term naming a
+    missing head, or a trainable head no term reads, fails at construction.
+  - The training objective is a weighted sum of `Loss` terms in
+    `jepa_agent.models.objectives` (was `training.losses`; config groups
+    `model/objective`, `+model/loss@model.objective.losses.<name>=...`):
+    `pred_mse` (`target: stop-grad|online` replaces `model/target`), `recon_mse` /
+    `pred_recon_mse` (replace the in-model decoder losses; the VQ commitment
+    term is gone), `var`/`covar` (VICReg), `curv(head=None|agg)` (curvature,
+    `aggcos` = a pooling head). Every term uses the same fields (`head`,
+    `source`, `modality`, `target`, `detach`); see `docs/design/objectives.md`.
+    W&B metric names follow the term names.
+  - Removed groups: `model/conditioning`, `model/target`, `model/regularizer`,
+    `model/decoder`, `model/predictor=none` (a predictor is required).
+    `DinoV2Encoder` is the plain DINO-WM encoder again (patch grid or CLS
+    token, no projector); the temporal-straightening encoders are
+    `ProjectedDinoV2Encoder(projector=ChannelProjector|GlobalProjector)` in
+    `encoders/dino_projected.py`, selected by `model/encoder=dino_channel|dino_global`
+    whose projector node is now `projector` (was the `projector` string plus
+    `projector_config`). Saved configs of either format are normalized on load.
+    Removed `DummyEncoder` / `DummyRepeatActionEncoder` and the `dummy`
+    encoder, action-encoder, and proprio-encoder recipes: unused ablation
+    knobs whose placeholder layer never received a gradient and broke DDP.
+    `training.decoder_lr` feeds the `decoder` optimizer group.
+  - DDP: `ChannelProjector` builds only the norm stack `norm_type` selects
+    (the unused stack's parameters never received a gradient, so dino_channel
+    models could not train on more than one GPU); checkpoints that carry both
+    stacks still load. The trainer's decoder gate follows
+    `decoder_start_epoch` only, so a frozen decoder keeps its loss terms.
+    `train_encoder: false` freezes the visual encoder only; the proprio
+    tokenizer follows `train_action_encoder`. The flags are applied by
+    `build_jepa_wm` (which knows the encoder's layout) by setting
+    `requires_grad`; `JEPAWorldModel` no longer takes them. Optimizer groups
+    are config (`training.optimizers`: world-model attribute paths, a
+    `torch.optim` class, an lr), heads included; the action and proprio
+    tokenizers are separate groups (`action_encoder_lr`, `proprio_encoder_lr`),
+    the decoder's is `decoder_lr`, `head_lr` and `objective_lr` are gone, and
+    every trainable parameter must land in exactly one group. The head
+    factory passes `projector_cfg` only to decoders that take it.
+  - Consumers: `encode(obs)` (no actions), `rollout` returns the latent
+    tensor, per-modality views come from `wm.encoder.split(z)`;
+    `encoder.modalities` lists the views it returns, and a term naming any
+    other stream fails at construction.
+  - Checkpoint format v2 (components `encoder`, `action_encoder`, `predictor`,
+    `heads`, `objective`); v1 checkpoints upgrade on load.
 
 ### Removed
 

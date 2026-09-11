@@ -1,0 +1,3 @@
+_target_: jepa_agent.models.objectives.PredMSE
+target: stop-grad # stop-grad | online
+weight: 1.0

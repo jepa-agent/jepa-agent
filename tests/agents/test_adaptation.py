@@ -90,7 +90,8 @@ def test_selection_modes_pass_through_the_strategy():
     adaptation = make_adaptation(predictor_params="all", encoder_params="all")
     trainer = adaptation.trainer
     assert len(trainer._ada_predictor_params) == len(list(trainer.wm.predictor.parameters()))
-    assert len(trainer._ada_encoder_params) == len(list(trainer.wm.encoder.parameters()))
+    # "all" for the encoder means the visual backbone, the paper's adapted module
+    assert len(trainer._ada_encoder_params) == len(list(trainer.wm.encoder.visual.parameters()))
 
 
 def test_extract_segment_subsamples_to_fs_stride():

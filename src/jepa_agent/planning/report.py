@@ -23,6 +23,7 @@ from jepa_agent.agents.episode import BatchEpisode
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.core import ObsDict
+from jepa_agent.models.base import Modality
 
 log = logging.getLogger(__name__)
 
@@ -49,13 +50,18 @@ def summarize(episode: BatchEpisode) -> dict[str, float]:
 
 def _imagine(
     episode: BatchEpisode, wm: Any, preprocessor: Preprocessor, device: torch.device
-) -> dict[str, torch.Tensor]:
-    """The world model's imagined latents for the executed actions, from obs_0."""
+) -> torch.Tensor:
+    """The world model's imagined latents ``(B, T_fs + 1, p, d)`` for the executed
+    actions, from obs_0."""
     obs_0 = {key: val[:, :1] for key, val in episode.obs.items()}
     trans = move_to_device(preprocessor.transform_obs(obs_0), device)
     with torch.no_grad():
-        z_obses, _ = wm.rollout(obs_0=trans, act=episode.executed.to(device))
-    return z_obses
+        return wm.rollout(obs_0=trans, act=episode.executed.to(device))
+
+
+def _encode_visual(wm: Any, obs: dict[str, torch.Tensor]) -> torch.Tensor:
+    """The visual stream of the encoder's latent for ``obs``."""
+    return wm.encoder.split(wm.encode(obs))[Modality.VISUAL]
 
 
 def save_latents(
@@ -82,27 +88,29 @@ def save_latents(
         return
     device = next(wm.parameters()).device
     frames = episode.env_frames
-    i_z = _imagine(episode, wm, preprocessor, device)
     with torch.no_grad():
+        i_z = wm.encoder.split(_imagine(episode, wm, preprocessor, device))[Modality.VISUAL]
         e_z = torch.cat(
             [
-                wm.encode_obs(
+                _encode_visual(
+                    wm,
                     move_to_device(
                         preprocessor.transform_obs({k: v[i : i + 1] for k, v in frames.items()}),
                         device,
-                    )
-                )["visual"].cpu()
+                    ),
+                ).cpu()
                 for i in range(n)  # one row at a time: T_env + 1 frames each
             ]
         )
-        goal_z = wm.encode_obs(
-            move_to_device(preprocessor.transform_obs({k: v[:n] for k, v in obs_g.items()}), device)
-        )["visual"].cpu()
+        goal_z = _encode_visual(
+            wm,
+            move_to_device(preprocessor.transform_obs({k: v[:n] for k, v in obs_g.items()}), device),
+        ).cpu()
     executed = episode.executed[:n].detach().cpu()
     np.savez_compressed(
         f"{filename}_latents.npz",
         e_z=e_z.to(torch.float16).numpy(),
-        i_z=i_z["visual"][:n].detach().cpu().to(torch.float16).numpy(),
+        i_z=i_z[:n].detach().cpu().to(torch.float16).numpy(),
         goal_z=goal_z.to(torch.float16).numpy(),
         actions=executed.numpy(),
         exec_actions=np.asarray(episode.spec.to_env(executed)),
@@ -129,12 +137,12 @@ def save_video(
     env-stride frames (``keep_env_stride_frames``); a no-op without a decoder.
     """
     n = min(n_plot_samples, episode.batch_size)
-    if n <= 0 or not decode or getattr(wm, "decoder", None) is None:
+    if n <= 0 or not decode or "decoder" not in getattr(wm, "heads", {}):
         return
     device = next(wm.parameters()).device
     frameskip = episode.spec.frameskip
     with torch.no_grad():
-        i_visuals = wm.decode_obs(_imagine(episode, wm, preprocessor, device))[0]["visual"][:n]
+        i_visuals = wm.decode(_imagine(episode, wm, preprocessor, device))[:n]  # (n, T_fs+1, 3, H, W)
     # stop at the reach frame; rows that never reached run to the episode's end
     reach = episode.env_steps_to_success[:n]
     stop_env = np.where(np.isfinite(reach), reach, episode.num_env_steps)

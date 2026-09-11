@@ -25,6 +25,32 @@ def test_train_root_composes():
     assert cfg.wandb.mode == "disabled"
 
 
+def test_optimizer_groups_compose_and_follow_the_lr_anchors():
+    """training.optimizers names every component by world-model path; the scalar
+    lr keys stay the CLI knobs and feed the groups through interpolation."""
+    cfg = make_cfg("train", ["training.encoder_lr=1e-6"])
+    groups = cfg.training.optimizers
+    assert set(groups) == {"encoder", "proprio_encoder", "action_encoder", "predictor", "decoder"}
+    assert list(groups.encoder.modules) == ["encoder.visual"]
+    assert list(groups.proprio_encoder.modules) == ["encoder.proprio"]
+    assert list(groups.decoder.modules) == ["heads.decoder"]
+    assert groups.encoder.lr == 1e-6 and groups.decoder.lr == 3e-4
+    assert {g.optimizer for g in groups.values()} <= {"Adam", "AdamW"}
+
+    # the pooled-curvature recipe brings the agg head's group along, at the encoder rate
+    pooled = make_cfg(
+        "train",
+        [
+            "+model/loss@model.objective.losses.curv=curv",
+            "+model/loss=curv_pooled",
+            "training.encoder_lr=1e-6",
+        ],
+    )
+    assert list(pooled.training.optimizers.agg.modules) == ["heads.agg"]
+    assert pooled.training.optimizers.agg.lr == 1e-6
+    assert "head_lr" not in pooled.training and "objective_lr" not in pooled.training
+
+
 def test_train_dataset_transform_follows_model_image_size():
     cfg = make_cfg("train", ["model.image_size=448"])
     assert cfg.dataset.transform.img_size == 448

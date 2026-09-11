@@ -88,7 +88,7 @@ class GDPlanner(BasePlanner):
             self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
         )
         with torch.no_grad():
-            z_obs_g = self.wm.encode_obs(trans_obs_g)
+            z_obs_g = self.wm.encoder.split(self.wm.encode(trans_obs_g))
 
         n_evals = next(iter(obs_0.values())).shape[0]
         actions = self.init_actions(n_evals, warm_start).to(self.device)
@@ -98,10 +98,7 @@ class GDPlanner(BasePlanner):
 
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
-            i_z_obses, _i_zs = self.wm.rollout(
-                obs_0=trans_obs_0,
-                act=actions,
-            )
+            i_z_obses = self.wm.encoder.split(self.wm.rollout(obs_0=trans_obs_0, act=actions))
             loss = self.objective_fn(i_z_obses, z_obs_g, step=step)  # (n_evals, )
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
             total_loss.backward()
