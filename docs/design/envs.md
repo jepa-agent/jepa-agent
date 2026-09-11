@@ -110,7 +110,7 @@ goal sources
 session:   env.bind_goal(state_g); env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, ObsGoal(obs_g), spec)
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
 report (planning/report.py)
-  summarize(episode) -> {"success_rate", "mean_<metric>"}     # metrics at the reach step, else the last executed step
+  summarize(episode) -> {"success_rate", "mean_<metric>"}     # metrics at the reach block's end, else the last executed step
   save_video(episode, obs_g, wm, ...), save_latents(...)      # kept simulator frames vs the model's imagined rollout
 ```
 

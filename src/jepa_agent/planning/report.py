@@ -29,14 +29,17 @@ log = logging.getLogger(__name__)
 
 def summarize(episode: BatchEpisode) -> dict[str, float]:
     """``success_rate`` (the episode's sticky verdicts) and ``mean_<metric>`` for
-    every metric the env's ``evaluate`` reports, read at each row's reach step
-    or, for rows that never reached, at their last executed env step."""
+    every metric the env's ``evaluate`` reports, read at the end of each row's
+    reach block (the legacy ``action_len`` attribution, comparable across
+    protocols) or, for rows that never reached, at their last executed env
+    step."""
     logs = {"success_rate": float(np.mean(episode.done))}
     last = episode.num_env_steps
     if last == 0:
         return logs
-    reach = episode.env_steps_to_success  # 1-based env step of first reach, inf if never
-    at = np.where(np.isfinite(reach), reach, last).astype(int) - 1
+    # fs actions until the end of the reach block -> its last env step (1-based); inf if never
+    block_end = episode.fs_actions_to_success * episode.spec.frameskip
+    at = np.where(np.isfinite(block_end), block_end, last).astype(int) - 1
     rows = np.arange(episode.batch_size)
     for key, buf in episode.metrics.items():
         logs[f"mean_{key}"] = float(np.mean(buf[rows, at]))

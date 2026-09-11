@@ -41,8 +41,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **Reports read the episode ledger** (`planning/report.py` replaces
   `PlanEvaluator`): `BatchEpisode` records per-step `evaluate` metrics and,
   when built with `keep_env_stride_frames`, every simulator frame;
-  `summarize` gives `success_rate` and `mean_<metric>` at the reach step (else
-  the last executed step); `save_video` / `save_latents` render from the kept
+  `summarize` gives `success_rate` and `mean_<metric>` at the end of the reach
+  block (the legacy `action_len` attribution; else the last executed step); `save_video` / `save_latents` render from the kept
   frames and the model's imagined rollout of the executed actions. Nothing is
   re-executed after an episode. Per-sample runs pool one weight per sample;
   their videos are named `output_final_s<i>_*.mp4`.
