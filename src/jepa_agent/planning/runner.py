@@ -1,11 +1,10 @@
-"""Planning-evaluation runner: checkpoint -> env under shift -> PlanningSession.
+"""Planning-evaluation runner: checkpoint -> env -> PlanningSession.
 
 The shared glue behind per-project ``plan.py`` entry points, which stay thin
 hydra mains composing a config and calling :func:`run_planning`.
 """
 
 import logging
-from typing import Any
 
 import hydra
 import torch
@@ -14,43 +13,21 @@ from omegaconf import DictConfig, OmegaConf
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub
 from jepa_agent.data.transforms import default_transform
 from jepa_agent.envs.registration import make_env
-from jepa_agent.envs.shifts import (
-    DynamicsShift,
-    LayoutShift,
-    ShapeShift,
-    ShiftSpec,
-    VisualShift,
-)
 from jepa_agent.envs.vector import AsyncVectorAgentEnv, SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.models.checkpoint import load_jepa_wm
 from jepa_agent.planning.session import PlanningSession
 
 log = logging.getLogger(__name__)
 
-_AXIS_TYPES = {
-    "shape": ShapeShift,
-    "visual": VisualShift,
-    "dynamics": DynamicsShift,
-    "layout": LayoutShift,
-}
-
-
-def build_shift(shift_cfg: Any) -> ShiftSpec | None:
-    """Config mapping -> ShiftSpec; axes left null are unshifted."""
-    if not shift_cfg:
-        return None
-    axes = {
-        name: cls(**shift_cfg[name]) for name, cls in _AXIS_TYPES.items() if shift_cfg.get(name)
-    }
-    return ShiftSpec(**axes) if axes else None
-
 
 def build_vector_env(cfg: DictConfig, use_sync: bool) -> VectorAgentEnv:
-    shift = build_shift(cfg.get("shift"))
+    """``n_evals`` member envs from ``env.name`` + ``env.kwargs``, with the
+    plan-level ``corruption`` installed as the sensor-level wrapper."""
     kwargs = OmegaConf.to_container(cfg.env.kwargs, resolve=True) if cfg.env.get("kwargs") else {}
+    corruption = cfg.get("corruption")
 
     def env_fn():
-        return make_env(cfg.env.name, shift=shift, **kwargs)  # type: ignore[arg-type]
+        return make_env(cfg.env.name, corruption=corruption, **kwargs)  # type: ignore[arg-type]
 
     env_fns = [env_fn for _ in range(cfg.n_evals)]
     # The per-sample protocol (agent.per_sample) needs sub_env views; envs

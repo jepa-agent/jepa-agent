@@ -10,11 +10,9 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
-
-from jepa_agent.envs.shifts import ShiftSpec
 
 ObsDict = dict[str, np.ndarray]
 """Observation dict (e.g. {"visual": ..., "proprio": ...}). Single-frame when returned
@@ -120,7 +118,7 @@ class AgentEnv(Protocol):
         ...
 
     def update_env(self, env_info: Mapping[str, Any]) -> None:
-        """Mutate env parameters mid-run (test-time shift injection)."""
+        """Apply per-sample env parameters (from goal-source data) before the next reset."""
         ...
 
 
@@ -137,22 +135,12 @@ def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
 class BaseEnvWrapper(ABC):
     """Shared implementation for in-repo envs satisfying :class:`AgentEnv`.
 
-    Centralizes shift validation, episode definition (goal binding + the
-    step-frame cache), incremental ``step``, ``rollout`` composition, and
-    initial-frame prepending.
+    Centralizes episode definition (goal binding + the step-frame cache),
+    incremental ``step``, ``rollout`` composition, and initial-frame prepending.
+    Every env-specific knob is a constructor kwarg of the concrete wrapper.
     """
 
-    SUPPORTED_SHIFT_AXES: ClassVar[frozenset[str]] = frozenset()
-
-    def __init__(self, shift: ShiftSpec | None = None) -> None:
-        shift = shift if shift is not None else ShiftSpec()
-        unsupported = set(shift.axes) - self.SUPPORTED_SHIFT_AXES
-        if unsupported:
-            raise ValueError(
-                f"{type(self).__name__} does not support shift axes {sorted(unsupported)}; "
-                f"supported: {sorted(self.SUPPORTED_SHIFT_AXES) or 'none'}"
-            )
-        self.shift = shift
+    def __init__(self) -> None:
         self._goal: Any = None
         self._last_frame: ObsDict | None = None
 

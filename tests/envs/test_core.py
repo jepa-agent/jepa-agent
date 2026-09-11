@@ -7,11 +7,8 @@ import pytest
 from jepa_agent.envs import (
     AgentEnv,
     BaseEnvWrapper,
-    DynamicsShift,
     EvalResult,
     Feedback,
-    ShiftSpec,
-    VisualShift,
     stack_obs_dicts,
 )
 
@@ -21,8 +18,6 @@ OBS_SHAPE = (4, 4, 3)
 
 class ScriptedEnv(BaseEnvWrapper):
     """Deterministic dummy env: state increments by the action each step."""
-
-    SUPPORTED_SHIFT_AXES = frozenset({"visual"})
 
     def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
         rs = np.random.RandomState(seed)
@@ -66,23 +61,6 @@ def test_scripted_env_satisfies_protocol() -> None:
 
 def test_incomplete_class_fails_protocol() -> None:
     assert not isinstance(NotAnEnv(), AgentEnv)
-
-
-def test_shift_spec_axes() -> None:
-    assert ShiftSpec().axes == ()
-    spec = ShiftSpec(visual=VisualShift(color="red"), dynamics=DynamicsShift(density_scale=1.5))
-    assert spec.axes == ("visual", "dynamics")
-
-
-def test_unsupported_shift_axis_raises() -> None:
-    with pytest.raises(ValueError, match="dynamics"):
-        ScriptedEnv(shift=ShiftSpec(dynamics=DynamicsShift(damping_scale=2.0)))
-
-
-def test_supported_shift_axis_accepted() -> None:
-    env = ScriptedEnv(shift=ShiftSpec(visual=VisualShift(color="red")))
-    assert env.shift.visual is not None
-    assert env.shift.visual.color == "red"
 
 
 def test_update_env_opt_in() -> None:

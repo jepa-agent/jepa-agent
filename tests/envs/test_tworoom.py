@@ -4,7 +4,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("torchvision")
 
-from jepa_agent.envs import AgentEnv, LayoutShift, ShiftSpec, VisualShift  # noqa: E402
+from jepa_agent.envs import AgentEnv  # noqa: E402
 from jepa_agent.envs.registration import make_env  # noqa: E402
 from jepa_agent.envs.tworoom import TwoRoomAgentEnv  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
@@ -106,17 +106,14 @@ def test_update_env_moves_layout(env):
     assert env.env.wall_x.item() == 45
 
 
-def test_layout_shift_at_construction():
-    env = TwoRoomAgentEnv(
-        shift=ShiftSpec(layout=LayoutShift(wall_location=40, door_location=20)),
-        render_size=RENDER,
-    )
+def test_layout_kwargs_at_construction():
+    env = TwoRoomAgentEnv(wall_location=40, door_location=20, render_size=RENDER)
     assert env.env.wall_x.item() == 40 and env.env.hole_y.item() == 20
 
 
-def test_unsupported_shift_axis_raises():
-    with pytest.raises(ValueError, match="does not support shift axes"):
-        TwoRoomAgentEnv(shift=ShiftSpec(visual=VisualShift(color="Red")))
+def test_unknown_knob_raises():
+    with pytest.raises(TypeError, match="color"):
+        TwoRoomAgentEnv(color="Red")  # type: ignore[call-arg]  # not a two-room knob
 
 
 def test_make_env_and_sync_vectorization():

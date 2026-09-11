@@ -30,17 +30,14 @@ from jepa_agent.envs.maniskill.state import TASKS, ManiSkillTask, _np
 class ManiSkillAgentEnv(BaseEnvWrapper):
     """AgentEnv over one ManiSkill3 tabletop task (CPU sim, single scene)."""
 
-    SUPPORTED_SHIFT_AXES = frozenset()
-
     def __init__(
         self,
         task: str,
         image_size: int = 224,
         action_repeat: int = 2,
         max_episode_steps: int = 1000,
-        shift: Any = None,
     ) -> None:
-        super().__init__(shift)
+        super().__init__()
         if task not in TASKS:
             raise ValueError(f"Unknown ManiSkill task '{task}'. Known: {sorted(TASKS)}")
         self.task = task

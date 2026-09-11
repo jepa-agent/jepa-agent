@@ -1,11 +1,13 @@
 """PointMazeAgentEnv: the AgentEnv surface over the mujoco point maze.
 
-Layout shift swaps the maze spec; dynamics shift scales geom density and joint
-damping at MJCF build time. No gymnasium surface -> ``SyncVectorAgentEnv`` only.
+``maze`` is a preset name or a raw maze-spec string (the layout knob);
+``density_scale`` and ``damping_scale`` scale geom density and joint damping at
+MJCF build time (the dynamics knobs). No gymnasium surface ->
+``SyncVectorAgentEnv`` only.
 """
 
 from collections.abc import Mapping
-from typing import Any, ClassVar
+from typing import Any
 
 import numpy as np
 
@@ -17,32 +19,23 @@ from jepa_agent.envs.pointmaze.env import (
     U_MAZE_EVAL,
     PointMazeEnv,
 )
-from jepa_agent.envs.shifts import ShiftSpec
 
 SUCCESS_DIST = 0.5
 
 
 class PointMazeAgentEnv(BaseEnvWrapper):
-    SUPPORTED_SHIFT_AXES: ClassVar[frozenset[str]] = frozenset({"layout", "dynamics"})
-
     def __init__(
         self,
-        shift: ShiftSpec | None = None,
         maze: str = "u_maze",
         reward_type: str = "sparse",
         reset_target: bool = False,
         with_target: bool = False,
         render_size: int = 224,
+        density_scale: float = 1.0,
+        damping_scale: float = 1.0,
     ) -> None:
-        super().__init__(shift=shift)
+        super().__init__()
         maze_spec = MAZE_SPECS.get(maze, maze)  # preset name or a raw spec string
-        density_scale, damping_scale = 1.0, 1.0
-        if self.shift.layout is not None and self.shift.layout.maze_spec is not None:
-            maze_spec = self.shift.layout.maze_spec
-        if self.shift.dynamics is not None:
-            density_scale = self.shift.dynamics.density_scale
-            damping_scale = self.shift.dynamics.damping_scale
-
         self.env = PointMazeEnv(
             maze_spec=maze_spec,
             reward_type=reward_type,

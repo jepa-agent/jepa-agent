@@ -14,24 +14,12 @@ from jepa_agent.envs.core import (
     ObsDict,
     stack_obs_dicts,
 )
-from jepa_agent.envs.shifts import (
-    DynamicsShift,
-    LayoutShift,
-    ShapeShift,
-    ShiftSpec,
-    VisualShift,
-)
 
 __all__ = [
     "AgentEnv",
     "BaseEnvWrapper",
-    "DynamicsShift",
     "EvalResult",
     "Feedback",
-    "LayoutShift",
     "ObsDict",
-    "ShapeShift",
-    "ShiftSpec",
-    "VisualShift",
     "stack_obs_dicts",
 ]

@@ -10,38 +10,31 @@ subprocess workers would buy nothing).
 """
 
 from collections.abc import Mapping
-from typing import Any, ClassVar
+from typing import Any
 
 import numpy as np
 import torch
 from torchvision import transforms
 
 from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict, stack_obs_dicts
-from jepa_agent.envs.shifts import ShiftSpec
 from jepa_agent.envs.tworoom.env import DotWallEnv, TwoRoomConfig
 
 SUCCESS_DIST = 4.5  # pixels, on the raw 65px grid
 
 
 class TwoRoomAgentEnv(BaseEnvWrapper):
-    SUPPORTED_SHIFT_AXES: ClassVar[frozenset[str]] = frozenset({"layout"})
+    """``wall_location`` / ``door_location`` are the layout knobs (pixels on the
+    raw grid); the same two can be set per sample through :meth:`update_env`."""
 
     def __init__(
         self,
-        shift: ShiftSpec | None = None,
         render_size: int = 224,
         img_size: int = 65,
         wall_location: int = 32,
         door_location: int = 30,
         device: str = "cpu",
     ) -> None:
-        super().__init__(shift=shift)
-        if self.shift.layout is not None:
-            if self.shift.layout.wall_location is not None:
-                wall_location = self.shift.layout.wall_location
-            if self.shift.layout.door_location is not None:
-                door_location = self.shift.layout.door_location
-
+        super().__init__()
         config = TwoRoomConfig(
             img_size=img_size,
             fix_wall=True,

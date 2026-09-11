@@ -3,7 +3,7 @@ import pytest
 
 pytest.importorskip("mujoco")
 
-from jepa_agent.envs import AgentEnv, DynamicsShift, LayoutShift, ShiftSpec
+from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.pointmaze import (
     MAZE_SPECS,
     MEDIUM_MAZE,
@@ -119,11 +119,9 @@ def test_sparse_reward_at_target():
     assert reward == 1.0
 
 
-def test_dynamics_shift_scales_model():
+def test_dynamics_knobs_scale_model():
     base = PointMazeAgentEnv()
-    shifted = PointMazeAgentEnv(
-        shift=ShiftSpec(dynamics=DynamicsShift(damping_scale=3.0, density_scale=2.0))
-    )
+    shifted = PointMazeAgentEnv(damping_scale=3.0, density_scale=2.0)
     assert np.allclose(shifted.env.model.dof_damping, 3.0 * base.env.model.dof_damping)
     body_id = base.env.model.body("particle").id
     assert shifted.env.model.body_mass[body_id] == pytest.approx(
@@ -131,8 +129,8 @@ def test_dynamics_shift_scales_model():
     )
 
 
-def test_layout_shift_swaps_maze():
-    env = PointMazeAgentEnv(shift=ShiftSpec(layout=LayoutShift(maze_spec=MEDIUM_MAZE)))
+def test_raw_maze_spec_swaps_maze():
+    env = PointMazeAgentEnv(maze=MEDIUM_MAZE)
     assert env.env.str_maze_spec == MEDIUM_MAZE
     assert env.env.maze_arr.shape == (8, 8)
 

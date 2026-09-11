@@ -7,15 +7,15 @@ import numpy as np
 
 from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pusht.env import PushTEnv
-from jepa_agent.envs.shifts import ShiftSpec
 
 
 class PushTAgentEnv(BaseEnvWrapper):
-    """PushT with the planner-facing interface and shift support.
+    """PushT with the planner-facing interface.
 
-    Shape shifts pick the block geometry (T/I/L/Z/square/small_tee/+); visual
-    shifts recolor block/agent/goal. Visual *corruption* is not applied here —
-    it is a sensor-level transform installed by ``make_env`` as a wrapper.
+    The block geometry (``shape``: T/I/L/Z/square/small_tee/+) and the block,
+    agent, and goal colors are constructor kwargs; the same knobs can be set
+    per sample through :meth:`update_env`. Visual *corruption* is not applied
+    here — it is a sensor-level transform installed by ``make_env`` as a wrapper.
 
     The gymnasium-style sim is COMPOSED at ``.sim``, never inherited: the
     episode-facing ``step`` (Feedback semantics) and the sim's single-action
@@ -24,28 +24,17 @@ class PushTAgentEnv(BaseEnvWrapper):
     :attr:`action_space`.
     """
 
-    SUPPORTED_SHIFT_AXES = frozenset({"shape", "visual"})
-
     def __init__(
         self,
-        shift: ShiftSpec | None = None,
         with_velocity: bool = True,
         with_target: bool = True,
         render_size: int = 224,
+        shape: str = "T",
+        color: str = "LightSlateGray",
+        agent_color: str = "RoyalBlue",
+        goal_color: str | None = None,
     ) -> None:
-        super().__init__(shift=shift)
-
-        shape = "T"
-        color = "LightSlateGray"
-        agent_color = "RoyalBlue"
-        goal_color: str | None = None
-        if self.shift.shape is not None:
-            shape = self.shift.shape.shape
-        if self.shift.visual is not None:
-            color = self.shift.visual.color or color
-            agent_color = self.shift.visual.agent_color or agent_color
-            goal_color = self.shift.visual.goal_color
-
+        super().__init__()
         self.sim = PushTEnv(
             with_velocity=with_velocity,
             with_target=with_target,

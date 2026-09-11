@@ -4,7 +4,7 @@ Corruption models a degraded camera, so it lives in a wrapper around any
 :class:`~jepa_agent.envs.core.AgentEnv` rather than inside individual envs or
 the evaluator: every consumer (planner, evaluator, test-time adaptation, data
 collection) sees the corrupted world uniformly. ``make_env`` installs it when
-``shift.visual.corruption`` is set.
+``corruption`` is set.
 """
 
 from collections.abc import Mapping

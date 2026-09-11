@@ -5,8 +5,8 @@ Each source is a function ``(GoalContext) -> PlanTargets`` registered in
 is one new entry. RNG call order inside each source is load-bearing for
 reproducing evaluation sets — do not reorder sampling calls.
 
-Visual corruption is NOT applied here: when the env was built with a corruption
-shift, its observations (including the goal images rendered below) already come
+Visual corruption is NOT applied here: when the env was built with a corruption,
+its observations (including the goal images rendered below) already come
 corrupted from the env-boundary wrapper.
 """
 

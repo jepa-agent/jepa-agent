@@ -35,10 +35,8 @@ def make_preprocessor(action_dim: int = 2) -> Preprocessor:
 class DummyAgentEnv(BaseEnvWrapper):
     """Point mass on the plane: state == proprio == position, moved by the action."""
 
-    SUPPORTED_SHIFT_AXES = frozenset()
-
-    def __init__(self, shift=None):
-        super().__init__(shift)
+    def __init__(self):
+        super().__init__()
         self._pos = np.zeros(STATE_DIM)
         self.env_infos: list[dict] = []  # records update_env payloads
 

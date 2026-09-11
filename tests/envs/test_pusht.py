@@ -5,7 +5,7 @@ pytest.importorskip("pymunk")
 pytest.importorskip("pygame")
 pytest.importorskip("cv2")
 
-from jepa_agent.envs import AgentEnv, ShapeShift, ShiftSpec, VisualShift
+from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.corruption import CorruptionWrapper, corrupt_frames
 from jepa_agent.envs.pusht import PushTAgentEnv
 from jepa_agent.envs.registration import make_env
@@ -15,8 +15,8 @@ pytestmark = pytest.mark.env
 RENDER = 64  # keep rendering cheap in CI
 
 
-def make(shift=None):
-    return PushTAgentEnv(shift=shift, render_size=RENDER)
+def make(**kwargs):
+    return PushTAgentEnv(render_size=RENDER, **kwargs)
 
 
 def test_satisfies_agent_env_protocol():
@@ -52,9 +52,9 @@ def test_physics_moves_the_agent():
     assert not np.allclose(states[0][:2], states[-1][:2])
 
 
-def test_shape_shift_changes_block():
+def test_shape_kwarg_changes_block():
     base = make()
-    shifted = make(shift=ShiftSpec(shape=ShapeShift(shape="L")))
+    shifted = make(shape="L")
     assert shifted.sim.shape == "L"
     init, _ = base.sample_random_init_goal_states(seed=5)
     obs_t, _ = base.prepare(seed=5, init_state=init)
@@ -62,19 +62,17 @@ def test_shape_shift_changes_block():
     assert not np.array_equal(obs_t["visual"], obs_l["visual"])
 
 
-def test_visual_shift_changes_colors():
+def test_color_kwargs_change_colors():
     init, _ = make().sample_random_init_goal_states(seed=5)
     obs_a, _ = make().prepare(seed=5, init_state=init)
-    shifted = make(shift=ShiftSpec(visual=VisualShift(color="Crimson", agent_color="Gold")))
+    shifted = make(color="Crimson", agent_color="Gold")
     obs_b, _ = shifted.prepare(seed=5, init_state=init)
     assert not np.array_equal(obs_a["visual"], obs_b["visual"])
 
 
-def test_unsupported_shift_axis_raises():
-    from jepa_agent.envs import DynamicsShift
-
-    with pytest.raises(ValueError, match="dynamics"):
-        make(shift=ShiftSpec(dynamics=DynamicsShift(density_scale=2.0)))
+def test_unknown_knob_raises():
+    with pytest.raises(TypeError, match="density_scale"):
+        make(density_scale=2.0)  # a dynamics knob PushT does not have
 
 
 def test_update_env_applies_at_next_prepare():
@@ -155,16 +153,10 @@ def test_make_env_registry():
 
 
 def test_make_env_installs_corruption_wrapper():
-    env = make_env(
-        "pusht",
-        shift=ShiftSpec(visual=VisualShift(corruption="dark")),
-        render_size=RENDER,
-    )
+    env = make_env("pusht", corruption="dark", render_size=RENDER)
     assert isinstance(env, CorruptionWrapper)
     inner = env.env
     assert isinstance(inner, PushTAgentEnv)
-    # the inner env received no visual axis (corruption was its only field)
-    assert inner.shift.visual is None
     init, _ = env.sample_random_init_goal_states(seed=0)
     obs, _ = env.prepare(seed=0, init_state=init)
     inner_obs, _ = inner.prepare(seed=0, init_state=init)
