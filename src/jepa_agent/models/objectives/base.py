@@ -48,8 +48,8 @@ class LossContext:
     obs: Mapping[str, torch.Tensor]
     act: torch.Tensor
     z: torch.Tensor  # (b, T, p, d) encoder latents for the whole window
-    z_pred: torch.Tensor  # (b, num_hist, p, d) one-step predictions
-    z_tgt: torch.Tensor  # (b, num_hist, p, d) the frames the predictions target, attached
+    z_pred: torch.Tensor  # (b, num_hist, p, d) predictions num_pred frames ahead of the history
+    z_tgt: torch.Tensor  # (b, num_hist, p, d) the frames they target (z[:, num_pred:]), attached
     heads: Mapping[str, nn.Module]  # the model's heads by name; each is a Head
     split: Callable[[torch.Tensor], dict[Modality, torch.Tensor]]  # encoder.split
 

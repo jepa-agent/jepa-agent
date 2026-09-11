@@ -27,8 +27,8 @@ class LatentSource(StrEnum): Z = "z"; Z_PRED = "z_pred"
 class LossContext:
     obs: dict[Modality, Tensor]; act: Tensor
     z: Tensor          # (b, T, p, d)         encoder latents for the whole window
-    z_pred: Tensor     # (b, num_hist, p, d)  one-step predictions
-    z_tgt: Tensor      # (b, num_hist, p, d)  the frames the predictions target, attached
+    z_pred: Tensor     # (b, num_hist, p, d)  predictions num_pred frames ahead of each history frame
+    z_tgt: Tensor      # (b, num_hist, p, d)  the frames they target, z[:, num_pred:], attached
     heads: Mapping[str, Head]
     split: Callable[[Tensor], dict[Modality, Tensor]]   # encoder.split
     z_split / z_pred_split / z_tgt_split                # cached_property, computed on first use

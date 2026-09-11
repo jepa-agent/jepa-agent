@@ -92,7 +92,10 @@ class Predictor(nn.Module, ABC):
 
     Attributes:
         num_hist: history frames the predictor conditions on.
-        num_pred: frames predicted past the history in a training window.
+        num_pred: how many frames ahead each output predicts (DINO-WM's horizon):
+            a training window holds ``num_hist + num_pred`` frames and the output
+            for frame ``t`` is scored against frame ``t + num_pred``. Every shipped
+            recipe uses 1, and ``JEPAWorldModel.rollout`` requires 1.
     """
 
     num_hist: int
@@ -101,8 +104,8 @@ class Predictor(nn.Module, ABC):
     @abstractmethod
     def forward(self, z: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
         """``z (b, t, p, d)`` latents and ``a (b, t, p_a, d_a)`` action embeddings,
-        aligned per frame -> ``(b, t, p, d)`` next-step latents (causal: output
-        ``t`` depends on inputs ``<= t``)."""
+        aligned per frame -> ``(b, t, p, d)`` latents ``num_pred`` frames ahead
+        (causal: output ``t`` depends on inputs ``<= t``)."""
 
 
 class Head(nn.Module, ABC):

@@ -25,7 +25,7 @@ class JEPAWorldModelOutput:
     loss: torch.Tensor  # the objective's weighted total
     logs: dict[str, torch.Tensor]  # every loss term by name plus "loss"
     z: torch.Tensor  # (b, num_hist + num_pred, p, d) encoder latents of the whole window
-    z_pred: torch.Tensor  # (b, num_hist, p, d) one-step predictions from the history
+    z_pred: torch.Tensor  # (b, num_hist, p, d) predictions num_pred frames ahead of the history
 
 
 def _check_wiring(encoder: Encoder, heads: Mapping[str, Head], objective: Objective) -> None:
@@ -97,7 +97,7 @@ class JEPAWorldModel(nn.Module):
 
     def predict(self, z: torch.Tensor, act: torch.Tensor) -> torch.Tensor:
         """(b, t, p, d) latents + (b, t, action_dim) raw actions taken at those
-        frames -> (b, t, p, d) next-step latents (causal)."""
+        frames -> (b, t, p, d) latents ``num_pred`` frames ahead (causal)."""
         return self.predictor(z, self.action_encoder(act))
 
     def rollout(self, obs_0: Mapping[str, torch.Tensor], act: torch.Tensor) -> torch.Tensor:
@@ -105,8 +105,14 @@ class JEPAWorldModel(nn.Module):
 
         obs_0: (b, n, ...) seed frames; act: (b, n + T, action_dim), the first n
         paired with the seed frames. Returns (b, n + T + 1, p, d): the seed
-        latents followed by one predicted frame per action.
+        latents followed by one predicted frame per action. Each prediction is
+        appended as the next frame, so the predictor's horizon must be one.
         """
+        if self.num_pred != 1:
+            raise NotImplementedError(
+                f"rollout appends each prediction as the next frame; num_pred={self.num_pred} "
+                "predicts further ahead"
+            )
         z = self.encode(obs_0)
         num_init = z.shape[1]
         for k in range(num_init, act.shape[1] + 1):
@@ -129,7 +135,11 @@ class JEPAWorldModel(nn.Module):
     # -- training step ----------------------------------------------------
 
     def forward(self, obs: Mapping[str, torch.Tensor], act: torch.Tensor) -> JEPAWorldModelOutput:
-        """obs: (b, num_hist + num_pred, ...) frames; act aligned per frame."""
+        """obs: (b, num_hist + num_pred, ...) frames; act aligned per frame.
+
+        The prediction for history frame ``t`` is scored against frame
+        ``t + num_pred`` (DINO-WM's horizon; 1 in every shipped recipe).
+        """
         z = self.encode(obs)
         z_pred = self.predict(z[:, : self.num_hist], act[:, : self.num_hist])
         ctx = LossContext(
@@ -137,7 +147,7 @@ class JEPAWorldModel(nn.Module):
             act=act,
             z=z,
             z_pred=z_pred,
-            z_tgt=z[:, self.num_pred :],
+            z_tgt=z[:, self.num_pred :],  # frame t + num_pred for history frame t
             heads=dict(self.heads.items()),
             split=self.encoder.split,
         )

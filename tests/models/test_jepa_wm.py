@@ -63,7 +63,7 @@ def make_world_model(
     decoder=True,
     heads=None,
     losses=None,
-    **flags,
+    num_pred=T_PRED,
 ):
     d_proprio = D_PROPRIO if fusion is Fusion.BROADCAST else EMB
     d_action = D_ACTION if fusion is Fusion.BROADCAST else EMB
@@ -75,7 +75,7 @@ def make_world_model(
     action_encoder = ProprioceptiveEmbedding(in_chans=2, emb_dim=d_action, modality=Modality.ACTION)
     predictor = ViTPredictor(
         num_hist=T_HIST,
-        num_pred=T_PRED,
+        num_pred=num_pred,
         num_tokens=encoder.num_tokens,
         dim=encoder.emb_dim,
         action_emb_dim=action_encoder.emb_dim,
@@ -102,7 +102,6 @@ def make_world_model(
         predictor=predictor,
         heads=all_heads,
         objective=Objective(losses=all_losses),
-        **flags,
     )
 
 
@@ -263,3 +262,18 @@ def test_frozen_heads_have_no_trainable_parameters():
     assert not any(p.requires_grad for p in wm.heads["agg"].parameters())
     assert all(p.requires_grad for p in wm.heads["decoder"].parameters())
     assert all(p.requires_grad for p in wm.encoder.parameters())
+
+
+def test_num_pred_is_the_prediction_horizon():
+    """DINO-WM semantics: the prediction for history frame t is scored against
+    frame t + num_pred; rollout appends predictions as next frames, so it needs 1."""
+    wm = make_world_model(num_pred=2, decoder=False, losses={"pred_mse": PredMSE()})
+    frames = T_HIST + 2
+    obs = {"visual": torch.rand(B, frames, 3, IMG, IMG), "proprio": torch.randn(B, frames, 2)}
+    act = torch.randn(B, frames, 2)
+    out = wm(obs, act)
+    assert out.z.shape[1] == frames and out.z_pred.shape[1] == T_HIST
+    expected = torch.nn.functional.mse_loss(out.z_pred, out.z[:, 2:].detach())
+    assert torch.allclose(out.logs["pred_mse"], expected)
+    with pytest.raises(NotImplementedError, match="num_pred=2"):
+        wm.rollout({k: v[:, :1] for k, v in obs.items()}, act[:, :3])
