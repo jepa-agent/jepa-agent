@@ -21,8 +21,8 @@ def test_train_config_composes():
     assert cfg.env.name == "pusht"
     assert cfg.wandb.project == "adajepa"
     # stop-grad-only anticollapse default carries through the project layer
-    assert cfg.model.target._target_.endswith("StopGradTarget")
-    assert cfg.model.regularizers == {}
+    assert cfg.model.objective.losses.pred_mse.target == "stop-grad"
+    assert "curv" not in cfg.model.objective.losses
 
 
 def test_plan_config_composes():

@@ -1,109 +1,119 @@
 """World-model factory: config + data dims -> a ready :class:`JEPAWorldModel`.
 
 Shared by training, planning, and checkpoint loading so derived quantities
-(predictor token count and width, tokenizer channels) have a single home. The
-factory takes only ``(cfg, action_dim, proprio_dim)`` — never a dataset object —
-so models can be rebuilt in any context.
+(predictor token count and width, tokenizer channels, decoder width) have a
+single home. The factory takes only ``(cfg, action_dim, proprio_dim)`` — never
+a dataset object — so models can be rebuilt in any context.
 """
 
+import inspect
 import logging
-from typing import Any, cast
+from typing import Any
 
 import hydra
 from omegaconf import DictConfig
-from torch import nn
 
-from jepa_agent.models.conditioning import ActionConditioner
+from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor, freeze
+from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
+from jepa_agent.models.objectives.base import Objective
 
 log = logging.getLogger(__name__)
 
 
-def _freeze(module: nn.Module) -> None:
-    for param in module.parameters():
-        param.requires_grad = False
+def _build_head(head_cfg: DictConfig, *, visual: Encoder, encoder_cfg: DictConfig) -> Head:
+    """Decoders are sized from the visual encoder; every other head sizes itself from config.
 
-
-def _num_base_patches(encoder: Any, image_size: int) -> int:
-    if encoder.latent_ndim == 1:
-        return 1
-    num_side_patches = image_size // 16  # decoder token-grid stride
-    return num_side_patches**2
+    A decoder that can invert the encoder's projector (``projector_cfg`` in its
+    signature, e.g. ``VQVAEDecoder``) receives the projector's conv layers; any
+    other decoder is built from ``emb_dim`` alone.
+    """
+    kwargs: dict[str, Any] = {}
+    cls = hydra.utils.get_class(head_cfg._target_)
+    if issubclass(cls, Decoder):
+        kwargs["emb_dim"] = visual.emb_dim
+        projector_cfg = encoder_cfg.get("projector")
+        inverts_projector = "projector_cfg" in inspect.signature(cls.__init__).parameters
+        if projector_cfg is not None and "conv_layers" in projector_cfg and inverts_projector:
+            kwargs["projector_cfg"] = projector_cfg
+            log.info("Passing projector_cfg to the decoder")
+    return hydra.utils.instantiate(head_cfg, _recursive_=False, **kwargs)
 
 
 def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPAWorldModel:
     """Instantiate every component from the ``model`` config group.
 
     Args:
-        cfg: the resolved ``model`` node (encoder/predictor/decoder/action-proprio encoders/
-            conditioning/target/regularizers plus scalar dims).
+        cfg: the resolved ``model`` node (encoder / proprio_encoder / action_encoder /
+            predictor / heads / objective plus scalar dims and flags).
         action_dim: raw action dimensionality from the dataset/env.
         proprio_dim: raw proprio dimensionality (ignored when the proprio
             encoder is disabled via ``model/proprio_encoder=none``).
     """
-    encoder = hydra.utils.instantiate(cfg.encoder)
-    if not cfg.train_encoder:
-        _freeze(encoder)
+    visual: Encoder = hydra.utils.instantiate(cfg.encoder)
 
-    action_encoder = hydra.utils.instantiate(
-        cfg.action_encoder, in_chans=action_dim, emb_dim=cfg.action_emb_dim
+    proprio: Encoder | None = None
+    if cfg.proprio_encoder is not None:
+        proprio = hydra.utils.instantiate(
+            cfg.proprio_encoder,
+            in_chans=proprio_dim,
+            emb_dim=cfg.proprio_emb_dim,
+            modality=Modality.PROPRIO,
+        )
+    encoder = VisualProprioEncoder(
+        visual=visual,
+        proprio=proprio,
+        fusion=Fusion(cfg.fusion),
+        num_proprio_repeat=int(cfg.get("num_proprio_repeat", 1)),
     )
 
-    proprio_encoder: nn.Module | None = None
-    proprio_emb_dim = 0
-    if cfg.proprio_encoder is not None:
-        proprio_encoder = hydra.utils.instantiate(
-            cfg.proprio_encoder, in_chans=proprio_dim, emb_dim=cfg.proprio_emb_dim
-        )
-        proprio_emb_dim = cast(int, proprio_encoder.emb_dim)
+    action_encoder: Encoder = hydra.utils.instantiate(
+        cfg.action_encoder,
+        in_chans=action_dim,
+        emb_dim=cfg.action_emb_dim,
+        modality=Modality.ACTION,
+    )
 
-    conditioner: ActionConditioner = hydra.utils.instantiate(
-        cfg.conditioning,
-        proprio_emb_dim=proprio_emb_dim,
+    predictor: Predictor = hydra.utils.instantiate(
+        cfg.predictor,
+        num_tokens=encoder.num_tokens,
+        dim=encoder.emb_dim,
         action_emb_dim=action_encoder.emb_dim,
     )
 
-    predictor: nn.Module | None = None
-    if cfg.predictor is not None:
-        num_patches = conditioner.num_tokens(_num_base_patches(encoder, cfg.image_size))
-        predictor = hydra.utils.instantiate(
-            cfg.predictor,
-            num_patches=num_patches,
-            num_frames=cfg.num_hist,
-            dim=conditioner.predictor_dim(encoder.emb_dim),
-        )
-        if not cfg.train_predictor:
-            _freeze(predictor)
-
-    decoder: nn.Module | None = None
-    if cfg.decoder is not None:
-        decoder_kwargs: dict[str, Any] = {"emb_dim": encoder.emb_dim}
-        projector_cfg = getattr(cfg.encoder, "projector_config", None)
-        if projector_cfg is not None and "conv_layers" in projector_cfg:
-            decoder_kwargs["projector_cfg"] = projector_cfg
-            log.info("Passing projector_cfg to decoder")
-        decoder = hydra.utils.instantiate(cfg.decoder, _recursive_=False, **decoder_kwargs)
-        if not cfg.train_decoder:
-            _freeze(decoder)
-
-    target = hydra.utils.instantiate(cfg.target)
-    regularizers = {
-        name: hydra.utils.instantiate(reg_cfg) for name, reg_cfg in (cfg.regularizers or {}).items()
+    heads = {
+        name: _build_head(head_cfg, visual=visual, encoder_cfg=cfg.encoder)
+        for name, head_cfg in (cfg.get("heads") or {}).items()
+        if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }
 
+    objective: Objective = hydra.utils.instantiate(cfg.objective, _convert_="all")
+
+    # The train_* flags become requires_grad here, where the encoder's layout is
+    # known: train_encoder is the visual encoder; the proprio tokenizer trains
+    # with the action tokenizer under train_action_encoder, as it always has.
+    if not cfg.train_encoder:
+        freeze(visual)
+    if not cfg.train_action_encoder:
+        freeze(action_encoder)
+        if proprio is not None:
+            freeze(proprio)
+    if not cfg.train_predictor:
+        freeze(predictor)
+
+    log.info(
+        "world model: encoder=%s predictor=%s(num_hist=%d, num_pred=%d) heads=%s objective=%s",
+        type(visual).__name__,
+        type(predictor).__name__,
+        predictor.num_hist,
+        predictor.num_pred,
+        {n: type(h).__name__ for n, h in heads.items()} or "none",
+        {n: type(t).__name__ for n, t in objective.terms()},
+    )
     return JEPAWorldModel(
-        image_size=cfg.image_size,
-        num_hist=cfg.num_hist,
-        num_pred=cfg.num_pred,
         encoder=encoder,
-        proprio_encoder=proprio_encoder,
         action_encoder=action_encoder,
         predictor=predictor,
-        decoder=decoder,
-        conditioner=conditioner,
-        target=target,
-        regularizers=regularizers,
-        train_encoder=cfg.train_encoder,
-        train_predictor=cfg.train_predictor,
-        train_decoder=cfg.train_decoder,
+        heads=heads,
+        objective=objective,
     )

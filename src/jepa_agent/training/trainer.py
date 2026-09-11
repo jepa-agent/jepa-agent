@@ -1,25 +1,31 @@
 """World-model trainer: epoch loop, per-component optimizer gating, checkpointing.
 
 A thin orchestration layer — model composition lives in
-:func:`~jepa_agent.models.build.build_jepa_wm`, loss math in the model and
-:mod:`jepa_agent.training.losses`, and checkpoints in :mod:`jepa_agent.models.checkpoint`.
-This module also owns the training-adjacent utilities: the per-component
-optimizers, the epoch metric accumulator, and config-driven wandb setup.
+:func:`~jepa_agent.models.build.build_jepa_wm`, loss math in the model's
+objective (:mod:`jepa_agent.models.objectives`), and checkpoints in
+:mod:`jepa_agent.models.checkpoint`. This module also owns the training-adjacent
+utilities: the per-component optimizers, the epoch metric accumulator, and
+config-driven wandb setup.
 
 Multi-GPU runs go through ``accelerate launch``; this class never touches SLURM
 or process groups itself. Paths (``checkpoints/``, plot dirs) are relative to
 the current working directory — entry points chdir into their run directory.
 
-Step gating preserved from the original training code:
+Which parameters train is decided by ``requires_grad``: ``build_jepa_wm``
+applies the ``train_*`` config flags and heads their ``trainable`` flag before
+the trainer sees the model. Optimizer groups come from ``training.optimizers``
+(world-model attribute paths, an optimizer class, an lr), heads included; a
+group with nothing trainable is not built, and every trainable parameter must
+land in exactly one group.
 
-- the encoder optimizer steps only when ``train_encoder``;
-- the decoder optimizer steps only from ``decoder_start_epoch`` on;
-- the predictor and action/proprio optimizers step together, only when a
-  predictor exists and ``train_predictor``;
-- ``target.post_optim_step(model)`` runs after every step (the EMA hook).
+The loss terms that read the ``decoder`` head are disabled before
+``decoder_start_epoch`` (the step neither decodes nor scores reconstructions)
+and enabled from then on, whether or not the head is trainable: a frozen
+decoder still scores, and an attached term still trains the representation
+through it. The decoder's optimizer steps from that epoch on; every other
+optimizer steps every iteration.
 """
 
-import itertools
 import logging
 import random
 from collections import OrderedDict
@@ -31,12 +37,14 @@ import hydra
 import numpy as np
 import torch
 from accelerate import Accelerator
+from accelerate.utils import DistributedDataParallelKwargs
 from omegaconf import DictConfig, OmegaConf
+from torch import nn
 from tqdm import tqdm
 
-from jepa_agent.data.trajdict import slice_trajdict_with_t
+from jepa_agent.models.base import Modality
 from jepa_agent.models.build import build_jepa_wm
-from jepa_agent.models.checkpoint import load_checkpoint, save_checkpoint
+from jepa_agent.models.checkpoint import load_checkpoint, load_component_state, save_checkpoint
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.planning.planners.base import NullRun, RunLogger
 from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
@@ -44,6 +52,7 @@ from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
 log = logging.getLogger(__name__)
 
 LATEST_CKPT = "checkpoints/model_latest.pt"
+DECODER = "decoder"
 
 
 def seed_everything(seed: int) -> None:
@@ -55,27 +64,51 @@ def seed_everything(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def _trainable(module: nn.Module) -> list[nn.Parameter]:
+    return [p for p in module.parameters() if p.requires_grad]
+
+
 def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torch.optim.Optimizer]:
-    """Per-component optimizers: encoder Adam / predictor AdamW / action+proprio
-    AdamW / decoder Adam. The trainer steps each one only when its component is
-    trainable this epoch, and every state_dict is checkpointed."""
-    optimizers: dict[str, torch.optim.Optimizer] = {
-        "encoder": torch.optim.Adam(model.encoder.parameters(), lr=training_cfg.encoder_lr)
-    }
-    if model.predictor is not None:
-        optimizers["predictor"] = torch.optim.AdamW(
-            model.predictor.parameters(), lr=training_cfg.predictor_lr
-        )
-        tokenizer_params = itertools.chain(
-            model.action_encoder.parameters(),
-            model.proprio_encoder.parameters() if model.proprio_encoder is not None else [],
-        )
-        optimizers["action_proprio"] = torch.optim.AdamW(
-            tokenizer_params, lr=training_cfg.action_encoder_lr
-        )
-    if model.decoder is not None:
-        optimizers["decoder"] = torch.optim.Adam(
-            model.decoder.parameters(), lr=training_cfg.decoder_lr
+    """Optimizers from ``training.optimizers``.
+
+    Each group names world-model attribute paths (``encoder.visual``,
+    ``heads.decoder``, ...), a class in ``torch.optim``, and an lr; a path that
+    resolves to nothing (``encoder.proprio`` without a proprio tokenizer) is
+    skipped, and a group with nothing trainable is not built. Every trainable
+    parameter must land in exactly one group: anything uncovered or covered
+    twice is an error, which is what catches a misspelled path or a head nobody
+    assigned a group.
+    """
+    owner: dict[int, str] = {}  # id(parameter) -> group name
+
+    def claim(name: str, params: list[nn.Parameter]) -> None:
+        for p in params:
+            if id(p) in owner:
+                raise ValueError(
+                    f"a parameter is in optimizer groups {owner[id(p)]!r} and {name!r}"
+                )
+            owner[id(p)] = name
+
+    optimizers: dict[str, torch.optim.Optimizer] = {}
+    for name, spec in training_cfg.optimizers.items():
+        params: list[nn.Parameter] = []
+        for path in spec.modules:
+            try:
+                module = model.get_submodule(path)
+            except AttributeError:
+                log.info("optimizer %r: nothing at %r, skipped", name, path)
+                continue
+            params += _trainable(module)
+        claim(name, params)
+        if params:
+            optimizers[name] = getattr(torch.optim, spec.optimizer)(params, lr=float(spec.lr))
+
+    uncovered = [n for n, p in model.named_parameters() if p.requires_grad and id(p) not in owner]
+    if uncovered:
+        shown = ", ".join(uncovered[:5]) + (" ..." if len(uncovered) > 5 else "")
+        raise ValueError(
+            f"trainable parameters in no optimizer group: {shown}; add their module to "
+            "training.optimizers"
         )
     return optimizers
 
@@ -139,8 +172,20 @@ class Trainer:
     def __init__(self, cfg: DictConfig) -> None:
         self.cfg = cfg
         training = cfg.training
+        self.decoder_start_epoch = int(training.get("decoder_start_epoch", 1))
+        if self.decoder_start_epoch < 1:
+            log.warning(
+                "decoder_start_epoch=%s is invalid; clamping to 1", self.decoder_start_epoch
+            )
+            self.decoder_start_epoch = 1
+        # Before decoder_start_epoch the decoder head is trainable but unscored,
+        # so its parameters produce no gradient; DDP must be told to expect that.
+        ddp_kwargs = DistributedDataParallelKwargs(
+            find_unused_parameters=self.decoder_start_epoch > 1
+        )
         self.accelerator = Accelerator(
-            mixed_precision=training.get("mixed_precision", "no") or "no"
+            mixed_precision=training.get("mixed_precision", "no") or "no",
+            kwargs_handlers=[ddp_kwargs],
         )
         self.device = self.accelerator.device
         log.info("device: %s  mixed_precision: %s", self.device, self.accelerator.mixed_precision)
@@ -155,8 +200,8 @@ class Trainer:
         log.info("Loading dataset ...")
         self.datasets, traj_dsets = hydra.utils.call(
             cfg.dataset,
-            num_hist=cfg.model.num_hist,
-            num_pred=cfg.model.num_pred,
+            num_hist=cfg.model.predictor.num_hist,
+            num_pred=cfg.model.predictor.num_pred,
             frameskip=cfg.frameskip,
         )
         self.train_traj_dset = traj_dsets["train"]
@@ -178,7 +223,6 @@ class Trainer:
         }
 
         model = build_jepa_wm(cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim)
-        self.train_decoder_cfg = bool(cfg.model.train_decoder)
 
         self.epoch = 0
         self.total_epochs = int(training.epochs)
@@ -186,12 +230,6 @@ class Trainer:
         self.save_every_x_iterations = int(training.get("save_every_x_iterations", 0))
         self.log_every_x_iterations = int(training.get("log_every_x_iterations", 1000))
         self.num_reconstruct_samples = int(training.get("num_reconstruct_samples", 2))
-        self.decoder_start_epoch = int(training.get("decoder_start_epoch", 1))
-        if self.decoder_start_epoch < 1:
-            log.warning(
-                "decoder_start_epoch=%s is invalid; clamping to 1", self.decoder_start_epoch
-            )
-            self.decoder_start_epoch = 1
 
         # resume from the run directory if a checkpoint is present
         optim_states: dict[str, Any] | None = None
@@ -199,7 +237,7 @@ class Trainer:
         if Path(LATEST_CKPT).exists():
             ckpt = load_checkpoint(LATEST_CKPT)
             for name, state_dict in ckpt.state_dicts.items():
-                getattr(model, name).load_state_dict(state_dict, strict=True)
+                load_component_state(getattr(model, name), state_dict)
             optim_states = ckpt.optim_state_dicts
             self.epoch = int(ckpt.meta.get("epoch", 0))
             wandb_run_id = ckpt.meta.get("wandb_run_id")
@@ -235,17 +273,21 @@ class Trainer:
     # -- gating -----------------------------------------------------------
 
     @property
-    def has_predictor(self) -> bool:
-        return self.wm.predictor is not None
-
-    @property
     def has_decoder(self) -> bool:
-        return self.wm.decoder is not None
+        return DECODER in self.wm.heads
 
-    def decoder_training_active(self) -> bool:
-        return (
-            self.has_decoder and self.train_decoder_cfg and self.epoch >= self.decoder_start_epoch
-        )
+    def decoder_active(self) -> bool:
+        """The decoder is scored (and, when trainable, stepped) from ``decoder_start_epoch`` on."""
+        return self.has_decoder and self.epoch >= self.decoder_start_epoch
+
+    def _gate_decoder_terms(self, active: bool) -> None:
+        """Before ``decoder_start_epoch`` the decoder is neither trained nor
+        scored: the terms reading it are switched off, so the step skips the
+        decode entirely (and the total loss excludes reconstruction). The gate
+        follows the schedule only; a frozen decoder keeps its terms."""
+        for _name, term in self.wm.objective.terms():
+            if term.head == DECODER:
+                term.enabled = active
 
     # -- checkpointing ------------------------------------------------------
 
@@ -285,7 +327,7 @@ class Trainer:
                 log.info(
                     "Epoch %s decoder_active=%s (decoder_start_epoch=%s)",
                     epoch,
-                    self.decoder_training_active(),
+                    self.decoder_active(),
                     self.decoder_start_epoch,
                 )
             self.accelerator.wait_for_everyone()
@@ -311,44 +353,36 @@ class Trainer:
         gathered = self.accelerator.gather_for_metrics(tensors)
         return {key: value.mean().item() for key, value in gathered.items()}
 
+    def _active_optimizers(self, decoder_active: bool) -> list[str]:
+        """Every optimizer steps, except the decoder's before its start epoch."""
+        return [name for name in self.optimizers if name != DECODER or decoder_active]
+
     def _step_optimizers(self, loss: torch.Tensor, decoder_active: bool) -> None:
-        self.optimizers["encoder"].zero_grad()
-        if decoder_active:
-            self.optimizers["decoder"].zero_grad()
-        if self.has_predictor:
-            self.optimizers["predictor"].zero_grad()
-            self.optimizers["action_proprio"].zero_grad()
-
+        for opt in self.optimizers.values():
+            opt.zero_grad()
         self.accelerator.backward(loss)
-
-        if self.wm.train_encoder:
-            self.optimizers["encoder"].step()
-        if decoder_active:
-            self.optimizers["decoder"].step()
-        if self.has_predictor and self.wm.train_predictor:
-            self.optimizers["predictor"].step()
-            self.optimizers["action_proprio"].step()
-        self.wm.target.post_optim_step(self.wm)
+        for name in self._active_optimizers(decoder_active):
+            self.optimizers[name].step()
 
     def train_epoch(self) -> None:
         steps_per_epoch = len(self.dataloaders["train"])
         for i, (obs, act, _state) in enumerate(
             tqdm(self.dataloaders["train"], desc=f"Epoch {self.epoch} Train")
         ):
-            decoder_active = self.decoder_training_active()
-            self.wm.train_decoder = decoder_active
+            decoder_active = self.decoder_active()
+            self._gate_decoder_terms(decoder_active)
             self.model.train()
             out = self.model(obs, act)
             self._step_optimizers(out.loss, decoder_active)
 
-            components = self._gathered_means(out.loss_components)
-            self.metrics.update({f"train_{k}": [v] for k, v in components.items()})
+            logs = self._gathered_means(out.logs)
+            self.metrics.update({f"train_{k}": [v] for k, v in logs.items()})
 
             if i == 0 and decoder_active:
                 self._plot_batch(out, obs, phase="train", batch=i)
 
             if self.log_every_x_iterations > 0 and i > 0 and i % self.log_every_x_iterations == 0:
-                val_probe = self._val_probe(decoder_active)
+                val_probe = self._val_probe()
                 if self.accelerator.is_main_process:
                     global_step = (self.epoch - 1) * steps_per_epoch + i
                     self.wandb_run.log(
@@ -364,7 +398,7 @@ class Trainer:
                 self.save_ckpt()
 
     @torch.no_grad()
-    def _val_probe(self, decoder_active: bool) -> dict[str, float]:
+    def _val_probe(self) -> dict[str, float]:
         """A fixed held-out subset (the valid loader's first batches — its
         windows are pre-permuted) evaluated at the mid-epoch logging cadence and
         logged as val_* alongside the train running means. Kept out of the
@@ -378,18 +412,18 @@ class Trainer:
             if batch_idx >= n_batches:
                 break
             out = self.model(obs, act)
-            for k, v in self._gathered_means(out.loss_components).items():
+            for k, v in self._gathered_means(out.logs).items():
                 sums[k] = sums.get(k, 0.0) + v
         self.model.train()
         return {f"val_{k}": v / max(min(n_batches, batch_idx + 1), 1) for k, v in sums.items()}
 
     @torch.no_grad()
     def val_epoch(self) -> None:
-        decoder_active = self.decoder_training_active()
-        self.wm.train_decoder = decoder_active
+        decoder_active = self.decoder_active()
+        self._gate_decoder_terms(decoder_active)
         self.model.eval()
 
-        if self.has_predictor and len(self.train_traj_dset) > 0:
+        if len(self.train_traj_dset) > 0:
             for dset, split in ((self.train_traj_dset, "train"), (self.val_traj_dset, "val")):
                 rollout_logs = openloop_rollout(
                     self.wm,
@@ -408,31 +442,29 @@ class Trainer:
             tqdm(self.dataloaders["valid"], desc=f"Epoch {self.epoch} Valid")
         ):
             out = self.model(obs, act)
-            components = self._gathered_means(out.loss_components)
-            self.metrics.update({f"val_{k}": [v] for k, v in components.items()})
+            logs = self._gathered_means(out.logs)
+            self.metrics.update({f"val_{k}": [v] for k, v in logs.items()})
             if i == 0 and decoder_active:
                 self._plot_batch(out, obs, phase="valid", batch=i)
 
+    @torch.no_grad()
     def _plot_batch(
         self, out: Any, obs: dict[str, torch.Tensor], *, phase: str, batch: int
     ) -> None:
-        """First-batch extras: latent error slices + sample grids (decoder runs only)."""
+        """First-batch extras: per-modality latent error slices + sample grids
+        of decoded predictions and reconstructions (decoder runs only)."""
         prefix = "train" if phase == "train" else "val"
-        if self.has_predictor and out.z_pred is not None:
-            z_obs_out, _z_act = self.wm.separate_emb(out.z_pred)
-            z_gt = self.wm.encode_obs(obs)
-            # drop absent modalities (proprio ablation) before slicing
-            z_gt = {k: v for k, v in z_gt.items() if v is not None}
-            z_tgt = slice_trajdict_with_t(z_gt, start_idx=self.wm.num_pred)
-            err_logs = err_eval(self.wm, z_obs_out, z_tgt)
-            err_means = self._gathered_means(err_logs)
-            self.metrics.update({f"{prefix}_{k}": [v] for k, v in err_means.items()})
+        z_pred_split = self.wm.encoder.split(out.z_pred.detach())
+        z_tgt_split = self.wm.encoder.split(out.z[:, self.wm.num_pred :].detach())
+        err_logs = err_eval(z_pred_split, z_tgt_split, num_pred=self.wm.num_pred)
+        err_means = self._gathered_means(err_logs)
+        self.metrics.update({f"{prefix}_{k}": [v] for k, v in err_means.items()})
 
-        if self.accelerator.is_main_process and out.visual_recon is not None:
+        if self.accelerator.is_main_process and self.has_decoder:
             plot_samples(
-                obs["visual"],
-                out.visual_pred,
-                out.visual_recon,
+                obs[Modality.VISUAL],
+                self.wm.decode(out.z_pred.detach()),
+                self.wm.decode(out.z.detach()),
                 num_pred=self.wm.num_pred,
                 out_path=f"{phase}/{phase}_e{str(self.epoch).zfill(5)}_b{batch}.png",
                 num_samples=self.num_reconstruct_samples,

@@ -1,2 +1,0 @@
-_target_: jepa_agent.models.DummyRepeatActionEncoder
-use_layernorm: true

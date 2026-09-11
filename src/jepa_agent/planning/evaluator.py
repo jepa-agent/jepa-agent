@@ -18,6 +18,7 @@ from torchvision.utils import make_grid
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.vector import VectorAgentEnv
+from jepa_agent.models.base import Modality
 
 log = logging.getLogger(__name__)
 
@@ -125,10 +126,8 @@ class PlanEvaluator:
         # rollout in wm
         trans_obs_0 = move_to_device(self.preprocessor.transform_obs(self.obs_0), self.device)
         with torch.no_grad():
-            i_z_obses, _ = self.wm.rollout(
-                obs_0=trans_obs_0,
-                act=actions,
-            )
+            i_z = self.wm.rollout(obs_0=trans_obs_0, act=actions)
+            i_z_obses = self.wm.encoder.split(i_z)
         i_final_z_obs = self._get_trajdict_last(i_z_obses, action_len + 1)
 
         # rollout in env
@@ -158,9 +157,9 @@ class PlanEvaluator:
             )
 
         # plot trajs, stopping at the reached frame
-        if self.decode_for_viz and self.wm.decoder is not None:
+        if self.decode_for_viz and "decoder" in self.wm.heads:
             with torch.no_grad():
-                i_visuals = self.wm.decode_obs(i_z_obses)[0]["visual"]
+                i_visuals = self.wm.decode(i_z)
             # decoder frames exist at the fs stride: stop at the frame containing the reach
             i_len = np.where(
                 np.isfinite(video_len_env_steps),
@@ -198,23 +197,23 @@ class PlanEvaluator:
         with torch.no_grad():
             e_z = torch.cat(
                 [
-                    self.wm.encode_obs(
+                    self._encode_visual(
                         move_to_device(
                             self.preprocessor.transform_obs(
                                 {k: v[i : i + 1] for k, v in e_obses.items()}
                             ),
                             self.device,
                         )
-                    )["visual"].cpu()
+                    ).cpu()
                     for i in range(n)  # one sample at a time: T_env+1 frames each
                 ]
             )
-            goal_z = self.wm.encode_obs(
+            goal_z = self._encode_visual(
                 move_to_device(
                     self.preprocessor.transform_obs({k: v[:n] for k, v in self.obs_g.items()}),
                     self.device,
                 )
-            )["visual"].cpu()
+            ).cpu()
         np.savez_compressed(
             f"{filename}_latents.npz",
             e_z=e_z.to(torch.float16).numpy(),
@@ -226,6 +225,9 @@ class PlanEvaluator:
             env_steps_to_success=np.asarray(video_len_env_steps, dtype=np.float64)[:n],
             frameskip=np.int64(self.frameskip),
         )
+
+    def _encode_visual(self, obs):
+        return self.wm.encoder.split(self.wm.encode(obs))[Modality.VISUAL]
 
     def _compute_rollout_metrics(self, e_state, e_obs, i_z_obs, successes=None):
         """
@@ -260,10 +262,12 @@ class PlanEvaluator:
 
         e_obs = move_to_device(self.preprocessor.transform_obs(e_obs), self.device)
         with torch.no_grad():
-            e_z_obs = self.wm.encode_obs(e_obs)
-        div_visual_emb = torch.norm(e_z_obs["visual"] - i_z_obs["visual"]).item()
-        if e_z_obs["proprio"] is not None and i_z_obs["proprio"] is not None:
-            div_proprio_emb = torch.norm(e_z_obs["proprio"] - i_z_obs["proprio"]).item()
+            e_z_obs = self.wm.encoder.split(self.wm.encode(e_obs))
+        div_visual_emb = torch.norm(e_z_obs[Modality.VISUAL] - i_z_obs[Modality.VISUAL]).item()
+        if Modality.PROPRIO in e_z_obs and Modality.PROPRIO in i_z_obs:
+            div_proprio_emb = torch.norm(
+                e_z_obs[Modality.PROPRIO] - i_z_obs[Modality.PROPRIO]
+            ).item()
         else:
             div_proprio_emb = 0.0
 

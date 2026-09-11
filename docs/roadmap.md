@@ -55,7 +55,8 @@ upstream and ported — `envs-tworoom` extra]
 - [x] Encoders (DINOv2 hub, ResNet variants, ViT), ViTPredictor, decoders
       (VQVAE, transposed-conv), world-model composition, proprio/action tokenizers
       [done except the standalone ViT encoder — dead code in adajepa, dropped;
-      composition uses swappable conditioning/target/regularizer strategies,
+      composition is one Encoder/Predictor/Head contract each plus a
+      weighted-sum objective of loss terms,
       see [docs/design/world-model.md](design/world-model.md); proprio fully
       ablatable]
 - [x] `TrajDataset` / `TrajSlicerDataset` and per-env loaders; replace `decord`
@@ -86,7 +87,7 @@ upstream and ported — `envs-tworoom` extra]
       docs/design/agents.md); the legacy MPC classes were retired after the
       migration's bitwise parity gates (in-repo + cluster re-run) passed]
 - [x] Test-time adaptation (AdaJEPA) as a planner component
-      [shares the training `prediction_loss`; parameter subsets are an
+      [shares the training `prediction_mse`; parameter subsets are an
       adaptation-side config choice (`select_params` modes via
       `agent.adapt.*`), never a component method; now composed into agents
       as the `AdaJEPAAdaptation` strategy, not welded to a planner]

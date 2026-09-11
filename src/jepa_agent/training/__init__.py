@@ -1,10 +1,8 @@
-"""Training: the world-model trainer, the training losses, and
-evaluation/logging utilities.
+"""Training: the world-model trainer and its evaluation/logging utilities.
 
-``jepa_agent.training.losses`` holds the training objectives (prediction
-loss, target strategies, regularizers) — models compose them and test-time
-adaptation shares them, so the trainer itself (which pulls the accelerate
-stack) is imported lazily: importing the losses never pays for it.
+The training objective itself lives with the model
+(:mod:`jepa_agent.models.objectives`), so the trainer — which pulls the
+accelerate stack — is imported lazily: importing the package never pays for it.
 """
 
 from typing import TYPE_CHECKING, Any

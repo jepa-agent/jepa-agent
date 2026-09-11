@@ -1,0 +1,3 @@
+# No head in this slot: composes to an empty node the factory skips.
+# For the decoder, pair with model/objective=latent so no term reads it.
+null

@@ -9,10 +9,16 @@ from torch import nn
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, stack_obs_dicts
-from jepa_agent.models import FeatureConcat, JEPAWorldModel
+from jepa_agent.models import (
+    Encoder,
+    JEPAWorldModel,
+    Modality,
+    ProprioceptiveEmbedding,
+    VisualProprioEncoder,
+)
+from jepa_agent.models.objectives import Objective, PredMSE
 from jepa_agent.models.predictors.vit import ViTPredictor
 from jepa_agent.planning.planners.base import BasePlanner
-from jepa_agent.training.losses import StopGradTarget
 
 RENDER = 32
 STATE_DIM = 2
@@ -78,6 +84,13 @@ class DummyAgentEnv(BaseEnvWrapper):
         self.env_infos.append(dict(env_info))
 
 
+class _LinearEncoder(nn.Module):
+    """Split for the linear model's latent: proprio is the latent, visual is zeros."""
+
+    def split(self, z):
+        return {Modality.VISUAL: torch.zeros_like(z), Modality.PROPRIO: z}
+
+
 class LinearWorldModel(nn.Module):
     """Perfect latent model of :class:`DummyAgentEnv`: proprio latents integrate
     the actions; visual latents are constant zeros (no gradient signal)."""
@@ -85,30 +98,22 @@ class LinearWorldModel(nn.Module):
     def __init__(self):
         super().__init__()
         self.dummy = nn.Parameter(torch.zeros(1))
-        self.decoder = None
+        self.encoder = _LinearEncoder()
+        self.heads = nn.ModuleDict()
         self.num_hist = 1
+        self.num_pred = 1
 
-    def encode_obs(self, obs):
-        visual = obs["visual"]
-        b, t = visual.shape[:2]
-        return {
-            "visual": torch.zeros(b, t, 1, STATE_DIM, device=visual.device),
-            "proprio": obs["proprio"],
-        }
+    def encode(self, obs):
+        return obs["proprio"].unsqueeze(2)  # (b, t, 1, STATE_DIM)
 
     def rollout(self, obs_0, act):
         p0 = obs_0["proprio"][:, -1]  # (b, 2)
         steps = torch.cumsum(act, dim=1)
         traj = torch.cat([p0.unsqueeze(1), p0.unsqueeze(1) + steps], dim=1)  # (b, T+1, 2)
-        b, num_frames = traj.shape[:2]
-        z_obses = {
-            "visual": torch.zeros(b, num_frames, 1, STATE_DIM, device=traj.device),
-            "proprio": traj,
-        }
-        return z_obses, traj
+        return traj.unsqueeze(2)
 
 
-class TinyEncoder(nn.Module):
+class TinyEncoder(Encoder):
     """Conv encoder producing a 2x2 patch grid over RENDER-sized frames."""
 
     EMB = 8
@@ -116,48 +121,38 @@ class TinyEncoder(nn.Module):
     def __init__(self):
         super().__init__()
         self.emb_dim = self.EMB
-        self.latent_ndim = 2
-        self.patch_size: int | None = None
+        self.num_tokens = 4
         self.conv = nn.Conv2d(3, self.EMB, kernel_size=RENDER // 2, stride=RENDER // 2)
 
     def forward(self, x):
-        out = self.conv(x)  # (b, EMB, 2, 2)
-        return out.flatten(2).transpose(1, 2)  # (b, 4, EMB)
-
-
-class TinyTokenizer(nn.Module):
-    def __init__(self, in_chans, emb_dim):
-        super().__init__()
-        self.emb_dim = emb_dim
-        self.linear = nn.Linear(in_chans, emb_dim)
-
-    def forward(self, x):
-        return self.linear(x)
+        b, t = x.shape[:2]
+        out = self.conv(x.flatten(0, 1))  # (b*t, EMB, 2, 2)
+        return out.flatten(2).transpose(1, 2).unflatten(0, (b, t))  # (b, t, 4, EMB)
 
 
 def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> JEPAWorldModel:
     """A real (tiny) JEPAWorldModel over DummyAgentEnv observations, for TTA tests."""
-    conditioner = FeatureConcat(proprio_emb_dim=3, action_emb_dim=2)
+    encoder = VisualProprioEncoder(
+        visual=TinyEncoder(),
+        proprio=ProprioceptiveEmbedding(in_chans=STATE_DIM, emb_dim=3, modality=Modality.PROPRIO),
+    )
+    action_encoder = ProprioceptiveEmbedding(in_chans=2, emb_dim=2, modality=Modality.ACTION)
     predictor = ViTPredictor(
-        num_patches=conditioner.num_tokens(4),
-        num_frames=num_hist,
-        dim=conditioner.predictor_dim(TinyEncoder.EMB),
+        num_hist=num_hist,
+        num_pred=num_pred,
+        num_tokens=encoder.num_tokens,
+        dim=encoder.emb_dim,
+        action_emb_dim=action_encoder.emb_dim,
         depth=1,
         heads=2,
         mlp_dim=16,
         dim_head=4,
     )
     return JEPAWorldModel(
-        image_size=RENDER,
-        num_hist=num_hist,
-        num_pred=num_pred,
-        encoder=TinyEncoder(),
-        proprio_encoder=TinyTokenizer(STATE_DIM, 3),
-        action_encoder=TinyTokenizer(2, 2),
+        encoder=encoder,
+        action_encoder=action_encoder,
         predictor=predictor,
-        decoder=None,
-        conditioner=conditioner,
-        target=StopGradTarget(),
+        objective=Objective(losses={"pred_mse": PredMSE(target="stop-grad")}),
     )
 
 

@@ -267,7 +267,7 @@ class NullAdaptation: ...               # both no-ops; the default
 - The AdaJEPA strategy (`agents/adajepa.py`) is `AdaJEPAAdaptation`: the
   paper's replay buffer (`recent<N>`/`hard<N>`) and finetune cadence around
   `AdaJEPATrainer`, which owns the weight-update mechanics (snapshot/restore,
-  the shared training `prediction_loss`). Which parameters adaptation may
+  the shared training `prediction_mse`). Which parameters adaptation may
   touch is an experiment config choice: `adapt.predictor_params` /
   `adapt.encoder_params` name `select_params` modes (`all`, `last_block`,
   `last_child`, `non_backbone`, `projector`), resolved adaptation-side.
