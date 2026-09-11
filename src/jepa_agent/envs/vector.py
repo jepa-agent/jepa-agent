@@ -2,7 +2,7 @@
 
 :class:`VectorAgentEnv` is the contract every consumer holds (leading axis =
 env index). :class:`SyncVectorAgentEnv` is the in-process implementation, used
-when planning is per-sample anyway (``sub_env`` hands out single-env views) or
+when planning is per-sample anyway (``sub_env`` hands out the member envs) or
 the env has no gymnasium surface. The subprocess implementation lives in
 :mod:`jepa_agent.envs.vector_async` so this module needs no gymnasium.
 """
@@ -58,7 +58,7 @@ class VectorAgentEnv(ABC):
 
     @abstractmethod
     def sub_env(self, index: int) -> AgentEnv:
-        """A batch-1 view of one member, for per-sample protocols."""
+        """One member env, for per-sample protocols (batch-1 episodes over it)."""
 
     @abstractmethod
     def close(self) -> None: ...
@@ -83,38 +83,6 @@ def evaluate_states(
     for key in results[0].metrics if results else ():
         out[key] = np.array([r.metrics[key] for r in results], dtype=np.float64).reshape(lead)
     return out
-
-
-class _SubEnvView(AgentEnv):
-    """Batch-1 view of one member env, for per-sample planners that point an
-    episode at a single row."""
-
-    def __init__(self, env: AgentEnv) -> None:
-        self.env = env
-
-    def bind_goal(self, goal_state: np.ndarray) -> None:
-        self.env.bind_goal(goal_state)
-
-    def reset(self, seed: int, state: np.ndarray, **params: Any) -> tuple[ObsDict, np.ndarray]:
-        return self.env.reset(seed, state, **params)
-
-    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        return self.env.step(actions)
-
-    def evaluate(self, state: np.ndarray) -> EvalResult:
-        return self.env.evaluate(state)
-
-    def sample_random_start_state(self, seed: int) -> np.ndarray:
-        return self.env.sample_random_start_state(seed)
-
-    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
-        return self.env.sample_random_goal_state(seed, start_state)
-
-    def close(self) -> None:
-        self.env.close()
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.env, name)
 
 
 class SyncVectorAgentEnv(VectorAgentEnv):
@@ -169,7 +137,7 @@ class SyncVectorAgentEnv(VectorAgentEnv):
         )
 
     def sub_env(self, index: int) -> AgentEnv:
-        return _SubEnvView(self.envs[index])
+        return self.envs[index]
 
     def close(self) -> None:
         for env in self.envs:

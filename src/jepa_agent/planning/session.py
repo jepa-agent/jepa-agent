@@ -7,7 +7,7 @@ driver :func:`~jepa_agent.agents.episode.run_episode`, and summarizes the
 episodes from their ledgers (:mod:`jepa_agent.planning.report`) — per-replan
 records on disk, final metrics, plots, and videos. Nothing is re-executed.
 The per-sample protocol (``agent.per_sample``, the AdaJEPA paper evaluation)
-runs batch-1 episodes over ``sub_env`` views so each trajectory adapts
+runs batch-1 episodes over the member envs (``sub_env``) so each trajectory adapts
 independently; the batched protocol runs one episode over the full vector env.
 
 Paths (``logs.json``, ``plan_targets.pkl``, plot/video files) are relative to
@@ -289,7 +289,7 @@ class PlanningSession:
         )
 
     def _run_sample(self, index: int, warm_start: torch.Tensor | None) -> BatchEpisode:
-        """One batch-1 episode over a ``sub_env`` view (independent adaptation:
+        """One batch-1 episode over one member env (``sub_env``; independent adaptation:
         the agent's ``reset`` restores pre-adaptation weights per episode)."""
         sub = self.env.sub_env(index)
         env_i = SyncVectorAgentEnv([lambda: sub])

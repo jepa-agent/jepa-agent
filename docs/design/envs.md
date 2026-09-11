@@ -82,7 +82,7 @@ class VectorAgentEnv(ABC):
     def evaluate(self, states: (B, *, S)) -> dict[str, np.ndarray]      # {"success": (B, *), <metric>: (B, *)}; * = any leading shape
     def sample_random_start_state(self, seeds) -> (B, S)
     def sample_random_goal_state(self, seeds, start_states: (B, S)) -> (B, S)
-    def sub_env(self, index: int) -> AgentEnv                            # batch-1 view for per-sample protocols
+    def sub_env(self, index: int) -> AgentEnv                            # one member env, for per-sample protocols
     def close(self) -> None
 
 SyncVectorAgentEnv(env_fns)      # in-process loop

@@ -42,6 +42,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   (TwoRoom's other room, ManiSkill's goal marker) and a start can be sampled
   alone. The `random_state` goal source composes them. Every env walks the
   legacy RNG stream, so the (start, goal) pair for a seed is unchanged.
+- **One name per role in `agents` and `envs`.** `EpisodeLike` is gone: agents see
+  `EpisodeView` (`BatchEpisode.view` is the full-batch view) and build
+  `Context.from_view`. `PlannerLike` is gone: `PlannerAgent` takes a
+  `BasePlanner`. `Adaptation` is an ABC with `NullAdaptation` as the explicit
+  "no adaptation". The vector env's `_SubEnvView` is gone: `sub_env` returns
+  the member env.
 - **`Feedback.rows` -> `episode_idx`**, on `Feedback`, `EpisodeView`,
   `BatchEpisode.step(actions, episode_idx=...)`, and `Goal.select`.
 - **Reports read the episode ledger** (`planning/report.py` replaces
@@ -60,6 +66,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - `ShiftSpec` and the shift dataclasses (`envs/shifts.py`),
   `SUPPORTED_SHIFT_AXES`, the `shift:` block of `plan.yaml`, and `build_shift`.
+- `EpisodeLike`, `PlannerLike`, `_SubEnvView`, `Context.from_episode` (now `from_view`).
 - `BaseEnvWrapper`, the episode's `EnvLike` protocol, `prepare`, `_prepare`,
   `step_multiple`, `eval_state`, `rollout`, `update_env`, and the env-side
   frame cache.

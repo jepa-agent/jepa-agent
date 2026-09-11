@@ -123,7 +123,7 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
 
     def sub_env(self, index: int) -> AgentEnv:
         raise NotImplementedError(
-            "AsyncVectorAgentEnv cannot hand out per-sample views across process "
+            "AsyncVectorAgentEnv cannot hand out member envs across process "
             "boundaries; use SyncVectorAgentEnv for per-sample planners."
         )
 

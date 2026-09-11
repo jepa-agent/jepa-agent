@@ -31,7 +31,7 @@ def build_vector_env(cfg: DictConfig, use_sync: bool) -> VectorAgentEnv:
         return make_env(cfg.env.name, corruption=corruption, **kwargs)  # type: ignore[arg-type]
 
     env_fns = [env_fn for _ in range(cfg.n_evals)]
-    # The per-sample protocol (agent.per_sample) needs sub_env views; envs
+    # The per-sample protocol (agent.per_sample) needs sub_env (member envs); envs
     # without a gymnasium surface (env.sync_only) cannot run in subprocess
     # workers.
     return SyncVectorAgentEnv(env_fns) if use_sync else AsyncVectorAgentEnv(env_fns)
