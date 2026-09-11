@@ -89,6 +89,7 @@ class PlanningSession:
         self.env = env
         self.env_name = env_name
         self.frameskip = frameskip
+        # TODO(#31): rename to run_logger — the type is RunLogger, often a NullRun.
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
         self.device = next(wm.parameters()).device
 
@@ -233,6 +234,7 @@ class PlanningSession:
         # verdicts and the metrics recorded at the reach step, never a
         # re-execution of the actions.
         logs = {f"final_eval/{k}": v for k, v in self._final_report(episodes).items()}
+        # TODO(#31): log once — make the logs.json sink a RunLogger and fan out.
         self.wandb_run.log(logs)
         self._dump_logs(logs)
         return logs
@@ -316,6 +318,8 @@ class PlanningSession:
         finally:
             self.planner.logging_suffix = ""
 
+    # TODO(#31): _episode_records and _write_reports read only the episode
+    # ledger; they belong in planning/report.py, leaving the session as wiring.
     def _episode_records(
         self, episode: BatchEpisode, sample_idx: int | None
     ) -> list[dict[str, Any]]:

@@ -93,6 +93,8 @@ upstream and ported — `envs-tworoom` extra]
       as the `AdaJEPAAdaptation` strategy, not welded to a planner]
 - [x] `planning/report.py`: success and metrics from the episode ledger,
       simulator-vs-decoder comparison videos; `[eval]` extra
+- [ ] Log once through `RunLogger` (a JSON-lines sink beside wandb) and move
+      the per-replan reporting out of `PlanningSession` into `report.py` (#31)
 
 ## Phase 4 — Training and cluster
 
