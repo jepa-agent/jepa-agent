@@ -8,6 +8,7 @@ from torch import nn
 
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.data.preprocessor import Preprocessor
+from jepa_agent.data.traj_dataset import TrajDataset
 from jepa_agent.envs.core import AgentEnv, EvalResult, stack_obs_dicts
 from jepa_agent.models import (
     Encoder,
@@ -213,7 +214,7 @@ class ScriptedSubPlanner(BasePlanner):
         return acts, np.full(cur.shape[0], np.inf)
 
 
-class DummyDset:
+class DummyDset(TrajDataset):
     """Trajectory dataset matching the goals-module contract:
     dset[i] -> (obs, act, state, params) with normalized torch actions,
     plus get_seq_length (used for the cheap length check)."""

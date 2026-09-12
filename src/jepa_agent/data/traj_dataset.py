@@ -19,6 +19,11 @@ class TrajDataset(Dataset, abc.ABC):
     """A dataset of whole trajectories; makes no assumption about storage format."""
 
     @abc.abstractmethod
+    def __len__(self) -> int:
+        """Number of trajectories."""
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def get_seq_length(self, idx: int) -> int:
         """Length of the idx-th trajectory."""
         raise NotImplementedError
@@ -30,6 +35,9 @@ class TrajSubset(TrajDataset, Subset):
 
     def __init__(self, dataset: TrajDataset, indices: Sequence[int]) -> None:
         Subset.__init__(self, dataset, indices)
+
+    def __len__(self) -> int:
+        return len(self.indices)
 
     def get_seq_length(self, idx: int) -> int:
         return self.dataset.get_seq_length(self.indices[idx])  # type: ignore[attr-defined]
@@ -59,7 +67,7 @@ class TrajSlicerDataset(TrajDataset):
         self.num_frames = num_frames
         self.frameskip = frameskip
         slices: list[tuple[int, int, int]] = []
-        for i in range(len(self.dataset)):  # type: ignore[arg-type]
+        for i in range(len(self.dataset)):
             T = self.dataset.get_seq_length(i)
             # A window spans num_frames * frameskip raw steps; guarding on bare
             # num_frames let shorter episodes pass and contribute zero windows.
@@ -80,7 +88,7 @@ class TrajSlicerDataset(TrajDataset):
                 "TrajSlicerDataset is EMPTY: no episode of the %d given reaches "
                 "num_frames*frameskip=%d steps. Training on this dataset would run "
                 "zero iterations yet still save checkpoints.",
-                len(self.dataset),  # type: ignore[arg-type]
+                len(self.dataset),
                 num_frames * frameskip,
             )
         self.slices = np.random.permutation(slices)  # noqa: NPY002 -- see docstring
@@ -138,7 +146,7 @@ def random_split_traj(
     lengths: Sequence[int],
     generator: torch.Generator | None = default_generator,
 ) -> list[TrajSubset]:
-    if sum(lengths) != len(dataset):  # type: ignore[arg-type]
+    if sum(lengths) != len(dataset):
         raise ValueError("Sum of input lengths does not equal the length of the input dataset!")
 
     indices = randperm(sum(lengths), generator=generator).tolist()
@@ -151,7 +159,7 @@ def random_split_traj(
 def split_traj_datasets(
     dataset: TrajDataset, train_fraction: float = 0.95, random_seed: int = 42
 ) -> tuple[TrajSubset, TrajSubset]:
-    dataset_length = len(dataset)  # type: ignore[arg-type]
+    dataset_length = len(dataset)
     lengths = [
         int(train_fraction * dataset_length),
         dataset_length - int(train_fraction * dataset_length),

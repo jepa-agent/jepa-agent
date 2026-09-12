@@ -69,8 +69,6 @@ from jepa_agent.data import Trajectory
 from jepa_agent.envs.config import EnvConfig
 from jepa_agent.goals import ObsGoal, TextGoal
 from jepa_agent.modalities import Modality
-from jepa_agent.planning.task_spec import TaskSpec
-from dataclasses import replace
 import tempfile
 from pathlib import Path
 import numpy as np
@@ -81,17 +79,14 @@ with tempfile.TemporaryDirectory() as directory:
         actions=np.ones((1, 2)), states=np.array([[0., 0.], [1., 1.]]),
     )
     trajectory.save(path / 'episode.npz')
-    task = TaskSpec.from_trajectories(
-        environment=EnvConfig(name='offline'),
-        trajectories=[Trajectory.load(path / 'episode.npz')], seeds=[17],
-    )
-    task.save(path / 'task.npz')
-    restored = TaskSpec.load(path / 'task.npz')
-    assert restored.seeds == [17]
-    assert isinstance(restored.goal, ObsGoal)
-    assert next(iter(restored.goal.obs)) is Modality.PROPRIO
-    replace(task, goal=TextGoal('reach the target')).save(path / 'text.npz')
-    assert TaskSpec.load(path / 'text.npz').goal == TextGoal('reach the target')
+    restored = Trajectory.load(path / 'episode.npz')
+    goal = ObsGoal({key: value[None, -1:] for key, value in restored.observations.items()})
+    assert next(iter(goal.obs)) is Modality.PROPRIO
+    assert TextGoal('reach the target').text == 'reach the target'
+    environment = EnvConfig(name='offline')
+    environment.save(path / 'env.yaml')
+    assert EnvConfig.load(path / 'env.yaml') == environment
+
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

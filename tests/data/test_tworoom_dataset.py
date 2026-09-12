@@ -62,7 +62,7 @@ def test_loader_random_split(dataset_dir):
         frameskip=1,
     )
     assert set(slicers) == {"train", "valid"}
-    assert len(traj["train"]) + len(traj["valid"]) == N_TRAJ  # type: ignore[arg-type]
+    assert len(traj["train"]) + len(traj["valid"]) == N_TRAJ
     obs, act, _state = slicers["train"][0]
     assert obs["visual"].shape == (3, 3, H, H)
     assert act.shape == (3, 2)

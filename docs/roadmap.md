@@ -29,7 +29,7 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       docs/envs/maniskill.md]
 - [x] Replace the vendored tianshou vector env (~1k LOC) with
       `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
-      [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
+      [as `VectorAgentEnv` ABC: `SyncVectorAgentEnv` with per-sample
       `sub_env` views + `AsyncVectorAgentEnv` over gymnasium with an
       index-slicing worker shim]
 - [ ] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
@@ -96,8 +96,8 @@ upstream and ported — `envs-tworoom` extra]
 - [ ] Planning logging and eval reporting (#31): clean up the sinks (log once
       through `RunLogger`, per-replan reporting into `report.py`), then log
       artifacts to the run, one per-episode eval table joined to
-      `task_spec.npz`, and richer videos (decoder-free, whole episode, replan
-      marks, chosen rows)
+      `evaluation.yaml` and goal/trajectory NPZs, and richer videos (decoder-free,
+      whole episode, replan marks, chosen rows)
 
 ## Phase 4 — Training and cluster
 
@@ -124,5 +124,5 @@ upstream and ported — `envs-tworoom` extra]
 
 - Consolidate other ongoing lab research onto `proj/<name>` branches of the `-dev`
   mirror as it matures toward release.
-- Robot deployment: a real-robot interface implements the same `AgentEnv` Protocol;
+- Robot deployment: a real-robot interface implements the same `AgentEnv` interface;
   no code until hardware plans are concrete.

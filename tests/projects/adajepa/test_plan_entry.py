@@ -22,11 +22,9 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
-from jepa_agent.goals import ObsGoal  # noqa: E402
-from jepa_agent.modalities import Modality  # noqa: E402
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import save_checkpoint  # noqa: E402
-from jepa_agent.planning.tasks import TaskSpec  # noqa: E402
+from jepa_agent.planning.tasks import evaluation_environment, read_evaluation  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.env]
 
@@ -106,7 +104,7 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
     logs = plan_entry.run_planning(cfg)
 
     assert "final_eval/success_rate" in logs
-    assert (run_dir / "task_spec.npz").exists()
+    assert (run_dir / "evaluation.yaml").exists()
     assert (run_dir / "logs.json").exists()
     # decoder viz: final side-by-side grid + per-sample rollout videos
     assert (run_dir / "output_final.png").exists()
@@ -114,9 +112,9 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
 
     # A new run restores the saved world and seeds, regardless of the run's
     # default env group and task-generation settings.
-    original_task = TaskSpec.load(run_dir / "task_spec.npz")
+    original = read_evaluation(run_dir / "evaluation.yaml")
     cfg.task_source = "file"
-    cfg.task_spec_path = str(run_dir / "task_spec.npz")
+    cfg.evaluation_path = str(run_dir / "evaluation.yaml")
     cfg.seed = 999
     cfg.goal_H = 999
     cfg.env.kwargs.color = "Red"
@@ -126,12 +124,14 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
     monkeypatch.chdir(reload_dir)
     reloaded_logs = plan_entry.run_planning(cfg)
     assert "final_eval/success_rate" in reloaded_logs
-    restored_task = TaskSpec.load(reload_dir / "task_spec.npz")
-    assert restored_task.environment == original_task.environment
-    assert restored_task.seeds == original_task.seeds
-    assert restored_task.goal_H == original_task.goal_H
-    assert isinstance(restored_task.goal, ObsGoal)
-    assert isinstance(original_task.goal, ObsGoal)
-    np.testing.assert_array_equal(
-        restored_task.goal.obs[Modality.VISUAL], original_task.goal.obs[Modality.VISUAL]
-    )
+    restored = read_evaluation(reload_dir / "evaluation.yaml")
+    assert evaluation_environment(restored) == evaluation_environment(original)
+    assert restored["seeds"] == original["seeds"]
+    assert restored["goal_H"] == original["goal_H"]
+    for key in ("state_0", "eval_goals"):
+        np.testing.assert_array_equal(restored[key], original[key])
+    with (
+        np.load(restored["goal"]["path"], allow_pickle=False) as restored_goal,
+        np.load(original["goal"]["path"], allow_pickle=False) as original_goal,
+    ):
+        np.testing.assert_array_equal(restored_goal["visual"], original_goal["visual"])

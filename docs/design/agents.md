@@ -10,7 +10,7 @@ directly; test-time adaptation is the agent's learning step. The evaluation
 layer calls the driver and summarizes the episode.
 
 ```
-eval layer   tasks.py (TaskSpec) ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, action_spec, eval_goals=state_g, budget)
+eval layer   tasks.py (reset inputs + goals) ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, action_spec, eval_goals=state_g, budget)
                                           │
 agents          reset ─► [ agent.act(episode.active) ─► episode.step ─► agent.adapt ]* ─► BatchEpisode
                                                            │  scatter live episodes (others: no-op) · to_env · env.step · env.evaluate · record
@@ -231,20 +231,22 @@ memo) indexes it by `episode.episode_idx`, sizing it by `episode.batch_size`.
 
 ### Context and goals: the planner seam
 
-Task preparation puts an `ObsGoal` in `task.goal`. Its raw NumPy arrays use
+Preparation builds an `ObsGoal`. Its raw NumPy arrays use
 `Modality` keys and retain a single goal frame per episode:
 
 ```python
 from jepa_agent.goals import ObsGoal
 from jepa_agent.modalities import Modality
 
-goal = ObsGoal(obs={
-    Modality.VISUAL: goal_images,     # (B, 1, H, W, 3), raw pixels
-    Modality.PROPRIO: goal_proprio,   # (B, 1, P), raw proprioception
-})
+goal = ObsGoal(
+    obs={
+        Modality.VISUAL: goal_images,  # (B, 1, H, W, 3), raw pixels
+        Modality.PROPRIO: goal_proprio,  # (B, 1, P), raw proprioception
+    }
+)
 ```
 
-`TaskSpec(..., goal=goal)` stores this value. The session forwards `task.goal`
+`PlanningSession.goal` holds this value. The session forwards `goal`
 to `run_episode`, which calls `agent.reset(goal)`. The agent passes the goal
 to its planner; preprocessing and encoding happen there. For per-sample runs
 and shrinking active batches, `goal.select(episode_idx)` selects the same
@@ -353,11 +355,17 @@ class Feedback:                         # one executed block as a transition rec
 
 ```python
 # eval layer (session): tasks.py samples the tasks, then defines the episode
-tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, state_g, params, goal
-obs_0, _ = env.reset(eval_seed, tasks.state_0, tasks.params)
+inputs = prepare_episode(task_source, ctx)
+obs_0, _ = env.reset(inputs["seeds"], inputs["state_0"], inputs["params"])
 # the episode — AFTER task prep (task sampling may park the sim elsewhere)
 episode = run_episode(
-    agent, env, obs_0, tasks.goal, action_spec, eval_goals=tasks.state_g, max_replans=max_replans
+    agent,
+    env,
+    {key: value[:, None] for key, value in obs_0.items()},
+    inputs["goal"],
+    action_spec,
+    eval_goals=inputs["eval_goals"],
+    max_replans=max_replans,
 )  # eval budget (paper: 20) —
 #   may exceed goal_H env steps
 ```
@@ -365,7 +373,7 @@ episode = run_episode(
 ## Assembly
 
 - Batched evaluation: sample tasks (`planning/tasks.py`; sources `dset` /
-  `random_action` / `random_state` / `file` / `segments`, objectives
+  `random_action` / `random_state` / `file` / `segments` / `trajectories`, objectives
   `last`/`all`/`staged` — registries, a new entry = a function + a config),
   `env.reset` once, call `run_episode` once with their goals, summarize
   from the ledger (`final_eval/*` metrics, videos; `planning/report.py`).

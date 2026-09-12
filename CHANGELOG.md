@@ -10,47 +10,39 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - Name environment evaluation inputs `goal` / `goals` and episode evaluation
   targets `eval_goals` to distinguish them from the agent-visible `goal`.
+- Goal preparation uses the existing `TrajDataset` base class directly.
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
-- `TaskSpec.goal` carries the agent's `ObsGoal` or `TextGoal` directly. Observation
-  dictionaries use the shared `Modality` enum across environments, trajectories,
-  goals, and preprocessing; saved files store string values and restore enum keys.
-  Goal and modality types import without Torch or simulators. Task files record the
-  goal format, while existing version-2 observation tasks remain readable.
+- Planning passes `Goal` directly to the agent and evaluation targets directly
+  to the environment. Observation dictionaries use `Modality` enum keys across
+  environments, trajectories, goals, and preprocessing; NPZ files store the
+  string values. Goal and modality types import without Torch or simulators.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
   `AgentEnv`, with three verbs — `reset(seed, state)`, `step(actions) ->
-  (frames, states)`, `evaluate(state, task) -> EvalResult` — plus
+  (frames, states)`, `evaluate(state, goal) -> EvalResult` — plus
   the opt-in `sample_random_start_state` / `sample_random_goal_state` and `close`. `VectorAgentEnv`
   (an ABC) mirrors it with a leading env axis; `SyncVectorAgentEnv` stays in
   `envs/vector.py` and the subprocess `AsyncVectorAgentEnv` moves to
   `envs/vector_async.py`, so `envs/vector.py` imports without gymnasium.
   `CorruptionWrapper` implements the same ABC over an inner env.
-- **The task is a value.** `evaluate(state, task)` is pure: the env remembers
-  nothing about an episode (no bound goal, no stored start or state). `task` is
-  what the env judges against — a goal state for the four envs here, `None` for
-  an env whose task lives in the world, an instruction or image later; a
-  goal-state env raises `TypeError` on `None`. The episode holds one task per
-  episode (`BatchEpisode(..., tasks=)`, `run_episode(..., tasks=)`) and is the
-  only place a task and a live state meet. The env no longer builds `Feedback`:
-  `BatchEpisode.step` calls `env.step`, scores every state of the block with
-  `env.evaluate(states, tasks)`, prepends its own acted-on frame, and hands the
-  agent `Feedback(obs, success, executed, episode_idx)`, all four fields
-  required. Goal-free episodes (all-False verdicts) no longer exist.
-- **Tasks bind a reusable environment config to endpoint states.** `TaskSpec`
-  saves start/goal states, goal observations, episode params, seeds, and horizon
-  in a versioned NPZ referencing a shared environment YAML. `EnvConfig.resolve()`
-  pins constructor and sensor defaults; `env_config_path` reuses that config.
-  File tasks restore their own environment and seeds, validate config hashes and
-  batch size, and reject incompatible overrides. Old task artifacts must be
-  regenerated. The `task_source` / `task_spec_path` names replace `goal_source` /
-  `goal_file_path`; old `plan_targets.pkl` files no longer load.
-- **Trajectory data is independent of tasks and models.** `Trajectory` records
-  raw observations/actions, optional states, and episode context without Torch or
-  simulator dependencies. `TaskSpec.from_trajectories` and
-  `task_source=trajectories` select endpoint frames without replay. Optional
-  `save_task_trajectories=true` exports demonstrations separately; debug warm
-  starts convert raw actions using the current `ActionSpaceSpec`. Existing
-  dataset sources retain their replay semantics and RNG order.
+- **Evaluation goals are explicit values.** `evaluate(state, goal)` is pure
+  and simulator-free. `BatchEpisode` holds one evaluation goal per episode,
+  scores every state returned by `step`, and builds `Feedback` with observations,
+  success flags, executed actions, and episode indices. The agent receives
+  observations and verdicts; privileged states stay inside the episode.
+- Evaluation inputs use ordinary YAML configuration. `PlanningSession` holds
+  reset inputs and goals directly; the separate task container is removed.
+  `evaluation.yaml` references an independent environment YAML and captured goal
+  NPZ. `task_source=file evaluation_path=...` restores environment settings and
+  seeds, checks hashes/batch size, and rejects incompatible overrides. Earlier
+  task NPZ files must be regenerated.
+- `EnvConfig.resolve()` pins constructor and sensor defaults;
+  `env_config_path` reuses the standalone YAML. `Trajectory` stores raw
+  observations/actions, optional states, and episode context independently of
+  goals, models, and simulators. `task_source=trajectories` selects captured
+  endpoints without replay. `save_trajectories=true` exports reference
+  recordings separately; debug warm starts use the current `ActionSpaceSpec`.
+  Existing dataset sources retain their replay semantics and RNG order.
 - **Episode parameters are resolved before sampling and replay.** Explicit
   `env_kwargs_override` values win over dataset params for every generated task
   source, including shape shifts and nullable goal colors. TwoRoom samplers use
@@ -68,7 +60,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   episode; a knob left out reverts to it (TwoRoom accepts either knob alone). The dataset tuple's fourth element is that
   mapping, named `params`; the two-room loader's keys are `wall_location` /
   `door_location`. Goal sources pass the sampled trajectories' params into
-  `reset`, and `TaskSpec` saves them (`params`).
+  `reset`, and evaluation YAML saves them (`params`).
 - **The random task distribution is two samplers**: `sample_random_start_state(seed)`
   and `sample_random_goal_state(seed, start_state)` replace the fused
   `sample_random_init_goal_states`, so a task can couple the goal to the start
@@ -210,6 +202,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   encoder passes over the executed rollout.
 
 ### Fixed
+
+- Format Python examples in Markdown and include Markdown in the Ruff pre-commit
+  hook, matching the CI formatter's coverage.
 
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives

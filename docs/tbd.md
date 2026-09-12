@@ -70,7 +70,7 @@ on `Feedback` from `BatchEpisode.step` — one change, all layers.
 ## 5. Planning segment files are pickles (`planning/tasks.py`)
 
 The `segments` task source `pickle.load`s its input; pickle executes arbitrary
-code on load. (`TaskSpec` itself saves and loads `task_spec.npz` with
+code on load. (Evaluation goal and trajectory arrays use NPZ files with
 `allow_pickle=False`.)
 
 Why preserved: format compatibility with the segment files the reference stack

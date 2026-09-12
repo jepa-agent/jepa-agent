@@ -21,7 +21,7 @@ from jepa_agent.envs.vector_async import AsyncVectorAgentEnv
 from jepa_agent.logging import init_wandb
 from jepa_agent.models.checkpoint import load_jepa_wm
 from jepa_agent.planning.session import PlanningSession
-from jepa_agent.planning.task_spec import TaskSpec
+from jepa_agent.planning.tasks import evaluation_environment, read_evaluation
 
 log = logging.getLogger(__name__)
 
@@ -45,30 +45,23 @@ def build_vector_env(environment: EnvConfig, *, n_evals: int, use_sync: bool) ->
     return SyncVectorAgentEnv(env_fns) if use_sync else AsyncVectorAgentEnv(env_fns)
 
 
-def load_task_environment(cfg: DictConfig) -> tuple[EnvConfig, TaskSpec | None]:
-    """Resolve fresh tasks from config, or restore a saved task before env construction."""
+def load_environment(cfg: DictConfig) -> EnvConfig:
+    """Resolve the semantic config before constructing the execution environment."""
     config_path = cfg.get("env_config_path")
     if cfg.task_source == "file":
-        if not cfg.get("task_spec_path"):
-            raise ValueError("task_source='file' requires task_spec_path")
+        if not cfg.get("evaluation_path"):
+            raise ValueError("task_source='file' requires evaluation_path")
         if cfg.get("env_kwargs_override"):
-            raise ValueError("A saved task cannot accept env_kwargs_override; prepare a new task")
-        expected = EnvConfig.load(config_path).resolve() if config_path else None
-        task = TaskSpec.load(
-            cfg.task_spec_path,
-            expected,
-            load_trajectories=bool(
-                cfg.get("debug_dset_init", False) or cfg.get("save_task_trajectories", False)
-            ),
-        )
-        if cfg.get("corruption") is not None and cfg.corruption != task.environment.corruption:
-            raise ValueError(
-                "A saved task's sensor config cannot be overridden; prepare a new task"
-            )
-        if len(task.state_0) != cfg.n_evals:
-            raise ValueError(f"Task has {len(task.state_0)} episodes; set n_evals to match")
-        log.info("Using the environment and episode seeds saved with %s", cfg.task_spec_path)
-        return task.environment, task
+            raise ValueError("Saved goals cannot accept env_kwargs_override; prepare new goals")
+        evaluation = read_evaluation(cfg.evaluation_path)
+        environment = evaluation_environment(evaluation)
+        if config_path and EnvConfig.load(config_path).resolve() != environment:
+            raise ValueError("Evaluation environment config mismatch")
+        if cfg.get("corruption") is not None and cfg.corruption != environment.corruption:
+            raise ValueError("Saved goals cannot use a different sensor config; prepare new goals")
+        if len(evaluation["state_0"]) != cfg.n_evals:
+            raise ValueError("Set n_evals to match the saved evaluation batch")
+        return environment
     if config_path:
         environment = EnvConfig.load(config_path)
     else:
@@ -78,11 +71,11 @@ def load_task_environment(cfg: DictConfig) -> tuple[EnvConfig, TaskSpec | None]:
         environment = EnvConfig.from_dict(plain_metadata(config))
     if cfg.get("corruption") is not None:
         environment = replace(environment, corruption=cfg.corruption)
-    return environment.resolve(), None
+    return environment.resolve()
 
 
 def run_planning(cfg: DictConfig) -> dict:
-    environment, prepared_task = load_task_environment(cfg)
+    environment = load_environment(cfg)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, ckpt = load_jepa_wm(cfg.ckpt_path, device=device)
     frameskip = cfg.frameskip or ckpt.meta.get("frameskip")
@@ -118,8 +111,8 @@ def run_planning(cfg: DictConfig) -> dict:
         assert isinstance(logged_config, dict)
         logged_config["env"] = environment.to_dict() | {"sync_only": use_sync}
         logged_config["corruption"] = environment.corruption
-        if prepared_task is not None:
-            logged_config["task_seeds"] = prepared_task.seeds
+        if cfg.task_source == "file":
+            logged_config["eval_seeds"] = read_evaluation(cfg.evaluation_path)["seeds"]
         session = PlanningSession(
             cfg,
             wm=model,
@@ -127,7 +120,6 @@ def run_planning(cfg: DictConfig) -> dict:
             env=env,
             environment=environment,
             frameskip=int(frameskip),
-            prepared_task=prepared_task,
             wandb_run=init_wandb(
                 cfg,
                 name=cfg.wandb.get("name"),

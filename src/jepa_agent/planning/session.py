@@ -10,7 +10,7 @@ The per-sample protocol (``agent.per_sample``, the AdaJEPA paper evaluation)
 runs batch-1 episodes over the member envs (``sub_env``) so each trajectory adapts
 independently; the batched protocol runs one episode over the full vector env.
 
-Paths (``logs.json``, ``task_spec.npz``, plot/video files) are relative to
+Paths (``logs.json``, ``evaluation.yaml``, plot/video files) are relative to
 the current working directory; entry points are expected to chdir into their
 run directory (hydra's default job behavior).
 """
@@ -29,17 +29,17 @@ from omegaconf import DictConfig, OmegaConf
 
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.agents.adajepa import AdaJEPAAdaptation
-from jepa_agent.agents.base import ObsGoal
 from jepa_agent.agents.episode import BatchEpisode, run_episode
 from jepa_agent.agents.planning_agent import PlannerAgent
 from jepa_agent.data.preprocessor import Preprocessor
+from jepa_agent.data.traj_dataset import TrajDataset
 from jepa_agent.envs.config import EnvConfig
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
+from jepa_agent.goals import Goal, ObsGoal
 from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.report import save_latents, save_video, summarize
-from jepa_agent.planning.task_spec import TaskSpec
-from jepa_agent.planning.tasks import TaskContext, prepare_task_spec
+from jepa_agent.planning.tasks import TaskContext, prepare_episode, save_evaluation
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ class PlanningSession:
             ``per_sample``, ``reuse_actions``, ``adapt``), ``planner`` (flat GD/CEM
             node with ``_target_`` and ``horizon_env_steps``), ``objective`` (node
             with ``_target_``), ``n_plot_samples``, and optional ``decode_for_viz``,
-            ``save_latents``, ``debug_dset_init``, ``task_spec_path``,
+            ``save_latents``, ``debug_dset_init``, ``evaluation_path``,
             ``segments_path``, ``env_kwargs_override``.
         dset: dataset (or stats stub) providing normalization stats + transform.
         env: vectorized eval env with ``n_evals`` member envs; the per-sample
@@ -82,8 +82,6 @@ class PlanningSession:
         environment: EnvConfig,
         frameskip: int,
         wandb_run: RunLogger | None = None,
-        *,
-        prepared_task: TaskSpec | None = None,
     ) -> None:
         if isinstance(cfg, DictConfig):
             cfg = OmegaConf.to_container(cfg, resolve=True)  # type: ignore[assignment]
@@ -126,10 +124,10 @@ class PlanningSession:
             transform=self.dset.transform,
         )
 
-        self.task_spec = prepared_task or prepare_task_spec(
+        inputs = prepare_episode(
             self.task_source,
             TaskContext(
-                dset=self.dset,
+                dset=self.dset if isinstance(self.dset, TrajDataset) else None,
                 env=self.env,
                 environment=self.environment,
                 preprocessor=self.preprocessor,
@@ -137,23 +135,27 @@ class PlanningSession:
                 n_evals=self.n_evals,
                 goal_H=self.cfg["goal_H"],
                 seed=self.cfg["seed"],
-                task_spec_path=self.cfg.get("task_spec_path"),
+                evaluation_path=self.cfg.get("evaluation_path"),
                 segments_path=self.cfg.get("segments_path"),
                 env_kwargs_override=self.cfg.get("env_kwargs_override") or {},
                 trajectory_paths=self.cfg.get("trajectory_paths") or (),
                 trajectory_start=self.cfg.get("trajectory_start", 0),
-                load_task_trajectories=(
-                    self.debug_dset_init or self.cfg.get("save_task_trajectories", False)
+                load_trajectories=(
+                    self.debug_dset_init or self.cfg.get("save_trajectories", False)
                 ),
             ),
         )
-        if self.task_spec.environment != self.environment:
-            raise ValueError("Prepared task and execution environment configs must match")
-        if len(self.task_spec.state_0) != self.n_evals or self.env.num_envs != self.n_evals:
-            raise ValueError("Task batch size, n_evals, and vector environment size must match")
-        self.eval_seed = self.task_spec.seeds
+        self.state_0: np.ndarray = inputs["state_0"]
+        self.eval_goals: np.ndarray = inputs["eval_goals"]
+        self.params: list[dict[str, Any]] = inputs["params"]
+        self.goal: Goal = inputs["goal"]
+        self.eval_seed = inputs["seeds"]
+        self.goal_H = inputs["goal_H"]
+        trajectories = inputs["trajectories"]
+        self.reference_actions = (
+            np.stack([traj.actions for traj in trajectories]) if trajectories is not None else None
+        )
         log.info("eval_seed: %s", self.eval_seed)
-        self.goal_H = self.task_spec.goal_H
 
         self.n_plot_samples = int(self.cfg["n_plot_samples"])
         self.decode_for_viz = bool(self.cfg.get("decode_for_viz", True))
@@ -216,10 +218,13 @@ class PlanningSession:
         self.tag_color = _TAG_COLOR_ADAPTIVE if self.adaptation is not None else _TAG_COLOR_FROZEN
         """Video badge color: red for the adaptive arm, blue for the frozen one."""
 
-        self.task_spec.save(
-            "task_spec.npz", save_trajectories=bool(self.cfg.get("save_task_trajectories", False))
+        save_evaluation(
+            "evaluation.yaml",
+            environment=self.environment,
+            save_trajectories=bool(self.cfg.get("save_trajectories", False)),
+            **inputs,
         )
-        log.info("Saved the task spec to task_spec.npz")
+        log.info("Saved evaluation inputs to evaluation.yaml")
 
         self.episodes: list[BatchEpisode] = []
         """The episodes of the latest ``perform_planning`` call (one per sample
@@ -228,11 +233,11 @@ class PlanningSession:
     def perform_planning(self) -> dict[str, Any]:
         warm_start = None
         if self.debug_dset_init:
-            reference = self.task_spec.reference_actions
+            reference = self.reference_actions
             if reference is None:
                 raise ValueError(
-                    "debug_dset_init requires demonstration trajectories; save the source task "
-                    "with save_task_trajectories=true"
+                    "debug_dset_init requires reference trajectories; save the source evaluation "
+                    "with save_trajectories=true"
                 )
             self.action_spec.to_fs_count(reference.shape[1], "demonstration length")
             warm_start = self.action_spec.to_fs(reference)
@@ -277,7 +282,7 @@ class PlanningSession:
             / float(weights.sum())
             for key in keys
         }
-        goal = self.task_spec.goal
+        goal = self.goal
         if self.n_plot_samples > 0 and isinstance(goal, ObsGoal):
             if self.per_sample:
                 for i, episode in enumerate(episodes[: self.n_plot_samples]):
@@ -304,14 +309,14 @@ class PlanningSession:
         this reset emits (not one rendered earlier: under a corruption wrapper
         drawing fresh noise, the two differ)."""
         self.agent.initial_warm_start = warm_start
-        obs_0, _ = self.env.reset(self.eval_seed, self.task_spec.state_0, self.task_spec.params)
+        obs_0, _ = self.env.reset(self.eval_seed, self.state_0, self.params)
         return run_episode(
             self.agent,
             self.env,
             _as_frame(obs_0),
-            self.task_spec.goal,
+            self.goal,
             self.action_spec,
-            eval_goals=self.task_spec.state_g,
+            eval_goals=self.eval_goals,
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
         )
@@ -323,8 +328,8 @@ class PlanningSession:
         env_i = SyncVectorAgentEnv([lambda: sub])
         obs_0, _ = env_i.reset(
             [self.eval_seed[index]],
-            self.task_spec.state_0[index : index + 1],
-            self.task_spec.params[index : index + 1],
+            self.state_0[index : index + 1],
+            self.params[index : index + 1],
         )
         self.planner.logging_suffix = f"_s{index}"
         self.agent.initial_warm_start = (
@@ -335,9 +340,9 @@ class PlanningSession:
                 self.agent,
                 env_i,
                 _as_frame(obs_0),
-                self.task_spec.goal.select(np.array([index])),
+                self.goal.select(np.array([index])),
                 self.action_spec,
-                eval_goals=self.task_spec.state_g[index : index + 1],
+                eval_goals=self.eval_goals[index : index + 1],
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,
             )

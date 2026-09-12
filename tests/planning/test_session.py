@@ -96,7 +96,7 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
     assert session.planner.horizon_fs_actions == 3  # horizon_env_steps null -> goal_H
     assert session.agent.n_taken_fs_actions == 3  # n_taken null -> full horizon
     assert session.eval_seed == [1, 4]  # seed * n + 1
-    assert (tmp_path / "task_spec.npz").exists()
+    assert (tmp_path / "evaluation.yaml").exists()
 
     logs = session.perform_planning()
     # dataset goals are a few small steps away; GD on the exact linear model solves them
@@ -141,7 +141,7 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
     assert session.tag_color == (44, 96, 206)
     # action_dim is the frameskip-flattened env action dim
     assert session.action_dim == 4 and session.action_spec.action_dim == 4
-    assert np.array_equal(session.task_spec.state_0.shape, (N_EVALS, 2))
+    assert np.array_equal(session.state_0.shape, (N_EVALS, 2))
 
 
 def test_session_rejects_misaligned_env_step_counts(env, tmp_path, monkeypatch):
@@ -295,28 +295,29 @@ def test_session_accepts_omegaconf(env, tmp_path, monkeypatch):
     assert session.goal_H == 2
 
 
-def test_saved_task_reuses_seeds_and_converts_raw_demonstrations(env, tmp_path, monkeypatch):
-    from jepa_agent.planning.tasks import TaskSpec
+def test_saved_evaluation_reuses_seeds_and_converts_raw_demonstrations(env, tmp_path, monkeypatch):
+    from omegaconf import OmegaConf
 
     monkeypatch.chdir(tmp_path)
     random.seed(0)
     first = PlanningSession(
-        make_cfg(n_plot_samples=0),
+        make_cfg(n_plot_samples=0, save_trajectories=True),
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
         environment=EnvConfig(name="dummy"),
         frameskip=1,
     )
-    first.task_spec.seeds = [123, 456]
-    task_path = tmp_path / "source.npz"
-    first.task_spec.save(task_path, save_trajectories=True)
+    evaluation_path = tmp_path / "evaluation.yaml"
+    saved = OmegaConf.load(evaluation_path)
+    saved.seeds = [123, 456]
+    OmegaConf.save(saved, evaluation_path)
     stats = ph.DummyDset(traj_len=8)
     stats.action_mean = torch.tensor([0.1, -0.2])
     stats.action_std = torch.tensor([2.0, 3.0])
     cfg = make_cfg(
         task_source="file",
-        task_spec_path=str(task_path),
+        evaluation_path=str(evaluation_path),
         seed=999,
         debug_dset_init=True,
         n_plot_samples=0,
@@ -333,7 +334,7 @@ def test_saved_task_reuses_seeds_and_converts_raw_demonstrations(env, tmp_path, 
     assert second.eval_seed == [123, 456]
     second.perform_planning()
     assert second.agent.initial_warm_start is not None
-    reference_actions = TaskSpec.load(task_path, load_trajectories=True).reference_actions
+    reference_actions = first.reference_actions
     assert reference_actions is not None
     np.testing.assert_allclose(
         second.action_spec.to_env(second.agent.initial_warm_start),
