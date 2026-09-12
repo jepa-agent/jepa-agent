@@ -1,5 +1,7 @@
+import json
 import pickle
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -14,6 +16,8 @@ import planning_helpers as ph  # noqa: E402
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub  # noqa: E402
 from jepa_agent.envs.config import EnvConfig  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
+from jepa_agent.goals import ObsGoal, TextGoal  # noqa: E402
+from jepa_agent.modalities import Modality  # noqa: E402
 from jepa_agent.planning.tasks import (  # noqa: E402
     TaskContext,
     TaskSpec,
@@ -58,14 +62,16 @@ def test_from_dset_shapes_and_replay(env):
     random.seed(0)
     targets = prepare_task_spec("dset", make_ctx(env))
     assert targets.env_name == "dummy"
-    assert targets.obs_g["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
-    assert targets.obs_g["proprio"].shape == (N_EVALS, 1, 2)
+    assert isinstance(targets.goal, ObsGoal)
+    assert all(isinstance(key, Modality) for key in targets.goal.obs)
+    assert targets.goal.obs[Modality.VISUAL].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
+    assert targets.goal.obs[Modality.PROPRIO].shape == (N_EVALS, 1, 2)
     assert targets.reference_actions is not None
     assert targets.reference_actions.shape == (N_EVALS, GOAL_H, 2)
     assert targets.goal_H == GOAL_H
     assert_reachability(targets)
     # goal obs is the endpoint of the env replay
-    assert np.allclose(targets.obs_g["proprio"][:, 0], targets.state_g, atol=1e-5)
+    assert np.allclose(targets.goal.obs[Modality.PROPRIO][:, 0], targets.state_g, atol=1e-5)
     # the dataset's per-trajectory params reached every member env's reset, and ride on the targets
     for member in env.envs:
         assert member.reset_params and "shape" in member.reset_params[-1]
@@ -98,8 +104,9 @@ def test_from_random_state(env):
     random.seed(0)
     ctx = make_ctx(env)
     targets = prepare_task_spec("random_state", ctx)
+    assert isinstance(targets.goal, ObsGoal)
     assert targets.reference_actions is None
-    assert targets.obs_g["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
+    assert targets.goal.obs[Modality.VISUAL].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
     # states come from each member env's seeded samplers
     single = ph.DummyAgentEnv()
     for i, seed in enumerate(ctx.eval_seed):
@@ -121,8 +128,11 @@ def test_from_file_round_trip(env, tmp_path):
     assert loaded.env_name == "dummy"
     assert np.array_equal(loaded.state_0, targets.state_0)
     assert np.array_equal(loaded.state_g, targets.state_g)
-    assert set(loaded.obs_g) == set(targets.obs_g)
-    assert np.array_equal(loaded.obs_g["visual"], targets.obs_g["visual"])
+    assert isinstance(loaded.goal, ObsGoal)
+    assert isinstance(targets.goal, ObsGoal)
+    assert all(isinstance(key, Modality) for key in loaded.goal.obs)
+    assert set(loaded.goal.obs) == set(targets.goal.obs)
+    assert np.array_equal(loaded.goal.obs[Modality.VISUAL], targets.goal.obs[Modality.VISUAL])
     assert loaded.reference_actions is not None and targets.reference_actions is not None
     assert np.array_equal(loaded.reference_actions, targets.reference_actions)
     assert loaded.goal_H == targets.goal_H
@@ -245,7 +255,9 @@ def test_endpoint_task_shares_config_and_needs_no_trajectories(env, tmp_path):
     assert loaded.reference_actions is None
     assert loaded.seeds == task.seeds
     assert loaded.environment == task.environment
-    np.testing.assert_array_equal(loaded.obs_g["visual"], task.obs_g["visual"])
+    assert isinstance(loaded.goal, ObsGoal)
+    assert isinstance(task.goal, ObsGoal)
+    np.testing.assert_array_equal(loaded.goal.obs[Modality.VISUAL], task.goal.obs[Modality.VISUAL])
     assert not list(tmp_path.glob("*.trajectories"))
     with np.load(tmp_path / "first.npz", allow_pickle=False) as data:
         assert set(data.files) == {"meta", "state_0", "state_g", "obs_g.visual", "obs_g.proprio"}
@@ -286,6 +298,7 @@ def test_trajectory_tasks_select_captured_frames_without_replay(env, tmp_path, m
     monkeypatch.setattr(env, "step", unexpected)
     ctx = make_ctx(env, dset=None, trajectory_paths=paths, trajectory_start=1, goal_H=2)
     selected = prepare_task_spec("trajectories", ctx)
+    assert isinstance(selected.goal, ObsGoal)
     reference_actions = selected.reference_actions
     assert reference_actions is not None
     for index, original in enumerate(task.demonstrations):
@@ -293,7 +306,7 @@ def test_trajectory_tasks_select_captured_frames_without_replay(env, tmp_path, m
         np.testing.assert_array_equal(selected.state_0[index], original.states[1])
         np.testing.assert_array_equal(selected.state_g[index], original.states[3])
         np.testing.assert_array_equal(
-            selected.obs_g["visual"][index, 0], original.observations["visual"][3]
+            selected.goal.obs[Modality.VISUAL][index, 0], original.observations[Modality.VISUAL][3]
         )
         np.testing.assert_array_equal(reference_actions[index], original.actions[1:3])
     # Selecting another task leaves the original trajectory intact.
@@ -368,3 +381,40 @@ def test_legacy_task_needs_regeneration(tmp_path):
     np.savez(path, meta='{"env_name": "pusht"}')
     with pytest.raises(ValueError, match="regenerate"):
         TaskSpec.load(path)
+
+
+def test_version_two_observation_task_still_loads_with_enum_keys(env, tmp_path):
+    task = prepare_task_spec("random_state", make_ctx(env))
+    assert isinstance(task.goal, ObsGoal)
+    path = tmp_path / "task.npz"
+    task.save(path)
+    with np.load(path, allow_pickle=False) as data:
+        arrays = {key: data[key] for key in data.files if key != "meta"}
+        meta = json.loads(str(data["meta"]))
+    meta["version"] = 2
+    del meta["goal"]
+    np.savez(path, meta=json.dumps(meta), **arrays)
+    loaded = TaskSpec.load(path)
+    assert isinstance(loaded.goal, ObsGoal)
+    assert all(isinstance(key, Modality) for key in loaded.goal.obs)
+    np.testing.assert_array_equal(loaded.goal.obs[Modality.VISUAL], task.goal.obs[Modality.VISUAL])
+
+
+def test_text_goal_round_trip_needs_no_goal_observations(env, tmp_path):
+    task = replace(
+        prepare_task_spec("random_state", make_ctx(env)),
+        goal=TextGoal("Push the block into the marked region"),
+    )
+    path = tmp_path / "task.npz"
+    task.save(path)
+    with np.load(path, allow_pickle=False) as data:
+        assert set(data.files) == {"meta", "state_0", "state_g"}
+    loaded = TaskSpec.load(path)
+    assert loaded.goal == task.goal
+    np.testing.assert_array_equal(loaded.state_g, task.state_g)
+
+
+def test_goal_batch_must_match_reset_states(env):
+    task = prepare_task_spec("random_state", make_ctx(env))
+    with pytest.raises(ValueError, match="task batch size"):
+        replace(task, goal=ObsGoal(obs={Modality.PROPRIO: np.zeros((1, 1, 2))}))

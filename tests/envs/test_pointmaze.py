@@ -15,6 +15,7 @@ from jepa_agent.envs.pointmaze import (
 )
 from jepa_agent.envs.registration import make_env
 from jepa_agent.envs.vector import SyncVectorAgentEnv
+from jepa_agent.modalities import Modality
 
 pytestmark = pytest.mark.env
 
@@ -57,7 +58,7 @@ def test_reset_to_state_and_determinism():
     env.set_init_state(INIT)
     obs, state = env.reset()
     assert np.allclose(state, INIT)
-    assert obs["proprio"].shape == (4,)
+    assert obs[Modality.PROPRIO].shape == (4,)
 
     env.seed(0)
     env.set_init_state(INIT)
@@ -198,12 +199,12 @@ def test_wrapper_prepare_and_step_render():
     env = PointMazeAgentEnv(render_size=32)
     assert isinstance(env, AgentEnv)
     obs, _state = env.reset(seed=1, state=INIT)
-    assert obs["visual"].shape == (32, 32, 3) and obs["visual"].dtype == np.uint8
-    assert obs["visual"].std() > 1  # not a blank frame
-    assert obs["proprio"].shape == (4,)
+    assert obs[Modality.VISUAL].shape == (32, 32, 3) and obs[Modality.VISUAL].dtype == np.uint8
+    assert obs[Modality.VISUAL].std() > 1  # not a blank frame
+    assert obs[Modality.PROPRIO].shape == (4,)
 
     obses, states = env.step(np.zeros((3, 2)))
-    assert obses["visual"].shape == (3, 32, 32, 3)
+    assert obses[Modality.VISUAL].shape == (3, 32, 32, 3)
     assert states.shape == (3, 4)
     env.close()
 
@@ -241,7 +242,7 @@ def test_make_env_and_sync_vectorization():
         assert inits.shape == (2, 4)
         venv.reset([1, 2], inits)
         obses, states = venv.step(np.zeros((2, 3, 2)))
-        assert obses["visual"].shape == (2, 3, 32, 32, 3)
+        assert obses[Modality.VISUAL].shape == (2, 3, 32, 32, 3)
         result = venv.evaluate(states[:, -1], goals)
         assert result["success"].shape == (2,)
     finally:

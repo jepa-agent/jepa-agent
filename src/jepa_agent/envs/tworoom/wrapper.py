@@ -17,6 +17,7 @@ from torchvision import transforms
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.tworoom.env import DotWallEnv, TwoRoomConfig
+from jepa_agent.modalities import Modality
 
 SUCCESS_DIST = 4.5  # pixels, on the raw 65px grid
 
@@ -52,8 +53,8 @@ class TwoRoomAgentEnv(AgentEnv):
         """Torch CHW float [0,255] -> resized numpy HWC float32."""
         visual = self.transform(obs["visual"]).permute(1, 2, 0)
         return {
-            "visual": visual.cpu().numpy().astype(np.float32),
-            "proprio": obs["proprio"].cpu().numpy().astype(np.float32),
+            Modality.VISUAL: visual.cpu().numpy().astype(np.float32),
+            Modality.PROPRIO: obs["proprio"].cpu().numpy().astype(np.float32),
         }
 
     def _episode_layout(

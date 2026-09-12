@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
+from jepa_agent.modalities import Modality
 
 
 def apply_salt_pepper(frame: np.ndarray, density: float, rng: np.random.RandomState) -> np.ndarray:
@@ -90,7 +91,7 @@ def corrupt_frames(
 
 
 def corrupt_obs_dict(
-    obs: Mapping[str, np.ndarray],
+    obs: Mapping[Modality, np.ndarray],
     corruption_name: str | None,
     level: float | None = None,
     seed: int | None = 0,
@@ -99,7 +100,7 @@ def corrupt_obs_dict(
     if corruption_name is None or corruption_name == "none":
         return dict(obs)
     out = dict(obs)
-    out["visual"] = corrupt_frames(obs["visual"], corruption_name, level, seed)
+    out[Modality.VISUAL] = corrupt_frames(obs[Modality.VISUAL], corruption_name, level, seed)
     return out
 
 
@@ -127,7 +128,7 @@ class CorruptionWrapper(AgentEnv):
         self.level = level
         self.seed = seed
 
-    def _corrupt(self, obs: Mapping[str, np.ndarray]) -> ObsDict:
+    def _corrupt(self, obs: Mapping[Modality, np.ndarray]) -> ObsDict:
         return corrupt_obs_dict(obs, self.corruption, self.level, self.seed)
 
     def reset(self, seed: int, state: np.ndarray, **params: Any) -> tuple[ObsDict, np.ndarray]:

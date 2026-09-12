@@ -20,6 +20,7 @@ from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajectory import Trajectory
 from jepa_agent.envs.config import EnvConfig
 from jepa_agent.envs.vector import VectorAgentEnv
+from jepa_agent.goals import ObsGoal
 from jepa_agent.planning.task_spec import TaskSpec
 
 
@@ -134,7 +135,7 @@ def from_random_state(ctx: TaskContext) -> TaskSpec:
         state_0=state_0,
         state_g=state_g,
         params=params,
-        obs_g={key: arr[:, None] for key, arr in obs_g.items()},
+        goal=ObsGoal(obs={key: arr[:, None] for key, arr in obs_g.items()}),
         goal_H=ctx.goal_H,
         seeds=ctx.eval_seed,
     )

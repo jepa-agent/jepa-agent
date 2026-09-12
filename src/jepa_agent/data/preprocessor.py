@@ -10,6 +10,8 @@ import numpy as np
 import torch
 from einops import rearrange
 
+from jepa_agent.modalities import Modality, ObsDict
+
 
 class Preprocessor:
     def __init__(
@@ -59,9 +61,11 @@ class Preprocessor:
         transformed = self.transform(transformed)
         return rearrange(transformed, "(b t) c h w -> b t c h w", b=b)
 
-    def transform_obs(self, obs: dict[str, np.ndarray]) -> dict[str, torch.Tensor]:
+    def transform_obs(self, obs: ObsDict) -> dict[Modality, torch.Tensor]:
         """numpy obs dict (visual uint8 b t h w c, proprio) -> normalized tensors."""
         return {
-            "visual": self.transform_obs_visual(obs["visual"]),
-            "proprio": self.normalize_proprios(torch.as_tensor(np.asarray(obs["proprio"]))),
+            Modality.VISUAL: self.transform_obs_visual(obs[Modality.VISUAL]),
+            Modality.PROPRIO: self.normalize_proprios(
+                torch.as_tensor(np.asarray(obs[Modality.PROPRIO]))
+            ),
         }

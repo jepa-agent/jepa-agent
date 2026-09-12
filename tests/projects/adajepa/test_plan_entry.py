@@ -22,6 +22,8 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
+from jepa_agent.goals import ObsGoal  # noqa: E402
+from jepa_agent.modalities import Modality  # noqa: E402
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import save_checkpoint  # noqa: E402
 from jepa_agent.planning.tasks import TaskSpec  # noqa: E402
@@ -128,4 +130,8 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
     assert restored_task.environment == original_task.environment
     assert restored_task.seeds == original_task.seeds
     assert restored_task.goal_H == original_task.goal_H
-    np.testing.assert_array_equal(restored_task.obs_g["visual"], original_task.obs_g["visual"])
+    assert isinstance(restored_task.goal, ObsGoal)
+    assert isinstance(original_task.goal, ObsGoal)
+    np.testing.assert_array_equal(
+        restored_task.goal.obs[Modality.VISUAL], original_task.goal.obs[Modality.VISUAL]
+    )

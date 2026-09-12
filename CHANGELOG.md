@@ -8,6 +8,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- `TaskSpec.goal` carries the agent's `ObsGoal` or `TextGoal` directly. Observation
+  dictionaries use the shared `Modality` enum across environments, trajectories,
+  goals, and preprocessing; saved files store string values and restore enum keys.
+  Goal and modality types import without Torch or simulators. Task files record the
+  goal format, while existing version-2 observation tasks remain readable.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
   `AgentEnv`, with three verbs — `reset(seed, state)`, `step(actions) ->
   (frames, states)`, `evaluate(state, task) -> EvalResult` — plus

@@ -18,6 +18,7 @@ from jepa_agent.envs.pointmaze.env import (
     U_MAZE_EVAL,
     PointMazeEnv,
 )
+from jepa_agent.modalities import Modality
 
 SUCCESS_DIST = 0.5
 
@@ -106,13 +107,13 @@ class PointMazeAgentEnv(AgentEnv):
         self.env.seed(seed)
         self.env.set_init_state(state)
         obs, state = self.env.reset()
-        return dict(obs), np.asarray(state)
+        return {Modality(key): value for key, value in obs.items()}, np.asarray(state)
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         obses, states = [], []
         for action in np.asarray(actions):
             obs, _reward, _done, info = self.env.step(action)
-            obses.append(dict(obs))
+            obses.append({Modality(key): value for key, value in obs.items()})
             states.append(np.asarray(info["state"]))
         return stack_obs_dicts(obses), np.stack(states)
 

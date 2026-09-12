@@ -9,6 +9,7 @@ from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.pusht import PushTAgentEnv
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.envs.vector_async import AsyncVectorAgentEnv
+from jepa_agent.modalities import Modality
 
 pytestmark = pytest.mark.env
 
@@ -44,12 +45,12 @@ def test_sync_batched_shapes(sync_env):
     goals = sync_env.sample_random_goal_state(SEEDS, inits)
     assert inits.shape == (N, 7) and goals.shape == (N, 7)
     obses, states = sync_env.reset(SEEDS, inits)
-    assert obses["visual"].shape == (N, RENDER, RENDER, 3)
+    assert obses[Modality.VISUAL].shape == (N, RENDER, RENDER, 3)
     assert states.shape == (N, 7)
 
     actions = np.zeros((N, 4, 2))
     obses, stepped = sync_env.step(actions)
-    assert obses["visual"].shape == (N, 4, RENDER, RENDER, 3)
+    assert obses[Modality.VISUAL].shape == (N, 4, RENDER, RENDER, 3)
     assert stepped.shape == (N, 4, 7)
 
     result = sync_env.evaluate(states, goals)  # (N, S) -> (N,)
@@ -72,7 +73,7 @@ def test_sub_env_is_agent_env(sync_env):
     assert isinstance(sub, AgentEnv)
     sub.reset(seed=4, state=sub.sample_random_start_state(seed=4))
     obses, _states = sub.step(np.zeros((3, 2)))
-    assert obses["visual"].shape == (3, RENDER, RENDER, 3)
+    assert obses[Modality.VISUAL].shape == (3, RENDER, RENDER, 3)
 
 
 def test_async_sub_env_unsupported(async_env):
@@ -99,7 +100,7 @@ def test_async_equals_sync(sync_env, async_env):
     obs_s, states_s = sync_env.step(actions)
     obs_a, states_a = async_env.step(actions)
     assert np.array_equal(states_s, states_a)
-    assert np.array_equal(obs_s["visual"], obs_a["visual"])
+    assert np.array_equal(obs_s[Modality.VISUAL], obs_a[Modality.VISUAL])
 
     eval_s = sync_env.evaluate(states_s[:, -1], goals)
     eval_a = async_env.evaluate(states_a[:, -1], goals)

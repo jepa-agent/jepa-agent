@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from jepa_agent._serialization import numeric_array, plain_metadata
+from jepa_agent.modalities import Modality, ObsDict
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -22,7 +23,7 @@ class Trajectory:
     reading a trajectory never requires an environment config or simulator.
     """
 
-    observations: dict[str, np.ndarray]
+    observations: ObsDict
     actions: np.ndarray
     states: np.ndarray | None = None
     params: dict[str, Any] = field(default_factory=dict)
@@ -34,7 +35,7 @@ class Trajectory:
         object.__setattr__(self, "actions", actions)
         frames = len(actions) + 1
         observations = {
-            key: numeric_array(value, name=f"observations.{key}")
+            Modality(key): numeric_array(value, name=f"observations.{key}")
             for key, value in self.observations.items()
         }
         if not observations or any(value.shape[:1] != (frames,) for value in observations.values()):
@@ -62,7 +63,9 @@ class Trajectory:
 
     def save(self, path: str | Path) -> None:
         """Save a versioned numeric NPZ; no goals, env instances, or pickle."""
-        arrays: dict[str, Any] = {f"obs.{key}": value for key, value in self.observations.items()}
+        arrays: dict[str, Any] = {
+            f"obs.{key.value}": value for key, value in self.observations.items()
+        }
         arrays["actions"] = self.actions
         if self.states is not None:
             arrays["states"] = self.states
@@ -76,7 +79,7 @@ class Trajectory:
                 raise ValueError(f"Unsupported trajectory format in {path}")
             return cls(
                 observations={
-                    key.removeprefix("obs."): data[key]
+                    Modality(key.removeprefix("obs.")): data[key]
                     for key in data.files
                     if key.startswith("obs.")
                 },

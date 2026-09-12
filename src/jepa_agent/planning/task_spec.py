@@ -11,7 +11,8 @@ import numpy as np
 from jepa_agent._serialization import file_digest, numeric_array, plain_metadata
 from jepa_agent.data.trajectory import Trajectory
 from jepa_agent.envs.config import EnvConfig
-from jepa_agent.envs.core import ObsDict
+from jepa_agent.goals import Goal, ObsGoal, TextGoal
+from jepa_agent.modalities import Modality
 
 _OBS_G_PREFIX = "obs_g."
 
@@ -30,7 +31,7 @@ class TaskSpec:
     state_0: np.ndarray
     state_g: np.ndarray
     params: list[dict[str, Any]]
-    obs_g: ObsDict
+    goal: Goal
     goal_H: int
     seeds: list[int]
     demonstrations: list[Trajectory] | None = None
@@ -48,11 +49,10 @@ class TaskSpec:
             raise ValueError("Task goal_H must be positive")
         self.params = plain_metadata(self.params)
         self.seeds = plain_metadata(self.seeds)
-        self.obs_g = {
-            key: numeric_array(value, name=f"obs_g.{key}") for key, value in self.obs_g.items()
-        }
-        if not self.obs_g or any(value.shape[:2] != (batch, 1) for value in self.obs_g.values()):
-            raise ValueError("Goal observations must have leading shape (B, 1)")
+        if isinstance(self.goal, ObsGoal) and any(
+            len(value) != batch for value in self.goal.obs.values()
+        ):
+            raise ValueError("Goal observations must match the task batch size")
         if self.demonstrations is not None and (
             len(self.demonstrations) != batch
             or any(len(traj.actions) != self.goal_H for traj in self.demonstrations)
@@ -106,10 +106,12 @@ class TaskSpec:
             state_0=np.stack([state[0] for state in states]),
             state_g=np.stack([state[-1] for state in states]),
             params=[traj.params for traj in selected],
-            obs_g={
-                key: np.stack([traj.observations[key][-1:] for traj in selected])
-                for key in selected[0].observations
-            },
+            goal=ObsGoal(
+                obs={
+                    key: np.stack([traj.observations[key][-1:] for traj in selected])
+                    for key in selected[0].observations
+                }
+            ),
             goal_H=len(selected[0].actions),
             seeds=list(seeds),
             demonstrations=selected,
@@ -122,12 +124,21 @@ class TaskSpec:
         referenced by path and content hash. Otherwise only the task NPZ and
         environment YAML are needed; no dataset or intermediate actions.
         """
+        arrays: dict[str, Any] = {"state_0": self.state_0, "state_g": self.state_g}
+        if isinstance(self.goal, ObsGoal):
+            goal_meta = {"type": "obs"}
+            arrays |= {_OBS_G_PREFIX + key.value: value for key, value in self.goal.obs.items()}
+        elif isinstance(self.goal, TextGoal):
+            goal_meta = {"type": "text", "text": self.goal.text}
+        else:
+            raise TypeError(f"Cannot serialize goal format {type(self.goal).__name__}")
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         env_path = path.parent / f"env-{self.environment.digest}.yaml"
         self.environment.save(env_path)
         meta: dict[str, Any] = {
-            "version": 2,
+            "version": 3,
+            "goal": goal_meta,
             "environment": {"path": env_path.name, "sha256": self.environment.digest},
             "goal_H": self.goal_H,
             "params": self.params,
@@ -147,8 +158,6 @@ class TaskSpec:
                     }
                 )
             meta["demonstrations"] = references
-        arrays: dict[str, Any] = {"state_0": self.state_0, "state_g": self.state_g}
-        arrays |= {_OBS_G_PREFIX + key: value for key, value in self.obs_g.items()}
         np.savez(path, meta=json.dumps(meta), **arrays)
 
     @classmethod
@@ -167,8 +176,22 @@ class TaskSpec:
         path = Path(path)
         with np.load(path, allow_pickle=False) as data:
             meta = json.loads(str(data["meta"]))
-            if meta.get("version") != 2:
+            if meta.get("version") not in (2, 3):
                 raise ValueError("Task spec lacks a versioned environment config; regenerate it")
+            goal_meta = {"type": "obs"} if meta["version"] == 2 else meta["goal"]
+            goal: Goal
+            if goal_meta["type"] == "obs":
+                goal = ObsGoal(
+                    obs={
+                        Modality(key.removeprefix(_OBS_G_PREFIX)): data[key]
+                        for key in data.files
+                        if key.startswith(_OBS_G_PREFIX)
+                    }
+                )
+            elif goal_meta["type"] == "text":
+                goal = TextGoal(text=goal_meta["text"])
+            else:
+                raise ValueError(f"Unknown saved goal format {goal_meta['type']!r}")
             reference = meta["environment"]
             saved_env = EnvConfig.load(path.parent / reference["path"])
             if saved_env.digest != reference["sha256"]:
@@ -192,11 +215,7 @@ class TaskSpec:
                 state_g=data["state_g"],
                 params=meta["params"],
                 seeds=meta["seeds"],
-                obs_g={
-                    key.removeprefix(_OBS_G_PREFIX): data[key]
-                    for key in data.files
-                    if key.startswith(_OBS_G_PREFIX)
-                },
+                goal=goal,
                 goal_H=int(meta["goal_H"]),
                 demonstrations=demonstrations,
             )

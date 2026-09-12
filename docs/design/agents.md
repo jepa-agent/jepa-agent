@@ -69,7 +69,7 @@ must agree exactly).
    tasks and is the seam: it scores every state of a block with `evaluate` and
    hands the agent only frames and per-env-step `success` verdicts. States and
    tasks never reach the agent; metrics are recorded in the episode's ledger.
-4. **Goals are format-open, at both seams.** Agent-side, `Goal` variants
+4. **Goals are format-open, at both seams.** Agent-side, `Goal` variants in `goals.py`
    are frozen dataclasses (`ObsGoal`, `TextGoal`, ...) and an agent raises
    `TypeError` on formats it doesn't accept; `Goal.select(episode_idx)`
    yields the goal for the episodes in view (batched formats index
@@ -231,6 +231,25 @@ memo) indexes it by `episode.episode_idx`, sizing it by `episode.batch_size`.
 
 ### Context and goals: the planner seam
 
+Task preparation puts an `ObsGoal` in `task.goal`. Its raw NumPy arrays use
+`Modality` keys and retain a single goal frame per episode:
+
+```python
+from jepa_agent.goals import ObsGoal
+from jepa_agent.modalities import Modality
+
+goal = ObsGoal(obs={
+    Modality.VISUAL: goal_images,     # (B, 1, H, W, 3), raw pixels
+    Modality.PROPRIO: goal_proprio,   # (B, 1, P), raw proprioception
+})
+```
+
+`TaskSpec(..., goal=goal)` stores this value. The session forwards `task.goal`
+to `run_episode`, which calls `agent.reset(goal)`. The agent passes the goal
+to its planner; preprocessing and encoding happen there. For per-sample runs
+and shrinking active batches, `goal.select(episode_idx)` selects the same
+episode rows across all modalities.
+
 ```python
 @dataclass(frozen=True)
 class Context:                      # observable history, fs stride
@@ -334,11 +353,11 @@ class Feedback:                         # one executed block as a transition rec
 
 ```python
 # eval layer (session): tasks.py samples the tasks, then defines the episode
-tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, state_g, params, obs_g
+tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, state_g, params, goal
 obs_0, _ = env.reset(eval_seed, tasks.state_0, tasks.params)
 # the episode — AFTER task prep (task sampling may park the sim elsewhere)
 episode = run_episode(
-    agent, env, obs_0, ObsGoal(tasks.obs_g), spec, tasks=tasks.state_g, max_replans=max_replans
+    agent, env, obs_0, tasks.goal, spec, tasks=tasks.state_g, max_replans=max_replans
 )  # eval budget (paper: 20) —
 #   may exceed goal_H env steps
 ```

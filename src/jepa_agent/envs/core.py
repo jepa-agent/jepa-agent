@@ -14,9 +14,8 @@ from typing import Any
 
 import numpy as np
 
-ObsDict = dict[str, np.ndarray]
-"""Observation dict (e.g. {"visual": ..., "proprio": ...}). Single-frame when returned
-by ``reset``; stacked along a leading time axis by ``step``."""
+from jepa_agent.modalities import Modality
+from jepa_agent.modalities import ObsDict as ObsDict
 
 
 @dataclass(frozen=True)
@@ -112,11 +111,11 @@ class AgentEnv(ABC):
         """Release simulator resources; a no-op unless overridden."""
 
 
-def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
+def stack_obs_dicts(dcts: Sequence[Mapping[Modality, np.ndarray]]) -> ObsDict:
     """Stack per-step obs dicts into one dict of (T, ...) arrays.
 
     Keys are taken from the first dict and must be present in all of them.
     """
     if not dcts:
         raise ValueError("cannot stack an empty sequence of obs dicts")
-    return {key: np.stack([np.asarray(dct[key]) for dct in dcts]) for key in dcts[0]}
+    return {Modality(key): np.stack([np.asarray(dct[key]) for dct in dcts]) for key in dcts[0]}

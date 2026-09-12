@@ -17,6 +17,7 @@ import planning_helpers as ph  # noqa: E402
 from jepa_agent.envs.config import EnvConfig  # noqa: E402
 from jepa_agent.envs.corruption import CorruptionWrapper  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
+from jepa_agent.modalities import Modality  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
 from jepa_agent.planning.session import PlanningSession  # noqa: E402
 
@@ -233,7 +234,7 @@ class NoisyRecordingEnv(CorruptionWrapper):
 
     def __init__(self):
         super().__init__(ph.DummyAgentEnv(), corruption="snp5", seed=None)
-        self.reset_obs: list[dict[str, np.ndarray]] = []
+        self.reset_obs: list[dict[Modality, np.ndarray]] = []
 
     def reset(self, seed, state, **params):
         obs, state_0 = super().reset(seed, state, **params)
@@ -268,12 +269,12 @@ def test_episode_starts_from_the_frame_the_live_env_emitted(tmp_path, monkeypatc
         rows = range(N_EVALS) if not per_sample else [i]
         for row, member in zip(rows, [env.envs[r] for r in rows], strict=True):
             assert isinstance(member, NoisyRecordingEnv)
-            first = episode.observed["visual"][row if not per_sample else 0, 0]
+            first = episode.observed[Modality.VISUAL][row if not per_sample else 0, 0]
             source_render, episode_render = (
                 member.reset_obs
             )  # the source's reset, then the episode's
-            assert np.array_equal(first, episode_render["visual"])
-            assert not np.array_equal(first, source_render["visual"])
+            assert np.array_equal(first, episode_render[Modality.VISUAL])
+            assert not np.array_equal(first, source_render[Modality.VISUAL])
     env.close()
 
 

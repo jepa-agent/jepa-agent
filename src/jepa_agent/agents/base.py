@@ -23,43 +23,14 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
-import numpy as np
 import torch
 
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation
 from jepa_agent.agents.episode import EpisodeView
 from jepa_agent.envs.core import Feedback, ObsDict
-
-
-class Goal:
-    """Marker base for goal formats. Goals are format-open: a new format is a
-    new frozen dataclass, never a protocol change. Agents declare which
-    formats they accept by raising ``TypeError`` on the rest (mirroring envs
-    rejecting unsupported shift axes)."""
-
-    def select(self, episode_idx: np.ndarray) -> "Goal":
-        """The goal for a subset of the batch (the episodes in view at ``act``).
-        Batch-free goals — one instruction shared by every episode — are their
-        own selection; batched formats override to index themselves."""
-        return self
-
-
-@dataclass(frozen=True)
-class ObsGoal(Goal):
-    """Reach a state that looks like ``obs`` — the classic goal observation,
-    ``(B, 1, ...)`` per key."""
-
-    obs: ObsDict
-
-    def select(self, episode_idx: np.ndarray) -> "ObsGoal":
-        return ObsGoal({key: np.asarray(val)[episode_idx] for key, val in self.obs.items()})
-
-
-@dataclass(frozen=True)
-class TextGoal(Goal):
-    """A natural-language instruction, for language-conditioned agents."""
-
-    text: str
+from jepa_agent.goals import Goal
+from jepa_agent.goals import ObsGoal as ObsGoal
+from jepa_agent.goals import TextGoal as TextGoal
 
 
 @dataclass(frozen=True)

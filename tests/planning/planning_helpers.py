@@ -49,7 +49,7 @@ class DummyAgentEnv(AgentEnv):
         visual = np.zeros((RENDER, RENDER, 3), dtype=np.uint8)
         pixel = np.clip(self._pos * 10 + 128, 0, 255).astype(np.uint8)
         visual[0, 0, :STATE_DIM] = pixel
-        return {"visual": visual, "proprio": self._pos.astype(np.float32)}
+        return {Modality.VISUAL: visual, Modality.PROPRIO: self._pos.astype(np.float32)}
 
     def sample_random_start_state(self, seed, **params):
         return np.random.RandomState(seed).uniform(-1, 1, STATE_DIM)
@@ -99,10 +99,10 @@ class LinearWorldModel(nn.Module):
         self.num_pred = 1
 
     def encode(self, obs):
-        return obs["proprio"].unsqueeze(2)  # (b, t, 1, STATE_DIM)
+        return obs[Modality.PROPRIO].unsqueeze(2)  # (b, t, 1, STATE_DIM)
 
     def rollout(self, obs_0, act):
-        p0 = obs_0["proprio"][:, -1]  # (b, 2)
+        p0 = obs_0[Modality.PROPRIO][:, -1]  # (b, 2)
         steps = torch.cumsum(act, dim=1)
         traj = torch.cat([p0.unsqueeze(1), p0.unsqueeze(1) + steps], dim=1)  # (b, T+1, 2)
         return traj.unsqueeze(2)
@@ -201,8 +201,8 @@ class ScriptedSubPlanner(BasePlanner):
                 "step": step,
             }
         )
-        cur = torch.as_tensor(np.asarray(obs_0["proprio"]), dtype=torch.float32)[:, -1]
-        goal_p = torch.as_tensor(np.asarray(obs_g["proprio"]), dtype=torch.float32)[:, -1]
+        cur = torch.as_tensor(np.asarray(obs_0[Modality.PROPRIO]), dtype=torch.float32)[:, -1]
+        goal_p = torch.as_tensor(np.asarray(obs_g[Modality.PROPRIO]), dtype=torch.float32)[:, -1]
         delta = goal_p - cur
         first = torch.clamp(delta, -self.max_step, self.max_step)
         if self.push_when_done:
@@ -219,7 +219,7 @@ class DummyDset:
     plus get_seq_length (used for the cheap length check)."""
 
     def get_seq_length(self, idx):
-        return self[idx][0]["visual"].shape[0]
+        return self[idx][0][Modality.VISUAL].shape[0]
 
     def __init__(self, n_traj=4, traj_len=10, seed=0):
         g = torch.Generator().manual_seed(seed)
@@ -239,8 +239,8 @@ class DummyDset:
             # pad the action sequence to traj_len like real trajectory datasets
             actions = torch.cat([actions, torch.zeros(1, STATE_DIM)])
             obs = {
-                "visual": torch.zeros(traj_len, 3, RENDER, RENDER),
-                "proprio": states.clone(),
+                Modality.VISUAL: torch.zeros(traj_len, 3, RENDER, RENDER),
+                Modality.PROPRIO: states.clone(),
             }
             self._trajs.append((obs, actions, states, {"shape": f"shape_{i}"}))
 

@@ -7,6 +7,7 @@ import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pusht.env import PushTEnv
+from jepa_agent.modalities import Modality
 
 
 class _Default(Enum):
@@ -150,12 +151,12 @@ class PushTAgentEnv(AgentEnv):
         self.sim.seed(seed)
         self.sim.reset_to_state = state
         obs, info = self.sim.reset()
-        return obs, info["state"]
+        return {Modality(key): value for key, value in obs.items()}, info["state"]
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         obses, states = [], []
         for action in actions:
             obs, _reward, _terminated, _truncated, info = self.sim.step(action)
-            obses.append(obs)
+            obses.append({Modality(key): value for key, value in obs.items()})
             states.append(np.asarray(info["state"]))
         return stack_obs_dicts(obses), np.stack(states)

@@ -15,10 +15,10 @@ state meet; it is also the only thing that builds a `Feedback` and the only
 record of what happened. Nothing is ever re-executed.
 
 ```
- dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, state_g, params, obs_g)
+ dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, state_g, params, goal)
                                                                  │
  session   env.reset(seeds, state_0, params)
-           run_episode(agent, env, obs_0, ObsGoal(obs_g), spec, tasks=state_g) ▼
+           run_episode(agent, env, obs_0, task.goal, spec, tasks=state_g)     ▼
            ┌────────────────── BatchEpisode.step — the seam ────────────────────────────┐
            │ agent.act(view) ─► actions ─► spec.to_env ─► env.step ─► obses (B,T,…), states (B,T,S)
            │                                       env.evaluate(states, tasks) ─► success, metrics (B,T)
@@ -29,7 +29,7 @@ record of what happened. Nothing is ever re-executed.
 
 ```python
 # envs/core.py — numpy only; torch never crosses
-ObsDict = dict[str, np.ndarray]                # keys are the env's (e.g. "visual", "proprio")
+ObsDict = dict[Modality, np.ndarray]           # Modality.VISUAL / Modality.PROPRIO
 
 @dataclass(frozen=True)
 class EvalResult:  success: bool; metrics: dict[str, float]
@@ -104,7 +104,7 @@ class BatchEpisode:
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
 
 # planning (planning/tasks.py)
-TaskSpec(environment, state_0, state_g, params, obs_g, goal_H, seeds)   # data: the states are privileged, obs_g is the goal as shown
+TaskSpec(environment, state_0, state_g, params, goal, goal_H, seeds)    # states are privileged; goal is shown to the agent
   save(path) / load(path, environment=None)                            # endpoint NPZ + shared environment YAML; optional exact config assertion
 data:      dset[i] -> (obs, act, state, params)                            # the fourth element is the env's reset params
 task sources (TASK_SOURCES; a new suite = one new entry)
@@ -112,7 +112,7 @@ task sources (TASK_SOURCES; a new suite = one new entry)
   random_state:  state_0 = env.sample_random_start_state(seeds, params); state_g = env.sample_random_goal_state(seeds, state_0, params); obs_g = env.reset(...)
   trajectories:  TaskSpec.from_trajectories(environment=..., trajectories=..., starts=..., goals=..., seeds=...)
   file:          TaskSpec.load(task_spec_path)  # restore environment and seeds before constructing the runtime
-session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, ObsGoal(obs_g), spec, tasks=state_g)
+session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, task.goal, spec, tasks=state_g)
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
 report (planning/report.py)
   summarize(episode) -> {"success_rate", "mean_<metric>"}     # metrics at the reach block's end, else the last executed step
@@ -120,6 +120,13 @@ report (planning/report.py)
 ```
 
 ## Environment configs, trajectories, and tasks
+
+`TaskSpec.goal` is the value passed to `agent.reset`: an `ObsGoal` for recorded
+or sampled target observations, or a `TextGoal` for an instruction. The current
+JEPA planner accepts `ObsGoal`. Goal arrays use `Modality` enum keys in memory;
+files store the enum's string values and restore enum keys when loaded.
+`goals.py` and `modalities.py` require no Torch or simulator imports. Version-3
+task files record the goal format; existing version-2 observation tasks still load.
 
 `EnvConfig` (`envs/config.py`) reuses the existing `env.name` / `env.kwargs`
 schema and adds sensor corruption name, level, and seed. It has no model,

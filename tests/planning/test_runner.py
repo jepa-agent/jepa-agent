@@ -11,6 +11,8 @@ pytest.importorskip("imageio")
 from omegaconf import OmegaConf
 
 from jepa_agent.envs.config import EnvConfig
+from jepa_agent.goals import ObsGoal
+from jepa_agent.modalities import Modality
 from jepa_agent.planning.runner import load_task_environment
 from jepa_agent.planning.tasks import TaskSpec
 
@@ -21,7 +23,7 @@ def save_task(path, environment):
         state_0=np.zeros((2, 2)),
         state_g=np.ones((2, 2)),
         params=[{}, {}],
-        obs_g={"proprio": np.ones((2, 1, 2))},
+        goal=ObsGoal(obs={Modality.PROPRIO: np.ones((2, 1, 2))}),
         goal_H=3,
         seeds=[123, 456],
     ).save(path)

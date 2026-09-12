@@ -268,12 +268,12 @@ class BatchEpisode:
         if self.frames is not None:
             for key, buf in self.frames.items():
                 buf[:, env_cursor + 1 : env_cursor + 1 + num_env] = obs[key][:, 1:]
-        for key, values in verdicts.items():
-            if key == "success":
+        for metric, values in verdicts.items():
+            if metric == "success":
                 continue
-            if key not in self.metrics:
-                self.metrics[key] = np.full((self.batch_size, self.budget_env_steps), np.nan)
-            self.metrics[key][:, env_cursor : env_cursor + num_env] = values
+            if metric not in self.metrics:
+                self.metrics[metric] = np.full((self.batch_size, self.budget_env_steps), np.nan)
+            self.metrics[metric][:, env_cursor : env_cursor + num_env] = values
         success = np.asarray(verdicts["success"], dtype=bool)  # (B, num_env) per env step
         reached = success.any(axis=1)
         newly_done = reached & ~self.done

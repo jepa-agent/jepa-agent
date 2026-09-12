@@ -59,7 +59,7 @@ def _imagine(
         return wm.rollout(obs_0=trans, act=episode.executed.to(device))
 
 
-def _encode_visual(wm: Any, obs: dict[str, torch.Tensor]) -> torch.Tensor:
+def _encode_visual(wm: Any, obs: dict[Modality, torch.Tensor]) -> torch.Tensor:
     """The visual stream of the encoder's latent for ``obs``."""
     return wm.encoder.split(wm.encode(obs))[Modality.VISUAL]
 
@@ -152,9 +152,9 @@ def save_video(
     stop_env = np.where(np.isfinite(reach), reach, episode.num_env_steps)
     # decoder frames exist at the fs stride: stop at the frame containing the reach
     i_visuals = _mask_after(i_visuals, np.ceil(stop_env / frameskip) + 1)
-    e_visuals = preprocessor.transform_obs_visual(episode.env_frames["visual"][:n])
+    e_visuals = preprocessor.transform_obs_visual(episode.env_frames[Modality.VISUAL][:n])
     e_visuals = _mask_after(e_visuals, stop_env + 1)
-    goal_visual = preprocessor.transform_obs_visual(obs_g["visual"][:n])
+    goal_visual = preprocessor.transform_obs_visual(obs_g[Modality.VISUAL][:n])
     _plot_rollout_compare(
         e_visuals, i_visuals, goal_visual, episode.done[:n], frameskip, filename, tag_color
     )

@@ -277,13 +277,14 @@ class PlanningSession:
             / float(weights.sum())
             for key in keys
         }
-        if self.n_plot_samples > 0:
+        goal = self.task_spec.goal
+        if self.n_plot_samples > 0 and isinstance(goal, ObsGoal):
             if self.per_sample:
                 for i, episode in enumerate(episodes[: self.n_plot_samples]):
-                    obs_g = _slice_obs(self.task_spec.obs_g, i)
+                    obs_g = _slice_obs(goal.obs, i)
                     self._save_artifacts(episode, obs_g, f"output_final_s{i}")
             else:
-                self._save_artifacts(episodes[0], self.task_spec.obs_g, "output_final")
+                self._save_artifacts(episodes[0], goal.obs, "output_final")
         return logs
 
     def _save_artifacts(self, episode: BatchEpisode, obs_g: ObsDict, filename: str) -> None:
@@ -308,7 +309,7 @@ class PlanningSession:
             self.agent,
             self.env,
             _as_frame(obs_0),
-            ObsGoal(self.task_spec.obs_g),
+            self.task_spec.goal,
             self.spec,
             tasks=self.task_spec.state_g,
             max_replans=self.max_replans,
@@ -334,7 +335,7 @@ class PlanningSession:
                 self.agent,
                 env_i,
                 _as_frame(obs_0),
-                ObsGoal(_slice_obs(self.task_spec.obs_g, index)),
+                self.task_spec.goal.select(np.array([index])),
                 self.spec,
                 tasks=self.task_spec.state_g[index : index + 1],
                 max_replans=self.max_replans,
