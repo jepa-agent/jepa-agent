@@ -19,7 +19,7 @@ import copy
 import csv
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import hydra
@@ -33,6 +33,7 @@ from jepa_agent.agents.base import ObsGoal
 from jepa_agent.agents.episode import BatchEpisode, run_episode
 from jepa_agent.agents.planning_agent import PlannerAgent
 from jepa_agent.data.preprocessor import Preprocessor
+from jepa_agent.data.traj_dataset import TrajDataset
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.logging import NullRun, RunLogger
@@ -44,10 +45,6 @@ log = logging.getLogger(__name__)
 #: viz badge colors per agent arm
 _TAG_COLOR_ADAPTIVE = (214, 58, 46)  # red: test-time adaptation
 _TAG_COLOR_FROZEN = (44, 96, 206)  # blue: frozen model
-
-
-def _slice_obs(obs: ObsDict, index: int) -> ObsDict:
-    return {key: value[index : index + 1] for key, value in obs.items()}
 
 
 def _as_frame(obs: ObsDict) -> ObsDict:
@@ -125,7 +122,7 @@ class PlanningSession:
         self.task_spec = prepare_task_spec(
             self.task_source,
             TaskContext(
-                dset=self.dset,
+                dset=self.dset if isinstance(self.dset, TrajDataset) else None,
                 env=self.env,
                 env_name=self.env_name,
                 preprocessor=self.preprocessor,
@@ -252,14 +249,26 @@ class PlanningSession:
             / float(weights.sum())
             for key in keys
         }
+        goal = self.task_spec.goal
         if self.n_plot_samples > 0:
-            if self.per_sample:
+            if not isinstance(goal, ObsGoal):
+                log.info(
+                    "%s has no goal frame: skipping video/latent artifacts", type(goal).__name__
+                )
+            elif self.per_sample:
                 for i, episode in enumerate(episodes[: self.n_plot_samples]):
-                    obs_g = _slice_obs(self.task_spec.obs_g, i)
+                    obs_g = goal.select(np.array([i])).obs
                     self._save_artifacts(episode, obs_g, f"output_final_s{i}")
             else:
-                self._save_artifacts(episodes[0], self.task_spec.obs_g, "output_final")
+                self._save_artifacts(episodes[0], goal.obs, "output_final")
         return logs
+
+    @property
+    def tasks(self) -> Sequence[Any] | np.ndarray:
+        """What the env judges each episode against: the goal states, or one
+        ``None`` per episode when the env judges by itself."""
+        spec = self.task_spec
+        return spec.state_g if spec.state_g is not None else [None] * len(spec)
 
     def _save_artifacts(self, episode: BatchEpisode, obs_g: ObsDict, filename: str) -> None:
         common = dict(
@@ -283,9 +292,9 @@ class PlanningSession:
             self.agent,
             self.env,
             _as_frame(obs_0),
-            ObsGoal(self.task_spec.obs_g),
+            self.task_spec.goal,
             self.action_spec,
-            tasks=self.task_spec.state_g,
+            tasks=self.tasks,
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
         )
@@ -309,9 +318,9 @@ class PlanningSession:
                 self.agent,
                 env_i,
                 _as_frame(obs_0),
-                ObsGoal(_slice_obs(self.task_spec.obs_g, index)),
+                self.task_spec.goal.select(np.array([index])),
                 self.action_spec,
-                tasks=self.task_spec.state_g[index : index + 1],
+                tasks=self.tasks[index : index + 1],
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,
             )

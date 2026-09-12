@@ -126,7 +126,7 @@ def test_named_splits_resolve_through_manifest(collection):
         num_hist=2,
         num_pred=1,
     )
-    assert len(traj["train"]) == 4 and len(traj["valid"]) == 2  # type: ignore[arg-type]
+    assert len(traj["train"]) == 4 and len(traj["valid"]) == 2
     # val subset episode 0 is global episode 4
     _obs, _act, state, _ = traj["valid"][0]
     base = ManiSkillDataset("maniskill_pushcube", str(collection))

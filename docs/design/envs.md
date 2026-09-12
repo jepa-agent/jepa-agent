@@ -15,10 +15,10 @@ state meet; it is also the only thing that builds a `Feedback` and the only
 record of what happened. Nothing is ever re-executed.
 
 ```
- dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, state_g, params, obs_g)
+ dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, params, state_g, goal)
                                                                  │
  session   env.reset(seeds, state_0, params)
-           run_episode(agent, env, obs_0, ObsGoal(obs_g), action_spec, tasks=state_g) ▼
+           run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g)           ▼
            ┌────────────────── BatchEpisode.step — the seam ────────────────────────────┐
            │ agent.act(view) ─► actions ─► action_spec.to_env ─► env.step ─► obses (B,T,…), states (B,T,S)
            │                                       env.evaluate(states, tasks) ─► success, metrics (B,T)
@@ -104,14 +104,14 @@ class BatchEpisode:
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
 
 # planning (planning/tasks.py)
-TaskSpec(env_name, state_0, state_g, params, obs_g, goal_H, gt_actions)   # data: the states are privileged, obs_g is the goal as shown
+TaskSpec(env_name, state_0, params, state_g | None, goal: Goal, goal_H, gt_actions)   # B tasks, every field checked against B; state_g is what the env judges against, goal what the agent is shown
   save(path) / load(path, env_name)                                        # task_spec.npz — arrays + JSON meta, no pickle; another env's spec is refused
 data:      dset[i] -> (obs, act, state, params)                            # the fourth element is the env's reset params
 task sources (TASK_SOURCES; a new suite = one new entry)
-  replay (dset, random_action, segments):  env.reset(seeds, state_0, params); obses, states = env.step(actions); state_g, obs_g = the last
-  random_state:  state_0 = env.sample_random_start_state(seeds); state_g = env.sample_random_goal_state(seeds, state_0); obs_g = env.reset(...)
+  replay (dset, random_action, segments):  env.reset(seeds, state_0, params); obses, states = env.step(actions); state_g = the last state, goal = ObsGoal(the last frame)
+  random_state:  state_0 = env.sample_random_start_state(seeds); state_g = env.sample_random_goal_state(seeds, state_0); goal = ObsGoal(env.reset(...))
   file:          TaskSpec.load(task_spec_path, env_name)
-session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, ObsGoal(obs_g), action_spec, tasks=state_g)
+session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g)   # tasks = [None] * B if state_g is None
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
 report (planning/report.py)
   summarize(episode) -> {"success_rate", "mean_<metric>"}     # metrics at the reach block's end, else the last executed step

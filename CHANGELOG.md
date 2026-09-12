@@ -30,9 +30,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   agent `Feedback(obs, success, executed, episode_idx)`, all four fields
   required. Goal-free episodes (all-False verdicts) no longer exist.
 - **`PlanTargets` is `TaskSpec`, and a task is data.** `TaskSpec(env_name,
-  state_0, state_g, params, obs_g, goal_H, gt_actions)`: privileged start and
-  goal states, per-episode env knobs, and the goal as the agent sees it; no
-  start observation (the episode starts from its own reset's frame). It is
+  state_0, params, state_g, goal, goal_H, gt_actions)` holds the B tasks a run
+  is scored on: start states and per-episode env knobs, `state_g` as what the
+  env judges against (`None` for an env that judges by itself), and `goal` as
+  what the agent is shown (an `ObsGoal`; a `TextGoal` saves and loads too); no
+  start observation (the episode starts from its own reset's frame). Every
+  field is checked against one B at construction, `len(spec)` is B, and
+  `prepare_task_spec` checks B against `n_evals`, the seeds, and the vector
+  env; a segments file with fewer than `n_evals` segments raises instead of
+  shrinking the batch. `TaskContext.dset` is a `TrajDataset` or `None`. It is
   saved as `task_spec.npz` (arrays plus JSON meta, no pickle) and `load(path,
   env_name)` refuses another env's spec. Task sources are `TASK_SOURCES` /
   `prepare_task_spec(task_source, TaskContext)`; the config keys are

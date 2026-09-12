@@ -334,14 +334,14 @@ class Feedback:                         # one executed block as a transition rec
 
 ```python
 # eval layer (session): tasks.py samples the tasks, then defines the episode
-tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, state_g, params, obs_g
+tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, params, state_g, goal
 obs_0, _ = env.reset(eval_seed, tasks.state_0, tasks.params)
 # the episode — AFTER task prep (task sampling may park the sim elsewhere)
 episode = run_episode(
     agent,
     env,
     obs_0,
-    ObsGoal(tasks.obs_g),
+    tasks.goal,
     action_spec,
     tasks=tasks.state_g,
     max_replans=max_replans,
