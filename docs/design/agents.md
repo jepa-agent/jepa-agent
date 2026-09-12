@@ -10,7 +10,7 @@ directly; test-time adaptation is the agent's learning step. The evaluation
 layer calls the driver and summarizes the episode.
 
 ```
-eval layer   tasks.py (TaskSpec) ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g, budget)
+eval layer   tasks.py (TaskSpec) ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, action_spec, eval_goals=state_g, budget)
                                           │
 agents          reset ─► [ agent.act(episode.active) ─► episode.step ─► agent.adapt ]* ─► BatchEpisode
                                                            │  scatter live episodes (others: no-op) · to_env · env.step · env.evaluate · record
@@ -44,7 +44,7 @@ finished row can never receive a planned action; `adapt` learns from the
 resulting transition. Planning cost is therefore proportional to the number
 of live episodes per replan rather than `max_replans × B`
 (`projects/planning_optimization/active_set_planning.md` has the benchmark).
-The caller resets the env first, hands the episode its `tasks`, and supplies the budget as `max_replans`
+The caller resets the env first, hands the episode its `eval_goals`, and supplies the budget as `max_replans`
 and/or `max_env_steps` (a whole number of replans; given together, the two
 must agree exactly).
 
@@ -65,15 +65,15 @@ must agree exactly).
    convention — and is not in the view at all.
 3. **Privilege stays behind the episode.** The env restores the world
    (`reset`), advances it (`step` returns frames and states), and judges one
-   state under one task (`evaluate(state, task)`, pure). The episode holds the
-   tasks and is the seam: it scores every state of a block with `evaluate` and
+   state against one goal (`evaluate(state, goal)`, pure). The episode holds the
+   evaluation goals and is the seam: it scores every state of a block with `evaluate` and
    hands the agent only frames and per-env-step `success` verdicts. States and
-   tasks never reach the agent; metrics are recorded in the episode's ledger.
+   evaluation goals never reach the agent; metrics are recorded in the episode's ledger.
 4. **Goals are format-open, at both seams.** Agent-side, `Goal` variants in `goals.py`
    are frozen dataclasses (`ObsGoal`, `TextGoal`, ...) and an agent raises
    `TypeError` on formats it doesn't accept; `Goal.select(episode_idx)`
    yields the goal for the episodes in view (batched formats index
-   themselves, batch-free ones are shared). Env-side, the task is a value the
+   themselves, batch-free ones are shared). Env-side, the goal is a value the
    episode passes to `evaluate`: a privileged goal state here, `None` for an
    env whose task lives in the world, an instruction or image later.
 
@@ -117,7 +117,7 @@ scatters only the live episodes' actions — so there is no separate masking hel
 
 ```python
 class BatchEpisode:                     # the episode in progress: env + action_spec + budget + ledger
-    env, action_spec, tasks                    # the reset env, the currency converter, one task per episode
+    env, action_spec, eval_goals                    # the reset env, the currency converter, one evaluation goal per episode
     budget_replans, budget_fs_actions, budget_env_steps
     actions: Tensor                     # (B, budget_fs_actions, action_dim),
                                         #   preallocated, cursor-written per replan —
@@ -305,17 +305,17 @@ class NullAdaptation(Adaptation): ...   # both no-ops: "no adaptation", spelled 
 
 ## The env (`envs/core.py`, `envs/vector.py`)
 
-The env is world + task (design: [envs.md](envs.md)). It binds the goal and
-restores the world, advances the sim, and judges a state; it never sees the
-agent and never builds a `Feedback`.
+The env restores the world, advances the sim, and judges states against a
+supplied goal (design: [envs.md](envs.md)). The episode supplies that goal on
+each evaluation call. The env never sees the agent or builds a `Feedback`.
 
 ```python
 class AgentEnv(ABC):                    # numpy in, numpy out; remembers nothing about an episode
     def reset(seed, state, **knobs) -> (obs, state)   # restore the world under this
                                         #   episode's params (keyword-only, per env)
     def step(actions) -> (obses, states)              # INCREMENTAL: T frames, T states
-    def evaluate(state, task) -> EvalResult           # the pure criterion: state + task
-                                        #   in, verdict out; TypeError on a missing task
+    def evaluate(state, goal) -> EvalResult           # the pure criterion: state + goal
+                                        #   in, verdict out; TypeError on a missing goal
     def sample_random_start_state(seed), sample_random_goal_state(seed, start_state)   # opt-in
     def close()
 
@@ -336,7 +336,7 @@ class Feedback:                         # one executed block as a transition rec
 ```
 
 - The episode types its env as `VectorAgentEnv` and calls two things on it:
-  `step` and `evaluate(states, tasks)`, with the tasks it was given. The env steps forward once per replan, always for the
+  `step` and `evaluate(states, goals)`, with the evaluation goals it was given. The env steps forward once per replan, always for the
   full batch (finished episodes execute the no-op, so the ledger stays
   rectangular). Nothing is re-executed afterwards: metrics, videos, and latent
   dumps are read from the ledger (`planning/report.py`), so they describe the
@@ -357,7 +357,7 @@ tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, state_g, param
 obs_0, _ = env.reset(eval_seed, tasks.state_0, tasks.params)
 # the episode — AFTER task prep (task sampling may park the sim elsewhere)
 episode = run_episode(
-    agent, env, obs_0, tasks.goal, action_spec, tasks=tasks.state_g, max_replans=max_replans
+    agent, env, obs_0, tasks.goal, action_spec, eval_goals=tasks.state_g, max_replans=max_replans
 )  # eval budget (paper: 20) —
 #   may exceed goal_H env steps
 ```
@@ -367,7 +367,7 @@ episode = run_episode(
 - Batched evaluation: sample tasks (`planning/tasks.py`; sources `dset` /
   `random_action` / `random_state` / `file` / `segments`, objectives
   `last`/`all`/`staged` — registries, a new entry = a function + a config),
-  `env.reset` once, call `run_episode` once with the tasks, summarize
+  `env.reset` once, call `run_episode` once with their goals, summarize
   from the ledger (`final_eval/*` metrics, videos; `planning/report.py`).
 - Per-sample AdaJEPA protocol: a plain loop over batch-1 envs (`sub_env`) —
   fresh weights per trajectory fall out of `reset(goal)`; reports assemble

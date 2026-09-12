@@ -102,8 +102,8 @@ def test_async_equals_sync(sync_env, async_env):
     assert np.array_equal(states_s, states_a)
     assert np.array_equal(obs_s[Modality.VISUAL], obs_a[Modality.VISUAL])
 
-    eval_s = sync_env.evaluate(states_s[:, -1], goals)
-    eval_a = async_env.evaluate(states_a[:, -1], goals)
+    eval_s = sync_env.evaluate(states_s[:, -1], goals=goals)
+    eval_a = async_env.evaluate(states_a[:, -1], goals=goals)
     assert np.array_equal(eval_s["success"], eval_a["success"])
     assert np.allclose(eval_s["state_dist"], eval_a["state_dist"])
 

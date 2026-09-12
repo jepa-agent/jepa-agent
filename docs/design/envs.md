@@ -1,7 +1,7 @@
 # Environment API design
 
 How `jepa_agent.envs` exposes environments to the episode driver, the goal
-sources, and the reports: one small contract, tasks held by the episode,
+sources, and the reports: one small contract, evaluation goals held by the episode,
 success judged by the env and applied by the episode, and
 batched execution behind a matching vector contract. Sensor corruption lives at
 the env boundary, and vectorization is two implementations of one contract.
@@ -9,8 +9,8 @@ the env boundary, and vectorization is two implementations of one contract.
 ## Composition
 
 An env is a world plus a way to judge a state under a task, behind one
-contract; it remembers nothing about an episode. The episode holds the tasks,
-so `env.evaluate(states, tasks)` inside it is the only place a task and a live
+contract; it remembers nothing about an episode. The episode holds the evaluation goals,
+so `env.evaluate(states, goals)` inside it is the only place a goal and a live
 state meet; it is also the only thing that builds a `Feedback` and the only
 record of what happened. Nothing is ever re-executed.
 
@@ -18,10 +18,10 @@ record of what happened. Nothing is ever re-executed.
  dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, state_g, params, goal)
                                                                  │
  session   env.reset(seeds, state_0, params)
-           run_episode(agent, env, obs_0, task.goal, action_spec, tasks=state_g)     ▼
+           run_episode(agent, env, obs_0, task.goal, action_spec, eval_goals=state_g)     ▼
            ┌────────────────── BatchEpisode.step — the seam ────────────────────────────┐
            │ agent.act(view) ─► actions ─► action_spec.to_env ─► env.step ─► obses (B,T,…), states (B,T,S)
-           │                                       env.evaluate(states, tasks) ─► success, metrics (B,T)
+           │                                       env.evaluate(states, goals) ─► success, metrics (B,T)
            │ Feedback(obs=[last_obs | obses], success) ─► agent.adapt        states stay in here
            └────────────────────────────────────────────────────────────────────────────┘
  report    summarize(episode) ─► success_rate, metrics;  save_video(episode, obs_g, wm)   (reads the ledger)
@@ -44,7 +44,7 @@ class Feedback:                                # the agent's transition record; 
 class AgentEnv(ABC):                           # one env = world + task; every wrapper implements it directly
     def reset(self, seed: int, state: (S,)) -> (ObsDict, (S,))   # world: restore; per-episode knobs are keyword-only args, reverting to the constructor value when left out
     def step(self, actions: (T, A)) -> (ObsDict, (T, S))         # advance the live sim; T frames, T states
-    def evaluate(self, state: (S,), task) -> EvalResult          # the criterion, pure and sim-free: state + task in, verdict out; nothing remembered
+    def evaluate(self, state: (S,), goal) -> EvalResult          # the criterion, pure and sim-free: state + goal in, verdict out; nothing remembered
     def sample_random_start_state(self, seed, **params) -> (S,)                    # opt-in: a random start; raises where there is no start distribution
     def sample_random_goal_state(self, seed, start_state: (S,), **params) -> (S,)   # opt-in: a random goal for that start (tasks may couple the two)
     def close(self) -> None                                      # default: no-op
@@ -79,7 +79,7 @@ class VectorAgentEnv(ABC):
     num_envs: int
     def reset(self, seeds, states: (B, S), params: Sequence[Mapping] | None = None) -> (ObsDict, (B, S))
     def step(self, actions: (B, T, A)) -> (ObsDict (B, T, ...), (B, T, S))
-    def evaluate(self, states: (B, *, S), tasks) -> dict[str, np.ndarray]   # one task per member -> {"success": (B, *), <metric>: (B, *)}
+    def evaluate(self, states: (B, *, S), goals) -> dict[str, np.ndarray]   # one goal per member -> {"success": (B, *), <metric>: (B, *)}
     def sample_random_start_state(self, seeds, params=None) -> (B, S)
     def sample_random_goal_state(self, seeds, start_states: (B, S), params=None) -> (B, S)
     def sub_env(self, index: int) -> AgentEnv                            # one member env, for per-sample protocols
@@ -94,12 +94,12 @@ AsyncVectorAgentEnv(env_fns)     # gymnasium AsyncVectorEnv; the worker shim sli
 ```python
 # agents/episode.py — the seam and the record (docs/design/agents.md)
 class BatchEpisode:
-    def __init__(self, env: VectorAgentEnv, obs_0, action_spec, *, tasks, budget_replans, n_taken_fs_actions,
-                 keep_env_stride_frames=False)              # tasks: one per episode, held here, never shown to the agent
+    def __init__(self, env: VectorAgentEnv, obs_0, action_spec, *, eval_goals, budget_replans, n_taken_fs_actions,
+                 keep_env_stride_frames=False)              # eval_goals: one per episode, held here, never shown to the agent
     def step(self, actions: (n, k, A_fs), episode_idx=None) -> Feedback:
         full = scatter into (B, k, A_fs); finished episodes get the no-op
         obses, states = self.env.step(self.action_spec.to_env(full))
-        verdicts = self.env.evaluate(states, self.tasks)                 # the one place a task and a live state meet
+        verdicts = self.env.evaluate(states, self.eval_goals)                 # the one place a goal and a live state meet
         record actions, frames (fs stride; env stride if kept), metrics, sticky done, reach step
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
 
@@ -112,7 +112,7 @@ task sources (TASK_SOURCES; a new suite = one new entry)
   random_state:  state_0 = env.sample_random_start_state(seeds, params); state_g = env.sample_random_goal_state(seeds, state_0, params); obs_g = env.reset(...)
   trajectories:  TaskSpec.from_trajectories(environment=..., trajectories=..., starts=..., goals=..., seeds=...)
   file:          TaskSpec.load(task_spec_path)  # restore environment and seeds before constructing the runtime
-session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, task.goal, action_spec, tasks=state_g)
+session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, task.goal, action_spec, eval_goals=state_g)
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
 report (planning/report.py)
   summarize(episode) -> {"success_rate", "mean_<metric>"}     # metrics at the reach block's end, else the last executed step
@@ -120,6 +120,12 @@ report (planning/report.py)
 ```
 
 ## Environment configs, trajectories, and tasks
+
+The runtime receives goals directly: `agent.reset(goal)` and
+`env.evaluate(state, goal)`. The current environments score against a goal
+state; the agent receives its corresponding observations as `ObsGoal`.
+`TaskSpec` belongs to preparation and save/load; neither runtime interface
+takes that record.
 
 `TaskSpec.goal` is the value passed to `agent.reset`: an `ObsGoal` for recorded
 or sampled target observations, or a `TextGoal` for an instruction. The current
@@ -238,7 +244,7 @@ or exact restore. Each of those is per-env and either opt-in or absent.
 
 - **Numpy in, numpy out.** Torch stays above the env boundary;
   `Feedback.executed` is the one torch field, and the episode fills it.
-- **The task is a value, not env state.** `evaluate(state, task)` takes both
+- **The task is a value, not env state.** `evaluate(state, goal)` takes both
   and remembers neither, so no call's meaning depends on an earlier one; a
   replay that has no task (a task source replaying dataset actions) is `reset`
   then `step` with nothing to evaluate.

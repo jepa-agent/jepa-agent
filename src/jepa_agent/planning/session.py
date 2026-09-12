@@ -2,7 +2,7 @@
 and runs one planning evaluation.
 
 The session is the evaluation layer of docs/design/agents.md: it samples the
-task set, resets the env and hands the episode its tasks, calls the stateless
+task set, resets the env and hands the episode its evaluation goals, calls the stateless
 driver :func:`~jepa_agent.agents.episode.run_episode`, and summarizes the
 episodes from their ledgers (:mod:`jepa_agent.planning.report`) — per-replan
 records on disk, final metrics, plots, and videos. Nothing is re-executed.
@@ -311,7 +311,7 @@ class PlanningSession:
             _as_frame(obs_0),
             self.task_spec.goal,
             self.action_spec,
-            tasks=self.task_spec.state_g,
+            eval_goals=self.task_spec.state_g,
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
         )
@@ -337,7 +337,7 @@ class PlanningSession:
                 _as_frame(obs_0),
                 self.task_spec.goal.select(np.array([index])),
                 self.action_spec,
-                tasks=self.task_spec.state_g[index : index + 1],
+                eval_goals=self.task_spec.state_g[index : index + 1],
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,
             )

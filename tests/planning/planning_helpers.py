@@ -72,10 +72,10 @@ class DummyAgentEnv(AgentEnv):
             states.append(self._pos.copy())
         return stack_obs_dicts(obses), np.stack(states)
 
-    def evaluate(self, state, task):
-        if task is None:
+    def evaluate(self, state, goal):
+        if goal is None:
             raise TypeError("DummyAgentEnv.evaluate() judges a goal state; got None")
-        dist = float(np.linalg.norm(np.asarray(task, dtype=np.float64) - np.asarray(state)))
+        dist = float(np.linalg.norm(np.asarray(goal, dtype=np.float64) - np.asarray(state)))
         return EvalResult(success=dist < SUCCESS_DIST, metrics={"state_dist": dist})
 
 

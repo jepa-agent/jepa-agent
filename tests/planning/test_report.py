@@ -31,7 +31,7 @@ def make_episode(goal_states, keep_frames=False, budget_replans=3):
         env,
         obs_0,
         ph.make_action_spec(),
-        tasks=goals,
+        eval_goals=goals,
         budget_replans=budget_replans,
         n_taken_fs_actions=1,
         keep_env_stride_frames=keep_frames,

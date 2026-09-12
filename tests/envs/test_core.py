@@ -40,10 +40,10 @@ class ScriptedEnv(AgentEnv):
             states.append(self._state.copy())
         return {Modality.VISUAL: np.ones((len(actions), *OBS_SHAPE))}, np.stack(states)
 
-    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
-        if task is None:
+    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
+        if goal is None:
             raise TypeError("ScriptedEnv.evaluate() judges a goal state; got None")
-        dist = float(np.linalg.norm(np.asarray(task, dtype=np.float64) - state))
+        dist = float(np.linalg.norm(np.asarray(goal, dtype=np.float64) - state))
         return EvalResult(success=dist < 0.1, metrics={"state_dist": dist})
 
 
@@ -119,7 +119,7 @@ def test_step_is_incremental() -> None:
 def test_evaluate_scores_a_state_under_a_task() -> None:
     env = ScriptedEnv()
     goal = np.zeros(STATE_DIM)
-    result = env.evaluate(np.zeros(STATE_DIM), goal)
+    result = env.evaluate(np.zeros(STATE_DIM), goal=goal)
     assert result.success
     assert result.metrics["state_dist"] == 0.0
     assert not env.evaluate(np.ones(STATE_DIM), goal).success

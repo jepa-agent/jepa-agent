@@ -50,9 +50,9 @@ class _IndexedCalls(gymnasium.Env):
         return self._agent_env.step(actions[self._index])
 
     def evaluate_batched(
-        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+        self, states: np.ndarray, goals: Sequence[Any] | np.ndarray
     ) -> dict[str, np.ndarray]:
-        return evaluate_states(self._agent_env.evaluate, states[self._index], tasks[self._index])
+        return evaluate_states(self._agent_env.evaluate, states[self._index], goals[self._index])
 
     def sample_random_start_state_batched(
         self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]] | None
@@ -112,9 +112,9 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
         return stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
 
     def evaluate(
-        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+        self, states: np.ndarray, goals: Sequence[Any] | np.ndarray
     ) -> dict[str, np.ndarray]:
-        return stack_tree(self._call("evaluate_batched", np.asarray(states), list(tasks)))
+        return stack_tree(self._call("evaluate_batched", np.asarray(states), list(goals)))
 
     def sample_random_start_state(
         self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]] | None = None

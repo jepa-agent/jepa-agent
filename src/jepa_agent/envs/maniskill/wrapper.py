@@ -131,7 +131,7 @@ class ManiSkillAgentEnv(AgentEnv):
         obses: ObsDict = {Modality.VISUAL: np.stack(frames), Modality.PROPRIO: np.stack(proprios)}
         return obses, np.stack(states)
 
-    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
-        if task is None:
+    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
+        if goal is None:
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
-        return self._task.eval(np.asarray(task), np.asarray(state))
+        return self._task.eval(np.asarray(goal), np.asarray(state))

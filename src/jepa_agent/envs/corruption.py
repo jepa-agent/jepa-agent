@@ -139,8 +139,8 @@ class CorruptionWrapper(AgentEnv):
         obses, states = self.env.step(actions)
         return self._corrupt(obses), states
 
-    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
-        return self.env.evaluate(state, task)
+    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
+        return self.env.evaluate(state, goal)
 
     def sample_random_start_state(self, seed: int, **params: Any) -> np.ndarray:
         return self.env.sample_random_start_state(seed, **params)

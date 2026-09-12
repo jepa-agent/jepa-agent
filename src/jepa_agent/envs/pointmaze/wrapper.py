@@ -117,10 +117,10 @@ class PointMazeAgentEnv(AgentEnv):
             states.append(np.asarray(info["state"]))
         return stack_obs_dicts(obses), np.stack(states)
 
-    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
-        if task is None:
+    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
+        if goal is None:
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
-        goal_state = np.asarray(task, dtype=np.float64)
+        goal_state = np.asarray(goal, dtype=np.float64)
         cur_state = np.asarray(state, dtype=np.float64)
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))

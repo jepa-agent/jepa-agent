@@ -92,10 +92,10 @@ class PointEnv(VectorStub):
         obs = {key: np.concatenate([f[key] for f in frames], axis=1) for key in frames[0]}
         return obs, np.stack(states, axis=1)  # (B, T, ...), (B, T, 2)
 
-    def evaluate(self, states, tasks):
+    def evaluate(self, states, goals):
         states = np.asarray(states)
-        goal = np.asarray(tasks, dtype=np.float32).reshape(
-            len(tasks), *([1] * (states.ndim - 2)), -1
+        goal = np.asarray(goals, dtype=np.float32).reshape(
+            len(goals), *([1] * (states.ndim - 2)), -1
         )
         return {"success": np.linalg.norm(states - goal, axis=-1) < SUCCESS_DIST}
 
@@ -155,7 +155,7 @@ def drive(agent, env, max_replans=MAX_REPLANS):
         make_obs(env.state),
         ObsGoal(make_obs(env.goal)),
         ACTION_SPEC,
-        tasks=env.goal,
+        eval_goals=env.goal,
         max_replans=max_replans,
     )
 
@@ -269,7 +269,7 @@ def test_budget_in_env_steps_and_loud_validation():
             proprio = np.arange(1, t_env + 1, dtype=np.float32).reshape(1, -1, 1)
             return {Modality.PROPRIO: proprio}, np.zeros((1, t_env, 1))
 
-        def evaluate(self, states, tasks):
+        def evaluate(self, states, goals):
             return {"success": np.zeros(np.asarray(states).shape[:-1], dtype=bool)}
 
     obs_0 = {Modality.PROPRIO: np.zeros((1, 1, 1), dtype=np.float32)}
@@ -277,19 +277,23 @@ def test_budget_in_env_steps_and_loud_validation():
     args = (StubAgent(n_taken_fs_actions=1), StubEnv(), obs_0, goal, action_spec)
 
     with pytest.raises(ValueError, match="max_replans or max_env_steps"):
-        run_episode(*args, tasks=[None])  # no budget at all
+        run_episode(*args, eval_goals=[None])  # no budget at all
     with pytest.raises(ValueError, match="whole number of replans"):
-        run_episode(*args, tasks=[None], max_env_steps=3)
+        run_episode(*args, eval_goals=[None], max_env_steps=3)
     with pytest.raises(ValueError, match="disagree"):
-        run_episode(*args, tasks=[None], max_replans=2, max_env_steps=2)  # 2 env steps = 1 replan
+        run_episode(
+            *args, eval_goals=[None], max_replans=2, max_env_steps=2
+        )  # 2 env steps = 1 replan
 
-    episode = run_episode(*args, tasks=[None], max_replans=1, max_env_steps=2)  # consistent pair
+    episode = run_episode(
+        *args, eval_goals=[None], max_replans=1, max_env_steps=2
+    )  # consistent pair
     assert episode.num_replans == 1
     # env-stride feedback (3 frames at frameskip 2) subsampled to fs stride
     assert episode.observed[Modality.PROPRIO].shape == (1, 2, 1)
     assert episode.last_obs[Modality.PROPRIO][0, 0, 0] == 2.0  # frame index 2 of the segment
 
-    episode = run_episode(*args, tasks=[None], max_env_steps=4)
+    episode = run_episode(*args, eval_goals=[None], max_env_steps=4)
     assert episode.num_replans == 2
 
 
@@ -322,7 +326,7 @@ def test_mid_block_success_attribution():
             arr = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
             return {Modality.PROPRIO: arr}, arr.astype(np.float64)
 
-        def evaluate(self, states, tasks):
+        def evaluate(self, states, goals):
             return {"success": np.asarray(states)[..., 0] >= 3.0}
 
     obs_0 = {Modality.PROPRIO: np.zeros((1, 1, 1), dtype=np.float32)}
@@ -332,7 +336,7 @@ def test_mid_block_success_attribution():
         obs_0,
         ObsGoal({Modality.PROPRIO: np.full((1, 1, 1), 3.0, dtype=np.float32)}),
         action_spec,
-        tasks=[None],
+        eval_goals=[None],
         max_replans=4,
     )
     # reach at env step 3 = the 1st env step of fs action 2 (block 2 of 2-step blocks)
@@ -412,7 +416,7 @@ def test_types_conform():
         env,
         make_obs(env.state),
         ACTION_SPEC,
-        tasks=env.goal,
+        eval_goals=env.goal,
         budget_replans=1,
         n_taken_fs_actions=1,
     )
@@ -426,7 +430,7 @@ def test_active_view_shrinks_and_step_scatters_noop():
         env,
         make_obs(env.state),
         ACTION_SPEC,
-        tasks=env.goal,
+        eval_goals=env.goal,
         budget_replans=3,
         n_taken_fs_actions=1,
     )
@@ -456,7 +460,7 @@ def test_step_over_all_rows_masks_done_rows():
         env,
         make_obs(env.state),
         ACTION_SPEC,
-        tasks=env.goal,
+        eval_goals=env.goal,
         budget_replans=2,
         n_taken_fs_actions=1,
     )
@@ -509,7 +513,7 @@ def test_planner_agent_warm_start_and_goals():
         env,
         make_obs([[0.0, 0.0]]),
         ACTION_SPEC,
-        tasks=env.goal,
+        eval_goals=env.goal,
         budget_replans=1,
         n_taken_fs_actions=1,
     )

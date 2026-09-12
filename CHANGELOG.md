@@ -8,6 +8,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- Name environment evaluation inputs `goal` / `goals` and episode evaluation
+  targets `eval_goals` to distinguish them from the agent-visible `goal`.
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
 - `TaskSpec.goal` carries the agent's `ObsGoal` or `TextGoal` directly. Observation
