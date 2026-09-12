@@ -16,7 +16,7 @@ of the GD budget went to episodes that had already succeeded.
 ## What moved
 
 - `BatchEpisode.active` / `EpisodeView` — the live rows, same attributes as
-  the episode (`last_obs`, `observed`, `executed`, `num_fs_actions`, `spec`)
+  the episode (`last_obs`, `observed`, `executed`, `num_fs_actions`, `action_spec`)
   plus `episode_idx` and `batch_size`.
 - `BatchEpisode.step(actions, episode_idx=None)` — scatter, convert, step the env
   (all rows, lockstep), record; returns the live episodes' `Feedback` (with

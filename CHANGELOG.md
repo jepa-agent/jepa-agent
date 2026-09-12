@@ -8,6 +8,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- Action conversion arguments and attributes are named `action_spec` throughout
+  the episode driver, episode views, planners, and planning session.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
   `AgentEnv`, with three verbs — `reset(seed, state)`, `step(actions) ->
   (frames, states)`, `evaluate(state, task) -> EvalResult` — plus

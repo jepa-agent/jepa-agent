@@ -151,7 +151,7 @@ def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> JEPAWorldMode
     )
 
 
-def make_spec(frameskip: int = 1) -> ActionSpaceSpec:
+def make_action_spec(frameskip: int = 1) -> ActionSpaceSpec:
     """Identity-normalization spec over the dummy env's 2-D actions."""
     return ActionSpaceSpec(
         frameskip=frameskip,
@@ -174,14 +174,14 @@ class ScriptedSubPlanner(BasePlanner):
         wm=None,
         objective_fn=None,
         preprocessor=None,
-        spec=None,
+        action_spec=None,
         wandb_run=None,
     ):
         super().__init__(
             wm if wm is not None else LinearWorldModel(),
             objective_fn,
             preprocessor if preprocessor is not None else make_preprocessor(),
-            spec if spec is not None else make_spec(),
+            action_spec if action_spec is not None else make_action_spec(),
             wandb_run,
         )
         self.horizon_fs_actions = horizon_fs_actions

@@ -30,7 +30,7 @@ def make_episode(goal_states, keep_frames=False, budget_replans=3):
     episode = BatchEpisode(
         env,
         obs_0,
-        ph.make_spec(),
+        ph.make_action_spec(),
         tasks=goals,
         budget_replans=budget_replans,
         n_taken_fs_actions=1,

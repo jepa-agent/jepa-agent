@@ -21,7 +21,7 @@ from jepa_agent.planning.planners.base import BasePlanner  # noqa: E402
 
 SUCCESS_DIST = 0.1
 MAX_REPLANS = 8
-SPEC = ActionSpaceSpec(  # identity normalization at frameskip 1
+ACTION_SPEC = ActionSpaceSpec(  # identity normalization at frameskip 1
     frameskip=1,
     env_action_dim=2,
     action_mean=np.zeros(2, dtype=np.float32),
@@ -153,7 +153,7 @@ def drive(agent, env, max_replans=MAX_REPLANS):
         env,
         make_obs(env.state),
         ObsGoal(make_obs(env.goal)),
-        SPEC,
+        ACTION_SPEC,
         tasks=env.goal,
         max_replans=max_replans,
     )
@@ -249,7 +249,7 @@ def test_max_replans_is_the_drivers_budget():
 
 
 def test_budget_in_env_steps_and_loud_validation():
-    spec = ActionSpaceSpec(  # 1 replan = n_taken_fs_actions(1) * frameskip(2) = 2 env steps
+    action_spec = ActionSpaceSpec(  # 1 replan = n_taken_fs_actions(1) * frameskip(2) = 2 env steps
         frameskip=2,
         env_action_dim=1,
         action_mean=np.zeros(1, dtype=np.float32),
@@ -258,7 +258,7 @@ def test_budget_in_env_steps_and_loud_validation():
 
     class StubAgent(BaseAgent):
         def act(self, episode):
-            return torch.zeros(1, self.n_taken_fs_actions, episode.spec.action_dim)
+            return torch.zeros(1, self.n_taken_fs_actions, episode.action_spec.action_dim)
 
     class StubEnv(VectorStub):
         def step(self, env_actions):
@@ -271,7 +271,7 @@ def test_budget_in_env_steps_and_loud_validation():
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
     goal = ObsGoal({"proprio": np.ones((1, 1, 1), dtype=np.float32)})
-    args = (StubAgent(n_taken_fs_actions=1), StubEnv(), obs_0, goal, spec)
+    args = (StubAgent(n_taken_fs_actions=1), StubEnv(), obs_0, goal, action_spec)
 
     with pytest.raises(ValueError, match="max_replans or max_env_steps"):
         run_episode(*args, tasks=[None])  # no budget at all
@@ -294,7 +294,7 @@ def test_mid_block_success_attribution():
     """Success at the 1st env step of a 2-env-step fs action: the block still
     executes in full and the block-end metric matches legacy, while the exact
     reach step is recorded at env-step grain (plots stop there)."""
-    spec = ActionSpaceSpec(
+    action_spec = ActionSpaceSpec(
         frameskip=2,
         env_action_dim=1,
         action_mean=np.zeros(1, dtype=np.float32),
@@ -303,7 +303,7 @@ def test_mid_block_success_attribution():
 
     class ForwardAgent(BaseAgent):
         def act(self, episode):
-            return torch.ones(1, self.n_taken_fs_actions, episode.spec.action_dim)
+            return torch.ones(1, self.n_taken_fs_actions, episode.action_spec.action_dim)
 
     class LineEnv(VectorStub):
         """state += 1 per env step; success once state >= 3."""
@@ -328,7 +328,7 @@ def test_mid_block_success_attribution():
         LineEnv(),
         obs_0,
         ObsGoal({"proprio": np.full((1, 1, 1), 3.0, dtype=np.float32)}),
-        spec,
+        action_spec,
         tasks=[None],
         max_replans=4,
     )
@@ -375,7 +375,7 @@ class ScriptedContextPlanner(BasePlanner):
 
     def __init__(self, horizon_fs_actions, max_step=10.0, objective_fn=None):
         super().__init__(
-            ph.LinearWorldModel(), objective_fn, ph.make_preprocessor(), ph.make_spec()
+            ph.LinearWorldModel(), objective_fn, ph.make_preprocessor(), ph.make_action_spec()
         )
         self.horizon_fs_actions = horizon_fs_actions
         self.max_step = max_step
@@ -406,7 +406,12 @@ def test_types_conform():
     assert isinstance(ScriptedContextPlanner(horizon_fs_actions=3), BasePlanner)
     env = PointEnv([[0.0, 0.0]], [[1.0, 0.0]])
     episode = BatchEpisode(
-        env, make_obs(env.state), SPEC, tasks=env.goal, budget_replans=1, n_taken_fs_actions=1
+        env,
+        make_obs(env.state),
+        ACTION_SPEC,
+        tasks=env.goal,
+        budget_replans=1,
+        n_taken_fs_actions=1,
     )
     assert isinstance(episode.active, EpisodeView) and isinstance(episode.view, EpisodeView)
     assert episode.view.episode_idx.tolist() == [0]
@@ -415,7 +420,12 @@ def test_types_conform():
 def test_active_view_shrinks_and_step_scatters_noop():
     env = PointEnv([[0.7, 0.0], [0.0, 0.0], [0.9, 0.0]], [[1.0, 0.0], [1.2, 0.0], [1.0, 0.0]])
     episode = BatchEpisode(
-        env, make_obs(env.state), SPEC, tasks=env.goal, budget_replans=3, n_taken_fs_actions=1
+        env,
+        make_obs(env.state),
+        ACTION_SPEC,
+        tasks=env.goal,
+        budget_replans=3,
+        n_taken_fs_actions=1,
     )
     assert episode.active.episode_idx.tolist() == [0, 1, 2] and episode.batch_size == 3
     # rows 0 and 2 reach the goal in one step; row 1 does not
@@ -440,7 +450,12 @@ def test_step_over_all_rows_masks_done_rows():
     executes a planned action on a finished row."""
     env = PointEnv([[0.9, 0.0], [0.0, 0.0]], [[1.0, 0.0], [5.0, 0.0]])
     episode = BatchEpisode(
-        env, make_obs(env.state), SPEC, tasks=env.goal, budget_replans=2, n_taken_fs_actions=1
+        env,
+        make_obs(env.state),
+        ACTION_SPEC,
+        tasks=env.goal,
+        budget_replans=2,
+        n_taken_fs_actions=1,
     )
     episode.step(torch.tensor([[[0.1, 0.0]], [[0.5, 0.0]]]))
     assert episode.done.tolist() == [True, False]
@@ -488,7 +503,12 @@ def test_planner_agent_warm_start_and_goals():
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(env.goal)))
     fresh = BatchEpisode(
-        env, make_obs([[0.0, 0.0]]), SPEC, tasks=env.goal, budget_replans=1, n_taken_fs_actions=1
+        env,
+        make_obs([[0.0, 0.0]]),
+        ACTION_SPEC,
+        tasks=env.goal,
+        budget_replans=1,
+        n_taken_fs_actions=1,
     )
     agent.act(fresh.view)
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0

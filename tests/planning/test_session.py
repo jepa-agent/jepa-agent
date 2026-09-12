@@ -135,10 +135,10 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
     assert not session.per_sample and session.adaptation is None
     # pure optimizer: the planner has no env access; the frozen arm gets blue
     assert not hasattr(session.planner, "evaluator")
-    assert session.planner.spec is session.spec
+    assert session.planner.action_spec is session.action_spec
     assert session.tag_color == (44, 96, 206)
     # action_dim is the frameskip-flattened env action dim
-    assert session.action_dim == 4 and session.spec.action_dim == 4
+    assert session.action_dim == 4 and session.action_spec.action_dim == 4
     assert np.array_equal(session.task_spec.state_0.shape, (N_EVALS, 2))
 
 

@@ -39,7 +39,7 @@ def summarize(episode: BatchEpisode) -> dict[str, float]:
     if last == 0:
         return logs
     # fs actions until the end of the reach block -> its last env step (1-based); inf if never
-    block_end = episode.fs_actions_to_success * episode.spec.frameskip
+    block_end = episode.fs_actions_to_success * episode.action_spec.frameskip
     at = np.where(np.isfinite(block_end), block_end, last).astype(int) - 1
     rows = np.arange(episode.batch_size)
     for key, buf in episode.metrics.items():
@@ -115,10 +115,10 @@ def save_latents(
         i_z=i_z[:n].detach().cpu().to(torch.float16).numpy(),
         goal_z=goal_z.to(torch.float16).numpy(),
         actions=executed.numpy(),
-        exec_actions=np.asarray(episode.spec.to_env(executed)),
+        exec_actions=np.asarray(episode.action_spec.to_env(executed)),
         successes=episode.done[:n],
         env_steps_to_success=np.asarray(episode.env_steps_to_success, dtype=np.float64)[:n],
-        frameskip=np.int64(episode.spec.frameskip),
+        frameskip=np.int64(episode.action_spec.frameskip),
     )
 
 
@@ -142,7 +142,7 @@ def save_video(
     if n <= 0 or not decode or "decoder" not in getattr(wm, "heads", {}):
         return
     device = next(wm.parameters()).device
-    frameskip = episode.spec.frameskip
+    frameskip = episode.action_spec.frameskip
     with torch.no_grad():
         i_visuals = wm.decode(_imagine(episode, wm, preprocessor, device))[
             :n
