@@ -96,7 +96,9 @@ class AgentEnv(ABC):
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random start state, drawn from ``seed``; opt-in — envs without a
-        random start distribution keep this default and raise."""
+        random start distribution keep this default and raise. Per-episode
+        params have the same meaning as in reset; sampling must not depend on
+        the layout or knobs left behind by a previous episode."""
         raise NotImplementedError(f"{type(self).__name__} has no random start distribution")
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:

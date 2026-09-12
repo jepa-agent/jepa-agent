@@ -1,8 +1,8 @@
 # Environment API design
 
 How `jepa_agent.envs` exposes environments to the episode driver, the goal
-sources, and the reports: one small contract, the goal bound on the env apart
-from the world reset, success judged by the env and applied by the episode, and
+sources, and the reports: one small contract, tasks held by the episode,
+success judged by the env and applied by the episode, and
 batched execution behind a matching vector contract. Sensor corruption lives at
 the env boundary, and vectorization is two implementations of one contract.
 
@@ -45,8 +45,8 @@ class AgentEnv(ABC):                           # one env = world + task; every w
     def reset(self, seed: int, state: (S,)) -> (ObsDict, (S,))   # world: restore; per-episode knobs are keyword-only args, reverting to the constructor value when left out
     def step(self, actions: (T, A)) -> (ObsDict, (T, S))         # advance the live sim; T frames, T states
     def evaluate(self, state: (S,), task) -> EvalResult          # the criterion, pure and sim-free: state + task in, verdict out; nothing remembered
-    def sample_random_start_state(self, seed) -> (S,)                    # opt-in: a random start; raises where there is no start distribution
-    def sample_random_goal_state(self, seed, start_state: (S,)) -> (S,)   # opt-in: a random goal for that start (tasks may couple the two)
+    def sample_random_start_state(self, seed, **params) -> (S,)                    # opt-in: a random start; raises where there is no start distribution
+    def sample_random_goal_state(self, seed, start_state: (S,), **params) -> (S,)   # opt-in: a random goal for that start (tasks may couple the two)
     def close(self) -> None                                      # default: no-op
 
 def stack_obs_dicts(dcts) -> ObsDict
@@ -59,7 +59,7 @@ PushTAgentEnv(with_velocity, with_target, render_size, shape, color, agent_color
 PointMazeAgentEnv(maze, reward_type, reset_target, with_target, render_size, density_scale, damping_scale)   —
 TwoRoomAgentEnv(render_size, img_size, wall_location, door_location, device)                    wall_location, door_location
 ManiSkillAgentEnv(task, image_size, action_repeat, max_episode_steps)                           —
-# all four judge success against the bound goal; ManiSkill keeps its task objects (make_env, build_state, restore, eval, goal_from_init)
+# all four judge success against the supplied task; ManiSkill keeps its task objects (make_env, build_state, restore, eval, goal_from_init)
 ```
 
 ```python
@@ -80,8 +80,8 @@ class VectorAgentEnv(ABC):
     def reset(self, seeds, states: (B, S), params: Sequence[Mapping] | None = None) -> (ObsDict, (B, S))
     def step(self, actions: (B, T, A)) -> (ObsDict (B, T, ...), (B, T, S))
     def evaluate(self, states: (B, *, S), tasks) -> dict[str, np.ndarray]   # one task per member -> {"success": (B, *), <metric>: (B, *)}
-    def sample_random_start_state(self, seeds) -> (B, S)
-    def sample_random_goal_state(self, seeds, start_states: (B, S)) -> (B, S)
+    def sample_random_start_state(self, seeds, params=None) -> (B, S)
+    def sample_random_goal_state(self, seeds, start_states: (B, S), params=None) -> (B, S)
     def sub_env(self, index: int) -> AgentEnv                            # one member env, for per-sample protocols
     def close(self) -> None
 
@@ -104,13 +104,14 @@ class BatchEpisode:
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
 
 # planning (planning/tasks.py)
-TaskSpec(env_name, state_0, state_g, params, obs_g, goal_H, gt_actions)   # data: the states are privileged, obs_g is the goal as shown
-  save(path) / load(path, env_name)                                        # task_spec.npz — arrays + JSON meta, no pickle; another env's spec is refused
+TaskSpec(environment, state_0, state_g, params, obs_g, goal_H, seeds)   # data: the states are privileged, obs_g is the goal as shown
+  save(path) / load(path, environment=None)                            # endpoint NPZ + shared environment YAML; optional exact config assertion
 data:      dset[i] -> (obs, act, state, params)                            # the fourth element is the env's reset params
 task sources (TASK_SOURCES; a new suite = one new entry)
   replay (dset, random_action, segments):  env.reset(seeds, state_0, params); obses, states = env.step(actions); state_g, obs_g = the last
-  random_state:  state_0 = env.sample_random_start_state(seeds); state_g = env.sample_random_goal_state(seeds, state_0); obs_g = env.reset(...)
-  file:          TaskSpec.load(task_spec_path, env_name)
+  random_state:  state_0 = env.sample_random_start_state(seeds, params); state_g = env.sample_random_goal_state(seeds, state_0, params); obs_g = env.reset(...)
+  trajectories:  TaskSpec.from_trajectories(environment=..., trajectories=..., starts=..., goals=..., seeds=...)
+  file:          TaskSpec.load(task_spec_path)  # restore environment and seeds before constructing the runtime
 session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, ObsGoal(obs_g), spec, tasks=state_g)
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
 report (planning/report.py)
@@ -118,12 +119,107 @@ report (planning/report.py)
   save_video(episode, obs_g, wm, ...), save_latents(...)      # kept simulator frames vs the model's imagined rollout
 ```
 
+## Environment configs, trajectories, and tasks
+
+`EnvConfig` (`envs/config.py`) reuses the existing `env.name` / `env.kwargs`
+schema and adds sensor corruption name, level, and seed. It has no model,
+dataset, worker count, or vectorization policy. `resolve()` fills defaults from
+the registered constructor signature without constructing a simulator, so a
+saved config pins defaults that were previously implicit in Python. Registrations
+can name a lazy `module:class`; custom factories should expose their defaults in
+their signature. Existing Hydra env groups remain valid, and
+`env_config_path=world.yaml` loads a standalone reusable definition.
+
+Data is a `Trajectory` (`data/trajectory.py`): observations, actions, optional
+states, and episode params. For T actions there are T+1 observations/states;
+action t connects frames t and t+1. Images are raw environment HWC pixels and
+actions are raw environment units at the environment stride. There is no task,
+goal, model normalization, or frame skip in a trajectory. Loading its numeric
+NPZ needs neither Torch nor a simulator. Collection provenance, including a
+shared environment YAML, can accompany the trajectory files once per collection.
+This is a portable record, not a migration of all existing training datasets.
+Their normalized `(obs, actions, states, params)` tuples still work; task sources
+adapt actions and record raw observations during replay.
+
+A `TaskSpec` (`planning/task_spec.py`) binds the environment to selected
+trajectory endpoints. Its serialization also works without Torch or a simulator:
+
+```python
+from jepa_agent.data.trajectory import Trajectory
+from jepa_agent.envs.config import EnvConfig
+from jepa_agent.planning.task_spec import TaskSpec
+
+world = EnvConfig(name="pusht", kwargs={"color": "Red"}).resolve()
+world.save("world.yaml")
+trajectory = Trajectory.load("episode.npz")  # captured under this world's settings
+first = TaskSpec.from_trajectories(
+    environment=world,
+    trajectories=[trajectory],
+    starts=[5],
+    goals=[25],
+    seeds=[1],
+)
+first.save("tasks/first.npz")
+second = TaskSpec.from_trajectories(
+    environment=world,
+    trajectories=[trajectory],
+    starts=[10],
+    goals=[30],
+    seeds=[2],
+)
+second.save("tasks/second.npz")
+```
+
+Both task files reference the same `tasks/env-<sha256>.yaml`. A task NPZ contains
+start/goal states, captured goal observations, per-episode params, seeds, and
+horizon. References are relative, so move the task files and their shared YAML
+together. The config hash is verified at load; an edited config or an explicitly
+requested incompatible environment raises before execution. Version-1/unversioned
+task artifacts must be regenerated because they lack semantic context and seeds.
+
+`save(save_trajectories=True)` additionally writes reusable demonstrations to
+`<task-stem>.trajectories/*.npz`, referenced by path and content hash. Their arrays
+stay outside the task NPZ. The default saves endpoints only. To use saved
+reference actions for debug warm starts, enable `save_task_trajectories=true`
+when preparing the source run. `ActionSpaceSpec` converts those raw actions to
+the current model's normalization and frame skip only when used.
+
+`task_source=trajectories trajectory_paths=[episode.npz] n_evals=1
+trajectory_start=5 goal_H=20` makes the same endpoint selection through the
+planning runner. Captured goal frames are used directly, so supply the matching
+environment config. Existing `dset`, `random_action`, and `segments` sources
+continue to replay and use the replay endpoint; they do not silently switch to
+the original dataset's final frame. Replay tasks preserve the original reset
+input separately from the first state emitted by reset.
+
+The preparation precedence is constructor defaults < recorded episode params <
+`env_kwargs_override`. Overrides are copied and normalized before sampling or
+replay, and reach every generated source. Dataset adapters return plain episode
+metadata; the TwoRoom loader converts its scalar tensors to Python ints.
+
+`task_source=file` restores the saved environment and episode seeds before
+building a vector runtime. Its environment takes precedence over the run's
+`env` group; an explicit `env_config_path` acts as a compatibility assertion.
+`n_evals` must match the saved batch. Saved tasks and captured-trajectory tasks
+reject episode overrides: prepare/replay a new task to change its world and goal
+image together. The runner still obtains model normalization from its configured
+dataset (or the existing segment stats stub); task loading itself does not sample
+or decode that dataset.
+
+These state vectors are reset inputs, not exact simulator snapshots. PushT omits
+block velocity and ticks physics on reset; ManiSkill restores object poses with
+zero object velocity. Recorded observations remain authoritative. A seeded
+corruption is reproducible under its wrapper semantics; `corruption_seed: null`
+retains a fresh noisy sensor. A resolved config pins constructor/sensor values,
+not simulator code or dependency versions.
+
 ## Rules
 
 What the contract assumes, and nothing more:
 
-- **A flat state vector** that, with the episode's params, determines the frame.
-  Every env here has one.
+- **A flat state vector** for reset and evaluation. Its interpretation also
+  needs the environment config and episode params. It need not contain every
+  simulator variable or reproduce a previously captured frame exactly.
 - **The criterion is a function of one state and one task.** Envs whose sim
   computes the verdict carry it in the state vector and ignore the task.
 - **Actions are `(T, A)` arrays applied incrementally** to a live sim.
@@ -155,10 +251,12 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   consumers. A missing method fails at instantiation.
 - **Knobs are kwargs.** Whatever an env can vary — block shape and colors,
   maze spec and dynamics scales, wall and door — is a constructor argument
-  listed in the env's config group, so `env.kwargs.shape=L` is a shape shift
-  and an unknown knob is a `TypeError`. Per-episode knobs repeat as
-  keyword-only arguments of `reset`, overriding the constructor value for that
-  episode; a knob left out reverts to it.
+  listed in the env's config group. `env.kwargs.shape=L` changes the default;
+  `env_kwargs_override={shape: L}` forces the shift even when dataset episodes
+  specify their own shape. Unknown knobs raise `TypeError`. Per-episode knobs
+  repeat on `reset` and the samplers; omission uses the constructor default.
+  Explicit `goal_color: null` clears a PushT goal-color override. Sampling uses
+  the passed layout without consulting or changing a previous episode.
 - **Corruption is a sensor property**, identical for every env: `make_env`
   installs `CorruptionWrapper` around whatever env it built when `corruption`
   is set (plan-level `corruption:` key). Each frame is rendered and corrupted
@@ -179,8 +277,9 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   identical arguments to every worker, so the shim slices the batched seeds,
   states, params, and actions down to its own row — without it every worker
   would run env 0's episode (guarded by the Async == Sync equivalence test).
-  Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill) set
-  `env.sync_only` and vectorize in process.
+  The registry marks envs without a gymnasium surface (mazes, TwoRoom,
+  ManiSkill) as synchronous. `env.sync_only` may also force in-process execution;
+  it is runtime policy and is not saved in the semantic environment config.
 - Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`; runtime MJCF
   generation uses `mujoco.MjSpec` (the dynamics knobs live there).
 

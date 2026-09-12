@@ -117,3 +117,14 @@ def test_reset_applies_per_index_params(sync_env):
     inits = sync_env.sample_random_start_state(SEEDS)
     sync_env.reset(SEEDS, inits, [{"shape": "L"}, {"shape": "Z"}, {"shape": "T"}])
     assert [e.sim.shape for e in sync_env.envs] == ["L", "Z", "T"]
+
+
+def test_sync_and_async_sampling_forward_per_episode_params(sync_env, async_env):
+    params = [{"shape": "L", "goal_color": None}, {"shape": "T"}, {"shape": "Z"}]
+    starts = sync_env.sample_random_start_state(SEEDS, params)
+    async_starts = async_env.sample_random_start_state(SEEDS, params)
+    np.testing.assert_array_equal(starts, async_starts)
+    np.testing.assert_array_equal(
+        sync_env.sample_random_goal_state(SEEDS, starts, params),
+        async_env.sample_random_goal_state(SEEDS, async_starts, params),
+    )

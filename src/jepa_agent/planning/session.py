@@ -33,10 +33,12 @@ from jepa_agent.agents.base import ObsGoal
 from jepa_agent.agents.episode import BatchEpisode, run_episode
 from jepa_agent.agents.planning_agent import PlannerAgent
 from jepa_agent.data.preprocessor import Preprocessor
+from jepa_agent.envs.config import EnvConfig
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.report import save_latents, save_video, summarize
+from jepa_agent.planning.task_spec import TaskSpec
 from jepa_agent.planning.tasks import TaskContext, prepare_task_spec
 
 log = logging.getLogger(__name__)
@@ -77,9 +79,11 @@ class PlanningSession:
         wm: Any,  # structurally a JEPAWorldModel; dummies allowed in tests
         dset: Any,
         env: VectorAgentEnv,
-        env_name: str,
+        environment: EnvConfig,
         frameskip: int,
         wandb_run: RunLogger | None = None,
+        *,
+        prepared_task: TaskSpec | None = None,
     ) -> None:
         if isinstance(cfg, DictConfig):
             cfg = OmegaConf.to_container(cfg, resolve=True)  # type: ignore[assignment]
@@ -87,7 +91,8 @@ class PlanningSession:
         self.wm = wm
         self.dset = dset
         self.env = env
-        self.env_name = env_name
+        self.environment = environment
+        self.env_name = environment.name
         self.frameskip = frameskip
         # TODO(#31): rename to run_logger — the type is RunLogger, often a NullRun.
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
@@ -95,7 +100,6 @@ class PlanningSession:
 
         # have different seeds for each planning instance
         self.eval_seed = [self.cfg["seed"] * n + 1 for n in range(self.cfg["n_evals"])]
-        log.info("eval_seed: %s", self.eval_seed)
         self.n_evals = self.cfg["n_evals"]
         self.task_source = self.cfg["task_source"]
         self.debug_dset_init = bool(self.cfg.get("debug_dset_init", False))
@@ -122,23 +126,33 @@ class PlanningSession:
             transform=self.dset.transform,
         )
 
-        self.task_spec = prepare_task_spec(
+        self.task_spec = prepared_task or prepare_task_spec(
             self.task_source,
             TaskContext(
                 dset=self.dset,
                 env=self.env,
-                env_name=self.env_name,
+                environment=self.environment,
                 preprocessor=self.preprocessor,
                 eval_seed=self.eval_seed,
                 n_evals=self.n_evals,
                 goal_H=self.cfg["goal_H"],
-                frameskip=self.frameskip,
                 seed=self.cfg["seed"],
                 task_spec_path=self.cfg.get("task_spec_path"),
                 segments_path=self.cfg.get("segments_path"),
                 env_kwargs_override=self.cfg.get("env_kwargs_override") or {},
+                trajectory_paths=self.cfg.get("trajectory_paths") or (),
+                trajectory_start=self.cfg.get("trajectory_start", 0),
+                load_task_trajectories=(
+                    self.debug_dset_init or self.cfg.get("save_task_trajectories", False)
+                ),
             ),
         )
+        if self.task_spec.environment != self.environment:
+            raise ValueError("Prepared task and execution environment configs must match")
+        if len(self.task_spec.state_0) != self.n_evals or self.env.num_envs != self.n_evals:
+            raise ValueError("Task batch size, n_evals, and vector environment size must match")
+        self.eval_seed = self.task_spec.seeds
+        log.info("eval_seed: %s", self.eval_seed)
         self.goal_H = self.task_spec.goal_H
 
         self.n_plot_samples = int(self.cfg["n_plot_samples"])
@@ -202,7 +216,9 @@ class PlanningSession:
         self.tag_color = _TAG_COLOR_ADAPTIVE if self.adaptation is not None else _TAG_COLOR_FROZEN
         """Video badge color: red for the adaptive arm, blue for the frozen one."""
 
-        self.task_spec.save("task_spec.npz")
+        self.task_spec.save(
+            "task_spec.npz", save_trajectories=bool(self.cfg.get("save_task_trajectories", False))
+        )
         log.info("Saved the task spec to task_spec.npz")
 
         self.episodes: list[BatchEpisode] = []
@@ -210,7 +226,16 @@ class PlanningSession:
         in the per-sample protocol, a single batched episode otherwise)."""
 
     def perform_planning(self) -> dict[str, Any]:
-        warm_start = self.task_spec.gt_actions if self.debug_dset_init else None
+        warm_start = None
+        if self.debug_dset_init:
+            reference = self.task_spec.reference_actions
+            if reference is None:
+                raise ValueError(
+                    "debug_dset_init requires demonstration trajectories; save the source task "
+                    "with save_task_trajectories=true"
+                )
+            self.spec.to_fs_count(reference.shape[1], "demonstration length")
+            warm_start = self.spec.to_fs(reference)
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
             action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])

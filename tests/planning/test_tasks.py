@@ -12,6 +12,7 @@ import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub  # noqa: E402
+from jepa_agent.envs.config import EnvConfig  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.tasks import (  # noqa: E402
     TaskContext,
@@ -21,7 +22,6 @@ from jepa_agent.planning.tasks import (  # noqa: E402
 
 N_EVALS = 3
 GOAL_H = 4
-FRAMESKIP = 2
 
 
 @pytest.fixture
@@ -35,12 +35,11 @@ def make_ctx(env, **overrides):
     kwargs = {
         "dset": ph.DummyDset(),
         "env": env,
-        "env_name": "dummy",
+        "environment": EnvConfig(name="dummy"),
         "preprocessor": ph.make_preprocessor(),
         "eval_seed": [1, 2, 3],
         "n_evals": N_EVALS,
         "goal_H": GOAL_H,
-        "frameskip": FRAMESKIP,
         "seed": 7,
     }
     kwargs.update(overrides)
@@ -49,8 +48,8 @@ def make_ctx(env, **overrides):
 
 def assert_reachability(targets):
     """state_g must equal state_0 plus the (identity-normalized) action sum."""
-    assert targets.gt_actions is not None
-    total = targets.gt_actions.reshape(targets.gt_actions.shape[0], -1, 2).sum(dim=1)
+    assert targets.reference_actions is not None
+    total = torch.from_numpy(targets.reference_actions.sum(axis=1))
     expected = torch.tensor(targets.state_0, dtype=torch.float32) + total
     assert torch.allclose(torch.tensor(targets.state_g, dtype=torch.float32), expected, atol=1e-5)
 
@@ -61,8 +60,8 @@ def test_from_dset_shapes_and_replay(env):
     assert targets.env_name == "dummy"
     assert targets.obs_g["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
     assert targets.obs_g["proprio"].shape == (N_EVALS, 1, 2)
-    assert targets.gt_actions is not None
-    assert targets.gt_actions.shape == (N_EVALS, GOAL_H // FRAMESKIP, FRAMESKIP * 2)
+    assert targets.reference_actions is not None
+    assert targets.reference_actions.shape == (N_EVALS, GOAL_H, 2)
     assert targets.goal_H == GOAL_H
     assert_reachability(targets)
     # goal obs is the endpoint of the env replay
@@ -80,7 +79,8 @@ def test_from_dset_rng_determinism(env):
     second = prepare_task_spec("dset", make_ctx(env))
     assert np.array_equal(first.state_0, second.state_0)
     assert np.array_equal(first.state_g, second.state_g)
-    assert torch.equal(first.gt_actions, second.gt_actions)
+    assert first.reference_actions is not None and second.reference_actions is not None
+    assert np.array_equal(first.reference_actions, second.reference_actions)
 
 
 def test_from_random_action_differs_from_dset(env):
@@ -89,7 +89,8 @@ def test_from_random_action_differs_from_dset(env):
     random.seed(0)
     rand_targets = prepare_task_spec("random_action", make_ctx(env))
     assert np.array_equal(dset_targets.state_0, rand_targets.state_0)
-    assert not torch.equal(dset_targets.gt_actions, rand_targets.gt_actions)
+    assert dset_targets.reference_actions is not None and rand_targets.reference_actions is not None
+    assert not np.array_equal(dset_targets.reference_actions, rand_targets.reference_actions)
     assert_reachability(rand_targets)
 
 
@@ -97,7 +98,7 @@ def test_from_random_state(env):
     random.seed(0)
     ctx = make_ctx(env)
     targets = prepare_task_spec("random_state", ctx)
-    assert targets.gt_actions is None
+    assert targets.reference_actions is None
     assert targets.obs_g["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
     # states come from each member env's seeded samplers
     single = ph.DummyAgentEnv()
@@ -112,15 +113,18 @@ def test_from_file_round_trip(env, tmp_path):
     random.seed(0)
     targets = prepare_task_spec("dset", make_ctx(env))
     path = tmp_path / "task_spec.npz"
-    targets.save(path)
+    targets.save(path, save_trajectories=True)
 
-    loaded = prepare_task_spec("file", make_ctx(env, task_spec_path=str(path)))
+    loaded = prepare_task_spec(
+        "file", make_ctx(env, task_spec_path=str(path), load_task_trajectories=True)
+    )
     assert loaded.env_name == "dummy"
     assert np.array_equal(loaded.state_0, targets.state_0)
     assert np.array_equal(loaded.state_g, targets.state_g)
     assert set(loaded.obs_g) == set(targets.obs_g)
     assert np.array_equal(loaded.obs_g["visual"], targets.obs_g["visual"])
-    assert torch.equal(loaded.gt_actions, targets.gt_actions)
+    assert loaded.reference_actions is not None and targets.reference_actions is not None
+    assert np.array_equal(loaded.reference_actions, targets.reference_actions)
     assert loaded.goal_H == targets.goal_H
     assert loaded.params == targets.params
 
@@ -132,17 +136,19 @@ def test_saved_spec_has_no_pickled_objects(env, tmp_path):
     targets.save(path)
     with np.load(path, allow_pickle=False) as data:  # would raise on an object array
         assert "gt_actions" not in data.files
-    assert TaskSpec.load(path, "dummy").gt_actions is None
+    assert TaskSpec.load(path, EnvConfig(name="dummy")).reference_actions is None
 
 
 def test_load_refuses_another_envs_spec(env, tmp_path):
     random.seed(0)
     path = tmp_path / "task_spec.npz"
     prepare_task_spec("dset", make_ctx(env)).save(path)
-    with pytest.raises(ValueError, match="'dummy', not 'pusht'"):
-        TaskSpec.load(path, "pusht")
-    with pytest.raises(ValueError, match="not 'pusht'"):
-        prepare_task_spec("file", make_ctx(env, env_name="pusht", task_spec_path=str(path)))
+    with pytest.raises(ValueError, match="config mismatch"):
+        TaskSpec.load(path, EnvConfig(name="pusht"))
+    with pytest.raises(ValueError, match="config mismatch"):
+        prepare_task_spec(
+            "file", make_ctx(env, environment=EnvConfig(name="pusht"), task_spec_path=str(path))
+        )
 
 
 def test_from_file_requires_path(env):
@@ -172,8 +178,8 @@ def test_from_segments(env, tmp_path):
     targets = prepare_task_spec("segments", ctx)
     assert targets.goal_H == traj_len
     assert targets.state_0.shape == (N_EVALS, 2)
-    assert targets.gt_actions is not None
-    assert targets.gt_actions.shape == (N_EVALS, traj_len // FRAMESKIP, FRAMESKIP * 2)
+    assert targets.reference_actions is not None
+    assert targets.reference_actions.shape == (N_EVALS, traj_len, 2)
     assert_reachability(targets)
     # color overrides folded into every episode's reset params
     for member in env.envs:
@@ -215,3 +221,150 @@ def test_pusht_stats_stub():
     assert stub.state_mean.shape == (5,)
     assert stub.proprio_std.shape == (4,)
     assert isinstance(TaskSpec.__dataclass_fields__, dict)  # sanity: dataclass API
+
+
+@pytest.mark.parametrize("source", ["dset", "random_action", "random_state"])
+def test_overrides_apply_before_preparing_every_source(env, source):
+    random.seed(0)
+    override = {"color": "Red", "shape": "L", "goal_color": None}
+    ctx = make_ctx(env, env_kwargs_override=override)
+    recorded = {"shape": "T", "goal_color": "Green"}
+    assert ctx.episode_params(recorded) == override
+    assert recorded == {"shape": "T", "goal_color": "Green"}
+    task = prepare_task_spec(source, ctx)
+    assert all(params == override for params in task.params)
+    assert all(member.reset_params[-1] == override for member in env.envs)
+
+
+def test_endpoint_task_shares_config_and_needs_no_trajectories(env, tmp_path):
+    task = prepare_task_spec("dset", make_ctx(env))
+    task.save(tmp_path / "first.npz")
+    task.save(tmp_path / "second.npz")
+    assert len(list(tmp_path.glob("env-*.yaml"))) == 1
+    loaded = TaskSpec.load(tmp_path / "first.npz")
+    assert loaded.reference_actions is None
+    assert loaded.seeds == task.seeds
+    assert loaded.environment == task.environment
+    np.testing.assert_array_equal(loaded.obs_g["visual"], task.obs_g["visual"])
+    assert not list(tmp_path.glob("*.trajectories"))
+    with np.load(tmp_path / "first.npz", allow_pickle=False) as data:
+        assert set(data.files) == {"meta", "state_0", "state_g", "obs_g.visual", "obs_g.proprio"}
+
+
+def test_task_rejects_changed_semantics_and_edited_config(env, tmp_path):
+    from dataclasses import replace
+
+    task = prepare_task_spec("random_state", make_ctx(env))
+    task.environment = EnvConfig(name="dummy", kwargs={"color": "Red"}, corruption="dark")
+    path = tmp_path / "task.npz"
+    task.save(path)
+    for incompatible in (
+        replace(task.environment, kwargs={"color": "Blue"}),
+        replace(task.environment, corruption=None),
+        replace(task.environment, corruption_seed=11),
+    ):
+        with pytest.raises(ValueError, match="config mismatch"):
+            TaskSpec.load(path, incompatible)
+    replace(task.environment, kwargs={"color": "Blue"}).save(next(tmp_path.glob("env-*.yaml")))
+    with pytest.raises(ValueError, match="config has changed"):
+        TaskSpec.load(path)
+
+
+def test_trajectory_tasks_select_captured_frames_without_replay(env, tmp_path, monkeypatch):
+    task = prepare_task_spec("dset", make_ctx(env))
+    assert task.demonstrations is not None
+    paths = []
+    for index, trajectory in enumerate(task.demonstrations):
+        path = tmp_path / f"episode-{index}.npz"
+        trajectory.save(path)
+        paths.append(str(path))
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("A recorded trajectory task must not replay or sample a dataset")
+
+    monkeypatch.setattr(env, "reset", unexpected)
+    monkeypatch.setattr(env, "step", unexpected)
+    ctx = make_ctx(env, dset=None, trajectory_paths=paths, trajectory_start=1, goal_H=2)
+    selected = prepare_task_spec("trajectories", ctx)
+    reference_actions = selected.reference_actions
+    assert reference_actions is not None
+    for index, original in enumerate(task.demonstrations):
+        assert original.states is not None
+        np.testing.assert_array_equal(selected.state_0[index], original.states[1])
+        np.testing.assert_array_equal(selected.state_g[index], original.states[3])
+        np.testing.assert_array_equal(
+            selected.obs_g["visual"][index, 0], original.observations["visual"][3]
+        )
+        np.testing.assert_array_equal(reference_actions[index], original.actions[1:3])
+    # Selecting another task leaves the original trajectory intact.
+    assert all(len(traj.actions) == GOAL_H for traj in task.demonstrations)
+
+
+def test_demonstration_reference_detects_changed_data(env, tmp_path):
+    task = prepare_task_spec("dset", make_ctx(env))
+    path = tmp_path / "task.npz"
+    task.save(path, save_trajectories=True)
+    loaded = TaskSpec.load(path, load_trajectories=True)
+    np.testing.assert_array_equal(loaded.reference_actions, task.reference_actions)
+    trajectory_path = next((tmp_path / "task.trajectories").glob("*.npz"))
+    with trajectory_path.open("ab") as stream:
+        stream.write(b"changed")
+    with pytest.raises(ValueError, match="Demonstration has changed"):
+        TaskSpec.load(path, load_trajectories=True)
+    # Endpoints remain usable without loading the optional demonstration data.
+    TaskSpec.load(path)
+
+
+@pytest.mark.parametrize("source", ["dset", "random_action", "random_state"])
+def test_real_tworoom_data_has_portable_params_and_correct_layout(tmp_path, source):
+    from jepa_agent.data.envs.tworoom import TwoRoomDataset
+    from jepa_agent.envs.tworoom.wrapper import TwoRoomAgentEnv
+
+    data_path = tmp_path / "data"
+    (data_path / "obses").mkdir(parents=True)
+    torch.save(torch.ones((1, 6, 2)) * 15, data_path / "states.pth")
+    torch.save(torch.zeros((1, 6, 2)), data_path / "actions.pth")
+    torch.save(torch.full((1, 6), 45), data_path / "wall_locations.pth")
+    torch.save(torch.full((1, 6), 12), data_path / "door_locations.pth")
+    torch.save(torch.zeros((6, 3, 8, 8)), data_path / "obses" / "episode_000.pth")
+    dset = TwoRoomDataset(data_path=str(data_path))
+    assert dset[0][3] == {"wall_location": 45, "door_location": 12}
+    assert all(type(value) is int for value in dset[0][3].values())
+    env = SyncVectorAgentEnv([lambda: TwoRoomAgentEnv(render_size=16)])
+    try:
+        ctx = make_ctx(
+            env,
+            dset=dset,
+            n_evals=1,
+            eval_seed=[2],
+            environment=EnvConfig(name="tworoom", kwargs={"render_size": 16}),
+        )
+        random.seed(0)
+        task = prepare_task_spec(source, ctx)
+        task.save(tmp_path / "task.npz")  # used to fail on torch layout scalars
+        assert TaskSpec.load(tmp_path / "task.npz").params == task.params
+        if source == "random_state":
+            assert (task.state_0[0, 0] < 45) != (task.state_g[0, 0] < 45)
+            env.reset([99], np.array([[15.0, 15.0]]), [{"wall_location": 22}])
+            random.seed(0)
+            repeated = prepare_task_spec(source, ctx)
+            np.testing.assert_array_equal(task.state_0, repeated.state_0)
+            np.testing.assert_array_equal(task.state_g, repeated.state_g)
+    finally:
+        env.close()
+
+
+def test_saved_task_rejects_new_episode_overrides(env, tmp_path):
+    path = tmp_path / "task.npz"
+    prepare_task_spec("random_state", make_ctx(env)).save(path)
+    with pytest.raises(ValueError, match="cannot accept env_kwargs_override"):
+        prepare_task_spec(
+            "file", make_ctx(env, task_spec_path=str(path), env_kwargs_override={"shape": "L"})
+        )
+
+
+def test_legacy_task_needs_regeneration(tmp_path):
+    path = tmp_path / "legacy.npz"
+    np.savez(path, meta='{"env_name": "pusht"}')
+    with pytest.raises(ValueError, match="regenerate"):
+        TaskSpec.load(path)

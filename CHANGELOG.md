@@ -27,21 +27,32 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `env.evaluate(states, tasks)`, prepends its own acted-on frame, and hands the
   agent `Feedback(obs, success, executed, episode_idx)`, all four fields
   required. Goal-free episodes (all-False verdicts) no longer exist.
-- **`PlanTargets` is `TaskSpec`, and a task is data.** `TaskSpec(env_name,
-  state_0, state_g, params, obs_g, goal_H, gt_actions)`: privileged start and
-  goal states, per-episode env knobs, and the goal as the agent sees it; no
-  start observation (the episode starts from its own reset's frame). It is
-  saved as `task_spec.npz` (arrays plus JSON meta, no pickle) and `load(path,
-  env_name)` refuses another env's spec. Task sources are `TASK_SOURCES` /
-  `prepare_task_spec(task_source, TaskContext)`; the config keys are
-  `task_source` (was `goal_source`) and `task_spec_path` (was
-  `goal_file_path`, which took a `plan_targets.pkl` — those pickles no longer
-  load). Project hydra run dirs interpolate `${task_source}`.
+- **Tasks bind a reusable environment config to endpoint states.** `TaskSpec`
+  saves start/goal states, goal observations, episode params, seeds, and horizon
+  in a versioned NPZ referencing a shared environment YAML. `EnvConfig.resolve()`
+  pins constructor and sensor defaults; `env_config_path` reuses that config.
+  File tasks restore their own environment and seeds, validate config hashes and
+  batch size, and reject incompatible overrides. Old task artifacts must be
+  regenerated. The `task_source` / `task_spec_path` names replace `goal_source` /
+  `goal_file_path`; old `plan_targets.pkl` files no longer load.
+- **Trajectory data is independent of tasks and models.** `Trajectory` records
+  raw observations/actions, optional states, and episode context without Torch or
+  simulator dependencies. `TaskSpec.from_trajectories` and
+  `task_source=trajectories` select endpoint frames without replay. Optional
+  `save_task_trajectories=true` exports demonstrations separately; debug warm
+  starts convert raw actions using the current `ActionSpaceSpec`. Existing
+  dataset sources retain their replay semantics and RNG order.
+- **Episode parameters are resolved before sampling and replay.** Explicit
+  `env_kwargs_override` values win over dataset params for every generated task
+  source, including shape shifts and nullable goal colors. TwoRoom samplers use
+  the requested layout without depending on a previous reset, and its dataset
+  emits plain integer layout metadata so task saves no longer fail on tensors.
 - **Every env knob is a constructor kwarg** listed in the env's config group
   (PushT: `shape`, `color`, `agent_color`, `goal_color`; PointMaze: `maze` as a
   preset or raw spec, `density_scale`, `damping_scale`; TwoRoom:
-  `wall_location`, `door_location`), so `env.kwargs.shape=L` is a shape shift
-  and an unknown knob is a `TypeError`. Image corruption is
+  `wall_location`, `door_location`). `env.kwargs.shape=L` sets the default;
+  `env_kwargs_override={shape: L}` also overrides recorded episode shapes.
+  An unknown knob is a `TypeError`. Image corruption is
   `make_env(name, corruption=...)` / the plan-level `corruption:` key.
 - **Per-episode params ride on `reset`.** PushT and TwoRoom take their knobs as
   keyword-only `reset` arguments that override the constructor value for that
@@ -54,7 +65,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `sample_random_init_goal_states`, so a task can couple the goal to the start
   (TwoRoom's other room, ManiSkill's goal marker) and a start can be sampled
   alone. The `random_state` task source composes them. Every env walks the
-  legacy RNG stream, so the (start, goal) pair for a seed is unchanged.
+  legacy RNG stream for a given layout; the samplers now also receive explicit
+  per-episode params.
 - **One name per role in `agents` and `envs`.** `EpisodeLike` is gone: agents see
   `EpisodeView` (`BatchEpisode.view` is the full-batch view) and build
   `Context.from_view`. `PlannerLike` is gone: `PlannerAgent` takes a

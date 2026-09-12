@@ -210,3 +210,31 @@ class TestCorruptions:
     def test_unknown_name_raises(self):
         with pytest.raises(ValueError, match="Unknown corruption"):
             corrupt_frames(np.zeros((4, 4, 3), dtype=np.uint8), "fog")
+
+
+def test_explicit_null_clears_goal_color_but_omission_restores_default():
+    env = PushTAgentEnv(render_size=32, goal_color="Red")
+    try:
+        state = env.sample_random_start_state(3)
+        env.reset(3, state, goal_color=None)
+        assert env.sim.goal_color_override is None
+        env.reset(3, state)
+        assert env.sim.goal_color_override == "Red"
+    finally:
+        env.close()
+
+
+def test_environment_config_pins_constructor_and_sensor_defaults(tmp_path):
+    from jepa_agent.envs.config import EnvConfig
+
+    config = EnvConfig(name="pusht", kwargs={"color": "Red"}, corruption="dark").resolve()
+    assert config.kwargs["with_velocity"] is True
+    assert config.kwargs["render_size"] == 224
+    assert config.kwargs["goal_color"] is None
+    assert config.corruption_level == 0.5
+    path = tmp_path / "env.yaml"
+    config.save(path)
+    restored = EnvConfig.load(path)
+    assert restored == config
+    assert restored.digest == config.digest
+    assert "n_evals" not in restored.to_dict()

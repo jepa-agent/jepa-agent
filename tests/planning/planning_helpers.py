@@ -51,10 +51,10 @@ class DummyAgentEnv(AgentEnv):
         visual[0, 0, :STATE_DIM] = pixel
         return {"visual": visual, "proprio": self._pos.astype(np.float32)}
 
-    def sample_random_start_state(self, seed):
+    def sample_random_start_state(self, seed, **params):
         return np.random.RandomState(seed).uniform(-1, 1, STATE_DIM)
 
-    def sample_random_goal_state(self, seed, start_state):
+    def sample_random_goal_state(self, seed, start_state, **params):
         rng = np.random.RandomState(seed)
         rng.uniform(-1, 1, STATE_DIM)  # the start's draw
         return rng.uniform(-1, 1, STATE_DIM)

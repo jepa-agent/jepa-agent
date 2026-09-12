@@ -1,122 +1,26 @@
-"""Evaluation tasks: the (start, goal) pairs a planning run is scored on.
+"""Environment-bound tasks, optionally selected from reusable trajectories.
 
-A :class:`TaskSpec` is data — start and goal states, each episode's world
-settings, and the goal as the agent is shown it. A task source is a function
-``(TaskContext) -> TaskSpec`` registered in ``TASK_SOURCES``. Three sources
-create tasks on the spot (``dset`` and ``random_action`` replay actions from a
-dataset start; ``random_state`` draws from the env's own start and task
-distributions), two load them (``segments`` from pre-sampled segment files,
-``file`` from the spec an earlier run saved). Adding a suite-specific source
-(e.g. maze BFS-distance goals) is one new entry. RNG call order inside each
-source is load-bearing for reproducing evaluation sets — do not reorder
-sampling calls.
-
-Visual corruption is NOT applied here: when the env was built with a corruption,
-its observations (including the goal images rendered below) already come
-corrupted from the env-boundary wrapper.
+Dataset sources keep their legacy RNG order and replay actions to construct a
+goal. Recorded-trajectory tasks select existing frames without replay. Portable
+tasks save reset inputs and captured goal frames; demonstrations are separate,
+optional trajectory files.
 """
 
-import json
 import pickle
 import random
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from pathlib import Path
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import numpy as np
 import torch
-from einops import rearrange
 
+from jepa_agent._serialization import plain_metadata
 from jepa_agent.data.preprocessor import Preprocessor
-from jepa_agent.envs.core import ObsDict
+from jepa_agent.data.trajectory import Trajectory
+from jepa_agent.envs.config import EnvConfig
 from jepa_agent.envs.vector import VectorAgentEnv
-
-_OBS_G_PREFIX = "obs_g."
-
-
-@dataclass
-class TaskSpec:
-    """A batch of planning tasks: where each episode starts, what it must reach,
-    and under which world settings.
-
-    The states are privileged — the env judges each episode against
-    ``state_g`` — and ``obs_g`` is the goal as the agent sees it. There is no
-    start observation: the episode starts from the frame its own reset emits.
-    """
-
-    env_name: str
-    """The env these states belong to; :meth:`load` refuses another env's spec."""
-
-    state_0: np.ndarray
-    """(b, S) start states, restored with ``env.reset(seeds, state_0, params)``."""
-
-    state_g: np.ndarray
-    """(b, S) goal states: the ``task`` the env's ``evaluate`` judges against."""
-
-    params: list[dict[str, Any]]
-    """One mapping per episode of per-episode env knobs, passed to
-    ``env.reset(**params)``: the dataset trajectory's own settings (e.g. a
-    PushObj block shape, a two-room layout) plus any eval-time override, so the
-    tasks are restored under the same world they were sampled from."""
-
-    obs_g: ObsDict
-    """(b, 1, ...) goal observations: the frames the sim emitted at ``state_g``.
-    Kept rather than re-rendered because a sim's ``reset`` need not reproduce a
-    frame it emitted mid-trajectory (PushT ticks physics once on reset, which
-    moves an agent that has velocity)."""
-
-    goal_H: int
-    """Env-step horizon; sources loading pre-sampled tasks override the config value."""
-
-    gt_actions: torch.Tensor | None
-    """(b, t, frameskip * action_dim) normalized actions that reach the goal,
-    when the source knows them (dset/segments); used for debug warm starts."""
-
-    def save(self, path: str | Path) -> None:
-        """Write an ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""
-        meta = {"env_name": self.env_name, "goal_H": self.goal_H, "params": self.params}
-        arrays: dict[str, Any] = {
-            "meta": json.dumps(meta, default=_json_scalar),
-            "state_0": self.state_0,
-            "state_g": self.state_g,
-        }
-        arrays |= {_OBS_G_PREFIX + key: np.asarray(val) for key, val in self.obs_g.items()}
-        if self.gt_actions is not None:
-            arrays["gt_actions"] = self.gt_actions.detach().cpu().numpy()
-        np.savez(path, **arrays)
-
-    @classmethod
-    def load(cls, path: str | Path, env_name: str) -> "TaskSpec":
-        """Read a spec :meth:`save` wrote, refusing one made for another env."""
-        with np.load(path, allow_pickle=False) as data:
-            meta = json.loads(str(data["meta"]))
-            if meta["env_name"] != env_name:
-                raise ValueError(
-                    f"{path} holds tasks for env '{meta['env_name']}', not '{env_name}'"
-                )
-            return cls(
-                env_name=meta["env_name"],
-                state_0=data["state_0"],
-                state_g=data["state_g"],
-                params=meta["params"],
-                obs_g={
-                    key.removeprefix(_OBS_G_PREFIX): data[key]
-                    for key in data.files
-                    if key.startswith(_OBS_G_PREFIX)
-                },
-                goal_H=int(meta["goal_H"]),
-                gt_actions=(
-                    torch.from_numpy(data["gt_actions"]) if "gt_actions" in data.files else None
-                ),
-            )
-
-
-def _json_scalar(obj: Any) -> Any:
-    """JSON hook for the numpy scalars dataset params may carry."""
-    if isinstance(obj, np.generic):
-        return obj.item()
-    raise TypeError(f"{type(obj).__name__} is not JSON serializable")
+from jepa_agent.planning.task_spec import TaskSpec
 
 
 class _TrajDatasetLike(Protocol):
@@ -129,77 +33,86 @@ class _TrajDatasetLike(Protocol):
 
 @dataclass
 class TaskContext:
-    """Everything a task source may need to build a :class:`TaskSpec`."""
+    """Task preparation inputs; runtime configuration is not part of saved data."""
 
     dset: _TrajDatasetLike
     env: VectorAgentEnv
-    env_name: str
+    environment: EnvConfig
     preprocessor: Preprocessor
     eval_seed: list[int]
     n_evals: int
     goal_H: int
-    frameskip: int
     seed: int
     task_spec_path: str | None = None
     segments_path: str | None = None
     env_kwargs_override: Mapping[str, Any] = field(default_factory=dict)
+    trajectory_paths: Sequence[str] = ()
+    trajectory_start: int = 0
+    load_task_trajectories: bool = False
+
+    def episode_params(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Defaults < recorded episode context < explicit evaluation overrides.
+
+        Constructor defaults remain in ``environment``; reset and sampling
+        receive the same copied, plain per-episode mapping. Explicit nulls are
+        retained, and unsupported knobs are rejected by the environment.
+        """
+        return plain_metadata(dict(params) | dict(self.env_kwargs_override))
 
 
 def _sample_traj_segment_from_dset(
     ctx: TaskContext, traj_len: int
-) -> tuple[list[dict], list[np.ndarray], list[torch.Tensor], list[dict]]:
-    """Sample ``n_evals`` segments of ``traj_len`` frames via the global RNG."""
-    states = []
-    actions = []
-    observations = []
-    params = []
-
-    # Check if any trajectory is long enough (get_seq_length answers without
-    # loading — indexing the dataset decodes every episode's video, twice)
+) -> tuple[list[np.ndarray], list[torch.Tensor], list[dict]]:
+    """Sample segments via the legacy global RNG, normalizing params once."""
+    states, actions, params = [], [], []
     if not any(ctx.dset.get_seq_length(i) >= traj_len for i in range(len(ctx.dset))):
         raise ValueError("No trajectory in the dataset is long enough.")
-
-    # sample init_states from dset
     for _ in range(ctx.n_evals):
         max_offset = -1
-        while max_offset < 0:  # filter out traj that are not long enough
+        while max_offset < 0:
             traj_id = random.randint(0, len(ctx.dset) - 1)
             obs, act, state, traj_params = ctx.dset[traj_id]
             max_offset = obs["visual"].shape[0] - traj_len
-        state_np = state.numpy()
         offset = random.randint(0, max_offset)
-        obs = {key: arr[offset : offset + traj_len] for key, arr in obs.items()}
-        state_np = state_np[offset : offset + traj_len]
-        act = act[offset : offset + ctx.goal_H]
-        actions.append(act)
-        states.append(state_np)
-        observations.append(obs)
-        params.append(dict(traj_params))
-    return observations, states, actions, params
+        states.append(state.detach().cpu().numpy()[offset : offset + traj_len])
+        actions.append(act[offset : offset + ctx.goal_H])
+        params.append(ctx.episode_params(traj_params))
+    return states, actions, params
+
+
+def _replay(
+    ctx: TaskContext, init_states: np.ndarray, actions: np.ndarray, params: list[dict]
+) -> TaskSpec:
+    """Record a replay, keeping its reset input distinct from the emitted state."""
+    obs_0, states_0 = ctx.env.reset(ctx.eval_seed, init_states, params)
+    observations, states = ctx.env.step(actions)
+    trajectories = [
+        Trajectory(
+            observations={
+                key: np.concatenate([obs_0[key][index, None], value[index]])
+                for key, value in observations.items()
+            },
+            states=np.concatenate([states_0[index, None], states[index]]),
+            actions=actions[index],
+            params=params[index],
+        )
+        for index in range(ctx.n_evals)
+    ]
+    task = TaskSpec.from_trajectories(
+        environment=ctx.environment, trajectories=trajectories, seeds=ctx.eval_seed
+    )
+    # PushT ticks physics during reset; repeat the original reset input rather
+    # than resetting to the already-ticked first state of the recording.
+    return replace(task, state_0=init_states)
 
 
 def _replay_from_dset(ctx: TaskContext, randomize_actions: bool) -> TaskSpec:
-    """Replay dataset (or random) actions in the env; the endpoint becomes the goal."""
-    _observations, states, actions, params = _sample_traj_segment_from_dset(
-        ctx, traj_len=ctx.goal_H + 1
-    )
-    init_state = np.array([x[0] for x in states])
+    states, actions, params = _sample_traj_segment_from_dset(ctx, traj_len=ctx.goal_H + 1)
     stacked_actions = torch.stack(actions)
     if randomize_actions:
         stacked_actions = torch.randn_like(stacked_actions)
-    wm_actions = rearrange(stacked_actions, "b (t f) d -> b t (f d)", f=ctx.frameskip)
-    exec_actions = ctx.preprocessor.denormalize_actions(stacked_actions)
-    ctx.env.reset(ctx.eval_seed, init_state, params)
-    obses, replayed = ctx.env.step(exec_actions.numpy())
-    return TaskSpec(
-        env_name=ctx.env_name,
-        state_0=init_state,
-        state_g=replayed[:, -1],
-        params=params,
-        obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
-        goal_H=ctx.goal_H,
-        gt_actions=wm_actions,
-    )
+    exec_actions = ctx.preprocessor.denormalize_actions(stacked_actions).cpu().numpy()
+    return _replay(ctx, np.stack([state[0] for state in states]), exec_actions, params)
 
 
 def from_dset(ctx: TaskContext) -> TaskSpec:
@@ -211,99 +124,76 @@ def from_random_action(ctx: TaskContext) -> TaskSpec:
 
 
 def from_random_state(ctx: TaskContext) -> TaskSpec:
-    """Random start states from the env's start distribution and goals from its
-    task distribution; the dataset only provides the per-episode params
-    (sampled trajectories' world settings)."""
-    _observations, _states, _actions, params = _sample_traj_segment_from_dset(ctx, traj_len=2)
-
-    state_0 = ctx.env.sample_random_start_state(ctx.eval_seed)
-    state_g = ctx.env.sample_random_goal_state(ctx.eval_seed, state_0)
+    """Sample under the episode's resolved layout, independent of prior resets."""
+    _states, _actions, params = _sample_traj_segment_from_dset(ctx, traj_len=2)
+    state_0 = ctx.env.sample_random_start_state(ctx.eval_seed, params)
+    state_g = ctx.env.sample_random_goal_state(ctx.eval_seed, state_0, params)
     obs_g, _ = ctx.env.reset(ctx.eval_seed, state_g, params)
-
     return TaskSpec(
-        env_name=ctx.env_name,
+        environment=ctx.environment,
         state_0=state_0,
         state_g=state_g,
         params=params,
-        obs_g={key: np.expand_dims(arr, axis=1) for key, arr in obs_g.items()},
+        obs_g={key: arr[:, None] for key, arr in obs_g.items()},
         goal_H=ctx.goal_H,
-        gt_actions=None,
+        seeds=ctx.eval_seed,
     )
 
 
 def from_file(ctx: TaskContext) -> TaskSpec:
-    """Reload the spec an earlier run saved with :meth:`TaskSpec.save`."""
     if ctx.task_spec_path is None:
         raise ValueError("task_source='file' requires task_spec_path")
-    return TaskSpec.load(ctx.task_spec_path, ctx.env_name)
+    if ctx.env_kwargs_override:
+        raise ValueError("A saved task cannot accept env_kwargs_override; prepare a new task")
+    return TaskSpec.load(
+        ctx.task_spec_path, ctx.environment, load_trajectories=ctx.load_task_trajectories
+    )
 
 
-def _apply_color_overrides(params: list[dict[str, Any]], overrides: Mapping[str, Any]) -> None:
-    """Force eval-time color overrides for block, agent, and goal into every
-    episode's params (keys ``color``/``agent_color``/``goal_color``)."""
-    block_color = overrides.get("color")
-    agent_color = overrides.get("agent_color")
-    goal_color = overrides.get("goal_color")
-    if not block_color and not agent_color and not goal_color:
-        return
-    for ei in params:
-        if block_color:
-            ei["color"] = block_color
-        if agent_color:
-            ei["agent_color"] = agent_color
-        if goal_color:
-            ei["goal_color"] = goal_color
+def from_trajectories(ctx: TaskContext) -> TaskSpec:
+    """Bind recorded trajectory endpoints to an environment, without replay."""
+    if len(ctx.trajectory_paths) != ctx.n_evals:
+        raise ValueError("task_source='trajectories' requires one trajectory_path per evaluation")
+    if ctx.env_kwargs_override:
+        raise ValueError(
+            "Recorded goal frames cannot accept env_kwargs_override; replay a new task"
+        )
+    return TaskSpec.from_trajectories(
+        environment=ctx.environment,
+        trajectories=[Trajectory.load(path) for path in ctx.trajectory_paths],
+        starts=[ctx.trajectory_start] * ctx.n_evals,
+        goals=[ctx.trajectory_start + ctx.goal_H] * ctx.n_evals,
+        seeds=ctx.eval_seed,
+    )
 
 
 def from_segments(ctx: TaskContext) -> TaskSpec:
-    """Load pre-sampled segments (init state + actions), replay in env to get observations."""
+    """Legacy self-produced segment pickles: adapt actions, then record a replay."""
     if ctx.segments_path is None:
         raise ValueError("task_source='segments' requires segments_path")
-    # SECURITY: pickle executes code on load — self-produced files only
-    # (docs/tbd.md #5).
-    with open(ctx.segments_path, "rb") as f:
-        data = pickle.load(f)
+    # SECURITY: pickle executes code on load — self-produced files only (docs/tbd.md #5).
+    with open(ctx.segments_path, "rb") as stream:
+        data = pickle.load(stream)
     segments = data["segments"]
-    goal_H = data["traj_len"]
-
-    rng = random.Random(ctx.seed)
-    chosen = rng.sample(segments, min(ctx.n_evals, len(segments)))
-
-    # Pad 5-dim states to 7-dim (add zero velocities) if needed
-    raw_init = np.array([s["states"][0] for s in chosen])
-    if raw_init.shape[-1] == 5:
-        init_states = np.zeros((len(chosen), 7), dtype=np.float32)
-        init_states[:, :5] = raw_init
-    else:
-        init_states = raw_init
-    seg_actions = torch.stack([torch.tensor(s["actions"], dtype=torch.float32) for s in chosen])
-
-    params: list[dict[str, Any]] = [{"shape": s["shape"]} if "shape" in s else {} for s in chosen]
-    _apply_color_overrides(params, ctx.env_kwargs_override or {})
-
-    # PushT/PushObj store actions in pixel-space.
-    action_scale = 100.0 if ctx.env_name in ("pusht", "pushobj") else 1.0
-    env_actions = seg_actions.numpy() / action_scale
-    ctx.env.reset(ctx.eval_seed, init_states, params)
-    obses, replayed = ctx.env.step(env_actions)
-
-    # stored = denorm * action_scale, denorm = norm * std + mean
-    denorm = seg_actions / action_scale
-    normed = (denorm - ctx.preprocessor.action_mean) / ctx.preprocessor.action_std
-    if normed.shape[1] % ctx.frameskip == 0:
-        gt_actions = rearrange(normed, "b (t f) d -> b t (f d)", f=ctx.frameskip)
-    else:
-        gt_actions = None
-
-    return TaskSpec(
-        env_name=ctx.env_name,
-        state_0=init_states,
-        state_g=replayed[:, -1],
-        params=params,
-        obs_g={key: np.expand_dims(arr[:, -1], axis=1) for key, arr in obses.items()},
-        goal_H=goal_H,
-        gt_actions=gt_actions,
-    )
+    if len(segments) < ctx.n_evals:
+        raise ValueError(f"Need {ctx.n_evals} segments, found {len(segments)}")
+    chosen = random.Random(ctx.seed).sample(segments, ctx.n_evals)
+    init_states = np.array([segment["states"][0] for segment in chosen])
+    if (
+        ctx.environment.name in ("pusht", "pushobj")
+        and ctx.environment.kwargs.get("with_velocity", True)
+        and init_states.shape[-1] == 5
+    ):
+        init_states = np.pad(init_states, ((0, 0), (0, 2)))
+    actions = np.stack([np.asarray(segment["actions"], dtype=np.float32) for segment in chosen])
+    if actions.shape[1] != data["traj_len"]:
+        raise ValueError("Segment action count does not match traj_len")
+    params = [
+        ctx.episode_params({"shape": segment["shape"]} if "shape" in segment else {})
+        for segment in chosen
+    ]
+    action_scale = 100.0 if ctx.environment.name in ("pusht", "pushobj") else 1.0
+    return _replay(ctx, init_states, actions / action_scale, params)
 
 
 TASK_SOURCES = {
@@ -312,10 +202,16 @@ TASK_SOURCES = {
     "random_state": from_random_state,
     "file": from_file,
     "segments": from_segments,
+    "trajectories": from_trajectories,
 }
 
 
 def prepare_task_spec(task_source: str, ctx: TaskContext) -> TaskSpec:
     if task_source not in TASK_SOURCES:
         raise ValueError(f"Unknown task_source '{task_source}'. Choose from: {list(TASK_SOURCES)}")
-    return TASK_SOURCES[task_source](ctx)
+    if ctx.n_evals != ctx.env.num_envs or len(ctx.eval_seed) != ctx.n_evals:
+        raise ValueError("Task batch size, vector environment size, and seed count must match")
+    task = TASK_SOURCES[task_source](ctx)
+    if len(task.state_0) != ctx.n_evals:
+        raise ValueError(f"Task has {len(task.state_0)} episodes; requested n_evals={ctx.n_evals}")
+    return task

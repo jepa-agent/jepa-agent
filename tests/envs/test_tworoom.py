@@ -140,3 +140,19 @@ def test_make_env_and_sync_vectorization():
         assert isinstance(sub, AgentEnv)
     finally:
         venv.close()
+
+
+def test_sampling_uses_explicit_layout_without_changing_live_episode(env):
+    env.reset(11, np.array([15.0, 15.0]), wall_location=22, door_location=19)
+    start = env.sample_random_start_state(2, wall_location=45, door_location=12)
+    goal = env.sample_random_goal_state(2, start, wall_location=45, door_location=12)
+    assert (start[0] < 45) != (goal[0] < 45)
+    assert env.env.wall_x.item() == 22 and env.env.hole_y.item() == 19
+    # An omitted layout is always the constructor's, even after a shifted reset.
+    default = TwoRoomAgentEnv(render_size=RENDER)
+    try:
+        np.testing.assert_array_equal(
+            env.sample_random_start_state(2), default.sample_random_start_state(2)
+        )
+    finally:
+        default.close()

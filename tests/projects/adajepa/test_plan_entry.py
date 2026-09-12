@@ -7,6 +7,7 @@ decoder viz output (PNG grid + per-sample mp4)."""
 import importlib.util
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -23,6 +24,7 @@ from omegaconf import open_dict  # noqa: E402
 
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import save_checkpoint  # noqa: E402
+from jepa_agent.planning.tasks import TaskSpec  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.env]
 
@@ -107,3 +109,23 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
     # decoder viz: final side-by-side grid + per-sample rollout videos
     assert (run_dir / "output_final.png").exists()
     assert list(run_dir.glob("output_final_*.mp4"))
+
+    # A new run restores the saved world and seeds, regardless of the run's
+    # default env group and task-generation settings.
+    original_task = TaskSpec.load(run_dir / "task_spec.npz")
+    cfg.task_source = "file"
+    cfg.task_spec_path = str(run_dir / "task_spec.npz")
+    cfg.seed = 999
+    cfg.goal_H = 999
+    cfg.env.kwargs.color = "Red"
+    cfg.n_plot_samples = 0
+    reload_dir = tmp_path / "reload"
+    reload_dir.mkdir()
+    monkeypatch.chdir(reload_dir)
+    reloaded_logs = plan_entry.run_planning(cfg)
+    assert "final_eval/success_rate" in reloaded_logs
+    restored_task = TaskSpec.load(reload_dir / "task_spec.npz")
+    assert restored_task.environment == original_task.environment
+    assert restored_task.seeds == original_task.seeds
+    assert restored_task.goal_H == original_task.goal_H
+    np.testing.assert_array_equal(restored_task.obs_g["visual"], original_task.obs_g["visual"])

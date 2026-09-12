@@ -1,11 +1,16 @@
 """Push-T / Push-Obj as an :class:`~jepa_agent.envs.core.AgentEnv`."""
 
+from enum import Enum
 from typing import Any
 
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pusht.env import PushTEnv
+
+
+class _Default(Enum):
+    CONSTRUCTOR = "constructor"
 
 
 class PushTAgentEnv(AgentEnv):
@@ -73,13 +78,17 @@ class PushTAgentEnv(AgentEnv):
             state += [0, 0]  # agent velocities default 0
         return np.array(state)
 
-    def sample_random_start_state(self, seed: int) -> np.ndarray:
+    def sample_random_start_state(self, seed: int, **params: Any) -> np.ndarray:
         """The first draw of ``RandomState(seed)``: the sim's own random start."""
+        self._episode_knobs(**params)
         return self._draw_state(np.random.RandomState(seed))
 
-    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+    def sample_random_goal_state(
+        self, seed: int, start_state: np.ndarray, **params: Any
+    ) -> np.ndarray:
         """An independent random pose — the second draw of the same stream, so the
         (start, goal) pair for a seed is the legacy pair."""
+        self._episode_knobs(**params)
         rs = np.random.RandomState(seed)
         self._draw_state(rs)  # the start's draw
         return self._draw_state(rs)
@@ -104,6 +113,20 @@ class PushTAgentEnv(AgentEnv):
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
+    def _episode_knobs(
+        self,
+        *,
+        shape: str | None = None,
+        color: str | None = None,
+        agent_color: str | None = None,
+        goal_color: str | _Default | None = _Default.CONSTRUCTOR,
+    ) -> dict[str, Any]:
+        given = dict(shape=shape, color=color, agent_color=agent_color)
+        knobs = self._knobs | {key: val for key, val in given.items() if val is not None}
+        if goal_color is not _Default.CONSTRUCTOR:
+            knobs["goal_color"] = goal_color
+        return knobs
+
     def reset(
         self,
         seed: int,
@@ -112,13 +135,14 @@ class PushTAgentEnv(AgentEnv):
         shape: str | None = None,
         color: str | None = None,
         agent_color: str | None = None,
-        goal_color: str | None = None,
+        goal_color: str | _Default | None = _Default.CONSTRUCTOR,
     ) -> tuple[ObsDict, np.ndarray]:
         """Per-episode knobs (a dataset trajectory's block shape, an eval-time
         color override) apply to this episode only; a knob left out reverts to
         the constructor value."""
-        given = dict(shape=shape, color=color, agent_color=agent_color, goal_color=goal_color)
-        knobs = self._knobs | {key: val for key, val in given.items() if val is not None}
+        knobs = self._episode_knobs(
+            shape=shape, color=color, agent_color=agent_color, goal_color=goal_color
+        )
         self.sim.shape = knobs["shape"]
         self.sim.color = knobs["color"]
         self.sim.agent_color = knobs["agent_color"]

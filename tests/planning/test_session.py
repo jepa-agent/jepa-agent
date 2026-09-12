@@ -14,6 +14,7 @@ pytest.importorskip("hydra")
 import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
+from jepa_agent.envs.config import EnvConfig  # noqa: E402
 from jepa_agent.envs.corruption import CorruptionWrapper  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
@@ -87,7 +88,7 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        env_name="dummy",
+        environment=EnvConfig(name="dummy"),
         frameskip=1,
     )
     assert isinstance(session.planner, GDPlanner)
@@ -122,7 +123,7 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        env_name="dummy",
+        environment=EnvConfig(name="dummy"),
         frameskip=2,
     )
     assert cfg == cfg_before  # caller's dict untouched
@@ -153,7 +154,7 @@ def test_session_rejects_misaligned_env_step_counts(env, tmp_path, monkeypatch):
             wm=ph.LinearWorldModel(),
             dset=ph.DummyDset(traj_len=8),
             env=env,
-            env_name="dummy",
+            environment=EnvConfig(name="dummy"),
             frameskip=2,
         )
 
@@ -182,7 +183,7 @@ def test_session_per_sample_adaptation_end_to_end(env, tmp_path, monkeypatch):
         wm=wm,
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        env_name="dummy",
+        environment=EnvConfig(name="dummy"),
         frameskip=1,
     )
     assert session.per_sample and session.adaptation is not None
@@ -259,7 +260,7 @@ def test_episode_starts_from_the_frame_the_live_env_emitted(tmp_path, monkeypatc
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        env_name="dummy",
+        environment=EnvConfig(name="dummy"),
         frameskip=1,
     )
     session.perform_planning()
@@ -286,8 +287,55 @@ def test_session_accepts_omegaconf(env, tmp_path, monkeypatch):
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        env_name="dummy",
+        environment=EnvConfig(name="dummy"),
         frameskip=1,
     )
     assert isinstance(session.planner, GDPlanner)
     assert session.goal_H == 2
+
+
+def test_saved_task_reuses_seeds_and_converts_raw_demonstrations(env, tmp_path, monkeypatch):
+    from jepa_agent.planning.tasks import TaskSpec
+
+    monkeypatch.chdir(tmp_path)
+    random.seed(0)
+    first = PlanningSession(
+        make_cfg(n_plot_samples=0),
+        wm=ph.LinearWorldModel(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        environment=EnvConfig(name="dummy"),
+        frameskip=1,
+    )
+    first.task_spec.seeds = [123, 456]
+    task_path = tmp_path / "source.npz"
+    first.task_spec.save(task_path, save_trajectories=True)
+    stats = ph.DummyDset(traj_len=8)
+    stats.action_mean = torch.tensor([0.1, -0.2])
+    stats.action_std = torch.tensor([2.0, 3.0])
+    cfg = make_cfg(
+        task_source="file",
+        task_spec_path=str(task_path),
+        seed=999,
+        debug_dset_init=True,
+        n_plot_samples=0,
+        planner={**GD_CFG, "opt_steps": 0},
+    )
+    second = PlanningSession(
+        cfg,
+        wm=ph.LinearWorldModel(),
+        dset=stats,
+        env=env,
+        environment=EnvConfig(name="dummy"),
+        frameskip=1,
+    )
+    assert second.eval_seed == [123, 456]
+    second.perform_planning()
+    assert second.agent.initial_warm_start is not None
+    reference_actions = TaskSpec.load(task_path, load_trajectories=True).reference_actions
+    assert reference_actions is not None
+    np.testing.assert_allclose(
+        second.spec.to_env(second.agent.initial_warm_start),
+        reference_actions,
+        atol=1e-6,
+    )

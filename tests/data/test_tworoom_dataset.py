@@ -38,8 +38,9 @@ def test_dataset_shapes_and_params(dataset_dir):
     assert obs["proprio"].shape == (T, 2)
     assert act.shape == (T, 2) and state.shape == (T, 2)
     # per-trajectory layout: the two-room env's reset params
-    assert info["wall_location"].item() == 32
-    assert info["door_location"].item() == 30
+    assert info["wall_location"] == 32
+    assert info["door_location"] == 30
+    assert all(type(value) is int for value in info.values())
 
 
 def test_normalization_stats_from_data(dataset_dir):
