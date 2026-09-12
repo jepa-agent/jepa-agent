@@ -82,7 +82,7 @@ upstream and ported — `envs-tworoom` extra]
       [plus goal-source/objective registries, eval-task sampling
       (`planning/tasks.py`), and `PlanningSession`; planners live under
       `planning/planners/` as pure optimizers behind `BasePlanner`
-      (wm + objective + spec — no env access); MPC is no longer a planner
+      (wm + objective + action_spec — no env access); MPC is no longer a planner
       class — the session drives the agent loop (`run_episode`,
       docs/design/agents.md); the legacy MPC classes were retired after the
       migration's bitwise parity gates (in-repo + cluster re-run) passed]

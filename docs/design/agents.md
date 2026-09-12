@@ -10,7 +10,7 @@ directly; test-time adaptation is the agent's learning step. The evaluation
 layer calls the driver and summarizes the episode.
 
 ```
-eval layer   tasks.py (TaskSpec) ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, spec, tasks=state_g, budget)
+eval layer   tasks.py (TaskSpec) ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g, budget)
                                           │
 agents          reset ─► [ agent.act(episode.active) ─► episode.step ─► agent.adapt ]* ─► BatchEpisode
                                                            │  scatter live episodes (others: no-op) · to_env · env.step · env.evaluate · record
@@ -20,9 +20,9 @@ planning     planners/ = flat optimizers (no loop, no env)
 ```
 
 ```python
-def run_episode(agent, env, obs_0, goal, spec, *, budget) -> BatchEpisode:
+def run_episode(agent, env, obs_0, goal, action_spec, *, budget) -> BatchEpisode:
     agent.reset(goal)
-    episode = BatchEpisode(env, obs_0, spec, budget_replans=..., n_taken_fs_actions=...)
+    episode = BatchEpisode(env, obs_0, action_spec, budget_replans=..., n_taken_fs_actions=...)
     while episode.replans_left and episode.any_active and not agent.should_stop():
         # the live episodes only — done is sticky, so the view only ever shrinks
         view = episode.active
@@ -116,8 +116,8 @@ scatters only the live episodes' actions — so there is no separate masking hel
 ## The episode (`agents/episode.py`)
 
 ```python
-class BatchEpisode:                     # the episode in progress: env + spec + budget + ledger
-    env, spec, tasks                    # the reset env, the currency converter, one task per episode
+class BatchEpisode:                     # the episode in progress: env + action_spec + budget + ledger
+    env, action_spec, tasks                    # the reset env, the currency converter, one task per episode
     budget_replans, budget_fs_actions, budget_env_steps
     actions: Tensor                     # (B, budget_fs_actions, action_dim),
                                         #   preallocated, cursor-written per replan —
@@ -159,7 +159,7 @@ class BatchEpisode:                     # the episode in progress: env + spec + 
 class EpisodeView:                      # what act() receives: the read surface over the live episodes
     episode_idx: ndarray                # (B_live,) indices into the full batch
     batch_size                          # the FULL batch (per-episode agent state sizes by it)
-    spec, num_fs_actions, executed, observed, last_obs   # restricted to episode_idx
+    action_spec, num_fs_actions, executed, observed, last_obs   # restricted to episode_idx
 ```
 
 - Everything model-facing in the episode is data the agent produced or
@@ -357,7 +357,7 @@ tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, state_g, param
 obs_0, _ = env.reset(eval_seed, tasks.state_0, tasks.params)
 # the episode — AFTER task prep (task sampling may park the sim elsewhere)
 episode = run_episode(
-    agent, env, obs_0, tasks.goal, spec, tasks=tasks.state_g, max_replans=max_replans
+    agent, env, obs_0, tasks.goal, action_spec, tasks=tasks.state_g, max_replans=max_replans
 )  # eval budget (paper: 20) —
 #   may exceed goal_H env steps
 ```

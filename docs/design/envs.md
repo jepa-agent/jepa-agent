@@ -18,9 +18,9 @@ record of what happened. Nothing is ever re-executed.
  dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, state_g, params, goal)
                                                                  │
  session   env.reset(seeds, state_0, params)
-           run_episode(agent, env, obs_0, task.goal, spec, tasks=state_g)     ▼
+           run_episode(agent, env, obs_0, task.goal, action_spec, tasks=state_g)     ▼
            ┌────────────────── BatchEpisode.step — the seam ────────────────────────────┐
-           │ agent.act(view) ─► actions ─► spec.to_env ─► env.step ─► obses (B,T,…), states (B,T,S)
+           │ agent.act(view) ─► actions ─► action_spec.to_env ─► env.step ─► obses (B,T,…), states (B,T,S)
            │                                       env.evaluate(states, tasks) ─► success, metrics (B,T)
            │ Feedback(obs=[last_obs | obses], success) ─► agent.adapt        states stay in here
            └────────────────────────────────────────────────────────────────────────────┘
@@ -94,11 +94,11 @@ AsyncVectorAgentEnv(env_fns)     # gymnasium AsyncVectorEnv; the worker shim sli
 ```python
 # agents/episode.py — the seam and the record (docs/design/agents.md)
 class BatchEpisode:
-    def __init__(self, env: VectorAgentEnv, obs_0, spec, *, tasks, budget_replans, n_taken_fs_actions,
+    def __init__(self, env: VectorAgentEnv, obs_0, action_spec, *, tasks, budget_replans, n_taken_fs_actions,
                  keep_env_stride_frames=False)              # tasks: one per episode, held here, never shown to the agent
     def step(self, actions: (n, k, A_fs), episode_idx=None) -> Feedback:
         full = scatter into (B, k, A_fs); finished episodes get the no-op
-        obses, states = self.env.step(self.spec.to_env(full))
+        obses, states = self.env.step(self.action_spec.to_env(full))
         verdicts = self.env.evaluate(states, self.tasks)                 # the one place a task and a live state meet
         record actions, frames (fs stride; env stride if kept), metrics, sticky done, reach step
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
@@ -112,7 +112,7 @@ task sources (TASK_SOURCES; a new suite = one new entry)
   random_state:  state_0 = env.sample_random_start_state(seeds, params); state_g = env.sample_random_goal_state(seeds, state_0, params); obs_g = env.reset(...)
   trajectories:  TaskSpec.from_trajectories(environment=..., trajectories=..., starts=..., goals=..., seeds=...)
   file:          TaskSpec.load(task_spec_path)  # restore environment and seeds before constructing the runtime
-session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, task.goal, spec, tasks=state_g)
+session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, task.goal, action_spec, tasks=state_g)
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
 report (planning/report.py)
   summarize(episode) -> {"success_rate", "mean_<metric>"}     # metrics at the reach block's end, else the last executed step

@@ -106,13 +106,13 @@ class PlanningSession:
 
         # The single model <-> env action converter; also owns the exact
         # env-step -> fs-action count conversions for the config keys below.
-        self.spec = ActionSpaceSpec(
+        self.action_spec = ActionSpaceSpec(
             frameskip=frameskip,
             env_action_dim=int(self.dset.action_dim),
             action_mean=np.asarray(self.dset.action_mean),
             action_std=np.asarray(self.dset.action_std),
         )
-        self.action_dim = self.spec.action_dim
+        self.action_dim = self.action_spec.action_dim
 
         objective_fn = hydra.utils.call(self.cfg["objective"])
 
@@ -167,16 +167,16 @@ class PlanningSession:
         # Planner horizon config is in env steps; the model plans at the
         # frameskip stride, so divide it down (exactly) before instantiation.
         # Flat planners are pure optimizers: wm + objective + preprocessor +
-        # spec — no evaluator, no env (docs/design/agents.md).
+        # action_spec — no evaluator, no env (docs/design/agents.md).
         planner_cfg = copy.deepcopy(self.cfg["planner"])
         planner_cfg.pop("name", None)  # config-group label, not a constructor arg
         horizon_env_steps = planner_cfg.pop("horizon_env_steps", None)
         if horizon_env_steps is None:
             horizon_env_steps = self.goal_H  # plan the full task horizon
-        planner_cfg["horizon_fs_actions"] = self.spec.to_fs_count(
+        planner_cfg["horizon_fs_actions"] = self.action_spec.to_fs_count(
             int(horizon_env_steps), "planner.horizon_env_steps"
         )
-        # _partial_: the spec is a dataclass, which hydra would otherwise
+        # _partial_: action_spec is a dataclass, which hydra would otherwise
         # re-wrap as a structured config (losing its properties and methods).
         self.planner = hydra.utils.instantiate(
             planner_cfg,
@@ -185,14 +185,14 @@ class PlanningSession:
             preprocessor=self.preprocessor,
             wandb_run=self.wandb_run,
             _partial_=True,
-        )(spec=self.spec)
+        )(action_spec=self.action_spec)
 
         agent_cfg = dict(self.cfg["agent"])
         n_taken_env_steps = agent_cfg.get("n_taken_env_steps")
         n_taken_fs_actions = (
             planner_cfg["horizon_fs_actions"]  # null -> execute the full planned horizon
             if n_taken_env_steps is None
-            else self.spec.to_fs_count(int(n_taken_env_steps), "agent.n_taken_env_steps")
+            else self.action_spec.to_fs_count(int(n_taken_env_steps), "agent.n_taken_env_steps")
         )
         self.per_sample = bool(agent_cfg.get("per_sample", False))
         adapt_cfg = agent_cfg.get("adapt")
@@ -234,8 +234,8 @@ class PlanningSession:
                     "debug_dset_init requires demonstration trajectories; save the source task "
                     "with save_task_trajectories=true"
                 )
-            self.spec.to_fs_count(reference.shape[1], "demonstration length")
-            warm_start = self.spec.to_fs(reference)
+            self.action_spec.to_fs_count(reference.shape[1], "demonstration length")
+            warm_start = self.action_spec.to_fs(reference)
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
             action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])
@@ -310,7 +310,7 @@ class PlanningSession:
             self.env,
             _as_frame(obs_0),
             self.task_spec.goal,
-            self.spec,
+            self.action_spec,
             tasks=self.task_spec.state_g,
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
@@ -336,7 +336,7 @@ class PlanningSession:
                 env_i,
                 _as_frame(obs_0),
                 self.task_spec.goal.select(np.array([index])),
-                self.spec,
+                self.action_spec,
                 tasks=self.task_spec.state_g[index : index + 1],
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,

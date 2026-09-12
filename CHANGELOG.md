@@ -8,6 +8,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- Action conversion arguments and attributes are named `action_spec` throughout
+  the episode driver, episode views, planners, and planning session.
 - `TaskSpec.goal` carries the agent's `ObsGoal` or `TextGoal` directly. Observation
   dictionaries use the shared `Modality` enum across environments, trajectories,
   goals, and preprocessing; saved files store string values and restore enum keys.
