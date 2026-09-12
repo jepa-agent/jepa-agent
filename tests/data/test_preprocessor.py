@@ -4,7 +4,6 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from jepa_agent.data import Preprocessor, default_transform  # noqa: E402
-from jepa_agent.modalities import Modality  # noqa: E402
 
 
 @pytest.fixture
@@ -33,12 +32,12 @@ def test_normalize_states(preprocessor):
 
 def test_transform_obs_shapes_and_scaling(preprocessor):
     obs = {
-        Modality.VISUAL: np.full((2, 3, 24, 24, 3), 255, dtype=np.uint8),
-        Modality.PROPRIO: np.zeros((2, 3, 1), dtype=np.float32),
+        "visual": np.full((2, 3, 24, 24, 3), 255, dtype=np.uint8),
+        "proprio": np.zeros((2, 3, 1), dtype=np.float32),
     }
     out = preprocessor.transform_obs(obs)
     # channels-first, resized/cropped to 16, and 255 -> 1.0 -> normalized to +1.
-    assert out[Modality.VISUAL].shape == (2, 3, 3, 16, 16)
-    assert torch.allclose(out[Modality.VISUAL], torch.ones_like(out[Modality.VISUAL]))
+    assert out["visual"].shape == (2, 3, 3, 16, 16)
+    assert torch.allclose(out["visual"], torch.ones_like(out["visual"]))
     # (0 - 0.5) / 0.25 = -2
-    assert torch.allclose(out[Modality.PROPRIO], torch.full((2, 3, 1), -2.0))
+    assert torch.allclose(out["proprio"], torch.full((2, 3, 1), -2.0))

@@ -1,6 +1,6 @@
 """Agents: acting entities, as verbs, driven through explicit episodes.
 
-``run_episode(agent, env, obs_0, goal, action_spec, max_replans=..., max_env_steps=...)``
+``run_episode(agent, env, obs_0, goal, spec, max_replans=..., max_env_steps=...)``
 (either budget, or both as a consistency check) alternates the agent's verbs
 (``reset``/``act``/``adapt``/``should_stop``) with the goal-conditioned env's
 ``step``, holding the loop state in a ``BatchEpisode``. Agents learn through

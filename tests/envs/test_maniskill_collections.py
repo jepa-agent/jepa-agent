@@ -23,7 +23,6 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
-from jepa_agent.modalities import Modality  # noqa: E402
 
 ROOT = os.environ.get("MANISKILL_COLLECTIONS")
 
@@ -126,9 +125,9 @@ def test_expert_replay_reproduces_collection(task):
 
     lay = spec.layout
     qpos_err = np.abs(stepped[:, lay["qpos"]] - rec_states[1:, lay["qpos"]]).max(axis=1)
-    frame_mae = np.abs(
-        obses[Modality.VISUAL].astype(np.float32) - rec_frames[1:].astype(np.float32)
-    ).mean(axis=(1, 2, 3))
+    frame_mae = np.abs(obses["visual"].astype(np.float32) - rec_frames[1:].astype(np.float32)).mean(
+        axis=(1, 2, 3)
+    )
     restore_err = np.abs(state0[lay["qpos"]] - rec_states[0, lay["qpos"]]).max()
     full_restore_err = np.abs(state0 - rec_states[0]).max()
     print(

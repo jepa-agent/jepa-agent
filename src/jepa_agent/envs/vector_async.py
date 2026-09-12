@@ -50,25 +50,18 @@ class _IndexedCalls(gymnasium.Env):
         return self._agent_env.step(actions[self._index])
 
     def evaluate_batched(
-        self, states: np.ndarray, goals: Sequence[Any] | np.ndarray
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
     ) -> dict[str, np.ndarray]:
-        return evaluate_states(self._agent_env.evaluate, states[self._index], goals[self._index])
+        return evaluate_states(self._agent_env.evaluate, states[self._index], tasks[self._index])
 
-    def sample_random_start_state_batched(
-        self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]] | None
-    ) -> np.ndarray:
-        mine = {} if params is None else params[self._index]
-        return self._agent_env.sample_random_start_state(seeds[self._index], **mine)
+    def sample_random_start_state_batched(self, seeds: Sequence[int]) -> np.ndarray:
+        return self._agent_env.sample_random_start_state(seeds[self._index])
 
     def sample_random_goal_state_batched(
-        self,
-        seeds: Sequence[int],
-        start_states: np.ndarray,
-        params: Sequence[Mapping[str, Any]] | None,
+        self, seeds: Sequence[int], start_states: np.ndarray
     ) -> np.ndarray:
-        mine = {} if params is None else params[self._index]
         return self._agent_env.sample_random_goal_state(
-            seeds[self._index], start_states[self._index], **mine
+            seeds[self._index], start_states[self._index]
         )
 
 
@@ -112,33 +105,18 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
         return stack_tree([r[0] for r in results]), np.stack([r[1] for r in results])
 
     def evaluate(
-        self, states: np.ndarray, goals: Sequence[Any] | np.ndarray
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
     ) -> dict[str, np.ndarray]:
-        return stack_tree(self._call("evaluate_batched", np.asarray(states), list(goals)))
+        return stack_tree(self._call("evaluate_batched", np.asarray(states), list(tasks)))
 
-    def sample_random_start_state(
-        self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]] | None = None
-    ) -> np.ndarray:
-        if len(seeds) != self.num_envs or (params is not None and len(params) != self.num_envs):
-            raise ValueError("Sampling needs one seed and params mapping per environment")
-        return np.stack(self._call("sample_random_start_state_batched", list(seeds), params))
+    def sample_random_start_state(self, seeds: Sequence[int]) -> np.ndarray:
+        return np.stack(self._call("sample_random_start_state_batched", list(seeds)))
 
     def sample_random_goal_state(
-        self,
-        seeds: Sequence[int],
-        start_states: np.ndarray,
-        params: Sequence[Mapping[str, Any]] | None = None,
+        self, seeds: Sequence[int], start_states: np.ndarray
     ) -> np.ndarray:
-        if (
-            len(seeds) != self.num_envs
-            or len(start_states) != self.num_envs
-            or (params is not None and len(params) != self.num_envs)
-        ):
-            raise ValueError("Sampling needs one seed, start, and params mapping per environment")
         return np.stack(
-            self._call(
-                "sample_random_goal_state_batched", list(seeds), np.asarray(start_states), params
-            )
+            self._call("sample_random_goal_state_batched", list(seeds), np.asarray(start_states))
         )
 
     def sub_env(self, index: int) -> AgentEnv:

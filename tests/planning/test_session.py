@@ -14,10 +14,8 @@ pytest.importorskip("hydra")
 import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
-from jepa_agent.envs.config import EnvConfig  # noqa: E402
 from jepa_agent.envs.corruption import CorruptionWrapper  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
-from jepa_agent.modalities import Modality  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
 from jepa_agent.planning.session import PlanningSession  # noqa: E402
 
@@ -89,14 +87,14 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        environment=EnvConfig(name="dummy"),
+        env_name="dummy",
         frameskip=1,
     )
     assert isinstance(session.planner, GDPlanner)
     assert session.planner.horizon_fs_actions == 3  # horizon_env_steps null -> goal_H
     assert session.agent.n_taken_fs_actions == 3  # n_taken null -> full horizon
     assert session.eval_seed == [1, 4]  # seed * n + 1
-    assert (tmp_path / "evaluation.yaml").exists()
+    assert (tmp_path / "task_spec.npz").exists()
 
     logs = session.perform_planning()
     # dataset goals are a few small steps away; GD on the exact linear model solves them
@@ -124,7 +122,7 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        environment=EnvConfig(name="dummy"),
+        env_name="dummy",
         frameskip=2,
     )
     assert cfg == cfg_before  # caller's dict untouched
@@ -137,11 +135,11 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
     assert not session.per_sample and session.adaptation is None
     # pure optimizer: the planner has no env access; the frozen arm gets blue
     assert not hasattr(session.planner, "evaluator")
-    assert session.planner.action_spec is session.action_spec
+    assert session.planner.spec is session.spec
     assert session.tag_color == (44, 96, 206)
     # action_dim is the frameskip-flattened env action dim
-    assert session.action_dim == 4 and session.action_spec.action_dim == 4
-    assert np.array_equal(session.state_0.shape, (N_EVALS, 2))
+    assert session.action_dim == 4 and session.spec.action_dim == 4
+    assert np.array_equal(session.task_spec.state_0.shape, (N_EVALS, 2))
 
 
 def test_session_rejects_misaligned_env_step_counts(env, tmp_path, monkeypatch):
@@ -155,7 +153,7 @@ def test_session_rejects_misaligned_env_step_counts(env, tmp_path, monkeypatch):
             wm=ph.LinearWorldModel(),
             dset=ph.DummyDset(traj_len=8),
             env=env,
-            environment=EnvConfig(name="dummy"),
+            env_name="dummy",
             frameskip=2,
         )
 
@@ -184,7 +182,7 @@ def test_session_per_sample_adaptation_end_to_end(env, tmp_path, monkeypatch):
         wm=wm,
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        environment=EnvConfig(name="dummy"),
+        env_name="dummy",
         frameskip=1,
     )
     assert session.per_sample and session.adaptation is not None
@@ -234,7 +232,7 @@ class NoisyRecordingEnv(CorruptionWrapper):
 
     def __init__(self):
         super().__init__(ph.DummyAgentEnv(), corruption="snp5", seed=None)
-        self.reset_obs: list[dict[Modality, np.ndarray]] = []
+        self.reset_obs: list[dict[str, np.ndarray]] = []
 
     def reset(self, seed, state, **params):
         obs, state_0 = super().reset(seed, state, **params)
@@ -261,7 +259,7 @@ def test_episode_starts_from_the_frame_the_live_env_emitted(tmp_path, monkeypatc
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        environment=EnvConfig(name="dummy"),
+        env_name="dummy",
         frameskip=1,
     )
     session.perform_planning()
@@ -269,12 +267,12 @@ def test_episode_starts_from_the_frame_the_live_env_emitted(tmp_path, monkeypatc
         rows = range(N_EVALS) if not per_sample else [i]
         for row, member in zip(rows, [env.envs[r] for r in rows], strict=True):
             assert isinstance(member, NoisyRecordingEnv)
-            first = episode.observed[Modality.VISUAL][row if not per_sample else 0, 0]
+            first = episode.observed["visual"][row if not per_sample else 0, 0]
             source_render, episode_render = (
                 member.reset_obs
             )  # the source's reset, then the episode's
-            assert np.array_equal(first, episode_render[Modality.VISUAL])
-            assert not np.array_equal(first, source_render[Modality.VISUAL])
+            assert np.array_equal(first, episode_render["visual"])
+            assert not np.array_equal(first, source_render["visual"])
     env.close()
 
 
@@ -288,56 +286,8 @@ def test_session_accepts_omegaconf(env, tmp_path, monkeypatch):
         wm=ph.LinearWorldModel(),
         dset=ph.DummyDset(traj_len=8),
         env=env,
-        environment=EnvConfig(name="dummy"),
+        env_name="dummy",
         frameskip=1,
     )
     assert isinstance(session.planner, GDPlanner)
     assert session.goal_H == 2
-
-
-def test_saved_evaluation_reuses_seeds_and_converts_raw_demonstrations(env, tmp_path, monkeypatch):
-    from omegaconf import OmegaConf
-
-    monkeypatch.chdir(tmp_path)
-    random.seed(0)
-    first = PlanningSession(
-        make_cfg(n_plot_samples=0, save_trajectories=True),
-        wm=ph.LinearWorldModel(),
-        dset=ph.DummyDset(traj_len=8),
-        env=env,
-        environment=EnvConfig(name="dummy"),
-        frameskip=1,
-    )
-    evaluation_path = tmp_path / "evaluation.yaml"
-    saved = OmegaConf.load(evaluation_path)
-    saved.seeds = [123, 456]
-    OmegaConf.save(saved, evaluation_path)
-    stats = ph.DummyDset(traj_len=8)
-    stats.action_mean = torch.tensor([0.1, -0.2])
-    stats.action_std = torch.tensor([2.0, 3.0])
-    cfg = make_cfg(
-        task_source="file",
-        evaluation_path=str(evaluation_path),
-        seed=999,
-        debug_dset_init=True,
-        n_plot_samples=0,
-        planner={**GD_CFG, "opt_steps": 0},
-    )
-    second = PlanningSession(
-        cfg,
-        wm=ph.LinearWorldModel(),
-        dset=stats,
-        env=env,
-        environment=EnvConfig(name="dummy"),
-        frameskip=1,
-    )
-    assert second.eval_seed == [123, 456]
-    second.perform_planning()
-    assert second.agent.initial_warm_start is not None
-    reference_actions = first.reference_actions
-    assert reference_actions is not None
-    np.testing.assert_allclose(
-        second.action_spec.to_env(second.agent.initial_warm_start),
-        reference_actions,
-        atol=1e-6,
-    )

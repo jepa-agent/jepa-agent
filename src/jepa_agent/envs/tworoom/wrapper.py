@@ -17,7 +17,6 @@ from torchvision import transforms
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.tworoom.env import DotWallEnv, TwoRoomConfig
-from jepa_agent.modalities import Modality
 
 SUCCESS_DIST = 4.5  # pixels, on the raw 65px grid
 
@@ -53,33 +52,21 @@ class TwoRoomAgentEnv(AgentEnv):
         """Torch CHW float [0,255] -> resized numpy HWC float32."""
         visual = self.transform(obs["visual"]).permute(1, 2, 0)
         return {
-            Modality.VISUAL: visual.cpu().numpy().astype(np.float32),
-            Modality.PROPRIO: obs["proprio"].cpu().numpy().astype(np.float32),
+            "visual": visual.cpu().numpy().astype(np.float32),
+            "proprio": obs["proprio"].cpu().numpy().astype(np.float32),
         }
 
-    def _episode_layout(
-        self, *, wall_location: Any | None = None, door_location: Any | None = None
-    ) -> tuple[int, int]:
-        wall = self._layout[0] if wall_location is None else _as_int(wall_location)
-        door = self._layout[1] if door_location is None else _as_int(door_location)
-        return wall, door
-
-    def sample_random_start_state(self, seed: int, **params: Any) -> np.ndarray:
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random position in either room (the env's own sampler)."""
-        wall, _door = self._episode_layout(**params)
-        return self.env.generate_random_state(seed, wall_location=wall)[0]
+        return self.env.generate_random_state(seed)[0]
 
-    def sample_random_goal_state(
-        self, seed: int, start_state: np.ndarray, **params: Any
-    ) -> np.ndarray:
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """A random position in the room the start is NOT in — the cross-wall
         task. The env's sampler yields one point per room; the one across the
         wall from ``start_state`` is the goal (for the sampler's own start, that
         is the legacy pair's goal)."""
-        wall, _door = self._episode_layout(**params)
-        left, right = sorted(
-            self.env.generate_random_state(seed, wall_location=wall), key=lambda p: p[0]
-        )
+        wall = float(self.env.wall_x.item())
+        left, right = sorted(self.env.generate_random_state(seed), key=lambda p: p[0])
         return right if start_state[0] < wall else left
 
     def reset(
@@ -93,7 +80,8 @@ class TwoRoomAgentEnv(AgentEnv):
         """Per-episode layout (the dataset's per-trajectory wall and door; ints
         or 0-d tensors) for this episode only; a knob left out reverts to the
         constructor value."""
-        wall, door = self._episode_layout(wall_location=wall_location, door_location=door_location)
+        wall = self._layout[0] if wall_location is None else _as_int(wall_location)
+        door = self._layout[1] if door_location is None else _as_int(door_location)
         if (wall, door) != (int(self.env.wall_x.item()), int(self.env.hole_y.item())):
             self.env.set_layout(wall_location=wall, door_location=door)
         self.env.seed(seed)
@@ -109,10 +97,10 @@ class TwoRoomAgentEnv(AgentEnv):
             states.append(info["state"].cpu().numpy().astype(np.float64))
         return stack_obs_dicts(obses), np.stack(states)
 
-    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
-        if goal is None:
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
-        goal_state = np.asarray(goal, dtype=np.float64)
+        goal_state = np.asarray(task, dtype=np.float64)
         cur_state = np.asarray(state, dtype=np.float64)
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))

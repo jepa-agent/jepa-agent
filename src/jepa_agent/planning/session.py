@@ -2,7 +2,7 @@
 and runs one planning evaluation.
 
 The session is the evaluation layer of docs/design/agents.md: it samples the
-task set, resets the env and hands the episode its evaluation goals, calls the stateless
+task set, resets the env and hands the episode its tasks, calls the stateless
 driver :func:`~jepa_agent.agents.episode.run_episode`, and summarizes the
 episodes from their ledgers (:mod:`jepa_agent.planning.report`) — per-replan
 records on disk, final metrics, plots, and videos. Nothing is re-executed.
@@ -10,7 +10,7 @@ The per-sample protocol (``agent.per_sample``, the AdaJEPA paper evaluation)
 runs batch-1 episodes over the member envs (``sub_env``) so each trajectory adapts
 independently; the batched protocol runs one episode over the full vector env.
 
-Paths (``logs.json``, ``evaluation.yaml``, plot/video files) are relative to
+Paths (``logs.json``, ``task_spec.npz``, plot/video files) are relative to
 the current working directory; entry points are expected to chdir into their
 run directory (hydra's default job behavior).
 """
@@ -29,17 +29,15 @@ from omegaconf import DictConfig, OmegaConf
 
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.agents.adajepa import AdaJEPAAdaptation
+from jepa_agent.agents.base import ObsGoal
 from jepa_agent.agents.episode import BatchEpisode, run_episode
 from jepa_agent.agents.planning_agent import PlannerAgent
 from jepa_agent.data.preprocessor import Preprocessor
-from jepa_agent.data.traj_dataset import TrajDataset
-from jepa_agent.envs.config import EnvConfig
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
-from jepa_agent.goals import Goal, ObsGoal
 from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.report import save_latents, save_video, summarize
-from jepa_agent.planning.tasks import TaskContext, prepare_episode, save_evaluation
+from jepa_agent.planning.tasks import TaskContext, prepare_task_spec
 
 log = logging.getLogger(__name__)
 
@@ -66,7 +64,7 @@ class PlanningSession:
             ``per_sample``, ``reuse_actions``, ``adapt``), ``planner`` (flat GD/CEM
             node with ``_target_`` and ``horizon_env_steps``), ``objective`` (node
             with ``_target_``), ``n_plot_samples``, and optional ``decode_for_viz``,
-            ``save_latents``, ``debug_dset_init``, ``evaluation_path``,
+            ``save_latents``, ``debug_dset_init``, ``task_spec_path``,
             ``segments_path``, ``env_kwargs_override``.
         dset: dataset (or stats stub) providing normalization stats + transform.
         env: vectorized eval env with ``n_evals`` member envs; the per-sample
@@ -79,7 +77,7 @@ class PlanningSession:
         wm: Any,  # structurally a JEPAWorldModel; dummies allowed in tests
         dset: Any,
         env: VectorAgentEnv,
-        environment: EnvConfig,
+        env_name: str,
         frameskip: int,
         wandb_run: RunLogger | None = None,
     ) -> None:
@@ -89,8 +87,7 @@ class PlanningSession:
         self.wm = wm
         self.dset = dset
         self.env = env
-        self.environment = environment
-        self.env_name = environment.name
+        self.env_name = env_name
         self.frameskip = frameskip
         # TODO(#31): rename to run_logger — the type is RunLogger, often a NullRun.
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
@@ -98,19 +95,20 @@ class PlanningSession:
 
         # have different seeds for each planning instance
         self.eval_seed = [self.cfg["seed"] * n + 1 for n in range(self.cfg["n_evals"])]
+        log.info("eval_seed: %s", self.eval_seed)
         self.n_evals = self.cfg["n_evals"]
         self.task_source = self.cfg["task_source"]
         self.debug_dset_init = bool(self.cfg.get("debug_dset_init", False))
 
         # The single model <-> env action converter; also owns the exact
         # env-step -> fs-action count conversions for the config keys below.
-        self.action_spec = ActionSpaceSpec(
+        self.spec = ActionSpaceSpec(
             frameskip=frameskip,
             env_action_dim=int(self.dset.action_dim),
             action_mean=np.asarray(self.dset.action_mean),
             action_std=np.asarray(self.dset.action_std),
         )
-        self.action_dim = self.action_spec.action_dim
+        self.action_dim = self.spec.action_dim
 
         objective_fn = hydra.utils.call(self.cfg["objective"])
 
@@ -124,38 +122,24 @@ class PlanningSession:
             transform=self.dset.transform,
         )
 
-        inputs = prepare_episode(
+        self.task_spec = prepare_task_spec(
             self.task_source,
             TaskContext(
-                dset=self.dset if isinstance(self.dset, TrajDataset) else None,
+                dset=self.dset,
                 env=self.env,
-                environment=self.environment,
+                env_name=self.env_name,
                 preprocessor=self.preprocessor,
                 eval_seed=self.eval_seed,
                 n_evals=self.n_evals,
                 goal_H=self.cfg["goal_H"],
+                frameskip=self.frameskip,
                 seed=self.cfg["seed"],
-                evaluation_path=self.cfg.get("evaluation_path"),
+                task_spec_path=self.cfg.get("task_spec_path"),
                 segments_path=self.cfg.get("segments_path"),
                 env_kwargs_override=self.cfg.get("env_kwargs_override") or {},
-                trajectory_paths=self.cfg.get("trajectory_paths") or (),
-                trajectory_start=self.cfg.get("trajectory_start", 0),
-                load_trajectories=(
-                    self.debug_dset_init or self.cfg.get("save_trajectories", False)
-                ),
             ),
         )
-        self.state_0: np.ndarray = inputs["state_0"]
-        self.eval_goals: np.ndarray = inputs["eval_goals"]
-        self.params: list[dict[str, Any]] = inputs["params"]
-        self.goal: Goal = inputs["goal"]
-        self.eval_seed = inputs["seeds"]
-        self.goal_H = inputs["goal_H"]
-        trajectories = inputs["trajectories"]
-        self.reference_actions = (
-            np.stack([traj.actions for traj in trajectories]) if trajectories is not None else None
-        )
-        log.info("eval_seed: %s", self.eval_seed)
+        self.goal_H = self.task_spec.goal_H
 
         self.n_plot_samples = int(self.cfg["n_plot_samples"])
         self.decode_for_viz = bool(self.cfg.get("decode_for_viz", True))
@@ -169,16 +153,16 @@ class PlanningSession:
         # Planner horizon config is in env steps; the model plans at the
         # frameskip stride, so divide it down (exactly) before instantiation.
         # Flat planners are pure optimizers: wm + objective + preprocessor +
-        # action_spec — no evaluator, no env (docs/design/agents.md).
+        # spec — no evaluator, no env (docs/design/agents.md).
         planner_cfg = copy.deepcopy(self.cfg["planner"])
         planner_cfg.pop("name", None)  # config-group label, not a constructor arg
         horizon_env_steps = planner_cfg.pop("horizon_env_steps", None)
         if horizon_env_steps is None:
             horizon_env_steps = self.goal_H  # plan the full task horizon
-        planner_cfg["horizon_fs_actions"] = self.action_spec.to_fs_count(
+        planner_cfg["horizon_fs_actions"] = self.spec.to_fs_count(
             int(horizon_env_steps), "planner.horizon_env_steps"
         )
-        # _partial_: action_spec is a dataclass, which hydra would otherwise
+        # _partial_: the spec is a dataclass, which hydra would otherwise
         # re-wrap as a structured config (losing its properties and methods).
         self.planner = hydra.utils.instantiate(
             planner_cfg,
@@ -187,14 +171,14 @@ class PlanningSession:
             preprocessor=self.preprocessor,
             wandb_run=self.wandb_run,
             _partial_=True,
-        )(action_spec=self.action_spec)
+        )(spec=self.spec)
 
         agent_cfg = dict(self.cfg["agent"])
         n_taken_env_steps = agent_cfg.get("n_taken_env_steps")
         n_taken_fs_actions = (
             planner_cfg["horizon_fs_actions"]  # null -> execute the full planned horizon
             if n_taken_env_steps is None
-            else self.action_spec.to_fs_count(int(n_taken_env_steps), "agent.n_taken_env_steps")
+            else self.spec.to_fs_count(int(n_taken_env_steps), "agent.n_taken_env_steps")
         )
         self.per_sample = bool(agent_cfg.get("per_sample", False))
         adapt_cfg = agent_cfg.get("adapt")
@@ -218,29 +202,15 @@ class PlanningSession:
         self.tag_color = _TAG_COLOR_ADAPTIVE if self.adaptation is not None else _TAG_COLOR_FROZEN
         """Video badge color: red for the adaptive arm, blue for the frozen one."""
 
-        save_evaluation(
-            "evaluation.yaml",
-            environment=self.environment,
-            save_trajectories=bool(self.cfg.get("save_trajectories", False)),
-            **inputs,
-        )
-        log.info("Saved evaluation inputs to evaluation.yaml")
+        self.task_spec.save("task_spec.npz")
+        log.info("Saved the task spec to task_spec.npz")
 
         self.episodes: list[BatchEpisode] = []
         """The episodes of the latest ``perform_planning`` call (one per sample
         in the per-sample protocol, a single batched episode otherwise)."""
 
     def perform_planning(self) -> dict[str, Any]:
-        warm_start = None
-        if self.debug_dset_init:
-            reference = self.reference_actions
-            if reference is None:
-                raise ValueError(
-                    "debug_dset_init requires reference trajectories; save the source evaluation "
-                    "with save_trajectories=true"
-                )
-            self.action_spec.to_fs_count(reference.shape[1], "demonstration length")
-            warm_start = self.action_spec.to_fs(reference)
+        warm_start = self.task_spec.gt_actions if self.debug_dset_init else None
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
             action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])
@@ -282,14 +252,13 @@ class PlanningSession:
             / float(weights.sum())
             for key in keys
         }
-        goal = self.goal
-        if self.n_plot_samples > 0 and isinstance(goal, ObsGoal):
+        if self.n_plot_samples > 0:
             if self.per_sample:
                 for i, episode in enumerate(episodes[: self.n_plot_samples]):
-                    obs_g = _slice_obs(goal.obs, i)
+                    obs_g = _slice_obs(self.task_spec.obs_g, i)
                     self._save_artifacts(episode, obs_g, f"output_final_s{i}")
             else:
-                self._save_artifacts(episodes[0], goal.obs, "output_final")
+                self._save_artifacts(episodes[0], self.task_spec.obs_g, "output_final")
         return logs
 
     def _save_artifacts(self, episode: BatchEpisode, obs_g: ObsDict, filename: str) -> None:
@@ -309,14 +278,14 @@ class PlanningSession:
         this reset emits (not one rendered earlier: under a corruption wrapper
         drawing fresh noise, the two differ)."""
         self.agent.initial_warm_start = warm_start
-        obs_0, _ = self.env.reset(self.eval_seed, self.state_0, self.params)
+        obs_0, _ = self.env.reset(self.eval_seed, self.task_spec.state_0, self.task_spec.params)
         return run_episode(
             self.agent,
             self.env,
             _as_frame(obs_0),
-            self.goal,
-            self.action_spec,
-            eval_goals=self.eval_goals,
+            ObsGoal(self.task_spec.obs_g),
+            self.spec,
+            tasks=self.task_spec.state_g,
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
         )
@@ -328,8 +297,8 @@ class PlanningSession:
         env_i = SyncVectorAgentEnv([lambda: sub])
         obs_0, _ = env_i.reset(
             [self.eval_seed[index]],
-            self.state_0[index : index + 1],
-            self.params[index : index + 1],
+            self.task_spec.state_0[index : index + 1],
+            self.task_spec.params[index : index + 1],
         )
         self.planner.logging_suffix = f"_s{index}"
         self.agent.initial_warm_start = (
@@ -340,9 +309,9 @@ class PlanningSession:
                 self.agent,
                 env_i,
                 _as_frame(obs_0),
-                self.goal.select(np.array([index])),
-                self.action_spec,
-                eval_goals=self.eval_goals[index : index + 1],
+                ObsGoal(_slice_obs(self.task_spec.obs_g, index)),
+                self.spec,
+                tasks=self.task_spec.state_g[index : index + 1],
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,
             )

@@ -9,7 +9,6 @@ from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.corruption import CorruptionWrapper, corrupt_frames
 from jepa_agent.envs.pusht import PushTAgentEnv
 from jepa_agent.envs.registration import make_env
-from jepa_agent.modalities import Modality
 
 pytestmark = pytest.mark.env
 
@@ -30,10 +29,10 @@ def test_reset_is_deterministic():
     obs_a, state_a = env.reset(seed=3, state=init)
     obs_b, state_b = env.reset(seed=3, state=init)
     assert np.array_equal(state_a, state_b)
-    assert np.array_equal(obs_a[Modality.VISUAL], obs_b[Modality.VISUAL])
-    assert obs_a[Modality.VISUAL].dtype == np.uint8
-    assert obs_a[Modality.VISUAL].shape == (RENDER, RENDER, 3)
-    assert obs_a[Modality.PROPRIO].shape == (4,)  # x, y + velocities
+    assert np.array_equal(obs_a["visual"], obs_b["visual"])
+    assert obs_a["visual"].dtype == np.uint8
+    assert obs_a["visual"].shape == (RENDER, RENDER, 3)
+    assert obs_a["proprio"].shape == (4,)  # x, y + velocities
 
 
 def test_step_contract():
@@ -41,7 +40,7 @@ def test_step_contract():
     init = env.sample_random_start_state(seed=0)
     _, state_0 = env.reset(seed=0, state=init)
     obses, states = env.step(np.zeros((5, 2)))
-    assert obses[Modality.VISUAL].shape == (5, RENDER, RENDER, 3)  # one frame per action
+    assert obses["visual"].shape == (5, RENDER, RENDER, 3)  # one frame per action
     assert states.shape[0] == 5
     assert np.array_equal(state_0[:2], init[:2])
 
@@ -61,7 +60,7 @@ def test_shape_kwarg_changes_block():
     init = base.sample_random_start_state(seed=5)
     obs_t, _ = base.reset(seed=5, state=init)
     obs_l, _ = shifted.reset(seed=5, state=init)
-    assert not np.array_equal(obs_t[Modality.VISUAL], obs_l[Modality.VISUAL])
+    assert not np.array_equal(obs_t["visual"], obs_l["visual"])
 
 
 def test_color_kwargs_change_colors():
@@ -69,7 +68,7 @@ def test_color_kwargs_change_colors():
     obs_a, _ = make().reset(seed=5, state=init)
     shifted = make(color="Crimson", agent_color="Gold")
     obs_b, _ = shifted.reset(seed=5, state=init)
-    assert not np.array_equal(obs_a[Modality.VISUAL], obs_b[Modality.VISUAL])
+    assert not np.array_equal(obs_a["visual"], obs_b["visual"])
 
 
 def test_unknown_knob_raises():
@@ -99,10 +98,10 @@ def test_reset_params_set_the_block():
     obs_t, _ = env.reset(seed=2, state=init)
     obs_sq, _ = env.reset(seed=2, state=init, shape="square", color="Crimson")
     assert env.sim.shape == "square" and env.sim.color == "Crimson"
-    assert not np.array_equal(obs_t[Modality.VISUAL], obs_sq[Modality.VISUAL])
+    assert not np.array_equal(obs_t["visual"], obs_sq["visual"])
     obs_again, _ = env.reset(seed=2, state=init)  # knobs left out revert to the constructor values
     assert env.sim.shape == "T" and env.sim.color == "LightSlateGray"
-    assert np.array_equal(obs_t[Modality.VISUAL], obs_again[Modality.VISUAL])
+    assert np.array_equal(obs_t["visual"], obs_again["visual"])
 
 
 class TestSuccessCriterion:
@@ -180,7 +179,7 @@ def test_make_env_installs_corruption_wrapper():
     init = env.sample_random_start_state(seed=0)
     obs, _ = env.reset(seed=0, state=init)
     inner_obs, _ = inner.reset(seed=0, state=init)
-    assert np.array_equal(obs[Modality.VISUAL], corrupt_frames(inner_obs[Modality.VISUAL], "dark"))
+    assert np.array_equal(obs["visual"], corrupt_frames(inner_obs["visual"], "dark"))
 
 
 def test_gymnasium_registration():
@@ -189,7 +188,7 @@ def test_gymnasium_registration():
     env = gymnasium.make("jepa_agent/PushT-v0", render_size=RENDER)
     obs, info = env.reset(seed=0)
     assert "state" in info
-    assert obs[Modality.VISUAL].shape == (RENDER, RENDER, 3)
+    assert obs["visual"].shape == (RENDER, RENDER, 3)
 
 
 class TestCorruptions:
@@ -211,31 +210,3 @@ class TestCorruptions:
     def test_unknown_name_raises(self):
         with pytest.raises(ValueError, match="Unknown corruption"):
             corrupt_frames(np.zeros((4, 4, 3), dtype=np.uint8), "fog")
-
-
-def test_explicit_null_clears_goal_color_but_omission_restores_default():
-    env = PushTAgentEnv(render_size=32, goal_color="Red")
-    try:
-        state = env.sample_random_start_state(3)
-        env.reset(3, state, goal_color=None)
-        assert env.sim.goal_color_override is None
-        env.reset(3, state)
-        assert env.sim.goal_color_override == "Red"
-    finally:
-        env.close()
-
-
-def test_environment_config_pins_constructor_and_sensor_defaults(tmp_path):
-    from jepa_agent.envs.config import EnvConfig
-
-    config = EnvConfig(name="pusht", kwargs={"color": "Red"}, corruption="dark").resolve()
-    assert config.kwargs["with_velocity"] is True
-    assert config.kwargs["render_size"] == 224
-    assert config.kwargs["goal_color"] is None
-    assert config.corruption_level == 0.5
-    path = tmp_path / "env.yaml"
-    config.save(path)
-    restored = EnvConfig.load(path)
-    assert restored == config
-    assert restored.digest == config.digest
-    assert "n_evals" not in restored.to_dict()

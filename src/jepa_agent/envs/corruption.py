@@ -13,7 +13,6 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
-from jepa_agent.modalities import Modality
 
 
 def apply_salt_pepper(frame: np.ndarray, density: float, rng: np.random.RandomState) -> np.ndarray:
@@ -91,7 +90,7 @@ def corrupt_frames(
 
 
 def corrupt_obs_dict(
-    obs: Mapping[Modality, np.ndarray],
+    obs: Mapping[str, np.ndarray],
     corruption_name: str | None,
     level: float | None = None,
     seed: int | None = 0,
@@ -100,7 +99,7 @@ def corrupt_obs_dict(
     if corruption_name is None or corruption_name == "none":
         return dict(obs)
     out = dict(obs)
-    out[Modality.VISUAL] = corrupt_frames(obs[Modality.VISUAL], corruption_name, level, seed)
+    out["visual"] = corrupt_frames(obs["visual"], corruption_name, level, seed)
     return out
 
 
@@ -128,7 +127,7 @@ class CorruptionWrapper(AgentEnv):
         self.level = level
         self.seed = seed
 
-    def _corrupt(self, obs: Mapping[Modality, np.ndarray]) -> ObsDict:
+    def _corrupt(self, obs: Mapping[str, np.ndarray]) -> ObsDict:
         return corrupt_obs_dict(obs, self.corruption, self.level, self.seed)
 
     def reset(self, seed: int, state: np.ndarray, **params: Any) -> tuple[ObsDict, np.ndarray]:
@@ -139,16 +138,14 @@ class CorruptionWrapper(AgentEnv):
         obses, states = self.env.step(actions)
         return self._corrupt(obses), states
 
-    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
-        return self.env.evaluate(state, goal)
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        return self.env.evaluate(state, task)
 
-    def sample_random_start_state(self, seed: int, **params: Any) -> np.ndarray:
-        return self.env.sample_random_start_state(seed, **params)
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
+        return self.env.sample_random_start_state(seed)
 
-    def sample_random_goal_state(
-        self, seed: int, start_state: np.ndarray, **params: Any
-    ) -> np.ndarray:
-        return self.env.sample_random_goal_state(seed, start_state, **params)
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        return self.env.sample_random_goal_state(seed, start_state)
 
     def close(self) -> None:
         self.env.close()

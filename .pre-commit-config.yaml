@@ -16,7 +16,6 @@ repos:
       - id: ruff-check
         args: [--fix]
       - id: ruff-format
-        types_or: [python, pyi, jupyter, markdown]
 
   - repo: https://github.com/gitleaks/gitleaks
     rev: v8.24.3

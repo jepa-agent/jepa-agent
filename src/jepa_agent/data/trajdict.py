@@ -14,9 +14,9 @@ import torch
 TrajDict = dict[str, torch.Tensor | np.ndarray]
 
 
-def move_to_device[K](
-    dct: dict[K, torch.Tensor], device: torch.device | str
-) -> dict[K, torch.Tensor]:
+def move_to_device(
+    dct: dict[str, torch.Tensor], device: torch.device | str
+) -> dict[str, torch.Tensor]:
     """Move every tensor value to ``device``, in place, and return the dict."""
     for key, value in dct.items():
         if isinstance(value, torch.Tensor):

@@ -24,7 +24,6 @@ import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
 from jepa_agent.envs.maniskill.state import TASKS, ManiSkillTask, _np
-from jepa_agent.modalities import Modality
 
 
 class ManiSkillAgentEnv(AgentEnv):
@@ -97,7 +96,7 @@ class ManiSkillAgentEnv(AgentEnv):
 
     def _obs_dict(self) -> ObsDict:
         # Proprio mirrors the dataset convention: a zero placeholder (ablated in models).
-        return {Modality.VISUAL: self._frame(), Modality.PROPRIO: np.zeros(1, dtype=np.float32)}
+        return {"visual": self._frame(), "proprio": np.zeros(1, dtype=np.float32)}
 
     # -- AgentEnv surface ---------------------------------------------------------
 
@@ -128,10 +127,10 @@ class ManiSkillAgentEnv(AgentEnv):
             frames.append(self._frame())
             proprios.append(np.zeros(1, dtype=np.float32))
             states.append(self._task.build_state(self._base))
-        obses: ObsDict = {Modality.VISUAL: np.stack(frames), Modality.PROPRIO: np.stack(proprios)}
+        obses: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
         return obses, np.stack(states)
 
-    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
-        if goal is None:
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
-        return self._task.eval(np.asarray(goal), np.asarray(state))
+        return self._task.eval(np.asarray(task), np.asarray(state))

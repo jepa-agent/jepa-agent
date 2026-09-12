@@ -1,17 +1,11 @@
 """Push-T / Push-Obj as an :class:`~jepa_agent.envs.core.AgentEnv`."""
 
-from enum import Enum
 from typing import Any
 
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pusht.env import PushTEnv
-from jepa_agent.modalities import Modality
-
-
-class _Default(Enum):
-    CONSTRUCTOR = "constructor"
 
 
 class PushTAgentEnv(AgentEnv):
@@ -79,27 +73,23 @@ class PushTAgentEnv(AgentEnv):
             state += [0, 0]  # agent velocities default 0
         return np.array(state)
 
-    def sample_random_start_state(self, seed: int, **params: Any) -> np.ndarray:
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
         """The first draw of ``RandomState(seed)``: the sim's own random start."""
-        self._episode_knobs(**params)
         return self._draw_state(np.random.RandomState(seed))
 
-    def sample_random_goal_state(
-        self, seed: int, start_state: np.ndarray, **params: Any
-    ) -> np.ndarray:
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """An independent random pose — the second draw of the same stream, so the
         (start, goal) pair for a seed is the legacy pair."""
-        self._episode_knobs(**params)
         rs = np.random.RandomState(seed)
         self._draw_state(rs)  # the start's draw
         return self._draw_state(rs)
 
-    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
-        """``goal`` is the goal state. State layout: [agent_x, agent_y, block_x,
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        """``task`` is the goal state. State layout: [agent_x, agent_y, block_x,
         block_y, angle, (vel_x, vel_y)]."""
-        if goal is None:
+        if task is None:
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
-        goal_state = np.asarray(goal, dtype=np.float64)
+        goal_state = np.asarray(task, dtype=np.float64)
         cur_state = np.asarray(state, dtype=np.float64)
         pos_diff = np.linalg.norm(goal_state[:4] - cur_state[:4])
         # Shortest arc between the two angles, normalizing the raw difference to
@@ -114,20 +104,6 @@ class PushTAgentEnv(AgentEnv):
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
-    def _episode_knobs(
-        self,
-        *,
-        shape: str | None = None,
-        color: str | None = None,
-        agent_color: str | None = None,
-        goal_color: str | _Default | None = _Default.CONSTRUCTOR,
-    ) -> dict[str, Any]:
-        given = dict(shape=shape, color=color, agent_color=agent_color)
-        knobs = self._knobs | {key: val for key, val in given.items() if val is not None}
-        if goal_color is not _Default.CONSTRUCTOR:
-            knobs["goal_color"] = goal_color
-        return knobs
-
     def reset(
         self,
         seed: int,
@@ -136,14 +112,13 @@ class PushTAgentEnv(AgentEnv):
         shape: str | None = None,
         color: str | None = None,
         agent_color: str | None = None,
-        goal_color: str | _Default | None = _Default.CONSTRUCTOR,
+        goal_color: str | None = None,
     ) -> tuple[ObsDict, np.ndarray]:
         """Per-episode knobs (a dataset trajectory's block shape, an eval-time
         color override) apply to this episode only; a knob left out reverts to
         the constructor value."""
-        knobs = self._episode_knobs(
-            shape=shape, color=color, agent_color=agent_color, goal_color=goal_color
-        )
+        given = dict(shape=shape, color=color, agent_color=agent_color, goal_color=goal_color)
+        knobs = self._knobs | {key: val for key, val in given.items() if val is not None}
         self.sim.shape = knobs["shape"]
         self.sim.color = knobs["color"]
         self.sim.agent_color = knobs["agent_color"]
@@ -151,12 +126,12 @@ class PushTAgentEnv(AgentEnv):
         self.sim.seed(seed)
         self.sim.reset_to_state = state
         obs, info = self.sim.reset()
-        return {Modality(key): value for key, value in obs.items()}, info["state"]
+        return obs, info["state"]
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         obses, states = [], []
         for action in actions:
             obs, _reward, _terminated, _truncated, info = self.sim.step(action)
-            obses.append({Modality(key): value for key, value in obs.items()})
+            obses.append(obs)
             states.append(np.asarray(info["state"]))
         return stack_obs_dicts(obses), np.stack(states)

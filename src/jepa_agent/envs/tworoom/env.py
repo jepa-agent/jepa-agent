@@ -330,17 +330,13 @@ class DotWallEnv:
         door_loc = torch.tensor(self.layouts[code]["door_pos"], device=self.device)
         return wall_loc, door_loc
 
-    def generate_random_state(
-        self, seed: int | None = None, *, wall_location: int | None = None
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """Sample opposite-room positions; an explicit wall does not mutate the sim."""
+    def generate_random_state(self, seed: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """Sample (start, goal) positions on opposite sides of the wall."""
         seed = random.randint(0, 2**32 - 1) if seed is None else seed
         rs = np.random.RandomState(seed)
         start_min_x = self.border_padding
-        wall = self.wall_x.item() if wall_location is None else wall_location
-        half_width = self.config.wall_width // 2
-        start_max_x = wall - half_width - self.padding
-        target_min_x = wall + half_width + self.padding
+        start_max_x = self.left_wall_x.item() - self.padding
+        target_min_x = self.right_wall_x.item() + self.padding
         target_max_x = self.img_size - 1 - self.border_padding
         min_y, max_y = self.border_padding, self.img_size - 1 - self.border_padding
         start_x = rs.uniform(low=start_min_x, high=start_max_x)

@@ -7,7 +7,6 @@ decoder viz output (PNG grid + per-sample mp4)."""
 import importlib.util
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -24,7 +23,6 @@ from omegaconf import open_dict  # noqa: E402
 
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import save_checkpoint  # noqa: E402
-from jepa_agent.planning.tasks import evaluation_environment, read_evaluation  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.env]
 
@@ -104,34 +102,8 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
     logs = plan_entry.run_planning(cfg)
 
     assert "final_eval/success_rate" in logs
-    assert (run_dir / "evaluation.yaml").exists()
+    assert (run_dir / "task_spec.npz").exists()
     assert (run_dir / "logs.json").exists()
     # decoder viz: final side-by-side grid + per-sample rollout videos
     assert (run_dir / "output_final.png").exists()
     assert list(run_dir.glob("output_final_*.mp4"))
-
-    # A new run restores the saved world and seeds, regardless of the run's
-    # default env group and task-generation settings.
-    original = read_evaluation(run_dir / "evaluation.yaml")
-    cfg.task_source = "file"
-    cfg.evaluation_path = str(run_dir / "evaluation.yaml")
-    cfg.seed = 999
-    cfg.goal_H = 999
-    cfg.env.kwargs.color = "Red"
-    cfg.n_plot_samples = 0
-    reload_dir = tmp_path / "reload"
-    reload_dir.mkdir()
-    monkeypatch.chdir(reload_dir)
-    reloaded_logs = plan_entry.run_planning(cfg)
-    assert "final_eval/success_rate" in reloaded_logs
-    restored = read_evaluation(reload_dir / "evaluation.yaml")
-    assert evaluation_environment(restored) == evaluation_environment(original)
-    assert restored["seeds"] == original["seeds"]
-    assert restored["goal_H"] == original["goal_H"]
-    for key in ("state_0", "eval_goals"):
-        np.testing.assert_array_equal(restored[key], original[key])
-    with (
-        np.load(restored["goal"]["path"], allow_pickle=False) as restored_goal,
-        np.load(original["goal"]["path"], allow_pickle=False) as original_goal,
-    ):
-        np.testing.assert_array_equal(restored_goal["visual"], original_goal["visual"])

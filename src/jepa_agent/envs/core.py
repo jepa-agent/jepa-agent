@@ -14,13 +14,14 @@ from typing import Any
 
 import numpy as np
 
-from jepa_agent.modalities import Modality
-from jepa_agent.modalities import ObsDict as ObsDict
+ObsDict = dict[str, np.ndarray]
+"""Observation dict (e.g. {"visual": ..., "proprio": ...}). Single-frame when returned
+by ``reset``; stacked along a leading time axis by ``step``."""
 
 
 @dataclass(frozen=True)
 class EvalResult:
-    """Outcome of judging one state against a supplied goal."""
+    """Outcome of judging one state under an env's bound task."""
 
     success: bool
     metrics: dict[str, float]
@@ -61,10 +62,10 @@ class Feedback:
 
 class AgentEnv(ABC):
     """One environment: a world (a sim behind ``reset`` / ``step``) and how to
-    judge a state against a goal (``evaluate``). Numpy in, numpy out.
+    judge a state under a task (``evaluate``). Numpy in, numpy out.
 
-    The episode holds the evaluation goals, calls ``step`` and
-    ``evaluate(state, goal)``, and hands the agent a
+    The env remembers nothing about an episode. The episode holds the tasks,
+    calls ``step`` and ``evaluate(state, task)``, and hands the agent a
     :class:`Feedback`; privileged state never crosses that seam. ``evaluate``
     must not need the simulator, so criterion tests and reward callbacks can
     score stored states without booting one.
@@ -85,19 +86,17 @@ class AgentEnv(ABC):
         and T states, each stacked along a leading time axis."""
 
     @abstractmethod
-    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
-        """Judge one state under ``goal``: this env's success criterion (a
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        """Judge one state under ``task``: this env's success criterion (a
         science constant, see docs/envs/) plus its diagnostic metrics. Pure and
-        simulator-free; nothing is remembered between calls. ``goal`` is what
-        this env judges against: a goal state for the envs here. The agent gets
-        the corresponding observation through ``ObsGoal``. A goal-state env
-        raises ``TypeError`` on ``None``."""
+        simulator-free; nothing is remembered between calls. ``task`` is what
+        this env judges against, the privileged twin of the agent-side
+        ``Goal``: a goal state for the envs here, an instruction or image for a
+        future task env. A goal-state env raises ``TypeError`` on ``None``."""
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random start state, drawn from ``seed``; opt-in — envs without a
-        random start distribution keep this default and raise. Per-episode
-        params have the same meaning as in reset; sampling must not depend on
-        the layout or knobs left behind by a previous episode."""
+        random start distribution keep this default and raise."""
         raise NotImplementedError(f"{type(self).__name__} has no random start distribution")
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
@@ -111,11 +110,11 @@ class AgentEnv(ABC):
         """Release simulator resources; a no-op unless overridden."""
 
 
-def stack_obs_dicts(dcts: Sequence[Mapping[Modality, np.ndarray]]) -> ObsDict:
+def stack_obs_dicts(dcts: Sequence[Mapping[str, np.ndarray]]) -> ObsDict:
     """Stack per-step obs dicts into one dict of (T, ...) arrays.
 
     Keys are taken from the first dict and must be present in all of them.
     """
     if not dcts:
         raise ValueError("cannot stack an empty sequence of obs dicts")
-    return {Modality(key): np.stack([np.asarray(dct[key]) for dct in dcts]) for key in dcts[0]}
+    return {key: np.stack([np.asarray(dct[key]) for dct in dcts]) for key in dcts[0]}

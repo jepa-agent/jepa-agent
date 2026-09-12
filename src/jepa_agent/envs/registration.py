@@ -6,10 +6,7 @@ name and the env's constructor kwargs. Third-party suites
 their own factory entries — never vendored code.
 """
 
-import importlib
-import inspect
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from typing import Any
 
 import gymnasium
@@ -17,69 +14,16 @@ import gymnasium
 from jepa_agent.envs.core import AgentEnv
 from jepa_agent.envs.corruption import CorruptionWrapper
 
-
-@dataclass(frozen=True)
-class _Registration:
-    factory: Callable[..., AgentEnv] | str
-    defaults: dict[str, Any] = field(default_factory=dict)
-    supports_async: bool = True
-
-    def load_factory(self) -> Callable[..., AgentEnv]:
-        if isinstance(self.factory, str):
-            module, name = self.factory.split(":")
-            return getattr(importlib.import_module(module), name)
-        return self.factory
+_FACTORIES: dict[str, Callable[..., AgentEnv]] = {}
 
 
-_FACTORIES: dict[str, _Registration] = {}
-
-
-def register_env(
-    name: str,
-    factory: Callable[..., AgentEnv] | str,
-    *,
-    defaults: Mapping[str, Any] | None = None,
-    supports_async: bool = True,
-) -> None:
-    """Register a callable or a lazy ``module:class`` with constructor defaults."""
+def register_env(name: str, factory: Callable[..., AgentEnv]) -> None:
     if name in _FACTORIES:
         raise ValueError(f"Env '{name}' is already registered")
-    _FACTORIES[name] = _Registration(factory, dict(defaults or {}), supports_async)
+    _FACTORIES[name] = factory
 
 
-def _registration(name: str) -> _Registration:
-    if name not in _FACTORIES:
-        raise ValueError(f"Unknown env '{name}'. Registered: {sorted(_FACTORIES)}")
-    return _FACTORIES[name]
-
-
-def resolve_env_kwargs(name: str, kwargs: Mapping[str, Any]) -> dict[str, Any]:
-    """Fill defaults from the constructor signature; never instantiate a simulator."""
-    entry = _registration(name)
-    signature = inspect.signature(entry.load_factory())
-    bound = signature.bind(**(entry.defaults | dict(kwargs)))
-    bound.apply_defaults()
-    resolved = dict(bound.arguments)
-    for key, parameter in signature.parameters.items():
-        if parameter.kind == inspect.Parameter.VAR_KEYWORD:
-            resolved.update(resolved.pop(key))
-        elif parameter.kind == inspect.Parameter.VAR_POSITIONAL and resolved.pop(key):
-            raise TypeError("Environment configs require keyword arguments")
-    return resolved
-
-
-def supports_async(name: str) -> bool:
-    return _registration(name).supports_async
-
-
-def make_env(
-    name: str,
-    corruption: str | None = None,
-    *,
-    corruption_level: float | None = None,
-    corruption_seed: int | None = None,
-    **kwargs: Any,
-) -> AgentEnv:
+def make_env(name: str, corruption: str | None = None, **kwargs: Any) -> AgentEnv:
     """Build the named env from its constructor ``kwargs``; installs sensor-level
     wrappers.
 
@@ -87,30 +31,55 @@ def make_env(
     is not an env parameter: it is applied as a :class:`CorruptionWrapper`
     around whatever env was built.
     """
-    entry = _registration(name)
-    env = entry.load_factory()(**(entry.defaults | kwargs))
+    if name not in _FACTORIES:
+        raise ValueError(f"Unknown env '{name}'. Registered: {sorted(_FACTORIES)}")
+    env = _FACTORIES[name](**kwargs)
     if corruption is not None:
-        env = CorruptionWrapper(
-            env, corruption=corruption, level=corruption_level, seed=corruption_seed
-        )
+        env = CorruptionWrapper(env, corruption=corruption)
     return env
+
+
+def _pusht_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.pusht.wrapper import PushTAgentEnv
+
+    return PushTAgentEnv(**kwargs)
+
+
+def _tworoom_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.tworoom.wrapper import TwoRoomAgentEnv
+
+    return TwoRoomAgentEnv(**kwargs)
+
+
+def _maniskill_factory(task: str) -> Callable[..., AgentEnv]:
+    def factory(**kwargs: Any) -> AgentEnv:
+        from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
+
+        return ManiSkillAgentEnv(task=task, **kwargs)
+
+    return factory
+
+
+def _point_maze_factory(maze: str = "u_maze", **kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+
+    return PointMazeAgentEnv(maze=maze, **kwargs)
+
+
+def _point_maze_medium_factory(maze: str = "medium", **kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+
+    return PointMazeAgentEnv(maze=maze, **kwargs)
 
 
 # PushT and PushObj share the environment class; PushObj differs only in the
 # dataset/goal segments (and block shapes) driven from configs.
-register_env("pusht", "jepa_agent.envs.pusht.wrapper:PushTAgentEnv")
-register_env("pushobj", "jepa_agent.envs.pusht.wrapper:PushTAgentEnv")
+register_env("pusht", _pusht_factory)
+register_env("pushobj", _pusht_factory)
 # TwoRoom and the point mazes have no gymnasium surface: SyncVectorAgentEnv only.
-register_env("tworoom", "jepa_agent.envs.tworoom.wrapper:TwoRoomAgentEnv", supports_async=False)
-register_env(
-    "point_maze", "jepa_agent.envs.pointmaze.wrapper:PointMazeAgentEnv", supports_async=False
-)
-register_env(
-    "point_maze_medium",
-    "jepa_agent.envs.pointmaze.wrapper:PointMazeAgentEnv",
-    defaults={"maze": "medium"},
-    supports_async=False,
-)
+register_env("tworoom", _tworoom_factory)
+register_env("point_maze", _point_maze_factory)
+register_env("point_maze_medium", _point_maze_medium_factory)
 # ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering): SyncVectorAgentEnv only.
 for _ms_name in (
     "maniskill_pickcube",
@@ -122,12 +91,7 @@ for _ms_name in (
     "maniskill_reach",
     "maniskill_stackcube",
 ):
-    register_env(
-        _ms_name,
-        "jepa_agent.envs.maniskill.wrapper:ManiSkillAgentEnv",
-        defaults={"task": _ms_name},
-        supports_async=False,
-    )
+    register_env(_ms_name, _maniskill_factory(_ms_name))
 
 # The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
 # is not itself a gymnasium.Env).

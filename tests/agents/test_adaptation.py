@@ -21,7 +21,6 @@ from jepa_agent.agents.adajepa import (  # noqa: E402
 )
 from jepa_agent.agents.adaptation import Adaptation  # noqa: E402
 from jepa_agent.envs.core import Feedback  # noqa: E402
-from jepa_agent.modalities import Modality  # noqa: E402
 
 T_FS = 2  # executed fs actions per replan
 FRAMESKIP = 2
@@ -32,10 +31,8 @@ def make_feedback(seed=0, t_fs=T_FS, frameskip=FRAMESKIP, batch=1):
     rng = np.random.RandomState(seed)
     t_env = t_fs * frameskip
     obs = {
-        Modality.VISUAL: rng.randint(
-            0, 255, (batch, t_env + 1, ph.RENDER, ph.RENDER, 3), dtype=np.uint8
-        ),
-        Modality.PROPRIO: rng.rand(batch, t_env + 1, 2).astype(np.float32),
+        "visual": rng.randint(0, 255, (batch, t_env + 1, ph.RENDER, ph.RENDER, 3), dtype=np.uint8),
+        "proprio": rng.rand(batch, t_env + 1, 2).astype(np.float32),
     }
     # action dim matches the tiny world model's action encoder (2), not
     # env_dim * frameskip — the strategy never inspects the action dim
@@ -104,14 +101,14 @@ def test_extract_segment_subsamples_to_fs_stride():
 
     obs_seq, act_seq = adaptation._extract_segment(feedback)
     # T_FS + 1 frames at the fs stride, aligned with the T_FS executed actions
-    assert obs_seq[Modality.VISUAL].shape[:2] == (1, T_FS + 1)
+    assert obs_seq["visual"].shape[:2] == (1, T_FS + 1)
     assert torch.equal(act_seq, feedback.executed)
     # frames are the legacy slice [start : start + T*fs + 1 : fs] of the block
     expected = adaptation.preprocessor.transform_obs(
         {k: np.asarray(v)[:, 0 : T_FS * FRAMESKIP + 1 : FRAMESKIP] for k, v in feedback.obs.items()}
     )
-    assert torch.equal(obs_seq[Modality.VISUAL], expected[Modality.VISUAL])
-    assert torch.equal(obs_seq[Modality.PROPRIO], expected[Modality.PROPRIO])
+    assert torch.equal(obs_seq["visual"], expected["visual"])
+    assert torch.equal(obs_seq["proprio"], expected["proprio"])
 
 
 def test_extract_segment_rejects_misaligned_feedback():
@@ -252,8 +249,7 @@ def test_merge_aligns_segments_to_the_live_rows():
     # the first segment kept exactly episodes 0 and 2
     assert torch.equal(act_seqs[0], adaptation._act_buffer[0][torch.tensor([0, 2])])
     assert torch.equal(
-        obs_seqs[0][Modality.PROPRIO],
-        adaptation._obs_buffer[0][Modality.PROPRIO][torch.tensor([0, 2])],
+        obs_seqs[0]["proprio"], adaptation._obs_buffer[0]["proprio"][torch.tensor([0, 2])]
     )
 
 

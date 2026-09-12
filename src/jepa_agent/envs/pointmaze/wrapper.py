@@ -18,7 +18,6 @@ from jepa_agent.envs.pointmaze.env import (
     U_MAZE_EVAL,
     PointMazeEnv,
 )
-from jepa_agent.modalities import Modality
 
 SUCCESS_DIST = 0.5
 
@@ -107,20 +106,20 @@ class PointMazeAgentEnv(AgentEnv):
         self.env.seed(seed)
         self.env.set_init_state(state)
         obs, state = self.env.reset()
-        return {Modality(key): value for key, value in obs.items()}, np.asarray(state)
+        return dict(obs), np.asarray(state)
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         obses, states = [], []
         for action in np.asarray(actions):
             obs, _reward, _done, info = self.env.step(action)
-            obses.append({Modality(key): value for key, value in obs.items()})
+            obses.append(dict(obs))
             states.append(np.asarray(info["state"]))
         return stack_obs_dicts(obses), np.stack(states)
 
-    def evaluate(self, state: np.ndarray, goal: Any) -> EvalResult:
-        if goal is None:
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
-        goal_state = np.asarray(goal, dtype=np.float64)
+        goal_state = np.asarray(task, dtype=np.float64)
         cur_state = np.asarray(state, dtype=np.float64)
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))

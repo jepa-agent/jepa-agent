@@ -8,7 +8,6 @@ from jepa_agent.envs import AgentEnv  # noqa: E402
 from jepa_agent.envs.registration import make_env  # noqa: E402
 from jepa_agent.envs.tworoom import TwoRoomAgentEnv  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
-from jepa_agent.modalities import Modality  # noqa: E402
 
 pytestmark = pytest.mark.env
 
@@ -28,14 +27,14 @@ def test_satisfies_protocol(env):
 
 def test_reset_shapes_and_determinism(env):
     obs, state = env.reset(seed=3, state=np.array([15.0, 15.0]))
-    assert obs[Modality.VISUAL].shape == (RENDER, RENDER, 3)
-    assert obs[Modality.VISUAL].dtype == np.float32
-    assert obs[Modality.VISUAL].min() >= 0 and obs[Modality.VISUAL].max() <= 255
-    assert obs[Modality.PROPRIO].shape == (2,)
+    assert obs["visual"].shape == (RENDER, RENDER, 3)
+    assert obs["visual"].dtype == np.float32
+    assert obs["visual"].min() >= 0 and obs["visual"].max() <= 255
+    assert obs["proprio"].shape == (2,)
     assert np.allclose(state, [15.0, 15.0])
 
     obs2, state2 = env.reset(seed=3, state=np.array([15.0, 15.0]))
-    assert np.array_equal(obs[Modality.VISUAL], obs2[Modality.VISUAL])
+    assert np.array_equal(obs["visual"], obs2["visual"])
     assert np.array_equal(state, state2)
 
 
@@ -43,7 +42,7 @@ def test_free_space_step_doubles_action(env):
     env.reset(seed=0, state=np.array([15.0, 15.0]))
     actions = np.array([[1.0, 0.5], [-0.5, 1.0]])
     obses, states = env.step(actions)
-    assert obses[Modality.VISUAL].shape == (2, RENDER, RENDER, 3)
+    assert obses["visual"].shape == (2, RENDER, RENDER, 3)
     assert states.shape == (2, 2)
     # transitions move the dot by 2 * action in free space
     assert np.allclose(states[0], [17.0, 16.0], atol=1e-5)
@@ -67,7 +66,7 @@ def test_door_lets_dot_through(env):
 def test_step_returns_one_frame_per_action(env):
     _, state_0 = env.reset(seed=1, state=np.array([15.0, 15.0]))
     obses, states = env.step(np.zeros((4, 2)))
-    assert obses[Modality.VISUAL].shape == (4, RENDER, RENDER, 3)
+    assert obses["visual"].shape == (4, RENDER, RENDER, 3)
     assert states.shape == (4, 2)
     assert np.allclose(state_0, states[-1])  # zero actions -> no motion
 
@@ -107,7 +106,7 @@ def test_reset_params_move_the_layout(env):
     obs_before, _ = env.reset(seed=0, state=start)
     obs_after, _ = env.reset(seed=0, state=start, wall_location=torch.tensor(45), door_location=12)
     assert env.env.wall_x.item() == 45 and env.env.hole_y.item() == 12
-    assert not np.array_equal(obs_before[Modality.VISUAL], obs_after[Modality.VISUAL])
+    assert not np.array_equal(obs_before["visual"], obs_after["visual"])
     env.reset(seed=0, state=start)  # no params: back to the constructor layout
     assert env.env.wall_x.item() == WALL_X and env.env.hole_y.item() == DOOR_Y
     env.reset(
@@ -134,26 +133,10 @@ def test_make_env_and_sync_vectorization():
         assert inits.shape == (2, 2)
         venv.reset([1, 2], inits)
         obses, states = venv.step(np.zeros((2, 3, 2)))
-        assert obses[Modality.VISUAL].shape == (2, 3, RENDER, RENDER, 3)
+        assert obses["visual"].shape == (2, 3, RENDER, RENDER, 3)
         result = venv.evaluate(states[:, -1], goals)
         assert result["success"].shape == (2,)
         sub = venv.sub_env(0)
         assert isinstance(sub, AgentEnv)
     finally:
         venv.close()
-
-
-def test_sampling_uses_explicit_layout_without_changing_live_episode(env):
-    env.reset(11, np.array([15.0, 15.0]), wall_location=22, door_location=19)
-    start = env.sample_random_start_state(2, wall_location=45, door_location=12)
-    goal = env.sample_random_goal_state(2, start, wall_location=45, door_location=12)
-    assert (start[0] < 45) != (goal[0] < 45)
-    assert env.env.wall_x.item() == 22 and env.env.hole_y.item() == 19
-    # An omitted layout is always the constructor's, even after a shifted reset.
-    default = TwoRoomAgentEnv(render_size=RENDER)
-    try:
-        np.testing.assert_array_equal(
-            env.sample_random_start_state(2), default.sample_random_start_state(2)
-        )
-    finally:
-        default.close()

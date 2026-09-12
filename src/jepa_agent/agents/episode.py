@@ -31,7 +31,7 @@ goal-conditioned env in lockstep, records — one atomic call that returns the
 :class:`~jepa_agent.envs.core.Feedback` transition record for the live episodes),
 and the agent *adapts* from that record. :func:`run_episode` alternates them. The loop has
 no state of its own — state lives in the :class:`BatchEpisode` (the ledger and
-the evaluation goals), the agent (its verbs' internals), and the env (the sim) — so the
+the tasks), the agent (its verbs' internals), and the env (the sim) — so the
 driver is a module-level function.
 """
 
@@ -66,35 +66,35 @@ class BatchEpisode:
     the returned :class:`~jepa_agent.envs.core.Feedback`.
 
     The episode is the seam between privileged state and the agent: it holds
-    the evaluation goals, reads the env's states, scores them with the env's own
-    ``evaluate(state, goal)``, and hands the agent only frames and verdicts.
+    the tasks, reads the env's states, scores them with the env's own
+    ``evaluate(state, task)``, and hands the agent only frames and verdicts.
     """
 
     def __init__(
         self,
         env: VectorAgentEnv,
         obs_0: ObsDict,
-        action_spec: ActionSpaceSpec,
+        spec: ActionSpaceSpec,
         *,
-        eval_goals: Sequence[Any] | np.ndarray,
+        tasks: Sequence[Any] | np.ndarray,
         budget_replans: int,
         n_taken_fs_actions: int,
         keep_env_stride_frames: bool = False,
     ) -> None:
         batch = next(iter(obs_0.values())).shape[0]
-        if len(eval_goals) != batch:
-            raise ValueError(f"{len(eval_goals)} evaluation goals for a batch of {batch} episodes")
+        if len(tasks) != batch:
+            raise ValueError(f"{len(tasks)} tasks for a batch of {batch} episodes")
         self.env = env
-        self.action_spec = action_spec
-        self.eval_goals = eval_goals
-        """One evaluation goal per episode — what the env judges each state against (a
+        self.spec = spec
+        self.tasks = tasks
+        """One task per episode — what the env judges each state against (a
         goal state for the envs here). Privileged: never handed to the agent."""
         self.budget_replans = budget_replans
         """Replans this episode may execute (the caller's evaluation budget)."""
         self.budget_fs_actions = budget_replans * n_taken_fs_actions
         """Ledger size: ``budget_replans * n_taken_fs_actions`` frameskip actions."""
-        self.budget_env_steps = self.budget_fs_actions * action_spec.frameskip
-        self.actions = torch.zeros(batch, self.budget_fs_actions, action_spec.action_dim)
+        self.budget_env_steps = self.budget_fs_actions * spec.frameskip
+        self.actions = torch.zeros(batch, self.budget_fs_actions, spec.action_dim)
         self.obs: ObsDict = {
             key: np.zeros((batch, self.budget_fs_actions + 1, *val.shape[2:]), dtype=val.dtype)
             for key, val in obs_0.items()
@@ -175,7 +175,7 @@ class BatchEpisode:
     @property
     def num_env_steps(self) -> int:
         """Total env steps executed so far (``num_fs_actions * frameskip``)."""
-        return self._cursor * self.action_spec.frameskip
+        return self._cursor * self.spec.frameskip
 
     @property
     def env_frames(self) -> ObsDict:
@@ -228,14 +228,10 @@ class BatchEpisode:
         idx = idx[live]
         actions = actions.detach()[torch.as_tensor(live)]
         num_taken = actions.shape[1]
-        full = (
-            self.action_spec.fs_noop.to(actions.dtype)
-            .expand(self.batch_size, num_taken, -1)
-            .clone()
-        )
+        full = self.spec.fs_noop.to(actions.dtype).expand(self.batch_size, num_taken, -1).clone()
         full[torch.as_tensor(idx)] = actions.to(full.device)
-        obses, states = self.env.step(self.action_spec.to_env(full))
-        verdicts = self.env.evaluate(states, self.eval_goals)
+        obses, states = self.env.step(self.spec.to_env(full))
+        verdicts = self.env.evaluate(states, self.tasks)  # {"success": (B, T), <metric>: (B, T)}
         success = np.asarray(verdicts["success"], dtype=bool)
         # the acted-on frame in front: env-stride T + 1 frames per row
         obs = {
@@ -261,29 +257,29 @@ class BatchEpisode:
         strides, per-step metrics, and the done / success bookkeeping from the
         full-batch verdicts."""
         num_taken = executed.shape[1]
-        num_env = num_taken * self.action_spec.frameskip
+        num_env = num_taken * self.spec.frameskip
         env_cursor = self.num_env_steps
         self.actions[:, self._cursor : self._cursor + num_taken] = executed
         for key, buf in self.obs.items():
             # env-stride segment -> frameskip stride; frame 0 repeats buf[cursor]
             buf[:, self._cursor + 1 : self._cursor + 1 + num_taken] = obs[key][
-                :, self.action_spec.frameskip :: self.action_spec.frameskip
+                :, self.spec.frameskip :: self.spec.frameskip
             ]
         if self.frames is not None:
             for key, buf in self.frames.items():
                 buf[:, env_cursor + 1 : env_cursor + 1 + num_env] = obs[key][:, 1:]
-        for metric, values in verdicts.items():
-            if metric == "success":
+        for key, values in verdicts.items():
+            if key == "success":
                 continue
-            if metric not in self.metrics:
-                self.metrics[metric] = np.full((self.batch_size, self.budget_env_steps), np.nan)
-            self.metrics[metric][:, env_cursor : env_cursor + num_env] = values
+            if key not in self.metrics:
+                self.metrics[key] = np.full((self.batch_size, self.budget_env_steps), np.nan)
+            self.metrics[key][:, env_cursor : env_cursor + num_env] = values
         success = np.asarray(verdicts["success"], dtype=bool)  # (B, num_env) per env step
         reached = success.any(axis=1)
         newly_done = reached & ~self.done
         first_reach = success.argmax(axis=1)  # index of the first True, valid where reached
         self.env_steps_to_success[newly_done] = (
-            self._cursor * self.action_spec.frameskip + first_reach[newly_done] + 1
+            self._cursor * self.spec.frameskip + first_reach[newly_done] + 1
         )
         self.fs_actions_to_success[newly_done] = self._cursor + num_taken
         self.done |= reached
@@ -304,8 +300,8 @@ class EpisodeView:
         """(B_live,) indices into the episode's batch."""
 
     @property
-    def action_spec(self) -> ActionSpaceSpec:
-        return self._episode.action_spec
+    def spec(self) -> ActionSpaceSpec:
+        return self._episode.spec
 
     @property
     def batch_size(self) -> int:
@@ -337,9 +333,9 @@ def run_episode(
     env: VectorAgentEnv,
     obs_0: ObsDict,
     goal: "Goal",
-    action_spec: ActionSpaceSpec,
+    spec: ActionSpaceSpec,
     *,
-    eval_goals: Sequence[Any] | np.ndarray,
+    tasks: Sequence[Any] | np.ndarray,
     max_replans: int | None = None,
     max_env_steps: int | None = None,
     keep_env_stride_frames: bool = False,
@@ -349,7 +345,7 @@ def run_episode(
     itself, or the budget runs out.
 
     The env must already be reset to the initial states by the caller;
-    ``eval_goals`` are what the env judges each episode against (``goal`` is the
+    ``tasks`` are what the env judges each episode against (``goal`` is the
     agent's view of the same target). The budget is the caller's (an
     evaluation-protocol fact, not an agent property), given as ``max_replans``
     and/or ``max_env_steps``
@@ -359,7 +355,7 @@ def run_episode(
     simulator frame for videos and latent dumps. Returns the final episode;
     the evaluation layer summarizes it (:mod:`jepa_agent.planning.report`).
     """
-    env_steps_per_replan = agent.n_taken_fs_actions * action_spec.frameskip
+    env_steps_per_replan = agent.n_taken_fs_actions * spec.frameskip
     if max_env_steps is not None:
         if max_env_steps % env_steps_per_replan:
             raise ValueError(
@@ -380,8 +376,8 @@ def run_episode(
     episode = BatchEpisode(
         env,
         obs_0,
-        action_spec,
-        eval_goals=eval_goals,
+        spec,
+        tasks=tasks,
         budget_replans=max_replans,
         n_taken_fs_actions=agent.n_taken_fs_actions,
         keep_env_stride_frames=keep_env_stride_frames,

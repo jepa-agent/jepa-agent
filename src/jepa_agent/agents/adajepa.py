@@ -37,7 +37,6 @@ from jepa_agent.agents.adaptation import Adaptation
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.core import Feedback
-from jepa_agent.modalities import Modality
 from jepa_agent.models.objectives import PredMSE, TargetMode, prediction_mse
 
 log = logging.getLogger(__name__)
@@ -366,7 +365,7 @@ class AdaJEPAAdaptation(Adaptation):
             predictor_params=predictor_params,
             encoder_params=encoder_params,
         )
-        self._obs_buffer: list[dict[Modality, torch.Tensor]] = []
+        self._obs_buffer: list[dict[str, torch.Tensor]] = []
         self._act_buffer: list[torch.Tensor] = []
         self._episode_idx_buffer: list[np.ndarray] = []
         """Which episodes of the batch each buffered segment covers."""
@@ -417,9 +416,7 @@ class AdaJEPAAdaptation(Adaptation):
             "t_adajepa_s": time.perf_counter() - t0,
         }
 
-    def _extract_segment(
-        self, feedback: Feedback
-    ) -> tuple[dict[Modality, torch.Tensor], torch.Tensor]:
+    def _extract_segment(self, feedback: Feedback) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
         """Env-stride feedback frames -> frameskip stride: T + 1 frames aligned
         with the T executed fs actions."""
         executed = feedback.executed
@@ -441,10 +438,10 @@ class AdaJEPAAdaptation(Adaptation):
 
     @staticmethod
     def _align_episodes(
-        obs_seqs: list[dict[Modality, torch.Tensor]],
+        obs_seqs: list[dict[str, torch.Tensor]],
         act_seqs: list[torch.Tensor],
         idx_list: list[np.ndarray],
-    ) -> tuple[list[dict[Modality, torch.Tensor]], list[torch.Tensor]]:
+    ) -> tuple[list[dict[str, torch.Tensor]], list[torch.Tensor]]:
         """Restrict every segment to the episodes they all share (indices are
         sorted, as ``BatchEpisode.step`` emits them). No-op when the segments
         already agree."""

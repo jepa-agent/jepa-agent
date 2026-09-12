@@ -33,7 +33,7 @@ class BasePlanner(ABC):
         wm: Any,  # structurally a JEPAWorldModel (encode/rollout/encoder.split); dummies in tests
         objective_fn: ObjectiveFn,
         preprocessor: Preprocessor,
-        action_spec: ActionSpaceSpec,
+        spec: ActionSpaceSpec,
         wandb_run: RunLogger | None = None,
     ) -> None:
         self.wm = wm
@@ -42,8 +42,8 @@ class BasePlanner(ABC):
             param.requires_grad = False
         self.objective_fn = objective_fn
         self.preprocessor = preprocessor
-        self.action_spec = action_spec
-        self.action_dim = action_spec.action_dim
+        self.spec = spec
+        self.action_dim = spec.action_dim
         self.device = next(wm.parameters()).device
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
         self.logging_prefix = "plan_0"

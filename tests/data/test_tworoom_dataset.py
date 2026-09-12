@@ -38,9 +38,8 @@ def test_dataset_shapes_and_params(dataset_dir):
     assert obs["proprio"].shape == (T, 2)
     assert act.shape == (T, 2) and state.shape == (T, 2)
     # per-trajectory layout: the two-room env's reset params
-    assert info["wall_location"] == 32
-    assert info["door_location"] == 30
-    assert all(type(value) is int for value in info.values())
+    assert info["wall_location"].item() == 32
+    assert info["door_location"].item() == 30
 
 
 def test_normalization_stats_from_data(dataset_dir):
@@ -62,7 +61,7 @@ def test_loader_random_split(dataset_dir):
         frameskip=1,
     )
     assert set(slicers) == {"train", "valid"}
-    assert len(traj["train"]) + len(traj["valid"]) == N_TRAJ
+    assert len(traj["train"]) + len(traj["valid"]) == N_TRAJ  # type: ignore[arg-type]
     obs, act, _state = slicers["train"][0]
     assert obs["visual"].shape == (3, 3, H, H)
     assert act.shape == (3, 2)

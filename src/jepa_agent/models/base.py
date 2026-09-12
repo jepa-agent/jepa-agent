@@ -26,13 +26,21 @@ from typing import Any
 import torch
 from torch import nn
 
-from jepa_agent.modalities import Modality
-
 
 def freeze(module: nn.Module) -> None:
     """Turn off ``requires_grad`` on every parameter: optimizers and DDP then never see them."""
     for param in module.parameters():
         param.requires_grad = False
+
+
+class Modality(StrEnum):
+    """Keys of observation and latent dicts. ``StrEnum`` members hash and
+    compare equal to their string values, so ``obs[Modality.VISUAL]`` reads the
+    plain ``"visual"``-keyed dicts envs and datasets produce."""
+
+    VISUAL = "visual"
+    PROPRIO = "proprio"
+    ACTION = "action"
 
 
 class Fusion(StrEnum):
