@@ -114,11 +114,13 @@ class BaseAgent(ABC):
         ``fs_actions_to_success``, ``logs``) is not in view. The 'plan' step
         for planner-backed agents; a forward pass for policies."""
 
-    def reset(self, goal: Goal) -> None:
+    def reset(self, goal: Goal | None) -> None:
         """Begin fresh episodes: store the goal and reset episode state.
-        The default body starts the adaptation's episode scope; subclasses
-        extend via ``super().reset(goal)`` and raise ``TypeError`` on goal
-        formats they don't support."""
+        ``goal`` is what the agent is shown, or ``None`` for an agent that
+        needs no target (a fixed-task policy, an exploration agent). The
+        default body starts the adaptation's episode scope; subclasses extend
+        via ``super().reset(goal)`` and raise ``TypeError`` on goal formats
+        they don't support, ``None`` included."""
         self.adaptation.begin_episode()
 
     def adapt(self, feedback: Feedback) -> dict[str, Any] | None:

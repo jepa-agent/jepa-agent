@@ -104,7 +104,7 @@ class BatchEpisode:
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
 
 # planning (planning/tasks.py)
-TaskSpec(env_name, state_0, params, state_g | None, goal: Goal, goal_H, gt_actions)   # B tasks, every field checked against B; state_g is what the env judges against, goal what the agent is shown
+TaskSpec(env_name, state_0, params, state_g | None, goal: Goal | None, goal_H, gt_actions)   # B tasks, every field checked against B; state_g is what the env judges against, goal what the agent is shown
   save(path) / load(path, env_name)                                        # task_spec.npz — arrays + JSON meta, no pickle; another env's spec is refused
 data:      dset[i] -> (obs, act, state, params)                            # the fourth element is the env's reset params
 task sources (TASK_SOURCES; a new suite = one new entry)

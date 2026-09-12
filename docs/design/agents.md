@@ -199,7 +199,7 @@ class BaseAgent(ABC):
                                         #   episode.episode_idx. Reactive agents read last_obs;
                                         #   history-conditioned agents the executed ground
                                         #   truth. Eval bookkeeping is not in view
-    def reset(self, goal) -> None       # fresh episodes; default body begins the
+    def reset(self, goal: Goal | None) -> None   # fresh episodes (None: the agent needs no target); default body begins the
                                         #   adaptation's episode scope; subclasses
                                         #   raise TypeError on unsupported goals
     def adapt(self, feedback) -> dict | None

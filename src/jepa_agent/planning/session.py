@@ -252,9 +252,7 @@ class PlanningSession:
         goal = self.task_spec.goal
         if self.n_plot_samples > 0:
             if not isinstance(goal, ObsGoal):
-                log.info(
-                    "%s has no goal frame: skipping video/latent artifacts", type(goal).__name__
-                )
+                log.info("goal is %r: no video/latent artifacts (they need a goal frame)", goal)
             elif self.per_sample:
                 for i, episode in enumerate(episodes[: self.n_plot_samples]):
                     obs_g = goal.select(np.array([i])).obs
@@ -304,6 +302,7 @@ class PlanningSession:
         the agent's ``reset`` restores pre-adaptation weights per episode)."""
         sub = self.env.sub_env(index)
         env_i = SyncVectorAgentEnv([lambda: sub])
+        goal = self.task_spec.goal
         obs_0, _ = env_i.reset(
             [self.eval_seed[index]],
             self.task_spec.state_0[index : index + 1],
@@ -318,7 +317,7 @@ class PlanningSession:
                 self.agent,
                 env_i,
                 _as_frame(obs_0),
-                self.task_spec.goal.select(np.array([index])),
+                goal.select(np.array([index])) if goal is not None else None,
                 self.action_spec,
                 tasks=self.tasks[index : index + 1],
                 max_replans=self.max_replans,

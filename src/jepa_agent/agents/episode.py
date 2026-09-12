@@ -336,7 +336,7 @@ def run_episode(
     agent: "BaseAgent",
     env: VectorAgentEnv,
     obs_0: ObsDict,
-    goal: "Goal",
+    goal: "Goal | None",
     action_spec: ActionSpaceSpec,
     *,
     tasks: Sequence[Any] | np.ndarray,
@@ -350,7 +350,8 @@ def run_episode(
 
     The env must already be reset to the initial states by the caller;
     ``tasks`` are what the env judges each episode against (``goal`` is the
-    agent's view of the same target). The budget is the caller's (an
+    agent's view of the same target, or ``None`` for an agent that needs no
+    target; each side may be given nothing). The budget is the caller's (an
     evaluation-protocol fact, not an agent property), given as ``max_replans``
     and/or ``max_env_steps``
     (= ``max_replans * n_taken_fs_actions * frameskip``). ``max_env_steps``

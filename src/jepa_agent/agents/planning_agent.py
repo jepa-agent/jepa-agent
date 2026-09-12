@@ -46,9 +46,10 @@ class PlannerAgent(BaseAgent):
         self._memo: torch.Tensor | None = None
         self._replan_idx = 0
 
-    def reset(self, goal: Goal) -> None:
+    def reset(self, goal: Goal | None) -> None:
         if not isinstance(goal, ObsGoal):
-            raise TypeError(f"PlannerAgent plans toward ObsGoal, got {type(goal).__name__}")
+            got = "no goal" if goal is None else type(goal).__name__
+            raise TypeError(f"PlannerAgent plans toward an ObsGoal, got {got}")
         self._goal = goal
         self._memo = None
         self._replan_idx = 0

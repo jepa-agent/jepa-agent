@@ -289,6 +289,18 @@ def test_budget_in_env_steps_and_loud_validation():
     episode = run_episode(*args, tasks=[None], max_env_steps=4)
     assert episode.num_replans == 2
 
+    # each side of the seam may be given nothing: no goal for the agent, no task for the env
+    episode = run_episode(
+        StubAgent(n_taken_fs_actions=1),
+        StubEnv(),
+        obs_0,
+        None,
+        action_spec,
+        tasks=[None],
+        max_replans=1,
+    )
+    assert episode.num_replans == 1
+
 
 def test_mid_block_success_attribution():
     """Success at the 1st env step of a 2-env-step fs action: the block still
@@ -500,6 +512,9 @@ def test_planner_agent_warm_start_and_goals():
     # default n_context_fs_actions=0: single-frame contexts throughout
     assert [c["context_frames"] for c in sub.calls] == [1, 1]
 
+    # a planner-backed agent needs a target: no goal is a TypeError like any other format
+    with pytest.raises(TypeError, match="got no goal"):
+        agent.reset(None)
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(env.goal)))
     fresh = BatchEpisode(

@@ -208,6 +208,25 @@ def test_text_goal_without_goal_state_round_trips(tmp_path):
     assert loaded.goal == TextGoal("push the block onto the target")
 
 
+def test_no_goal_round_trips(tmp_path):
+    """An agent that needs no target: the record holds ``goal=None`` and says so on disk."""
+    spec = TaskSpec(
+        env_name="dummy",
+        state_0=np.zeros((N_EVALS, 2)),
+        params=[{} for _ in range(N_EVALS)],
+        state_g=np.ones((N_EVALS, 2)),
+        goal=None,
+        goal_H=GOAL_H,
+        gt_actions=None,
+    )
+    path = tmp_path / "task_spec.npz"
+    spec.save(path)
+    with np.load(path, allow_pickle=False) as data:
+        assert not any(key.startswith("goal") for key in data.files)
+    loaded = TaskSpec.load(path, "dummy")
+    assert loaded.goal is None and len(loaded) == N_EVALS
+
+
 def test_params_become_plain_values(env, tmp_path):
     """Regression: the two-room loader hands out 0-d torch tensors for wall and
     door; saving a spec once raised TypeError inside json.dumps. Params are

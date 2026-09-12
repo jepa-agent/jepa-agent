@@ -65,12 +65,13 @@ class TaskSpec:
     """(B, S) goal states, the ``task`` the env's ``evaluate`` judges against;
     ``None`` for an env that judges by itself (its success lives in the state)."""
 
-    goal: Goal
+    goal: Goal | None
     """What the agent is shown. Today an ``ObsGoal`` of the ``(B, 1, ...)``
     frames the sim emitted at ``state_g``, kept rather than re-rendered because
     a sim's ``reset`` need not reproduce a frame it emitted mid-trajectory
     (PushT ticks physics once on reset, which moves an agent that has
-    velocity); a ``TextGoal`` later."""
+    velocity); a ``TextGoal`` later; ``None`` for an agent that needs no
+    target."""
 
     goal_H: int
     """Env-step horizon; sources loading pre-sampled tasks override the config value."""
@@ -117,7 +118,7 @@ class TaskSpec:
             arrays |= {_GOAL_PREFIX + key: np.asarray(val) for key, val in self.goal.obs.items()}
         elif isinstance(self.goal, TextGoal):
             arrays["goal_text"] = np.array(self.goal.text)
-        else:
+        elif self.goal is not None:
             raise TypeError(f"TaskSpec.save() has no format for {type(self.goal).__name__}")
         if self.gt_actions is not None:
             arrays["gt_actions"] = self.gt_actions.detach().cpu().numpy()
@@ -132,17 +133,14 @@ class TaskSpec:
                 raise ValueError(
                     f"{path} holds tasks for env '{meta['env_name']}', not '{env_name}'"
                 )
-            goal: Goal
+            goal: Goal | None
+            obs_keys = [key for key in data.files if key.startswith(_GOAL_PREFIX)]
             if "goal_text" in data.files:
                 goal = TextGoal(str(data["goal_text"]))
+            elif obs_keys:
+                goal = ObsGoal({key.removeprefix(_GOAL_PREFIX): data[key] for key in obs_keys})
             else:
-                goal = ObsGoal(
-                    {
-                        key.removeprefix(_GOAL_PREFIX): data[key]
-                        for key in data.files
-                        if key.startswith(_GOAL_PREFIX)
-                    }
-                )
+                goal = None
             return cls(
                 env_name=meta["env_name"],
                 state_0=data["state_0"],

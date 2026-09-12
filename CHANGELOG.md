@@ -33,7 +33,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   state_0, params, state_g, goal, goal_H, gt_actions)` holds the B tasks a run
   is scored on: start states and per-episode env knobs, `state_g` as what the
   env judges against (`None` for an env that judges by itself), and `goal` as
-  what the agent is shown (an `ObsGoal`; a `TextGoal` saves and loads too); no
+  what the agent is shown (an `ObsGoal`; a `TextGoal` saves and loads too; `None`
+  for an agent that needs no target — `BaseAgent.reset` takes `Goal | None`,
+  and a planner-backed agent raises `TypeError` on it like on any other
+  format it does not plan toward); no
   start observation (the episode starts from its own reset's frame). Every
   field is checked against one B at construction, `len(spec)` is B, and
   `prepare_task_spec` checks B against `n_evals`, the seeds, and the vector
