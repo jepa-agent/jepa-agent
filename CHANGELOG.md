@@ -62,7 +62,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `sample_random_init_goal_states`, so a task can couple the goal to the start
   (TwoRoom's other room, ManiSkill's goal marker) and a start can be sampled
   alone. The `random_state` task source composes them. Every env walks the
-  legacy RNG stream, so the (start, goal) pair for a seed is unchanged.
+  legacy RNG stream, so the (start, goal) pair for a seed is unchanged. Both
+  take the episode's reset knobs keyword-only where the distribution depends
+  on them (TwoRoom samples across the episode's wall, without moving it), and
+  the vector env passes each member's params, so `random_state` tasks follow
+  the dataset's layouts as they did before the refactor.
 - **One name per role in `agents` and `envs`.** `EpisodeLike` is gone: agents see
   `EpisodeView` (`BatchEpisode.view` is the full-batch view) and build
   `Context.from_view`. `PlannerLike` is gone: `PlannerAgent` takes a

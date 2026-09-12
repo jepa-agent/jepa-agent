@@ -265,12 +265,13 @@ def from_random_action(ctx: TaskContext) -> TaskSpec:
 
 def from_random_state(ctx: TaskContext) -> TaskSpec:
     """Random start states from the env's start distribution and goals from its
-    task distribution; the dataset only provides the per-episode params
-    (sampled trajectories' world settings)."""
+    task distribution, both under the sampled trajectories' per-episode params
+    (the dataset's only contribution here: a two-room task crosses the
+    episode's wall, not the constructor's)."""
     _observations, _states, _actions, params = _sample_traj_segment_from_dset(ctx, traj_len=2)
 
-    state_0 = ctx.env.sample_random_start_state(ctx.eval_seed)
-    state_g = ctx.env.sample_random_goal_state(ctx.eval_seed, state_0)
+    state_0 = ctx.env.sample_random_start_state(ctx.eval_seed, params)
+    state_g = ctx.env.sample_random_goal_state(ctx.eval_seed, state_0, params)
     obs_g, _ = ctx.env.reset(ctx.eval_seed, state_g, params)
 
     return TaskSpec(

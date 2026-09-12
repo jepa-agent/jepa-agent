@@ -56,17 +56,33 @@ class TwoRoomAgentEnv(AgentEnv):
             "proprio": obs["proprio"].cpu().numpy().astype(np.float32),
         }
 
-    def sample_random_start_state(self, seed: int) -> np.ndarray:
-        """A random position in either room (the env's own sampler)."""
-        return self.env.generate_random_state(seed)[0]
+    def _wall(self, wall_location: Any | None) -> int:
+        """The episode's wall: the given knob, else the constructor's."""
+        return self._layout[0] if wall_location is None else _as_int(wall_location)
 
-    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+    def sample_random_start_state(
+        self, seed: int, *, wall_location: Any | None = None, door_location: Any | None = None
+    ) -> np.ndarray:
+        """A random position in either room of the episode's layout (the env's
+        own sampler; the door does not enter)."""
+        del door_location  # the same knobs as reset; positions depend on the wall only
+        return self.env.generate_random_state(seed, self._wall(wall_location))[0]
+
+    def sample_random_goal_state(
+        self,
+        seed: int,
+        start_state: np.ndarray,
+        *,
+        wall_location: Any | None = None,
+        door_location: Any | None = None,
+    ) -> np.ndarray:
         """A random position in the room the start is NOT in — the cross-wall
-        task. The env's sampler yields one point per room; the one across the
-        wall from ``start_state`` is the goal (for the sampler's own start, that
-        is the legacy pair's goal)."""
-        wall = float(self.env.wall_x.item())
-        left, right = sorted(self.env.generate_random_state(seed), key=lambda p: p[0])
+        task under the episode's layout. The env's sampler yields one point per
+        room; the one across the wall from ``start_state`` is the goal (for the
+        sampler's own start, that is the legacy pair's goal)."""
+        del door_location
+        wall = self._wall(wall_location)
+        left, right = sorted(self.env.generate_random_state(seed, wall), key=lambda p: p[0])
         return right if start_state[0] < wall else left
 
     def reset(

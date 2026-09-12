@@ -297,7 +297,7 @@ class AgentEnv(ABC):                    # numpy in, numpy out; remembers nothing
     def step(actions) -> (obses, states)              # INCREMENTAL: T frames, T states
     def evaluate(state, task) -> EvalResult           # the pure criterion: state + task
                                         #   in, verdict out; TypeError on a missing task
-    def sample_random_start_state(seed), sample_random_goal_state(seed, start_state)   # opt-in
+    def sample_random_start_state(seed, **knobs), sample_random_goal_state(seed, start_state, **knobs)   # opt-in
     def close()
 
 @dataclass

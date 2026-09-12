@@ -111,6 +111,9 @@ def test_from_random_state(env):
     targets = prepare_task_spec("random_state", ctx)
     assert targets.gt_actions is None
     assert goal_obs(targets)["visual"].shape == (N_EVALS, 1, ph.RENDER, ph.RENDER, 3)
+    # every sampler call saw its episode's params (the two-room wall must be the episode's)
+    for member in env.envs:
+        assert member.sampler_knobs and all("shape" in knobs for knobs in member.sampler_knobs)
     # states come from each member env's seeded samplers
     single = ph.DummyAgentEnv()
     for i, seed in enumerate(ctx.eval_seed):

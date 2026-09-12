@@ -141,11 +141,13 @@ class CorruptionWrapper(AgentEnv):
     def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
         return self.env.evaluate(state, task)
 
-    def sample_random_start_state(self, seed: int) -> np.ndarray:
-        return self.env.sample_random_start_state(seed)
+    def sample_random_start_state(self, seed: int, **knobs: Any) -> np.ndarray:
+        return self.env.sample_random_start_state(seed, **knobs)
 
-    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
-        return self.env.sample_random_goal_state(seed, start_state)
+    def sample_random_goal_state(
+        self, seed: int, start_state: np.ndarray, **knobs: Any
+    ) -> np.ndarray:
+        return self.env.sample_random_goal_state(seed, start_state, **knobs)
 
     def close(self) -> None:
         self.env.close()

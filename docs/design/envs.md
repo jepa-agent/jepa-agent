@@ -45,8 +45,8 @@ class AgentEnv(ABC):                           # one env = world + task; every w
     def reset(self, seed: int, state: (S,)) -> (ObsDict, (S,))   # world: restore; per-episode knobs are keyword-only args, reverting to the constructor value when left out
     def step(self, actions: (T, A)) -> (ObsDict, (T, S))         # advance the live sim; T frames, T states
     def evaluate(self, state: (S,), task) -> EvalResult          # the criterion, pure and sim-free: state + task in, verdict out; nothing remembered
-    def sample_random_start_state(self, seed) -> (S,)                    # opt-in: a random start; raises where there is no start distribution
-    def sample_random_goal_state(self, seed, start_state: (S,)) -> (S,)   # opt-in: a random goal for that start (tasks may couple the two)
+    def sample_random_start_state(self, seed, **knobs) -> (S,)           # opt-in: a random start under the episode's reset knobs; raises where there is no start distribution
+    def sample_random_goal_state(self, seed, start_state: (S,), **knobs) -> (S,)   # opt-in: a random goal for that start (tasks may couple the two)
     def close(self) -> None                                      # default: no-op
 
 def stack_obs_dicts(dcts) -> ObsDict
@@ -80,8 +80,8 @@ class VectorAgentEnv(ABC):
     def reset(self, seeds, states: (B, S), params: Sequence[Mapping] | None = None) -> (ObsDict, (B, S))
     def step(self, actions: (B, T, A)) -> (ObsDict (B, T, ...), (B, T, S))
     def evaluate(self, states: (B, *, S), tasks) -> dict[str, np.ndarray]   # one task per member -> {"success": (B, *), <metric>: (B, *)}
-    def sample_random_start_state(self, seeds) -> (B, S)
-    def sample_random_goal_state(self, seeds, start_states: (B, S)) -> (B, S)
+    def sample_random_start_state(self, seeds, params=None) -> (B, S)                     # each member samples under its own params
+    def sample_random_goal_state(self, seeds, start_states: (B, S), params=None) -> (B, S)
     def sub_env(self, index: int) -> AgentEnv                            # one member env, for per-sample protocols
     def close(self) -> None
 
@@ -109,7 +109,7 @@ TaskSpec(env_name, state_0, params, state_g | None, goal: Goal, goal_H, gt_actio
 data:      dset[i] -> (obs, act, state, params)                            # the fourth element is the env's reset params
 task sources (TASK_SOURCES; a new suite = one new entry)
   replay (dset, random_action, segments):  env.reset(seeds, state_0, params); obses, states = env.step(actions); state_g = the last state, goal = ObsGoal(the last frame)
-  random_state:  state_0 = env.sample_random_start_state(seeds); state_g = env.sample_random_goal_state(seeds, state_0); goal = ObsGoal(env.reset(...))
+  random_state:  state_0 = env.sample_random_start_state(seeds, params); state_g = env.sample_random_goal_state(seeds, state_0, params); goal = ObsGoal(env.reset(...))
   file:          TaskSpec.load(task_spec_path, env_name)
 session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g)   # tasks = [None] * B if state_g is None
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample

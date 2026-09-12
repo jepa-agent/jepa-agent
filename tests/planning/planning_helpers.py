@@ -45,6 +45,7 @@ class DummyAgentEnv(AgentEnv):
     def __init__(self):
         self._pos = np.zeros(STATE_DIM)
         self.reset_params: list[dict] = []  # records the params of every reset
+        self.sampler_knobs: list[dict] = []  # records the knobs every sampler call received
 
     def _obs(self):
         visual = np.zeros((RENDER, RENDER, 3), dtype=np.uint8)
@@ -52,10 +53,12 @@ class DummyAgentEnv(AgentEnv):
         visual[0, 0, :STATE_DIM] = pixel
         return {"visual": visual, "proprio": self._pos.astype(np.float32)}
 
-    def sample_random_start_state(self, seed):
+    def sample_random_start_state(self, seed, **knobs):
+        self.sampler_knobs.append(dict(knobs))
         return np.random.RandomState(seed).uniform(-1, 1, STATE_DIM)
 
-    def sample_random_goal_state(self, seed, start_state):
+    def sample_random_goal_state(self, seed, start_state, **knobs):
+        self.sampler_knobs.append(dict(knobs))
         rng = np.random.RandomState(seed)
         rng.uniform(-1, 1, STATE_DIM)  # the start's draw
         return rng.uniform(-1, 1, STATE_DIM)

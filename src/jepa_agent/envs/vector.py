@@ -45,14 +45,21 @@ class VectorAgentEnv(ABC):
         <metric>: (B, *)}``; ``*`` is any leading shape (none, or T for a block)."""
 
     @abstractmethod
-    def sample_random_start_state(self, seeds: Sequence[int]) -> np.ndarray:
-        """(B, S) random start states, one per member."""
+    def sample_random_start_state(
+        self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]] | None = None
+    ) -> np.ndarray:
+        """(B, S) random start states, one per member, under each member's
+        per-episode params (the knobs ``reset`` takes)."""
 
     @abstractmethod
     def sample_random_goal_state(
-        self, seeds: Sequence[int], start_states: np.ndarray
+        self,
+        seeds: Sequence[int],
+        start_states: np.ndarray,
+        params: Sequence[Mapping[str, Any]] | None = None,
     ) -> np.ndarray:
-        """(B, S) random goal states for the given starts, one per member."""
+        """(B, S) random goal states for the given starts, one per member, under
+        each member's per-episode params."""
 
     @abstractmethod
     def sub_env(self, index: int) -> AgentEnv:
@@ -121,18 +128,28 @@ class SyncVectorAgentEnv(VectorAgentEnv):
             ]
         )
 
-    def sample_random_start_state(self, seeds: Sequence[int]) -> np.ndarray:
+    def sample_random_start_state(
+        self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]] | None = None
+    ) -> np.ndarray:
+        per_env = params if params is not None else [{}] * self.num_envs
         return np.stack(
-            [env.sample_random_start_state(s) for env, s in zip(self.envs, seeds, strict=True)]
+            [
+                env.sample_random_start_state(s, **p)
+                for env, s, p in zip(self.envs, seeds, per_env, strict=True)
+            ]
         )
 
     def sample_random_goal_state(
-        self, seeds: Sequence[int], start_states: np.ndarray
+        self,
+        seeds: Sequence[int],
+        start_states: np.ndarray,
+        params: Sequence[Mapping[str, Any]] | None = None,
     ) -> np.ndarray:
+        per_env = params if params is not None else [{}] * self.num_envs
         return np.stack(
             [
-                env.sample_random_goal_state(s, st)
-                for env, s, st in zip(self.envs, seeds, start_states, strict=True)
+                env.sample_random_goal_state(s, st, **p)
+                for env, s, st, p in zip(self.envs, seeds, start_states, per_env, strict=True)
             ]
         )
 

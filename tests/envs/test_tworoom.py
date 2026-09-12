@@ -101,6 +101,24 @@ def test_goal_is_in_the_other_room(env):
         assert (goal[0] > WALL_X) == (other_side == "right")
 
 
+def test_random_tasks_follow_the_episode_layout(env):
+    """Regression: random-state tasks once sampled against the constructor's wall
+    while the episode's params moved it, so a task could start and end in the
+    same room of the layout later passed to reset."""
+    legacy = (
+        env.sample_random_start_state(5),
+        env.sample_random_goal_state(5, env.sample_random_start_state(5)),
+    )
+    start = env.sample_random_start_state(5, wall_location=torch.tensor(50), door_location=12)
+    goal = env.sample_random_goal_state(5, start, wall_location=50, door_location=12)
+    xs = sorted([start[0], goal[0]])
+    assert xs[0] < 50 - 3 and xs[1] > 50 + 3  # opposite rooms of the EPISODE's wall
+    assert env.env.wall_x.item() == WALL_X  # sampling moved nothing
+    # no knobs: the constructor layout and the legacy pair, unchanged
+    assert np.array_equal(env.sample_random_start_state(5), legacy[0])
+    assert np.array_equal(env.sample_random_goal_state(5, legacy[0]), legacy[1])
+
+
 def test_reset_params_move_the_layout(env):
     start = np.array([15.0, 15.0])
     obs_before, _ = env.reset(seed=0, state=start)

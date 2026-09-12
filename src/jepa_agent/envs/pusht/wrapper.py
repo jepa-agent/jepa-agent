@@ -73,13 +73,18 @@ class PushTAgentEnv(AgentEnv):
             state += [0, 0]  # agent velocities default 0
         return np.array(state)
 
-    def sample_random_start_state(self, seed: int) -> np.ndarray:
-        """The first draw of ``RandomState(seed)``: the sim's own random start."""
+    def sample_random_start_state(self, seed: int, **knobs: Any) -> np.ndarray:
+        """The first draw of ``RandomState(seed)``: the sim's own random start.
+        The reset knobs (shape, colors) do not change the distribution."""
+        del knobs
         return self._draw_state(np.random.RandomState(seed))
 
-    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+    def sample_random_goal_state(
+        self, seed: int, start_state: np.ndarray, **knobs: Any
+    ) -> np.ndarray:
         """An independent random pose — the second draw of the same stream, so the
         (start, goal) pair for a seed is the legacy pair."""
+        del knobs
         rs = np.random.RandomState(seed)
         self._draw_state(rs)  # the start's draw
         return self._draw_state(rs)

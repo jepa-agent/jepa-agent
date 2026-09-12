@@ -96,7 +96,10 @@ class AgentEnv(ABC):
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random start state, drawn from ``seed``; opt-in — envs without a
-        random start distribution keep this default and raise."""
+        random start distribution keep this default and raise. An env whose
+        distribution depends on per-episode knobs takes them keyword-only, the
+        same knobs as :meth:`reset` (TwoRoom samples across the episode's wall);
+        the vector env passes each member's params."""
         raise NotImplementedError(f"{type(self).__name__} has no random start distribution")
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
