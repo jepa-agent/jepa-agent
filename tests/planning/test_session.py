@@ -94,7 +94,8 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
     assert session.planner.horizon_fs_actions == 3  # horizon_env_steps null -> goal_H
     assert session.agent.n_taken_fs_actions == 3  # n_taken null -> full horizon
     assert session.eval_seed == [1, 4]  # seed * n + 1
-    assert (tmp_path / "task_spec.npz").exists()
+    assert (tmp_path / "task_spec.npz").exists()  # saved although the loader's params are tensors
+    assert all(isinstance(p["wall_location"], int) for p in session.task_spec.params)
 
     logs = session.perform_planning()
     # dataset goals are a few small steps away; GD on the exact linear model solves them

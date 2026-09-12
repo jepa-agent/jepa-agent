@@ -243,7 +243,10 @@ class DummyDset(TrajDataset):
                 "visual": torch.zeros(traj_len, 3, RENDER, RENDER),
                 "proprio": states.clone(),
             }
-            self._trajs.append((obs, actions, states, {"shape": f"shape_{i}"}))
+            # params in a loader's own currency: a string knob and, like the
+            # two-room loader's wall/door, a 0-d torch tensor
+            params = {"shape": f"shape_{i}", "wall_location": torch.tensor(30 + i)}
+            self._trajs.append((obs, actions, states, params))
 
     def __len__(self):
         return len(self._trajs)

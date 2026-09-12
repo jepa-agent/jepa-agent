@@ -80,6 +80,7 @@ class TaskSpec:
     when the source knows them (dset/segments); used for debug warm starts."""
 
     def __post_init__(self) -> None:
+        self.params = [_plain_params(p) for p in self.params]
         self.state_0 = np.asarray(self.state_0)
         if self.state_0.ndim != 2:
             raise ValueError(f"state_0 must be (B, S); got shape {self.state_0.shape}")
@@ -107,7 +108,7 @@ class TaskSpec:
         """Write an ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""
         meta = {"env_name": self.env_name, "goal_H": self.goal_H, "params": self.params}
         arrays: dict[str, Any] = {
-            "meta": json.dumps(meta, default=_json_scalar),
+            "meta": json.dumps(meta),  # params are plain values (see __post_init__)
             "state_0": self.state_0,
         }
         if self.state_g is not None:
@@ -155,11 +156,24 @@ class TaskSpec:
             )
 
 
-def _json_scalar(obj: Any) -> Any:
-    """JSON hook for the numpy scalars dataset params may carry."""
-    if isinstance(obj, np.generic):
-        return obj.item()
-    raise TypeError(f"{type(obj).__name__} is not JSON serializable")
+def _plain_params(params: Mapping[str, Any]) -> dict[str, Any]:
+    """Per-episode knobs as plain Python values, whatever the loader handed out.
+
+    Dataset loaders return their per-trajectory params in their own currency
+    (the two-room loader's wall and door are 0-d torch tensors, others give
+    numpy scalars); the record stores them as data, so they must be JSON
+    values here. Anything else is a loader bug and fails at construction.
+    """
+    plain: dict[str, Any] = {}
+    for key, value in params.items():
+        if isinstance(value, torch.Tensor | np.ndarray):
+            value = value.item() if value.ndim == 0 else value.tolist()
+        elif isinstance(value, np.generic):
+            value = value.item()
+        if not isinstance(value, str | int | float | bool | list | type(None)):
+            raise TypeError(f"param {key!r} is a {type(value).__name__}, not a plain value")
+        plain[key] = value
+    return plain
 
 
 @dataclass

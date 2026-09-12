@@ -205,6 +205,64 @@ def test_text_goal_without_goal_state_round_trips(tmp_path):
     assert loaded.goal == TextGoal("push the block onto the target")
 
 
+def test_params_become_plain_values(env, tmp_path):
+    """Regression: the two-room loader hands out 0-d torch tensors for wall and
+    door; saving a spec once raised TypeError inside json.dumps. Params are
+    normalized at construction, so they save, load, and compare as plain values."""
+    random.seed(0)
+    targets = prepare_task_spec("dset", make_ctx(env))
+    assert all(isinstance(p["wall_location"], int) for p in targets.params)
+    spec = TaskSpec(
+        env_name="dummy",
+        state_0=np.zeros((2, 2)),
+        params=[
+            {"wall_location": torch.tensor(32), "door_location": np.int64(30), "shape": "T"},
+            {"wall_location": torch.tensor(45), "door_location": np.int64(12), "scale": 1.5},
+        ],
+        state_g=None,
+        goal=TextGoal("cross the wall"),
+        goal_H=GOAL_H,
+        gt_actions=None,
+    )
+    assert spec.params[0] == {"wall_location": 32, "door_location": 30, "shape": "T"}
+    path = tmp_path / "task_spec.npz"
+    spec.save(path)
+    assert TaskSpec.load(path, "dummy").params == spec.params
+    with pytest.raises(TypeError, match="param 'shape'"):
+        replace(spec, params=[{"shape": object()}, {}])
+
+
+def test_tworoom_loader_params_save(tmp_path):
+    """Regression at the loader boundary: a real TwoRoomDataset through the dset
+    source, saved and reloaded (the bot's finding, twice)."""
+    from jepa_agent.data.envs.tworoom import TwoRoomDataset
+
+    n_traj, traj_len = 4, GOAL_H + 2
+    g = torch.Generator().manual_seed(0)
+    actions = torch.rand(n_traj, traj_len, 2, generator=g) - 0.5
+    torch.save(torch.cumsum(actions, dim=1) + 30, tmp_path / "states.pth")
+    torch.save(actions, tmp_path / "actions.pth")
+    torch.save(torch.full((n_traj, traj_len), 30), tmp_path / "door_locations.pth")
+    torch.save(torch.full((n_traj, traj_len), 32), tmp_path / "wall_locations.pth")
+    (tmp_path / "obses").mkdir()
+    for i in range(n_traj):
+        frames = torch.randint(0, 256, (traj_len, 3, 8, 8), dtype=torch.uint8, generator=g)
+        torch.save(frames, tmp_path / "obses" / f"episode_{i:03d}.pth")
+    dset = TwoRoomDataset(data_path=str(tmp_path), normalize_action=False)
+    assert isinstance(dset[0][3]["wall_location"], torch.Tensor)  # the loader's currency
+
+    env = SyncVectorAgentEnv([ph.DummyAgentEnv for _ in range(N_EVALS)])
+    try:
+        random.seed(0)
+        spec = prepare_task_spec("dset", make_ctx(env, dset=dset, env_name="tworoom"))
+        assert spec.params[0] == {"door_location": 30, "wall_location": 32}
+        path = tmp_path / "task_spec.npz"
+        spec.save(path)
+        assert TaskSpec.load(path, "tworoom").params == spec.params
+    finally:
+        env.close()
+
+
 def test_from_file_requires_path(env):
     with pytest.raises(ValueError, match="task_spec_path"):
         prepare_task_spec("file", make_ctx(env))
