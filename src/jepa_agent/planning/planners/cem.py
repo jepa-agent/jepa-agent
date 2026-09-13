@@ -9,7 +9,7 @@ import torch
 from einops import repeat
 from tqdm import tqdm
 
-from jepa_agent.data.trajdict import move_to_device
+from jepa_agent.helpers import move_to_device
 from jepa_agent.planning.planners.base import BasePlanner
 
 
