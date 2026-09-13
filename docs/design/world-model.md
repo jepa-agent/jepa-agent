@@ -50,6 +50,15 @@ class Head(nn.Module, ABC):                           # a named readout over the
     def forward(self, z: dict[Modality, Tensor]) -> Tensor                    # receives encoder.split(z)
 
 class Decoder(Head):                                  # forward -> (b, t, 3, H, W)
+
+class WorldModel(nn.Module):                          # what every model family shares: the consumer surface
+    encoder: Encoder; action_encoder: Encoder; predictor: Predictor
+    heads: nn.ModuleDict[str, Head]; num_hist: int; num_pred: int             # the predictor's window
+    def encode(self, obs) -> z                        # encoder(obs): (b, t, p, d)
+    def predict(self, z, act) -> z_next               # predictor(z, action_encoder(act))
+    def rollout(self, obs_0, act) -> z                # n seed frames, n+T actions -> (b, n+T+1, p, d)
+    def head(self, name, z) -> Tensor                 # heads[name](encoder.split(z))
+    def decode(self, z) -> Tensor                     # head("decoder", z)
 ```
 
 ```python
@@ -66,26 +75,32 @@ AvgPoolHead / FlattenPoolHead / MLPPoolHead                            # Head, z
 
 ```python
 # models/jepa_wm.py
-class JEPAWorldModel(nn.Module):
-    encoder: Encoder; action_encoder: Encoder; predictor: Predictor
-    heads: nn.ModuleDict[str, Head]                   # {"decoder", "agg", ...}, any subset
+class JEPAWorldModel(WorldModel):
+    encoder: Encoder
+    action_encoder: Encoder
+    predictor: Predictor
+    heads: nn.ModuleDict[str, Head]  # {"decoder", "agg", ...}, any subset
     objective: Objective
-    num_hist: int; num_pred: int                      # copied from the predictor at init
+    num_hist: int
+    num_pred: int  # copied from the predictor at init
     # which parameters train is requires_grad, set before composition: build_jepa_wm applies the
     # train_encoder / train_action_encoder / train_predictor config flags (visual | action + proprio
     # tokenizers | predictor); a head with trainable=False is frozen here
 
-    def encode(self, obs) -> z                                # (b, t, p, d), observation only
-    def predict(self, z, act) -> z_next                       # predictor(z, action_encoder(act))
-    def rollout(self, obs_0, act) -> z                        # n seed frames, n+T actions -> (b, n+T+1, p, d)
-    def head(self, name, z) -> Tensor                         # heads[name](encoder.split(z))
-    def decode(self, z) -> Tensor                             # head("decoder", z)
+    # encode / predict / rollout / head / decode: inherited from WorldModel
 
     def forward(self, obs, act) -> JEPAWorldModelOutput:
         z = self.encode(obs)
-        z_pred = self.predict(z[:, :self.num_hist], act[:, :self.num_hist])
-        ctx = LossContext(obs=obs, act=act, z=z, z_pred=z_pred, z_tgt=z[:, self.num_pred:],
-                          heads=self.heads, split=self.encoder.split)
+        z_pred = self.predict(z[:, : self.num_hist], act[:, : self.num_hist])
+        ctx = LossContext(
+            obs=obs,
+            act=act,
+            z=z,
+            z_pred=z_pred,
+            z_tgt=z[:, self.num_pred :],
+            heads=self.heads,
+            split=self.encoder.split,
+        )
         logs = self.objective(ctx)
         return JEPAWorldModelOutput(loss=logs["loss"], logs=logs, z=z, z_pred=z_pred)
 ```
@@ -209,6 +224,20 @@ weights are shape-identical, so the loader remaps `encoder.*` →
 the config (`conditioning` → `fusion`, `target`/`regularizers` → `objective`).
 
 ## Consumers
+
+The consumer surface is `WorldModel` in `models/base.py`: the composition of
+`encoder`, `action_encoder`, `predictor`, and `heads`, with `encode`, `predict`,
+`rollout`, `head` / `decode` implemented once for every family (`JEPAWorldModel`
+adds the objective and `forward`, `TDMPC2` its value heads and update). `load_model` returns a
+`WorldModel`, and the evaluator, the planning session, and the open-loop eval
+type against it.
+
+A decoder can be fitted after the fact on any `WorldModel` checkpoint:
+`training/train_decoder.py` (root config `train_decoder`) freezes the model,
+attaches a `model/head` recipe under `heads.decoder` (stored `trainable: false`,
+so no objective term has to read it), and fits it by `ReconMSE` on the encoder
+latents — optionally also on the model's own rollout predictions, off by
+default because a decoder trained on predictions hides prediction error.
 
 Planners and agents consume the model only through `encode` / `predict` /
 `rollout` / `head` and `encoder.split`. Test-time adaptation selects its

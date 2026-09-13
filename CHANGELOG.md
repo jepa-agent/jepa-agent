@@ -149,6 +149,39 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     tensor, per-modality views come from `wm.encoder.split(z)`;
     `encoder.modalities` lists the views it returns, and a term naming any
     other stream fails at construction.
+  - `TDMPC2` follows the same consumer surface (`encode`, `encoder.split`,
+    `rollout`, `heads`, `decode`): `TDMPC2Encoder` is a repo `Encoder` over
+    pixels only — a visual `trunk` (`ConvTrunk`, the original conv stack, or any
+    JEPA recipe: `tdmpc2/encoder=dino` uses the split `ProjectedDinoV2Encoder`),
+    flattened and projected to one SimNorm token per frame; its dynamics, value
+    heads, trainer and MPPI consume `encode(obs).flatten(2)`, and its heads come
+    from the shared head factory (`model.heads.<name>`, as for the world model).
+    The datasets' proprioception (a zero placeholder) is no longer fused; the v1
+    upgrade drops the dead input column and rewrites the encoder node into the
+    trunk layout. Its predictor is the shared `MLPPredictor`
+    (`models/predictors/mlp.py`: a per-step MLP over the flattened tokens and
+    action tokens, `num_hist = num_pred = 1`, SimNorm output; raw actions through
+    the identity tokenizer `IdentityEmbedding`), so the GD/CEM planners can drive
+    it; the `dynamics` node and checkpoint component are renamed `predictor` (the
+    v1 upgrade does it); the `NormedLinear` / `mlp` / `weight_init` blocks move
+    to `models/layers.py` while `SimNorm` and `RandomShiftsAug` stay with the
+    TD-MPC2 encoder. v1 `tdmpc2` checkpoints (a
+    `decoder` component and node, the pre-split backbone config) upgrade on load.
+  - `WorldModel` (`models/base.py`): the composition every family shares —
+    `encoder`, `action_encoder`, `predictor`, `heads` — with `encode`, `predict`,
+    `rollout`, `head` / `decode` implemented once; `JEPAWorldModel` adds the
+    objective and `forward`, `TDMPC2` its value heads and update.
+    `load_model` returns one; the evaluator, planning session, and open-loop
+    eval type against it instead of "structurally a JEPAWorldModel".
+    `TDMPC2.rollout` follows the shared convention (seed latents first, one step
+    per action from the last seed frame). The tdmpc2 `Encoder` and `Dynamics`
+    protocols are gone.
+  - Training modules named by what they train: `training/train_jepa_wm.py`
+    (was `trainer.py`), `training/train_tdmpc2.py` (was `tdmpc2.py`),
+    `training/train_decoder.py` (was `decoder_probe.py`). What they share has
+    homes by role: `MetricAccumulator` in `jepa_agent.logging`, `LATEST_CKPT` in
+    `models/checkpoint.py`, and `seed_everything` with `move_to_device` in
+    `jepa_agent.helpers`, the process-level plumbing every layer uses.
   - Checkpoint format v2 (components `encoder`, `action_encoder`, `predictor`,
     `heads`, `objective`); v1 checkpoints upgrade on load.
 
@@ -167,6 +200,25 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   states).
 
 ### Added
+
+- Decoder probe for any `WorldModel` checkpoint: `jepa_agent.training.train_decoder`
+  (root config `train_decoder`, `ckpt_path=<checkpoint>`, head via
+  `model/head@decoder=<vqvae|transposed_conv>`) freezes the model, attaches the
+  head under `heads.decoder` (stored `trainable: false`), and fits it with the
+  objective's `ReconMSE` terms on detached latents — `recon_mse` on the encoder
+  latents, `pred_recon_mse` on the model's own `rollout` of the window's last
+  `training.horizon` frames (weight 0 by default: monitored, since a decoder
+  trained on predictions hides prediction error). The weights and horizon travel
+  in the checkpoint meta; `training.epochs` is the total budget. Replaces the
+  TD-MPC2-only `training/tdmpc2_decoder` (`train_tdmpc2_decoder`) and the
+  copy-the-checkpoint-and-resume-frozen decoder stage;
+  `projects/temporal-straightening/train_decoder.py` is the JEPA-arm entry point.
+- TD-MPC2 decoder probe: `TDMPC2` takes named `heads` (`model/head` recipes
+  under `model.heads`, a decoder sized from the encoder's `emb_dim = latent_dim`)
+  and exposes `decode`; `projects/tdmpc2/train_decoder.py` fits one through the
+  shared decoder probe (`transposed_conv` head) and writes a `tdmpc2` checkpoint
+  with the extra `heads` component, so `plan.py ... decode_for_viz=true` renders
+  imagined rollouts. The probe never trains with the model: planning is unchanged.
 
 - `docs/design/datasets.md`: the design for one trajectory-collection layout
   shared by every environment (manifest with explicit conventions, one loader
@@ -203,8 +255,38 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   latent-trajectory `.npz` dump, so large planning sweeps can skip its extra
   encoder passes over the executed rollout.
 
+### Changed
+
+- TD-MPC2 model code is now a package (`jepa_agent/models/tdmpc2/`:
+  `math`, `layers`, `encoders`, `dynamics`, `model`), mirroring the repo's
+  package-per-domain layout, with explicit `Encoder` / `Dynamics` protocol
+  contracts for the two swappable components. The encoder classes are renamed
+  to `ConvEncoder` / `DinoEncoder` (architecture-descriptive, matching
+  `models/encoders`); the pre-split `TDMPC2Encoder` / `TDMPC2DinoEncoder`
+  names and every `jepa_agent.models.tdmpc2.*` import path survive as
+  re-exported aliases, so configs and existing checkpoints load unchanged.
+- The TD-MPC2 policy update now freezes the Q parameters for its backward,
+  matching the original's detached-Q ensemble (`_detach_Qs`). The policy
+  gradient is unchanged (the optimizer split already discarded the stray Q
+  gradients), so training results are identical; the Q-parameter graph is no
+  longer built during the policy step.
+
 ### Fixed
 
+- TD-MPC2 faithfulness against the reference implementation (review pass;
+  breaks checkpoints trained before it): MPPI's elite-weight temperature is
+  a sharpness multiplier as in the original (it was applied as a divisor —
+  4x sharper at 0.5) and policy trajectories occupy part of the
+  `num_samples` budget; the encoder trains at `lr * enc_lr_scale` (0.3);
+  linear weights initialize truncated-normal with the reward/Q output
+  weights zeroed (uniform initial bin predictions); SimNorm-terminated
+  heads (dynamics, encoders) end Linear -> LayerNorm -> SimNorm;
+  consistency/reward/value losses average per horizon step; the policy
+  update covers the whole imagined sequence, uses the original's
+  action-dim-scaled entropy bonus and per-batch Q-spread scale update, and
+  its Adam uses eps=1e-5; `NormedLinear` applies dropout before LayerNorm;
+  imagined returns are NaN-guarded. `TDMPC2.pi` now returns
+  `(action, info)` with `mean`/`log_prob`/`scaled_entropy`.
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
   all seven dims (saturating at ±1), so the loader had been slicing three real
@@ -377,6 +459,24 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   denormalize to the mean action).
 
 ### Added
+
+- TD-MPC2 (Hansen et al., ICLR 2024) as a second world-model family, trained
+  offline and goal-conditioned on the same trajectory datasets as the JEPA
+  world models and evaluated under the same goal protocol
+  (`projects/tdmpc2/README.md`): `jepa_agent.models.tdmpc2` (SimNorm latent,
+  swappable encoder/dynamics components via the `tdmpc2/encoder` and
+  `tdmpc2/dynamics` config groups, goal-conditioned reward/Q/policy heads
+  with symlog two-hot discrete regression, EMA target Qs, the world-model
+  consumer surface); `jepa_agent.training.tdmpc2` (hindsight-relabeled
+  horizon windows with rewards from the env's success criterion or a shaped
+  state distance; the full TD-MPC2 update); `planner=mppi`
+  (`jepa_agent.planning.planners.mppi`, the MPPI loop behind `PlannerLike`);
+  the `train_tdmpc2` config root and `projects/tdmpc2` entry points.
+- Checkpoint kinds: checkpoints carry a `kind` (absent = world model, so
+  existing checkpoints load unchanged); `MODEL_KINDS` maps each kind to its
+  builder and component list, `load_model()` rebuilds any kind, and the
+  planning runner loads through it — `kind="tdmpc2"` checkpoints save their
+  encoder/dynamics/heads per component.
 
 - `jepa_agent.agents`: the agent interface (design PR — interfaces only, the
   existing planners remain the production path). Agents are verbs
