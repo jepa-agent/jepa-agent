@@ -8,6 +8,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Fused attention in the predictor** (`models/predictors/vit.py`): one
+  `scaled_dot_product_attention` call replaces matmul -> mask -> softmax ->
+  dropout -> matmul, so the full attention matrix is never materialised. The
+  mask must be bool (True = may attend); `Attention.forward` now raises on any
+  other dtype, because a float mask is added to the scores instead of filtering
+  them and would attend everywhere while still running. Mathematically
+  equivalent but not bit-for-bit: a fused kernel reduces in a different order,
+  measured at 1.2e-07 maximum absolute difference in eval mode. Attention
+  dropout now runs inside the kernel and draws from a different random stream
+  than the `nn.Dropout` it replaces -- planning is in eval mode so plans are
+  unaffected, but training with the shipped dropout of 0.1 follows a different
+  trajectory, and whether it trains equally well is untested. Checkpoints are
+  unaffected: the removed `Softmax`/`Dropout` modules carry no state and
+  `Attention.state_dict()` keys are unchanged.
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,

@@ -172,3 +172,59 @@ def test_select_params_last_block():
     }
     assert {id(p) for p in selected} == expected
     assert len(select_params(predictor, "all")) == len(list(predictor.parameters()))
+
+
+def test_fused_attention_matches_the_manual_computation():
+    """The fused kernel must agree with matmul -> mask -> softmax -> matmul.
+
+    Locks in the swap: if someone later changes the scale, the mask polarity or
+    the kernel call, this fails rather than quietly shifting every plan.
+    """
+    import torch
+    from einops import rearrange
+
+    from jepa_agent.models.predictors.vit import Attention, block_causal_mask
+
+    torch.manual_seed(0)
+    heads, dim, dim_head = 4, 404, 64
+    att = Attention(dim=dim, heads=heads, dim_head=dim_head, dropout=0.1).eval()
+    mask = block_causal_mask(num_tokens=3, num_frames=3)
+    x = torch.randn(2, mask.shape[-1], dim)
+
+    fused = att(x, mask)
+
+    normed = att.norm(x)
+    qkv = att.to_qkv(normed).chunk(3, dim=-1)
+    q, k, v = (rearrange(t, "b n (h d) -> b h n d", h=heads) for t in qkv)
+    dots = torch.matmul(q, k.transpose(-1, -2)) * att.scale
+    dots = dots.masked_fill(~mask, float("-inf"))
+    manual = att.to_out(
+        rearrange(torch.matmul(torch.softmax(dots, dim=-1), v), "b h n d -> b n (h d)")
+    )
+
+    max_diff = (fused - manual).abs().max().item()
+    assert max_diff < 1e-6, f"fused attention drifted from the manual path: {max_diff:.2e}"
+
+
+def test_attention_mask_must_stay_boolean():
+    """A float mask is added to the scores; a bool one filters them.
+
+    Attention.forward refuses a non-bool mask rather than silently attending
+    everywhere, so this asserts the refusal instead of demonstrating the
+    misbehaviour.
+    """
+    import pytest
+    import torch
+
+    from jepa_agent.models.predictors.vit import Attention, block_causal_mask
+
+    torch.manual_seed(0)
+    att = Attention(dim=404, heads=4, dim_head=64, dropout=0.0).eval()
+    mask = block_causal_mask(num_tokens=3, num_frames=3)
+    x = torch.randn(2, mask.shape[-1], 404)
+
+    assert mask.dtype == torch.bool
+    att(x, mask)  # the bool mask is accepted
+
+    with pytest.raises(TypeError, match="must be bool"):
+        att(x, mask.float())
