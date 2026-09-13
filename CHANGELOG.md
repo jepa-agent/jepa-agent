@@ -10,12 +10,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - **Rope manipulation env on Newton** (`jepa_agent.envs.rope`, registry name
   `rope`, extra `envs-rope`, docs: `docs/envs/rope.md`): a Franka FR3 pushing a
-  deformable rope with a welded stick tool, porting DINO-WM's PyFlex
-  `env/deformable_env` rope task. Keeps upstream's 4-D planar push primitive
-  (one action is a whole approach/sweep/retract, not a joint command), one frame
-  per primitive, dummy proprio, rigid-transform goals and the Chamfer metric;
-  rescales its FleX world units to metres in the Franka's real measured
-  workspace. The arm is solved by MuJoCo from PD targets with tool-tip waypoints
+  deformable rope with a welded stick tool. A 4-D planar push primitive (one
+  action is a whole approach/sweep/retract, not a joint command), one frame per
+  primitive, dummy proprio, rigid-transform goals and a Chamfer metric, in SI
+  metres over the Franka's measured workspace. The arm is solved by MuJoCo from
+  PD targets with tool-tip waypoints
   tracked by Newton's GPU IK solver, and `SolverCoupledADMM` resolves robot-rope
   contact from the model's own collision pairs. Observations and videos are
   raytraced headlessly by Warp (`SensorTiledCamera`), so no GL context is needed
@@ -31,7 +30,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   every sim-backed test runs against both.
 
   This lifts the roadmap's descoping of the deformable env, which was blocked on
-  an unmaintained custom FleX build.
+  an unmaintained custom native build.
 - `scripts/render_rope_rollout.py`: renders a rollout of random push actions to
   mp4 (with `--rope-model`) as three labelled panels — a wide scene view, the
   env's own 224² observation, and the goal (the env rendered at `state_g`, the

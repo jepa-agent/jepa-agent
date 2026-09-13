@@ -1,6 +1,6 @@
-# Rope scene on NVIDIA Newton. Task from DINO-WM's env/deformable_env
-# (https://dino-wm.github.io/, MIT); solver stack, proxy coupling and IK setup from
-# Newton's example_franka_cable_ik_pick_place (The Newton Developers, Apache-2.0).
+# Rope scene on NVIDIA Newton, adapted from DINO-WM's env/deformable_env (MIT);
+# solver stack, ADMM coupling and IK from Newton's Franka cable examples
+# (The Newton Developers, Apache-2.0).
 """Newton simulation of a Franka pushing a rope on a table.
 
 The physics half of the rope env: it owns the Newton model, the solvers, the IK
@@ -13,30 +13,22 @@ Composition
 - **Rope** — a Cosserat rod (:class:`newton.Rod`, ``ModelBuilder.add_rod``):
   ``rope_segments`` capsule bodies joined by rod joints with separate stretch,
   shear, bend and twist stiffness. Solved by :class:`newton.solvers.SolverVBD`.
-  This replaces DINO-WM's PyFlex particle-and-cluster rope, whose stiffness knob
-  was an opaque remap onto ``cluster_spacing``; here bend and stretch stiffness
-  are named parameters.
 - **Arm** — the stock Franka FR3 (``fr3_franka_hand.urdf``, fetched by
   ``newton.utils.download_asset``), fixed base, solved by
   :class:`newton.solvers.SolverMuJoCo` from PD position targets with full gravity
   compensation.
 - **Tool** — a slender capsule welded to the hand body, reaching past the closed
-  fingers. DINO-WM's rope task pushes with a stick (``gripper: False``,
-  ``pusher_len: 1.0``) and never grasps, so the Franka gets a stick too; the
-  fingers are commanded shut and stay out of the contact.
+  fingers. The task pushes and never grasps, so the fingers are commanded shut
+  and stay out of the contact.
 - **Coupling** — ``SolverCoupledProxy`` exposes the hand and finger bodies (which
   carry the tool shape) to VBD as virtual proxies, so the rope feels the tool.
 
 Provenance: the solver/IK/coupling arrangement and its tuned constants follow
 Newton's ``examples/multiphysics/example_franka_cable_ik_pick_place.py``
 (Apache-2.0, The Newton Developers), whose cable settings in turn mirror
-IsaacLab's ``franka_cable_env_cfg``. The task itself — planar push primitive,
-episode structure, Chamfer scoring — follows DINO-WM's ``env/deformable_env``
-(MIT, Gaoyue Zhou et al.).
+IsaacLab's ``franka_cable_env_cfg``.
 
-Units are SI and the frame is z-up, so the workspace is the Franka's real one;
-DINO-WM's PyFlex numbers (rope length 2.5, actions in +/-4) are not metres and do
-not carry over.
+Units are SI and the frame is z-up, so the workspace is the Franka's real one.
 """
 
 from __future__ import annotations
@@ -125,9 +117,8 @@ def tool_down_quat(yaw: float) -> np.ndarray:
     """Tool-pointing-down orientation with the wrist yawed by ``yaw`` [rad].
 
     ``Rz(yaw) * Rx(pi)``: the hand's local +Z (the tool axis) flips to world -Z.
-    DINO-WM yaws its pusher with the push direction; a round stick does not care
-    geometrically, but yawing keeps the wrist trailing the sweep instead of
-    folding the elbow into the table.
+    A round stick does not care geometrically, but yawing keeps the wrist trailing
+    the sweep instead of folding the elbow into the table.
     """
     half = 0.5 * float(yaw)
     # Rz(yaw) = (0, 0, sin, cos); Rx(pi) = (1, 0, 0, 0). Hamilton product of the two.
@@ -296,7 +287,7 @@ class RopeScene:
                 # Newton's default ground is near-black (0.125, 0.125, 0.15), which
                 # renders the rope as a bright line floating in a void. A light,
                 # matte tabletop puts the blue rope and the white arm against a
-                # plain background, as DINO-WM's table does.
+                # plain background.
                 color=(0.62, 0.59, 0.54),
                 label="table",
             )
@@ -634,9 +625,8 @@ class RopeScene:
     def reset(self, rope_state: np.ndarray | None = None) -> None:
         """Park the arm at home and put the rope at ``rope_state`` (its build pose if None).
 
-        The arm is re-homed on every reset and at the start of every push, which is
-        DINO-WM's convention (``flex_env.step`` calls ``reset_robot(rest_joints)``
-        before each primitive) — so the episode state is the rope alone.
+        The arm is re-homed on every reset and at the start of every push, so the
+        episode state is the rope alone.
         """
         poses = None
         if rope_state is not None:
@@ -757,8 +747,7 @@ class RopeScene:
     def push(self, action: np.ndarray, on_frame: Any = None) -> None:
         """Execute one planar push primitive ``[x_start, y_start, x_end, y_end]`` [m].
 
-        DINO-WM's ``flex_env.step`` expands the same 4-D action into tool waypoints
-        and tracks them with IK; this does the same with Newton's GPU IK solver:
+        Expands the action into tool waypoints tracked by Newton's GPU IK solver:
         travel to above the start, descend, sweep to the end, lift, then settle.
         ``on_frame`` is called once per rendered frame (used by the video script);
         the env itself passes nothing and only observes the final state.
@@ -766,7 +755,7 @@ class RopeScene:
         cfg = self.cfg
         action = np.asarray(action, dtype=np.float64).reshape(4)
         start_xy, end_xy = action[:2], action[2:]
-        # Yaw the wrist along the push, as DINO-WM does, so the arm trails the sweep.
+        # Yaw the wrist along the push so the arm trails the sweep.
         delta = end_xy - start_xy
         yaw = math.atan2(delta[1], delta[0]) if np.linalg.norm(delta) > 1e-9 else 0.0
         orientation = tool_down_quat(yaw)

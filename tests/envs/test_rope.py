@@ -117,7 +117,7 @@ class TestGoalTransform:
 
 
 class TestActionSampling:
-    """Ported from DINO-WM's ``sample_deform_actions``; see docs/envs/rope.md."""
+    """The sampler is aimed through the rope; see docs/envs/rope.md."""
 
     @pytest.mark.parametrize(
         ("y", "label"),

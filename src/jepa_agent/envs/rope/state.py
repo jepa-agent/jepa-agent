@@ -1,16 +1,14 @@
 # Rope state layout, Chamfer metric, goal transform and push-action sampler,
-# ported from DINO-WM's env/deformable_env (https://dino-wm.github.io/, MIT).
+# adapted from DINO-WM's env/deformable_env (MIT).
 """Rope state vectors, goal sampling, and the success criterion — pure numpy.
 
 Nothing here imports Newton or Warp: :meth:`RopeAgentEnv.evaluate` must score
 stored states without booting a simulator (see :mod:`jepa_agent.envs.core`), and
 the dataset/reward paths score offline.
 
-State layout mirrors what the simulator actually needs to be restored: the pose
-of every rod segment body, ``(n_segments, 7)`` as ``(px, py, pz, qx, qy, qz, qw)``,
-flattened. The success criterion reads only the positions, matching DINO-WM's
-``FlexEnvWrapper.eval_state``, which slices ``[:, :3]`` off its ``(N, 4)`` PyFlex
-particle array before computing Chamfer distance.
+State layout mirrors what the simulator needs to be restored: the pose of every
+rope segment body, ``(n_segments, 7)`` as ``(px, py, pz, qx, qy, qz, qw)``,
+flattened. The success criterion reads only the positions.
 """
 
 from __future__ import annotations
@@ -30,11 +28,8 @@ STATE_STRIDE = 7
 SUCCESS_CHAMFER_M = 0.02
 """Success threshold on the symmetric Chamfer distance [m]; see docs/envs/rope.md.
 
-DINO-WM ships ``success_threshold = 0`` for the deformable envs, i.e. success is
-never declared and only the distance is reported. A criterion that can never
-fire is useless to a planner, so this port picks a real one: 2 cm, about three
-rope radii and 5% of the rope length, which is the scale at which two rope
-configurations read as the same shape in the 224x224 frame.
+2 cm is about three rope radii and 5% of the rope length — the scale at which
+two rope configurations read as the same shape in the 224x224 frame.
 """
 
 
@@ -65,10 +60,7 @@ def positions(state: np.ndarray) -> np.ndarray:
 def chamfer_distance(a: np.ndarray, b: np.ndarray) -> float:
     """Symmetric Chamfer distance [m] between two ``(n, 3)`` point clouds.
 
-    Mean nearest-neighbour distance in both directions, summed — the same
-    definition as DINO-WM's ``chamfer_distance`` (``dis_xy + dis_yx``), so
-    numbers are comparable to the upstream rope task up to the unit change
-    (PyFlex units -> metres).
+    Mean nearest-neighbour distance in both directions, summed.
     """
     a = np.asarray(a, dtype=np.float64).reshape(-1, 3)
     b = np.asarray(b, dtype=np.float64).reshape(-1, 3)
@@ -97,11 +89,10 @@ def transform_state(state: np.ndarray, yaw: float, delta: tuple[float, float]) -
     """Rigidly move the whole rope: yaw ``yaw`` [rad] about its own centroid, then
     translate by ``delta`` [m] in the table plane.
 
-    This is DINO-WM's ``transfer_state`` for the rope (rotation about the up axis
-    plus an in-plane offset, scale fixed at 1), lifted to poses so the result is
-    a *restorable* state and not just a point cloud: segment orientations are
-    rotated by the same yaw. The rope is not re-simulated, so the result is a
-    valid rope shape by construction — it is the start rope, moved.
+    Applied to poses rather than to a point cloud, so the result is a *restorable*
+    state: segment orientations are rotated by the same yaw. The rope is not
+    re-simulated, so the result is a valid rope shape by construction — it is the
+    start rope, moved.
     """
     poses = unpack(state).copy()
     half = 0.5 * float(yaw)
@@ -126,10 +117,9 @@ def sample_push_action(
 ) -> np.ndarray:
     """Sample one random push ``[x_start, y_start, x_end, y_end]`` [m] against ``state``.
 
-    A port of DINO-WM's ``flex_env.sample_deform_actions``, which is deliberately
-    *not* uniform in the action box: a uniformly random sweep across a 0.35 x 0.50 m
-    table almost never touches a 0.4 m rope, and the resulting dataset would be
-    mostly no-ops. Instead:
+    Deliberately *not* uniform over the action box: a uniformly random sweep
+    across the table almost never touches the rope, and the resulting dataset
+    would be mostly no-ops. Instead:
 
     1. draw a start point uniformly in the workspace, rejecting any that lands
        within ``clearance`` of the rope (the tool must not start inside it);

@@ -14,10 +14,9 @@ privileged ``state_g`` behind it is what ``env.evaluate`` scores against.
 
     uv run --extra envs-rope python scripts/render_rope_rollout.py --pushes 8
 
-Actions come from the env's own sampler, a port of DINO-WM's
-``sample_deform_actions``: uniformly random sweeps across the table would almost
-never touch the rope, so each push is aimed *through* a randomly chosen rope
-segment (docs/envs/rope.md).
+Actions come from the env's own sampler: uniformly random sweeps across the table
+would almost never touch the rope, so each push is aimed *through* a randomly
+chosen rope segment (docs/envs/rope.md).
 """
 
 from __future__ import annotations

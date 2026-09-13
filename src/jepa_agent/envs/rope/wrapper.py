@@ -1,14 +1,10 @@
-# Rope manipulation task, ported from DINO-WM's env/deformable_env
-# (https://dino-wm.github.io/, MIT); simulated on NVIDIA Newton instead of PyFlex.
+# Rope manipulation task, adapted from DINO-WM's env/deformable_env (MIT).
 """Rope-manipulation :class:`AgentEnv` on Newton, with a Franka pushing the rope.
 
-A port of DINO-WM's PyFlex ``env/deformable_env`` rope task (MIT, Gaoyue Zhou et
-al.) onto the Newton physics engine. What carries over: the 4-D planar push
-primitive, one observation frame per primitive, a dummy proprio channel, a rope
-point cloud as the privileged state, goals as rigid transforms of the start rope,
-and Chamfer distance as the metric. What does not: PyFlex's particle rope becomes
-a Cosserat rod, PyBullet's IK becomes Newton's GPU IK solver, the xArm6 becomes a
-Franka FR3, and FleX world units become metres (docs/envs/rope.md).
+One action is a whole planar push primitive, and one observation frame comes back
+per primitive. The privileged state is the rope's segment poses, goals are rigid
+transforms of the start rope, and the metric is Chamfer distance
+(docs/envs/rope.md).
 
 The simulator is built lazily on first use, so :meth:`evaluate` — a pure function
 of two states — never boots Newton, never needs CUDA, and can score stored states
@@ -89,9 +85,8 @@ class RopeAgentEnv(AgentEnv):
 
     def _obs(self) -> ObsDict:
         # Proprio mirrors the dataset convention shared with PushT/ManiSkill: a
-        # zero placeholder. DINO-WM's rope env does the same — the tool returns
-        # to the same home pose between primitives, so there is nothing about the
-        # arm that the next action depends on.
+        # zero placeholder. The tool returns to the same home pose between
+        # primitives, so nothing about the arm informs the next action.
         return {
             "visual": self.scene.render("obs"),
             "proprio": np.zeros(1, dtype=np.float32),
@@ -102,11 +97,10 @@ class RopeAgentEnv(AgentEnv):
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A straight rope at a random in-plane pose, at rest on the table.
 
-        DINO-WM builds its rope straight and varies only ``z_rotation``; the
-        episode's shape variety comes from the random pushes, not the start. This
-        draws a yaw in ``[0, pi)`` (a rope is symmetric end-for-end, so the other
-        half-turn adds nothing) and a centre far enough inside the workspace that
-        the whole rope fits.
+        The rope is built straight, so an episode's shape variety comes from its
+        pushes rather than its start. This draws a yaw in ``[0, pi)`` (a rope is
+        symmetric end-for-end, so the other half-turn adds nothing) and a centre
+        far enough inside the workspace that the whole rope fits.
         """
         rng = np.random.default_rng(int(seed))
         self.scene.reset(None)
@@ -125,12 +119,10 @@ class RopeAgentEnv(AgentEnv):
         return self.scene.rope_state()
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
-        """A goal rope: the start rope yawed and shifted, as DINO-WM does.
+        """A goal rope: the start rope yawed and shifted.
 
-        Upstream's rope goal is ``transfer_state(state, scale=1, theta~U(0, 90 deg),
-        delta~U(-1, 1))`` — the start rope rigidly moved, never re-simulated, so the
-        goal is always a physically achievable rope shape. Here the offset is drawn
-        in metres and clamped so the goal stays on the table.
+        Rigidly moved and never re-simulated, so the goal is always a physically
+        achievable rope shape. The offset is clamped so it stays on the table.
         """
         rng = np.random.default_rng(int(seed))
         yaw = float(rng.uniform(0.0, 0.5 * np.pi))

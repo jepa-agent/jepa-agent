@@ -1,10 +1,8 @@
 # Rope manipulation (Newton, Franka FR3)
 
 A Franka FR3 pushing a deformable rope on a table, behind
-`jepa_agent.envs.rope.RopeAgentEnv`. Port of DINO-WM's PyFlex
-[`env/deformable_env`](https://github.com/gaoyuezhou/dino_wm/tree/main/env/deformable_env)
-rope task onto [Newton](https://github.com/newton-physics/newton), which is
-pip-installable and so lifts the roadmap's descoping of the FleX original.
+`jepa_agent.envs.rope.RopeAgentEnv`, simulated with
+[Newton](https://github.com/newton-physics/newton).
 
 The sim is built lazily, so the wrapper can be constructed — and its pure
 `evaluate` called from a dataloader worker — without Newton or a GPU. Stepping
@@ -16,7 +14,7 @@ and rendering need CUDA.
 | requires | `jepa-agent[envs-rope]` + CUDA (first run JIT-compiles Warp kernels and downloads the Franka URDF) |
 | state | `(rope_segments × 7,)` float32 — each segment's pose `(px, py, pz, qx, qy, qz, qw)`. Default 12 segments → 84 dims. Exactly Newton's `body_q` rows, so restore is an assignment |
 | action | `(4,)` `[x_start, y_start, x_end, y_end]` metres. **One action is a whole approach–sweep–retract primitive**, not a per-timestep command |
-| observation | `visual` uint8 HWC at `image_size` (224²), raytraced headlessly by Warp (`SensorTiledCamera` — no GL context, works over SSH); `proprio` = `zeros(1)` placeholder, as upstream |
+| observation | `visual` uint8 HWC at `image_size` (224²), raytraced headlessly by Warp (`SensorTiledCamera` — no GL context, works over SSH); `proprio` = `zeros(1)` placeholder |
 | knobs | `image_size`, `device`, `rope_model`, `settle_frames_on_reset`, `start_settle_frames`, plus any `RopeSceneConfig` field |
 | per-episode `reset` params | none |
 | vectorization | no gymnasium surface → `SyncVectorAgentEnv` only |
@@ -24,9 +22,9 @@ and rendering need CUDA.
 ## Scene
 
 Stock Franka FR3 (`fr3_franka_hand.urdf`) on `SolverMuJoCo`, with a capsule
-**stick** welded to the hand past the closed fingers — upstream's rope config is
-`gripper: False, pusher_len: 1.0`, it never grasps. Tool-tip waypoints are tracked
-by `newton.ik.IKSolver` on a Franka-only model. `SolverCoupledADMM` resolves
+**stick** welded to the hand past the closed fingers: the task pushes and never
+grasps. Tool-tip waypoints are tracked by `newton.ik.IKSolver` on a Franka-only
+model. `SolverCoupledADMM` resolves
 robot–rope contact from the model's collision pairs, so one coupling path serves
 both rope models (the `CollisionPipeline` is therefore unfiltered).
 
@@ -51,16 +49,15 @@ when bend or twist must be physical, or for a task that lifts the rope.
 
 ## Units
 
-SI metres, z-up. DINO-WM's numbers are FleX world units and do not carry over;
-ported constants were rescaled by rope length.
+SI metres, z-up.
 
-| | DINO-WM | here |
-|---|---|---|
-| rope length | 2.5 | 0.26 m |
-| segments | ~2000 particles | 12 capsule bodies |
-| action box | ±4 | x ∈ [0.32, 0.72], y ∈ [−0.34, 0.34] |
-| start clearance from rope | 0.2 | 0.035 m |
-| sweep overshoot past rope | 1.0 | 0.13 m |
+| | |
+|---|---|
+| rope length | 0.26 m |
+| segments | 12 capsule bodies |
+| action box | x ∈ [0.32, 0.72], y ∈ [−0.34, 0.34] |
+| start clearance from rope | 0.035 m |
+| sweep overshoot past rope | 0.13 m |
 
 The box is the FR3's measured reach (x ≥ 0.32, radius ≤ ~0.80 m). Both spans must
 exceed `rope_length` + `ROPE_PLACEMENT_MARGIN` at each end (pinned by a test): a
@@ -80,28 +77,26 @@ One action becomes four tool-tip waypoints tracked at `eef_speed`, then a settle
 ```
 
 The wrist yaws to `atan2(Δy, Δx)` so the arm trails the sweep. Endpoints outside
-the workspace are clamped, not rejected. The arm re-homes every reset (upstream's
-convention), so the episode state is the rope alone.
+the workspace are clamped, not rejected. The arm re-homes every reset, so the
+episode state is the rope alone.
 
-`sample_push_action` (pure, `state.py`) ports upstream's `sample_deform_actions`
-and is deliberately **not** uniform over the box — a uniform sweep almost never
-touches the rope. It draws a start clear of the rope, aims at a random segment,
-and overshoots past it, so the tool travels *through* the rope.
+`sample_push_action` (pure, `state.py`) is deliberately **not** uniform over the
+box — a uniform sweep almost never touches the rope. It draws a start clear of the
+rope, aims at a random segment, and overshoots past it, so the tool travels
+*through* the rope.
 
 ## Success criterion
 
-Symmetric Chamfer distance between goal and current rope point clouds, upstream's
-definition (`dis_xy + dis_yx`):
+Symmetric Chamfer distance between goal and current rope point clouds (mean
+nearest-neighbour distance in both directions, summed):
 
 ```
 success  <=>  chamfer_distance(goal_positions, state_positions) < 0.02 m
 ```
 
-**A deliberate deviation:** DINO-WM ships `success_threshold = 0`, so success can
-never fire and only the distance is reported. 2 cm is ~3 rope radii and 5% of the
-rope length. Like every success constant here it is a science constant
-(`SUCCESS_CHAMFER_M`, pinned by `TestSuccessCriterion`); success rates only
-compare across runs sharing it.
+2 cm is ~3 rope radii and 5% of the rope length. Like every success constant here
+it is a science constant (`SUCCESS_CHAMFER_M`, pinned by `TestSuccessCriterion`);
+success rates only compare across runs sharing it.
 
 ## Goals
 
