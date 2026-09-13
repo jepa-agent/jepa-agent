@@ -83,11 +83,22 @@ def test_task_suite_swaps(env, dataset_target):
     assert cfg.dataset._target_ == dataset_target
 
 
-@pytest.mark.parametrize("name", ["train", "straighten", "plan_gd", "plan_cem", "plan_mpc"])
+@pytest.mark.parametrize(
+    "name", ["train", "straighten", "train_decoder", "plan_gd", "plan_cem", "plan_mpc"]
+)
 def test_project_configs_declare_searchpath(name):
     text = (CONFIG_DIR / f"{name}.yaml").read_text()
     assert "pkg://jepa_agent.configs" in text
     assert "chdir: true" in text
+
+
+def test_train_decoder_composes():
+    """The decoder probe over a trained arm: the VQ-VAE head on the token grid."""
+    cfg = make_cfg("train_decoder", ["ckpt_path=/tmp/x.pt"])
+    assert cfg.env.name == "point_maze"
+    assert cfg.decoder._target_.endswith("VQVAEDecoder")
+    assert cfg.objective.losses.pred_recon_mse.weight == 0.0
+    assert cfg.wandb.project == "temporal-straightening"
 
 
 def test_maniskill_arms_compose():

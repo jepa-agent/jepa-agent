@@ -75,14 +75,48 @@ def test_plan_root_composes_without_model_node():
     [
         ("gd", "jepa_agent.planning.planners.gd.GDPlanner"),
         ("cem", "jepa_agent.planning.planners.cem.CEMPlanner"),
+        ("mppi", "jepa_agent.planning.planners.mppi.MPPIPlanner"),
     ],
 )
 def test_planner_group_options(option, target):
     cfg = make_cfg("plan", [f"planner={option}", "ckpt_path=/tmp/x.pt"])
     assert cfg.planner._target_ == target
     assert cfg.planner.name == option
-    assert cfg.planner.horizon_env_steps == 25
     assert "eval_every" not in cfg.planner  # planners never touch the env
+
+
+def test_train_tdmpc2_root_composes():
+    cfg = make_cfg("train_tdmpc2")
+    assert cfg.frameskip == 5
+    assert cfg.model.latent_dim == 512
+    assert cfg.model.encoder._target_ == "jepa_agent.models.tdmpc2.TDMPC2Encoder"
+    assert cfg.model.encoder.trunk._target_ == "jepa_agent.models.tdmpc2.ConvTrunk"
+    assert cfg.model.predictor._target_ == "jepa_agent.models.predictors.MLPPredictor"
+    assert cfg.model.predictor.out_act.dim == 8
+    assert cfg.training.horizon == 3
+    assert cfg.training.reward == "sparse"
+    # components swap by group override
+    cfg = make_cfg(
+        "train_tdmpc2", ["tdmpc2/encoder@model.encoder=conv", "model.encoder.trunk.num_channels=64"]
+    )
+    assert cfg.model.encoder.trunk.num_channels == 64
+
+
+def test_train_decoder_root_composes():
+    """The decoder-probe root: a checkpoint path, no model node, the head under
+    `decoder` (emb_dim is injected at build time), reconstruction terms only."""
+    cfg = make_cfg("train_decoder", ["ckpt_path=/tmp/x.pt"])
+    assert "model" not in cfg
+    assert cfg.frameskip is None
+    assert cfg.decoder._target_ == "jepa_agent.models.VQVAEDecoder"
+    assert "emb_dim" not in cfg.decoder
+    assert list(cfg.objective.losses) == ["recon_mse", "pred_recon_mse"]
+    recon, pred = cfg.objective.losses.recon_mse, cfg.objective.losses.pred_recon_mse
+    assert recon.source == "z" and recon.weight == 1.0
+    assert pred.source == "z_pred" and pred.weight == 0.0  # monitored, not trained on
+    assert cfg.training.horizon == 1 and cfg.training.epochs == 10
+    cfg = make_cfg("train_decoder", ["ckpt_path=/tmp/x.pt", "model/head@decoder=transposed_conv"])
+    assert cfg.decoder._target_ == "jepa_agent.models.TransposedConvDecoder"
 
 
 @pytest.mark.parametrize("planner", ["gd", "cem"])

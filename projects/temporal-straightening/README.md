@@ -46,6 +46,21 @@ Encoder variants map to curvature modes as in the paper:
 Task suite: `env=point_maze|point_maze_medium|tworoom|pusht` with the matching
 `dataset=` group (all four ported; the deformable envs were not).
 
+### Decoder probe
+
+The arms train without a decoder. To decode rollouts (`decode_for_viz=true`,
+the open-loop image metrics), fit a VQ-VAE head on a trained checkpoint's
+frozen latents with the shared probe (`jepa_agent.training.train_decoder`):
+
+```bash
+python projects/temporal-straightening/train_decoder.py \
+    ckpt_path=<run>/checkpoints/model_latest.pt env=<name> dataset=<name>
+```
+
+The output plans exactly like its base checkpoint; the head is stored
+`trainable: false`. This replaces resuming a copied checkpoint with
+`model.train_encoder=false model.train_predictor=false`.
+
 ## Planning
 
 Three protocols, matching the paper's eval configs:
