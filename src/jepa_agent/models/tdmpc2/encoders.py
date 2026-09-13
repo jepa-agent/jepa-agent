@@ -1,0 +1,133 @@
+"""TD-MPC2's observation encoder: pixels -> one SimNorm latent token per frame.
+
+:class:`TDMPC2Encoder` is a repo :class:`~jepa_agent.models.base.Encoder` with
+``num_tokens = 1`` and ``emb_dim = latent_dim``: a visual ``trunk`` produces
+tokens, which are flattened and projected through two ``NormedLinear`` layers
+into a SimNorm latent — the original design's encoder tail. The trunk is any
+visual :class:`~jepa_agent.models.base.Encoder`: :class:`ConvTrunk`, the
+original shift-augmented conv stack (``tdmpc2/encoder=conv``), or a JEPA
+recipe such as ``dino_channel`` (``tdmpc2/encoder=dino``), so both model
+families can see identical visual features. TD-MPC2 sees pixels only; the
+datasets' proprioception is not read.
+
+:func:`~jepa_agent.models.tdmpc2.model.build_tdmpc2` injects ``latent_dim`` and
+``simnorm_dim`` at construction; the trunk recipe carries ``image_size``.
+:class:`SimNorm` (the latent's simplicial normalization, also the predictor's
+output activation) and :class:`RandomShiftsAug` (the conv trunk's augmentation)
+are TD-MPC2's own layers and live here; the MLP blocks are shared in
+:mod:`jepa_agent.models.layers`.
+"""
+
+from collections.abc import Mapping
+
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+from jepa_agent.models.base import Encoder, Modality
+from jepa_agent.models.layers import NormedLinear, weight_init
+
+
+class SimNorm(nn.Module):
+    """Simplicial normalization: softmax over groups of ``dim`` latent units."""
+
+    def __init__(self, dim: int = 8) -> None:
+        super().__init__()
+        self.dim = dim
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        shape = x.shape
+        x = x.view(*shape[:-1], -1, self.dim).softmax(dim=-1)
+        return x.view(*shape)
+
+
+class RandomShiftsAug(nn.Module):
+    """Random-shift image augmentation (bilinear resample of a padded frame);
+    identity in eval mode."""
+
+    def __init__(self, pad: int = 3) -> None:
+        super().__init__()
+        self.pad = pad
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not self.training or self.pad == 0:
+            return x
+        b, _, h, w = x.shape
+        padding = (self.pad,) * 4
+        x = F.pad(x, padding, "replicate")
+        eps_h = 1.0 / (h + 2 * self.pad)
+        eps_w = 1.0 / (w + 2 * self.pad)
+        arange_h = torch.linspace(
+            -1.0 + eps_h, 1.0 - eps_h, h + 2 * self.pad, device=x.device, dtype=x.dtype
+        )[:h]
+        arange_w = torch.linspace(
+            -1.0 + eps_w, 1.0 - eps_w, w + 2 * self.pad, device=x.device, dtype=x.dtype
+        )[:w]
+        grid = torch.stack(
+            [arange_w.unsqueeze(0).expand(h, -1), arange_h.unsqueeze(1).expand(-1, w)], dim=-1
+        )
+        grid = grid.unsqueeze(0).expand(b, -1, -1, -1)
+        shift = torch.randint(0, 2 * self.pad + 1, (b, 1, 1, 2), device=x.device, dtype=x.dtype)
+        shift *= torch.tensor([2.0 * eps_w, 2.0 * eps_h], device=x.device, dtype=x.dtype)
+        return F.grid_sample(x, grid + shift, padding_mode="zeros", align_corners=False)
+
+
+class ConvTrunk(Encoder):
+    """The original TD-MPC2 pixel trunk: random-shift augmentation (train mode
+    only), ``x - 0.5``, a shallow conv stack, flattened into one token per frame."""
+
+    def __init__(self, image_size: int, num_channels: int = 32, shift_pad: int = 3) -> None:
+        super().__init__()
+        if image_size < 40:
+            raise ValueError(f"the conv trunk needs image_size >= 40, got {image_size}")
+        self.aug = RandomShiftsAug(shift_pad)
+        self.conv = nn.Sequential(
+            nn.Conv2d(3, num_channels, 7, stride=2),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(num_channels, num_channels, 5, stride=2),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(num_channels, num_channels, 3, stride=2),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(num_channels, num_channels, 3, stride=1),
+            nn.Flatten(),
+        )
+        with torch.no_grad():
+            self.emb_dim = int(self.conv(torch.zeros(1, 3, image_size, image_size)).shape[-1])
+        self.num_tokens = 1
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """frames ``(b, t, 3, H, W)`` in [0, 1] -> ``(b, t, 1, emb_dim)``."""
+        b, t = x.shape[:2]
+        features = self.conv(self.aug(x.flatten(0, 1)) - 0.5)
+        return features.view(b, t, 1, -1)
+
+
+class TDMPC2Encoder(Encoder):
+    """A visual trunk's tokens, flattened and projected to one SimNorm token per
+    frame: the flat latent TD-MPC2's dynamics and value heads consume.
+
+    ``trunk`` is any visual :class:`~jepa_agent.models.base.Encoder`; the
+    projection is sized from its declared ``num_tokens * emb_dim``. Only the
+    projection is initialized here — the trunk owns its weights (a pretrained
+    backbone keeps them). Pixels only: the obs dict's other streams are ignored.
+    """
+
+    def __init__(
+        self, latent_dim: int, trunk: Encoder, enc_dim: int = 256, simnorm_dim: int = 8
+    ) -> None:
+        super().__init__()
+        if latent_dim % simnorm_dim:
+            raise ValueError(f"latent_dim={latent_dim} not divisible by simnorm_dim={simnorm_dim}")
+        self.trunk = trunk
+        self.project = nn.Sequential(
+            NormedLinear(int(trunk.num_tokens) * int(trunk.emb_dim), enc_dim),
+            NormedLinear(enc_dim, latent_dim, act=SimNorm(simnorm_dim)),
+        )
+        self.project.apply(weight_init)
+        self.emb_dim = latent_dim
+        self.num_tokens = 1
+
+    def forward(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
+        """obs dict (visual ``(b, t, 3, H, W)`` in [0, 1]) -> ``(b, t, 1, latent_dim)``."""
+        tokens = self.trunk(obs[Modality.VISUAL])  # (b, t, p, d)
+        return self.project(tokens.flatten(2)).unsqueeze(2)

@@ -1,0 +1,326 @@
+"""TD-MPC2 model: discrete-regression math, SimNorm latent, head shapes, EMA
+targets, and the world-model consumer surface."""
+
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from jepa_agent.models import Modality, WorldModel  # noqa: E402
+from jepa_agent.models.predictors import MLPPredictor  # noqa: E402
+from jepa_agent.models.tdmpc2 import (  # noqa: E402
+    TDMPC2,
+    ConvTrunk,
+    SimNorm,
+    TDMPC2Encoder,
+    build_tdmpc2,
+    expected_value,
+    soft_ce,
+    symexp,
+    symlog,
+    two_hot,
+)
+
+IMG, ACT, PROPRIO, LATENT = 64, 4, 2, 16
+BINS, VMIN, VMAX = 11, -5.0, 5.0
+
+
+def make_model(**overrides):
+    encoder = TDMPC2Encoder(
+        latent_dim=LATENT, trunk=ConvTrunk(image_size=IMG, num_channels=8), enc_dim=24
+    )
+    predictor = MLPPredictor(
+        num_tokens=1, dim=LATENT, action_emb_dim=ACT, mlp_dim=24, out_act=SimNorm(8)
+    )
+    kwargs: dict = dict(
+        action_dim=ACT,
+        latent_dim=LATENT,
+        mlp_dim=24,
+        num_bins=BINS,
+        vmin=VMIN,
+        vmax=VMAX,
+        num_q=3,
+    )
+    kwargs.update(overrides)
+    return TDMPC2(encoder, predictor, **kwargs)
+
+
+def make_obs(b=2, t=3):
+    return {
+        "visual": torch.rand(b, t, 3, IMG, IMG),
+        "proprio": torch.randn(b, t, PROPRIO),
+    }
+
+
+def test_symlog_symexp_inverse():
+    x = torch.tensor([-100.0, -1.0, 0.0, 0.5, 42.0])
+    assert torch.allclose(symexp(symlog(x)), x, atol=1e-4)
+
+
+def test_two_hot_expected_value_roundtrip():
+    values = torch.tensor([0.0, 1.0, -3.0, 40.0])
+    logits = torch.log(two_hot(values, BINS, VMIN, VMAX) + 1e-8)  # sharp distribution
+    recovered = expected_value(logits, BINS, VMIN, VMAX)
+    assert torch.allclose(recovered, values, rtol=1e-2, atol=1e-2)
+
+
+def test_two_hot_is_a_distribution():
+    target = two_hot(torch.tensor([0.7]), BINS, VMIN, VMAX)
+    assert torch.allclose(target.sum(-1), torch.ones(1))
+    assert (target >= 0).all()
+    assert (target > 0).sum() <= 2  # at most two active bins
+
+
+def test_soft_ce_minimized_at_target():
+    value = torch.tensor([1.5])
+    good = torch.log(two_hot(value, BINS, VMIN, VMAX) + 1e-8)
+    bad = torch.log(two_hot(torch.tensor([-1.5]), BINS, VMIN, VMAX) + 1e-8)
+    assert soft_ce(good, value, BINS, VMIN, VMAX) < soft_ce(bad, value, BINS, VMIN, VMAX)
+
+
+def test_simnorm_groups_are_simplices():
+    x = torch.randn(5, 16)
+    out = SimNorm(dim=8)(x)
+    assert out.shape == x.shape
+    groups = out.view(5, 2, 8)
+    assert torch.allclose(groups.sum(-1), torch.ones(5, 2))
+
+
+def test_encode_and_heads_shapes():
+    torch.manual_seed(0)
+    model = make_model().eval()
+    obs = make_obs(b=2, t=3)
+    assert model.encode(obs).shape == (2, 3, 1, LATENT)  # one SimNorm token per frame
+    z_seq = model.encode(obs).flatten(2)
+    assert z_seq.shape == (2, 3, LATENT)
+    # SimNorm latent: groups sum to 1
+    assert torch.allclose(z_seq.view(2, 3, -1, 8).sum(-1), torch.ones(2, 3, 2))
+
+    z, zg = z_seq[:, 0], z_seq[:, -1]
+    a = torch.randn(2, ACT)
+    assert model.next(z, a).shape == (2, LATENT)
+    assert model.reward_value(z, a, zg).shape == (2,)
+    assert model.q_value(z, a, zg).shape == (2,)
+    assert model.q_value(z, a, zg, target=True, reduce="mean").shape == (2,)
+    assert model.q_logits(z, a, zg).shape == (3, 2, BINS)
+
+
+def test_pi_respects_action_bound():
+    torch.manual_seed(0)
+    model = make_model(action_bound=2.5).eval()
+    obs = make_obs(b=4, t=1)
+    z = model.encode(obs).flatten(2)[:, 0]
+    action, info = model.pi(z, z)
+    assert action.shape == (4, ACT) and info["mean"].shape == (4, ACT)
+    assert action.abs().max() <= 2.5 and info["mean"].abs().max() <= 2.5
+    assert torch.isfinite(info["log_prob"]).all()
+    assert torch.isfinite(info["scaled_entropy"]).all()
+
+
+def test_soft_update_moves_targets():
+    torch.manual_seed(0)
+    model = make_model(tau=0.5)
+    for p in model.qs.parameters():
+        p.data.add_(1.0)
+    before = [t.clone() for t in model.target_qs.parameters()]
+    model.soft_update_target()
+    after = list(model.target_qs.parameters())
+    assert all(not torch.equal(a, b) for a, b in zip(after, before, strict=True))
+    assert all(not p.requires_grad for p in model.target_qs.parameters())
+
+
+def test_world_model_consumer_surface():
+    torch.manual_seed(0)
+    model = make_model().eval()
+    assert issubclass(TDMPC2, WorldModel)
+    obs = make_obs(b=2, t=2)
+    z = model.encode(obs)
+    assert z.shape == (2, 2, 1, LATENT)
+    # one fused stream, one token of latent_dim: the visual view is the latent itself
+    assert model.encoder.emb_dim == LATENT and model.encoder.num_tokens == 1
+    assert list(model.encoder.split(z)) == [Modality.VISUAL]
+    assert torch.equal(model.encoder.split(z)[Modality.VISUAL], z)
+
+    actions = torch.randn(2, 5, ACT)
+    zs = model.rollout(obs, actions)
+    assert zs.shape == (2, 6, 1, LATENT)
+    # the seed latents come first; the first prediction steps the last seed under its action
+    assert torch.equal(zs[:, :2], z)
+    assert torch.allclose(zs[:, 2, 0], model.next(z[:, 1, 0], actions[:, 1]))
+    assert "decoder" not in model.heads and model.num_hist == 1
+    with pytest.raises(RuntimeError, match="no decoder"):
+        model.decode(zs)
+
+
+def test_decode_with_single_token_decoder():
+    """An attached decoder head turns latents (B, T, L) into frames (B, T, 3, H, W)
+    in the obs range; the decoder never enters the planning path."""
+    from jepa_agent.models import TransposedConvDecoder
+
+    torch.manual_seed(0)
+    decoder = TransposedConvDecoder(observation_shape=(3, IMG, IMG), emb_dim=LATENT, depth=4)
+    model = make_model(heads={"decoder": decoder}).eval()
+    obs = make_obs(b=2, t=2)
+    decoded = model.decode(model.rollout(obs, torch.randn(2, 3, ACT)))
+    assert decoded.shape == (2, 4, 3, IMG, IMG)
+    assert decoded.min() >= 0 and decoded.max() <= 1
+
+
+def test_predictor_is_a_one_step_mlp():
+    """The predictor is a per-step MLP over the one-token latent with raw actions:
+    next is predict on one frame, so the shared planners drive the same map."""
+    from jepa_agent.models import Predictor
+
+    torch.manual_seed(0)
+    model = make_model().eval()
+    assert isinstance(model.predictor, Predictor)
+    assert model.predictor.num_hist == 1 and model.predictor.num_pred == 1
+    z = model.encode(make_obs(b=2, t=3))
+    act = torch.randn(2, 3, ACT)
+    assert model.action_encoder(act).shape == (2, 3, 1, ACT)
+    z_next = model.predict(z, act)
+    assert z_next.shape == (2, 3, 1, LATENT)
+    flat = z.flatten(2)
+    for t in range(3):
+        assert torch.allclose(z_next[:, t, 0], model.next(flat[:, t], act[:, t]))
+
+
+def test_shift_aug_only_in_train_mode():
+    torch.manual_seed(0)
+    model = make_model()
+    obs = make_obs(b=1, t=1)
+    model.eval()
+    z_eval1 = model.encode(obs)
+    z_eval2 = model.encode(obs)
+    assert torch.equal(z_eval1, z_eval2)  # deterministic in eval
+    model.train()
+    z_train = model.encode(obs)
+    assert not torch.equal(z_train, z_eval1)  # random shifts active
+
+
+def test_build_from_config():
+    """The builder instantiates the swappable encoder/dynamics nodes with the
+    derived dims injected; component configs carry only their own knobs."""
+    model = build_tdmpc2(
+        {
+            "image_size": IMG,
+            "latent_dim": LATENT,
+            "simnorm_dim": 8,
+            "mlp_dim": 24,
+            "num_bins": BINS,
+            "vmin": VMIN,
+            "vmax": VMAX,
+            "num_q": 3,
+            "name": "tdmpc2",
+            "encoder": {
+                "_target_": "jepa_agent.models.tdmpc2.TDMPC2Encoder",
+                "enc_dim": 24,
+                "trunk": {
+                    "_target_": "jepa_agent.models.tdmpc2.ConvTrunk",
+                    "image_size": IMG,
+                    "num_channels": 8,
+                },
+            },
+            "predictor": {
+                "_target_": "jepa_agent.models.predictors.MLPPredictor",
+                "mlp_dim": 24,
+                "out_act": {"_target_": "jepa_agent.models.tdmpc2.SimNorm", "dim": 8},
+            },
+        },
+        action_dim=ACT,
+        proprio_dim=PROPRIO,
+    )
+    assert isinstance(model, TDMPC2)
+    assert isinstance(model.encoder, TDMPC2Encoder)
+    assert isinstance(model.encoder.trunk, ConvTrunk)
+    assert isinstance(model.predictor, MLPPredictor)
+    assert model.action_dim == ACT
+    assert model.encode(make_obs(1, 1)).shape == (1, 1, 1, LATENT)
+
+
+def test_build_from_config_with_decoder_node():
+    """Heads come from the `heads` node through the shared head factory, which
+    sizes a decoder from the encoder's emb_dim (= latent_dim)."""
+    from jepa_agent.models import TransposedConvDecoder
+
+    model = build_tdmpc2(
+        {
+            "image_size": IMG,
+            "latent_dim": LATENT,
+            "mlp_dim": 24,
+            "num_bins": BINS,
+            "num_q": 3,
+            "encoder": {
+                "_target_": "jepa_agent.models.tdmpc2.TDMPC2Encoder",
+                "enc_dim": 24,
+                "trunk": {
+                    "_target_": "jepa_agent.models.tdmpc2.ConvTrunk",
+                    "image_size": IMG,
+                    "num_channels": 8,
+                },
+            },
+            "predictor": {
+                "_target_": "jepa_agent.models.predictors.MLPPredictor",
+                "mlp_dim": 24,
+                "out_act": {"_target_": "jepa_agent.models.tdmpc2.SimNorm", "dim": 8},
+            },
+            "heads": {
+                "decoder": {
+                    "_target_": "jepa_agent.models.TransposedConvDecoder",
+                    "observation_shape": [3, IMG, IMG],
+                    "depth": 4,
+                }
+            },
+        },
+        action_dim=ACT,
+        proprio_dim=PROPRIO,
+    )
+    assert isinstance(model.heads["decoder"], TransposedConvDecoder)
+    assert model.heads["decoder"].emb_dim == LATENT
+    z = model.eval().rollout(make_obs(1, 1), torch.randn(1, 2, ACT))
+    assert model.decode(z).shape == (1, 3, 3, IMG, IMG)
+
+
+def test_encoder_over_a_jepa_trunk():
+    """TDMPC2Encoder takes any repo Encoder as its trunk, flattens its tokens, and
+    emits one SimNorm token per frame; the trunk's declared geometry sizes it."""
+    from jepa_agent.models import Encoder
+
+    class StubTrunk(Encoder):
+        """A 16-token, 8-wide grid per frame from (b, t, 3, H, W)."""
+
+        def __init__(self):
+            super().__init__()
+            self.emb_dim = 8
+            self.num_tokens = 16
+
+        def forward(self, x):
+            b, t = x.shape[:2]
+            return x.reshape(b, t, 3, 16, -1).mean(dim=(2, 4)).unsqueeze(-1).expand(b, t, 16, 8)
+
+    enc = TDMPC2Encoder(latent_dim=LATENT, trunk=StubTrunk(), enc_dim=24)
+    assert enc.project[0].in_features == 16 * 8
+    obs = make_obs(b=5, t=2)
+    z = enc(obs)  # proprio in the obs dict is ignored: pixels only
+    assert z.shape == (5, 2, 1, LATENT)
+    groups = z.view(5, 2, LATENT // 8, 8)
+    assert torch.allclose(groups.sum(-1), torch.ones(5, 2, LATENT // 8), atol=1e-5)
+
+
+def test_original_init_zeroes_reward_and_q_outputs():
+    """The original zero-initializes the reward/Q output weights so initial
+    predictions are uniform over bins; the target ensemble copies that."""
+    model = make_model()
+    assert torch.all(model.reward_head[-1].weight == 0)
+    for q, tq in zip(model.qs, model.target_qs, strict=True):
+        assert torch.all(q[-1].weight == 0)
+        assert torch.all(tq[-1].weight == 0)
+
+
+def test_simnorm_heads_end_in_layernorm():
+    """mlp(out_act=...) terminates in a NormedLinear: the activation sees
+    LayerNormed features (the original design)."""
+    from jepa_agent.models.layers import NormedLinear
+
+    dyn = MLPPredictor(num_tokens=1, dim=LATENT, action_emb_dim=ACT, mlp_dim=24, out_act=SimNorm(8))
+    assert isinstance(dyn.net[-1], NormedLinear)
+    assert isinstance(dyn.net[-1].act, SimNorm)

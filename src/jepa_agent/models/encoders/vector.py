@@ -43,3 +43,27 @@ class ProprioceptiveEmbedding(Encoder):
         x = self.patch_embed(x)
         x = x.permute(0, 2, 1)
         return self.norm(x).unsqueeze(2)
+
+
+class IdentityEmbedding(Encoder):
+    """The raw vector as one token, ``(b, t, dim) -> (b, t, 1, dim)``: the action
+    tokenizer of a model whose predictor consumes raw actions (TD-MPC2).
+    ``emb_dim`` is ``in_chans``; passing another value is an error, not a projection.
+    """
+
+    def __init__(
+        self,
+        in_chans: int,
+        emb_dim: int | None = None,
+        modality: Modality | str = Modality.ACTION,
+    ) -> None:
+        super().__init__()
+        if emb_dim not in (None, in_chans):
+            raise ValueError(f"IdentityEmbedding keeps the width: emb_dim={emb_dim} != {in_chans}")
+        self.in_chans = in_chans
+        self.emb_dim = in_chans
+        self.num_tokens = 1
+        self.modalities = (Modality(modality),)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x.unsqueeze(2)

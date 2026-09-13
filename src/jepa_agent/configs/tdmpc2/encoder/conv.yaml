@@ -1,0 +1,10 @@
+# The original TD-MPC2 pixel encoder: the shift-augmented conv trunk, flattened
+# and projected to the SimNorm latent. Injected at build time: latent_dim,
+# simnorm_dim; the trunk carries image_size.
+_target_: jepa_agent.models.tdmpc2.TDMPC2Encoder
+enc_dim: 256
+trunk:
+  _target_: jepa_agent.models.tdmpc2.ConvTrunk
+  image_size: ${model.image_size}
+  num_channels: 32
+  shift_pad: 3 # random-shift augmentation (train mode only); 0 disables

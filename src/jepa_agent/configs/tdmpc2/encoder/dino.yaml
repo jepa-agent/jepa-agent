@@ -1,0 +1,26 @@
+# A JEPA visual encoder as the trunk: the JEPA arms' dino_channel stack (frozen
+# DINOv2-S/14 + trainable ChannelProjector on the 196px 14x14 grid), flattened
+# and projected to the SimNorm latent, so both model families see identical
+# visual features. Injected at build time: latent_dim, simnorm_dim.
+_target_: jepa_agent.models.tdmpc2.TDMPC2Encoder
+enc_dim: 256
+trunk:
+  _target_: jepa_agent.models.encoders.ProjectedDinoV2Encoder
+  name: dinov2_vits14
+  image_size: ${model.image_size}
+  projector:
+    _target_: jepa_agent.models.encoders.ChannelProjector
+    in_dim: 384
+    out_dim: 8
+    norm_type: layer
+    conv_layers:
+      - kernel_size: 3
+        stride: 1
+        padding: 1
+        in_dim: 384
+        out_dim: 192
+      - kernel_size: 3
+        stride: 1
+        padding: 1
+        in_dim: 192
+        out_dim: 8
