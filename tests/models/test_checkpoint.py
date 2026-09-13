@@ -9,6 +9,7 @@ from jepa_agent.models import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import (  # noqa: E402
     load_checkpoint,
     load_jepa_wm,
+    load_model,
     normalize_encoder_config,
     save_checkpoint,
     upgrade_v1_config,
@@ -274,3 +275,131 @@ def test_normalize_encoder_config_handles_every_pre_split_shape():
     assert normalize_encoder_config(projected_new) == projected_new  # idempotent
     other = {"_target_": "jepa_agent.models.encoders.ResNetSpatial", "dim": 8}
     assert normalize_encoder_config(other) == other
+
+
+# --- model kinds ---------------------------------------------------------------
+
+TDMPC2_CONFIG = {
+    "image_size": 64,
+    "latent_dim": 16,
+    "mlp_dim": 24,
+    "num_bins": 11,
+    "num_q": 3,
+    "encoder": {
+        "_target_": "jepa_agent.models.tdmpc2.TDMPC2Encoder",
+        "enc_dim": 24,
+        "trunk": {
+            "_target_": "jepa_agent.models.tdmpc2.ConvTrunk",
+            "image_size": 64,
+            "num_channels": 8,
+        },
+    },
+    "predictor": {
+        "_target_": "jepa_agent.models.predictors.MLPPredictor",
+        "mlp_dim": 24,
+        "out_act": {"_target_": "jepa_agent.models.tdmpc2.SimNorm", "dim": 8},
+    },
+}
+TDMPC2_DECODER = {
+    "_target_": "jepa_agent.models.TransposedConvDecoder",
+    "observation_shape": [3, 64, 64],
+    "depth": 4,
+}
+
+
+def test_tdmpc2_checkpoint_roundtrip(tmp_path):
+    """The kind registry: a tdmpc2 checkpoint saves per-component state and
+    load_model rebuilds it; load_jepa_wm refuses it."""
+    from jepa_agent.models.tdmpc2 import TDMPC2, build_tdmpc2
+
+    torch.manual_seed(0)
+    cfg = OmegaConf.create(TDMPC2_CONFIG)
+    model = build_tdmpc2(cfg, action_dim=4, proprio_dim=2)
+    path = tmp_path / "tdmpc2.pt"
+    save_checkpoint(path, model, config=cfg, action_dim=4, proprio_dim=2, kind="tdmpc2")
+
+    loaded, ckpt = load_model(path)
+    assert ckpt.kind == "tdmpc2"
+    assert isinstance(loaded, TDMPC2)
+    assert set(ckpt.state_dicts) == {
+        "encoder",
+        "predictor",
+        "reward_head",
+        "qs",
+        "target_qs",
+        "policy",
+    }
+    for p, q in zip(model.parameters(), loaded.parameters(), strict=True):
+        assert torch.equal(p, q)
+
+    with pytest.raises(ValueError, match="world_model"):
+        load_jepa_wm(path)
+
+
+def test_tdmpc2_checkpoint_carries_optional_decoder(tmp_path):
+    """A fitted decoder probe travels as the ``heads`` component and is rebuilt
+    from the stored decoder node; checkpoints without one load as before."""
+    from jepa_agent.models import TransposedConvDecoder
+    from jepa_agent.models.tdmpc2 import TDMPC2, build_tdmpc2
+
+    torch.manual_seed(0)
+    cfg = OmegaConf.create({**TDMPC2_CONFIG, "heads": {"decoder": TDMPC2_DECODER}})
+    model = build_tdmpc2(cfg, action_dim=4, proprio_dim=2)
+    path = tmp_path / "tdmpc2_dec.pt"
+    save_checkpoint(path, model, config=cfg, action_dim=4, proprio_dim=2, kind="tdmpc2")
+    loaded, ckpt = load_model(path)
+    assert set(ckpt.state_dicts["heads"]) == {
+        f"decoder.{k}" for k in model.heads["decoder"].state_dict()
+    }
+    assert isinstance(loaded, TDMPC2) and isinstance(loaded.heads["decoder"], TransposedConvDecoder)
+    for p, q in zip(model.parameters(), loaded.parameters(), strict=True):
+        assert torch.equal(p, q)
+
+
+def test_v1_tdmpc2_checkpoint_upgrades_on_load(tmp_path):
+    """A pre-refactor tdmpc2 probe (a top-level ``decoder`` node and component,
+    the old decoder module path) rebuilds with the decoder under ``heads``."""
+    from jepa_agent.models.tdmpc2 import TDMPC2, build_tdmpc2
+
+    torch.manual_seed(0)
+    cfg = OmegaConf.create({**TDMPC2_CONFIG, "heads": {"decoder": TDMPC2_DECODER}})
+    model = build_tdmpc2(cfg, action_dim=4, proprio_dim=2)
+    path = tmp_path / "tdmpc2_v1.pt"
+    save_checkpoint(path, model, config=cfg, action_dim=4, proprio_dim=2, kind="tdmpc2")
+    payload = torch.load(path, weights_only=True)
+    payload["format_version"] = 1
+    # the pre-trunk conv encoder that fused the loaders' 1-d zero proprio placeholder
+    old_cfg = {
+        **{k: v for k, v in TDMPC2_CONFIG.items() if k != "predictor"},
+        "encoder": {
+            "_target_": "jepa_agent.models.tdmpc2.ConvEncoder",
+            "enc_dim": 24,
+            "num_channels": 8,
+        },
+        "dynamics": {"_target_": "jepa_agent.models.tdmpc2.MLPDynamics", "mlp_dim": 24},
+        "decoder": {
+            **TDMPC2_DECODER,
+            "_target_": "jepa_agent.models.decoders.TransposedConvDecoder",
+        },
+    }
+    payload["config_yaml"] = OmegaConf.to_yaml(OmegaConf.create(old_cfg))
+    payload["proprio_dim"] = 1
+    enc = {k.removeprefix("trunk."): v for k, v in payload["state_dicts"]["encoder"].items()}
+    enc["project.0.weight"] = torch.cat([enc["project.0.weight"], torch.ones(24, 1)], dim=1)
+    payload["state_dicts"]["encoder"] = enc
+    payload["state_dicts"]["dynamics"] = payload["state_dicts"].pop("predictor")
+    heads = payload["state_dicts"].pop("heads")
+    payload["state_dicts"]["decoder"] = {k.removeprefix("decoder."): v for k, v in heads.items()}
+    torch.save(payload, path)
+
+    loaded, ckpt = load_model(path)
+    assert ckpt.kind == "tdmpc2" and isinstance(loaded, TDMPC2)
+    assert ckpt.config.encoder._target_.endswith("TDMPC2Encoder")
+    assert ckpt.config.encoder.trunk._target_.endswith("ConvTrunk")
+    assert ckpt.config.encoder.trunk.image_size == 64
+    assert ckpt.config.predictor._target_.endswith("MLPPredictor") and "dynamics" not in ckpt.config
+    assert ckpt.config.heads.decoder._target_ == TDMPC2_DECODER["_target_"]
+    assert "decoder" not in ckpt.config
+    assert "heads" in ckpt.state_dicts and "decoder" not in ckpt.state_dicts
+    for p, q in zip(model.parameters(), loaded.parameters(), strict=True):
+        assert torch.equal(p, q)

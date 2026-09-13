@@ -3,16 +3,22 @@
 Never pickled modules — payloads are ``torch.load(weights_only=True)``-safe
 (tensors, strings, and primitives only; the config travels as a YAML string).
 Per-component state_dicts (rather than one flat model state_dict) keep components
-independently reusable (e.g. loading a pretrained decoder alone).
+independently reusable (e.g. loading a pretrained decoder or encoder alone).
+
+Checkpoints carry a ``kind`` naming the model family; :data:`MODEL_KINDS` maps
+each kind to its builder and component list, and :func:`load_model` rebuilds
+any kind from the stored config. A checkpoint without a ``kind`` is a world
+model.
 
 Format v1 checkpoints (the pre-refactor layout: separate ``proprio_encoder``,
 a top-level ``decoder``, ``conditioning``/``target``/``regularizers`` config
 nodes) are upgraded on load: weights are shape-identical, so the upgrade is a
-key remap plus a config rewrite (:func:`upgrade_v1`).
+key remap plus a config rewrite (:func:`upgrade_v1`); a v1 ``tdmpc2``
+checkpoint moves its decoder probe under ``heads`` (:func:`upgrade_v1_tdmpc2`).
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -21,32 +27,62 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 import jepa_agent
+from jepa_agent.models.base import WorldModel
 from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.jepa_wm import JEPAWorldModel
+from jepa_agent.models.tdmpc2 import build_tdmpc2
 
 log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 2
 
+#: The run directory's resume point: the trainers write it next to every epoch checkpoint.
+LATEST_CKPT = "checkpoints/model_latest.pt"
+
 #: JEPAWorldModel submodules checkpointed by name, when they hold state.
 COMPONENTS = ("encoder", "action_encoder", "predictor", "heads", "objective")
+
+#: TDMPC2 submodules checkpointed by name; ``heads`` only when a decoder probe was fitted.
+TDMPC2_COMPONENTS = ("encoder", "predictor", "reward_head", "qs", "target_qs", "policy", "heads")
+
+
+@dataclass(frozen=True)
+class ModelKind:
+    """One model family: how to rebuild it and which submodules to checkpoint."""
+
+    build: Callable[[Any, int, int], WorldModel]  # (config, action_dim, proprio_dim)
+    components: tuple[str, ...]
+
+
+MODEL_KINDS: dict[str, ModelKind] = {
+    "world_model": ModelKind(
+        build=lambda cfg, action_dim, proprio_dim: build_jepa_wm(
+            cfg, action_dim=action_dim, proprio_dim=proprio_dim
+        ),
+        components=COMPONENTS,
+    ),
+    "tdmpc2": ModelKind(build=build_tdmpc2, components=TDMPC2_COMPONENTS),
+}
 
 
 @dataclass
 class Checkpoint:
     config: DictConfig
-    """Resolved ``model`` config node, sufficient for :func:`build_jepa_wm`."""
+    """Resolved ``model`` config node, sufficient for the kind's builder."""
 
     state_dicts: dict[str, dict[str, torch.Tensor]]
     action_dim: int
     proprio_dim: int
     optim_state_dicts: dict[str, dict[str, Any]] | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    kind: str = "world_model"
 
 
-def _component_state_dicts(model: JEPAWorldModel) -> dict[str, dict[str, torch.Tensor]]:
+def _component_state_dicts(
+    model: torch.nn.Module, components: tuple[str, ...]
+) -> dict[str, dict[str, torch.Tensor]]:
     state_dicts = {}
-    for name in COMPONENTS:
+    for name in components:
         module = getattr(model, name, None)
         if isinstance(module, torch.nn.Module):
             sd = module.state_dict()
@@ -57,13 +93,14 @@ def _component_state_dicts(model: JEPAWorldModel) -> dict[str, dict[str, torch.T
 
 def save_checkpoint(
     path: str | Path,
-    model: JEPAWorldModel,
+    model: torch.nn.Module,
     *,
     config: DictConfig,
     action_dim: int,
     proprio_dim: int,
     optimizers: dict[str, torch.optim.Optimizer] | None = None,
     meta: dict[str, Any] | None = None,
+    kind: str = "world_model",
 ) -> None:
     """Write a v2 checkpoint.
 
@@ -72,14 +109,16 @@ def save_checkpoint(
         action_dim/proprio_dim: raw data dims, needed to rebuild the model.
         optimizers: per-component optimizers (resume only).
         meta: free-form metadata (epoch, wandb run id, ...) — primitives only.
+        kind: the model family (a :data:`MODEL_KINDS` key).
     """
     payload: dict[str, Any] = {
         "format_version": FORMAT_VERSION,
         "jepa_agent_version": jepa_agent.__version__,
+        "kind": kind,
         "config_yaml": OmegaConf.to_yaml(config, resolve=True),
         "action_dim": int(action_dim),
         "proprio_dim": int(proprio_dim),
-        "state_dicts": _component_state_dicts(model),
+        "state_dicts": _component_state_dicts(model, MODEL_KINDS[kind].components),
         "optim_state_dicts": (
             {name: opt.state_dict() for name, opt in optimizers.items()} if optimizers else None
         ),
@@ -93,6 +132,7 @@ def save_checkpoint(
 def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
     payload = torch.load(path, map_location=map_location, weights_only=True)
     version = payload.get("format_version")
+    kind = payload.get("kind", "world_model")
     if version == 1:
         log.info("Upgrading format v1 checkpoint %s", path)
         payload = upgrade_v1(payload)
@@ -102,7 +142,8 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
         )
     raw = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]))
     container = cast(dict[str, Any], raw)
-    container["encoder"] = normalize_encoder_config(container["encoder"])
+    if kind == "world_model":
+        container["encoder"] = normalize_encoder_config(container["encoder"])
     config = OmegaConf.create(container)
     assert isinstance(config, DictConfig)
     return Checkpoint(
@@ -112,6 +153,7 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
         proprio_dim=payload["proprio_dim"],
         optim_state_dicts=payload.get("optim_state_dicts"),
         meta=payload.get("meta", {}),
+        kind=kind,
     )
 
 
@@ -135,18 +177,31 @@ def load_component_state(module: torch.nn.Module, state_dict: Mapping[str, Any])
     module.load_state_dict(kept, strict=True)
 
 
-def load_jepa_wm(
+def load_model(
     path: str | Path, device: str | torch.device = "cpu"
-) -> tuple[JEPAWorldModel, Checkpoint]:
-    """Rebuild the model from the stored config and load every component strictly."""
+) -> tuple[WorldModel, Checkpoint]:
+    """Rebuild a model of any kind from the stored config and load every
+    component strictly."""
     ckpt = load_checkpoint(path)
-    model = build_jepa_wm(ckpt.config, action_dim=ckpt.action_dim, proprio_dim=ckpt.proprio_dim)
+    if ckpt.kind not in MODEL_KINDS:
+        raise ValueError(f"Unknown checkpoint kind {ckpt.kind!r}; known: {sorted(MODEL_KINDS)}")
+    model = MODEL_KINDS[ckpt.kind].build(ckpt.config, ckpt.action_dim, ckpt.proprio_dim)
     for name, state_dict in ckpt.state_dicts.items():
         module = getattr(model, name, None)
         if not isinstance(module, torch.nn.Module):
             raise ValueError(f"Checkpoint has state for '{name}' but the built model does not")
         load_component_state(module, state_dict)
     return model.to(device), ckpt
+
+
+def load_jepa_wm(
+    path: str | Path, device: str | torch.device = "cpu"
+) -> tuple[JEPAWorldModel, Checkpoint]:
+    """:func:`load_model` for checkpoints known to hold a JEPA world model."""
+    model, ckpt = load_model(path, device)
+    if not isinstance(model, JEPAWorldModel):
+        raise ValueError(f"Expected a world_model checkpoint, got kind {ckpt.kind!r}")
+    return model, ckpt
 
 
 # -- format v1 upgrade --------------------------------------------------------
@@ -344,6 +399,11 @@ def upgrade_v1_state_dicts(
 
 def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
     """A v1 payload -> the equivalent v2 payload (config and state dicts)."""
+    kind = payload.get("kind", "world_model")
+    if kind == "tdmpc2":
+        return upgrade_v1_tdmpc2(payload)
+    if kind != "world_model":
+        raise ValueError(f"Cannot upgrade v1 checkpoint of kind {kind!r}")
     old_cfg = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]), resolve=True)
     new_cfg = upgrade_v1_config(cast(dict[str, Any], old_cfg))
     new_state = upgrade_v1_state_dicts(
@@ -364,4 +424,86 @@ def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
         "config_yaml": OmegaConf.to_yaml(OmegaConf.create(new_cfg)),
         "state_dicts": new_state,
         "optim_state_dicts": optim,
+    }
+
+
+def upgrade_v1_tdmpc2(payload: dict[str, Any]) -> dict[str, Any]:
+    """A v1 ``tdmpc2`` payload -> v2, weights preserved.
+
+    The encoder becomes ``TDMPC2Encoder`` over a ``trunk``: the pre-trunk conv
+    encoder's stack moves under ``trunk`` as a ``ConvTrunk``, the DINO encoder's
+    ``backbone`` (its pre-split config normalized) becomes the trunk. The
+    ``dynamics`` node and component become the ``predictor``, an ``MLPPredictor``
+    with a SimNorm output. The fused
+    proprioception was the dataset loaders' zero placeholder (width 1), so its
+    dead input column is dropped from the projection. The decoder probe becomes
+    the ``heads.decoder`` node and the ``heads`` component (``decoder.*`` keys),
+    its target remapped from the removed ``models.decoders`` module.
+    """
+    raw = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]), resolve=True)
+    cfg = cast(dict[str, Any], raw)
+    state = dict(payload["state_dicts"])
+
+    enc = cfg["encoder"]
+    enc_name = _class_name(enc["_target_"])
+    if enc_name in (
+        "ConvEncoder",
+        "TDMPC2Encoder",
+    ):  # the pre-trunk conv encoder and its pre-split name
+        trunk: dict[str, Any] = {
+            "_target_": "jepa_agent.models.tdmpc2.ConvTrunk",
+            "image_size": int(cfg["image_size"]),
+            "num_channels": int(enc.get("num_channels", 32)),
+            "shift_pad": int(enc.get("shift_pad", 3)),
+        }
+        moved: tuple[str, ...] = ("conv.", "aug.")
+        strip = ""
+    elif enc_name in ("DinoEncoder", "TDMPC2DinoEncoder", "TokenEncoder"):
+        trunk = normalize_encoder_config(enc["backbone"])
+        moved = ("backbone.",)
+        strip = "backbone."
+    else:
+        raise ValueError(f"Cannot upgrade v1 tdmpc2 checkpoint: unknown encoder {enc_name!r}")
+    cfg["encoder"] = {
+        "_target_": "jepa_agent.models.tdmpc2.TDMPC2Encoder",
+        "enc_dim": int(enc.get("enc_dim", 256)),
+        "trunk": trunk,
+    }
+    enc_state = {
+        ("trunk." + k[len(strip) :] if k.startswith(moved) else k): v
+        for k, v in state["encoder"].items()
+    }
+    proprio_dim = int(payload["proprio_dim"])
+    if proprio_dim:
+        if proprio_dim != 1:
+            raise ValueError(
+                f"Cannot upgrade v1 tdmpc2 checkpoint: it fused {proprio_dim}-d proprioception, "
+                "and TD-MPC2 now sees pixels only"
+            )
+        weight = enc_state["project.0.weight"]
+        enc_state["project.0.weight"] = weight[:, :-proprio_dim].clone()
+    state["encoder"] = enc_state
+
+    dynamics = cfg.pop("dynamics")
+    cfg["predictor"] = {
+        "_target_": "jepa_agent.models.predictors.MLPPredictor",
+        "mlp_dim": int(dynamics.get("mlp_dim", 512)),
+        "out_act": {
+            "_target_": "jepa_agent.models.tdmpc2.SimNorm",
+            "dim": int(cfg.get("simnorm_dim", 8)),
+        },
+    }
+    state["predictor"] = state.pop("dynamics")
+
+    decoder = cfg.pop("decoder", None)
+    if decoder is not None:
+        decoder["_target_"] = _V1_DECODER_TARGETS.get(decoder["_target_"], decoder["_target_"])
+        cfg.setdefault("heads", {})["decoder"] = decoder
+    if "decoder" in state:
+        state["heads"] = {"decoder." + k: v for k, v in state.pop("decoder").items()}
+    return {
+        **payload,
+        "format_version": FORMAT_VERSION,
+        "config_yaml": OmegaConf.to_yaml(OmegaConf.create(cfg)),
+        "state_dicts": state,
     }
