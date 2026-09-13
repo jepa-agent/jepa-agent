@@ -240,6 +240,10 @@ class TestConstruction:
         assert isinstance(RopeAgentEnv(), AgentEnv)
 
     def test_registered(self):
+        # The registry imports gymnasium at module level; the rest of this file
+        # deliberately needs no extra, so guard only this test rather than skipping
+        # the whole module on a bare install.
+        pytest.importorskip("gymnasium")
         from jepa_agent.envs.registration import make_env
 
         assert isinstance(make_env("rope"), RopeAgentEnv)
