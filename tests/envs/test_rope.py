@@ -316,6 +316,36 @@ def test_chain_is_planar_and_low_dof(rope_env):
 
 @pytest.mark.gpu
 @pytest.mark.env
+@pytest.mark.parametrize("yaw_deg", [0.0, 45.0, -30.0])
+def test_build_pose_honours_rope_center_and_yaw(rope_env, yaw_deg):
+    """Both models must build where the config says, at the angle it says.
+
+    The chain ignored both: an articulated body's pose comes from forward
+    kinematics over the joint coordinates, not from the xform passed to
+    ``add_link``, so with the root's coords left at zero the whole rope was built
+    at the joint frame along world +X — at the robot's base, not at
+    ``rope_center``. It went unnoticed because ``sample_random_start_state``
+    rigidly re-places the rope afterwards and hid it.
+    """
+    cfg = rope_env.scene_config
+    env = RopeAgentEnv(rope_model=cfg.rope_model, rope_yaw=np.radians(yaw_deg))
+    try:
+        env.scene.reset(None)
+        cloud = rs.positions(env.scene.rope_state())
+    except Exception as exc:  # pragma: no cover - same guard as the fixture
+        pytest.skip(f"Newton rope sim unavailable: {exc}")
+    finally:
+        env.close()
+
+    np.testing.assert_allclose(cloud[:, :2].mean(axis=0), cfg.rope_center, atol=2e-3)
+    span = cloud[-1] - cloud[0]
+    assert np.degrees(np.arctan2(span[1], span[0])) == pytest.approx(yaw_deg, abs=1.0)
+    spacing = np.linalg.norm(np.diff(cloud, axis=0), axis=1)
+    np.testing.assert_allclose(spacing, cfg.rope_length / cfg.rope_segments, atol=1e-4)
+
+
+@pytest.mark.gpu
+@pytest.mark.env
 def test_rope_rests_at_the_contact_height(rope_env):
     """Both models build the rope where it would settle, so neither starts by
     fighting the table (the chain previously sat inside the contact gap)."""

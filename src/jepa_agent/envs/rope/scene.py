@@ -389,6 +389,9 @@ class RopeScene:
         joints: list[int] = []
         for segment in range(cfg.rope_segments):
             centre = start + direction * ((segment + 0.5) * segment_length)
+            # This xform is the intended pose, but it does not set one: an
+            # articulated body's pose comes from forward kinematics over the
+            # joint coordinates, which the root seeds below.
             body = builder.add_link(
                 xform=wp.transform(wp.vec3(*centre.tolist()), _identity_quat()),
                 label=f"rope_link_{segment}",
@@ -426,6 +429,12 @@ class RopeScene:
                         label="rope_root",
                     )
                 )
+                # Seed the root's three coordinates (x, y, yaw). Without this they
+                # default to zero and forward kinematics builds the whole chain at
+                # the joint frame along world +X, silently ignoring both
+                # ``rope_center`` and ``rope_yaw`` — the link xforms above do not
+                # place an articulated body.
+                builder.joint_q[-3:] = [float(centre[0]), float(centre[1]), float(cfg.rope_yaw)]
                 continue
             joints.append(
                 builder.add_joint_revolute(
