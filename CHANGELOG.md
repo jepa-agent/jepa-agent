@@ -183,7 +183,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     action-repeat 4 transcribed from mmbench2. `bottleneck`/`circle`/`spiral`
     mazes vendored under MIT in `envs/ogbench/maze_tasks.py` (arena/medium from
     OGBench). Loader (`data.envs.ogbench`) + converter (`data.envs.ogbench_convert`)
-    reuse the ManiSkill collection layout; dataset/env configs for all five.
+    reuse the ManiSkill collection layout; dataset/env configs for all five
+    (`data_path` is passed explicitly, as for ManiSkill; the collection tests
+    find collections through the manifest `env_name`).
   - `CubeTask` — `ogbench_cube_single` (manipspace `cube-single-v0`): 41-dim
     `qpos(21)+qvel(20)` state, `set_state` restore, 19-dim arm proprioception,
     5-dim action, action-repeat 1, native 0.04 m block-distance success.

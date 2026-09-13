@@ -11,7 +11,7 @@ Usage (``tensordict`` needed to unpickle the raw files: ``uv sync --extra data-m
 
     python -m jepa_agent.data.envs.ogbench_convert --raw_root <dir> --task og-point-maze \\
         --regimes expert holdout mixed-a mixed-b zeros --val_root <dir>/val \\
-        --out <collections_root>/og-point-maze-1k
+        --out <collections_root>/<collection>
 """
 
 import argparse

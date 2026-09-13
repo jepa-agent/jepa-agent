@@ -1,8 +1,9 @@
 """OGBench point-maze env against the converted mmbench2 collections (data-gated).
 
-Set ``OGBENCH_COLLECTIONS`` to the directory holding ``og-point-<maze>-1k``
-collections (see ``jepa_agent.data.envs.ogbench_convert``) to enable these; they
-skip otherwise. Two tiers:
+Set ``OGBENCH_COLLECTIONS`` to a directory of converted collections (one
+subdirectory per collection, see ``jepa_agent.data.envs.ogbench_convert``) to
+enable these; each collection is matched to its env by the ``env_name`` in its
+manifest, and the tests skip otherwise. Two tiers:
 
 - state-only (no sim): the transcribed success criterion calls the expert split's
   final states successes and its initial states failures — the only check of
@@ -21,24 +22,33 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from jepa_agent.envs.ogbench.state import OBS_SCALE, TASKS  # noqa: E402
+from jepa_agent.envs.ogbench.state import OBS_SCALE, TASKS, PointMazeTask  # noqa: E402
 
 ROOT = os.environ.get("OGBENCH_COLLECTIONS")
-TASK_DIRS = {
-    "ogbench_point_arena": "og-point-arena-1k",
-    "ogbench_point_maze": "og-point-maze-1k",
-    "ogbench_point_bottleneck": "og-point-bottleneck-1k",
-    "ogbench_point_circle": "og-point-circle-1k",
-    "ogbench_point_spiral": "og-point-spiral-1k",
-}
+POINT_MAZE_TASKS = sorted(name for name, spec in TASKS.items() if isinstance(spec, PointMazeTask))
+
+
+def _discover() -> dict[str, Path]:
+    """env_name -> collection directory, from the manifests under ``ROOT``."""
+    if ROOT is None:
+        return {}
+    found = {}
+    for manifest_path in sorted(Path(ROOT).glob("*/manifest.json")):
+        env_name = json.loads(manifest_path.read_text()).get("env_name")
+        if env_name in POINT_MAZE_TASKS:
+            found[env_name] = manifest_path.parent
+    return found
+
+
+COLLECTIONS = _discover()
 
 pytestmark = pytest.mark.skipif(ROOT is None, reason="OGBENCH_COLLECTIONS not set")
 
 
 def _collection(task):
-    path = Path(ROOT or "") / TASK_DIRS[task]
-    if not (path / "manifest.json").exists():
-        pytest.skip(f"no collection at {path}")
+    if task not in COLLECTIONS:
+        pytest.skip(f"no collection for {task} under {ROOT}")
+    path = COLLECTIONS[task]
     manifest = json.loads((path / "manifest.json").read_text())
     states = torch.load(path / "states.pth", weights_only=True)
     actions = torch.load(path / "actions.pth", weights_only=True)
@@ -54,7 +64,7 @@ def _range(manifest, split):
     pytest.skip(f"split {split!r} not in collection")
 
 
-@pytest.mark.parametrize("task", sorted(TASK_DIRS))
+@pytest.mark.parametrize("task", POINT_MAZE_TASKS)
 def test_expert_final_states_succeed(task):
     _, manifest, states, _, lengths = _collection(task)
     spec = TASKS[task]
@@ -73,7 +83,7 @@ def test_expert_final_states_succeed(task):
     assert final > init, f"{task}: criterion does not separate solved from start"
 
 
-@pytest.mark.parametrize("task", sorted(TASK_DIRS))
+@pytest.mark.parametrize("task", POINT_MAZE_TASKS)
 def test_state_layout_matches_collection(task):
     _, _, states, actions, _ = _collection(task)
     spec = TASKS[task]
@@ -85,7 +95,7 @@ def test_state_layout_matches_collection(task):
 
 @pytest.mark.gpu
 @pytest.mark.env
-@pytest.mark.parametrize("task", sorted(TASK_DIRS))
+@pytest.mark.parametrize("task", POINT_MAZE_TASKS)
 def test_expert_replay_tracks_collection(task):
     pytest.importorskip("ogbench", exc_type=ImportError)
     from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
