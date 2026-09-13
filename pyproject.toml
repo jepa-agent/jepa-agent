@@ -47,6 +47,19 @@ envs-maniskill = [
     "mani_skill>=3.0.0b21",
     "opencv-python-headless>=4.10",
 ]
+# Newton rope manipulation (Warp/CUDA — GPU nodes only).
+# [importers] brings the URDF loader for the Franka asset; [sim] brings
+# mujoco-warp, which backs SolverMuJoCo for the arm. imageio writes the
+# rollout videos the render script produces.
+envs-rope = [
+    "newton[importers,sim]>=1.6",
+    "warp-lang>=1.17",
+    # newton.utils.download_asset fetches the Franka URDF from a git folder;
+    # GitPython is what it shells out through, and it rides in newton[examples],
+    # which would otherwise drag in pyglet/imgui for a viewer we never open.
+    "gitpython>=3.1.58",
+    "imageio[ffmpeg]>=2.34",
+]
 train = [
     "torch>=2.6",
     "torchvision>=0.21",
@@ -69,7 +82,7 @@ data-mmbench2 = [
     "tensordict>=0.6",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,data-mmbench2,train,eval]"]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-rope,data-mmbench2,train,eval]"]
 
 [dependency-groups]
 dev = [

@@ -60,6 +60,12 @@ def _maniskill_factory(task: str) -> Callable[..., AgentEnv]:
     return factory
 
 
+def _rope_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.rope.wrapper import RopeAgentEnv
+
+    return RopeAgentEnv(**kwargs)
+
+
 def _point_maze_factory(maze: str = "u_maze", **kwargs: Any) -> AgentEnv:
     from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
 
@@ -80,6 +86,8 @@ register_env("pushobj", _pusht_factory)
 register_env("tworoom", _tworoom_factory)
 register_env("point_maze", _point_maze_factory)
 register_env("point_maze_medium", _point_maze_medium_factory)
+# Newton rope manipulation (Warp/CUDA): SyncVectorAgentEnv only, GPU nodes only.
+register_env("rope", _rope_factory)
 # ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering): SyncVectorAgentEnv only.
 for _ms_name in (
     "maniskill_pickcube",

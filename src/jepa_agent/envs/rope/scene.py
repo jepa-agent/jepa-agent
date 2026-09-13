@@ -1,0 +1,679 @@
+# Rope scene on NVIDIA Newton. Task from DINO-WM's env/deformable_env
+# (https://dino-wm.github.io/, MIT); solver stack, proxy coupling and IK setup from
+# Newton's example_franka_cable_ik_pick_place (The Newton Developers, Apache-2.0).
+"""Newton simulation of a Franka pushing a rope on a table.
+
+The physics half of the rope env: it owns the Newton model, the solvers, the IK
+that drives the arm, and the headless cameras. The :class:`AgentEnv` surface
+lives in :mod:`jepa_agent.envs.rope.wrapper` — nothing here knows about episodes,
+goals, or observations dicts.
+
+Composition
+-----------
+- **Rope** — a Cosserat rod (:class:`newton.Rod`, ``ModelBuilder.add_rod``):
+  ``rope_segments`` capsule bodies joined by rod joints with separate stretch,
+  shear, bend and twist stiffness. Solved by :class:`newton.solvers.SolverVBD`.
+  This replaces DINO-WM's PyFlex particle-and-cluster rope, whose stiffness knob
+  was an opaque remap onto ``cluster_spacing``; here bend and stretch stiffness
+  are named parameters.
+- **Arm** — the stock Franka FR3 (``fr3_franka_hand.urdf``, fetched by
+  ``newton.utils.download_asset``), fixed base, solved by
+  :class:`newton.solvers.SolverMuJoCo` from PD position targets with full gravity
+  compensation.
+- **Tool** — a slender capsule welded to the hand body, reaching past the closed
+  fingers. DINO-WM's rope task pushes with a stick (``gripper: False``,
+  ``pusher_len: 1.0``) and never grasps, so the Franka gets a stick too; the
+  fingers are commanded shut and stay out of the contact.
+- **Coupling** — ``SolverCoupledProxy`` exposes the hand and finger bodies (which
+  carry the tool shape) to VBD as virtual proxies, so the rope feels the tool.
+
+Provenance: the solver/IK/coupling arrangement and its tuned constants follow
+Newton's ``examples/multiphysics/example_franka_cable_ik_pick_place.py``
+(Apache-2.0, The Newton Developers), whose cable settings in turn mirror
+IsaacLab's ``franka_cable_env_cfg``. The task itself — planar push primitive,
+episode structure, Chamfer scoring — follows DINO-WM's ``env/deformable_env``
+(MIT, Gaoyue Zhou et al.).
+
+Units are SI and the frame is z-up, so the workspace is the Franka's real one;
+DINO-WM's PyFlex numbers (rope length 2.5, actions in +/-4) are not metres and do
+not carry over.
+"""
+
+from __future__ import annotations
+
+import itertools
+import math
+from typing import Any, cast
+
+import newton
+import newton.ik as ik
+import newton.utils
+import numpy as np
+import warp as wp
+from newton.sensors import SensorTiledCamera
+from newton.solvers import SolverMuJoCo, SolverVBD
+from newton.solvers.experimental.coupled import SolverCoupled, SolverCoupledProxy
+
+from jepa_agent.envs.rope import state as rope_state_mod
+from jepa_agent.envs.rope.config import (
+    CONTACT_KD,
+    CONTACT_KE,
+    FRANKA_HOME,
+    HAND_TO_FINGERTIP,
+    RopeSceneConfig,
+)
+
+
+def _label_index(labels: list[str], suffix: str) -> int:
+    for index, label in enumerate(labels):
+        if label.endswith(suffix):
+            return index
+    raise ValueError(f"no label ending in {suffix!r}; have {labels}")
+
+
+def _look_at(eye: Any, target: Any, up: Any = (0.0, 0.0, 1.0)) -> np.ndarray:
+    """Camera-to-world rotation as an ``(x, y, z, w)`` quaternion.
+
+    Newton's tiled camera uses the OpenGL convention: the camera looks along its
+    local -Z with local +Y up, so the rotation's columns are
+    ``[right, up, -forward]``.
+    """
+    eye = np.asarray(eye, dtype=np.float64)
+    target = np.asarray(target, dtype=np.float64)
+    forward = target - eye
+    forward /= np.linalg.norm(forward)
+    up = np.asarray(up, dtype=np.float64)
+    if abs(float(np.dot(forward, up))) > 1.0 - 1e-6:
+        # Straight down (or up): the usual right-vector cross product degenerates.
+        up = np.array([0.0, 1.0, 0.0])
+    right = np.cross(forward, up)
+    right /= np.linalg.norm(right)
+    true_up = np.cross(right, forward)
+    mat = np.column_stack([right, true_up, -forward])
+
+    trace = mat.trace()
+    if trace > 0.0:
+        s = 0.5 / math.sqrt(trace + 1.0)
+        quat = np.array(
+            [
+                (mat[2, 1] - mat[1, 2]) * s,
+                (mat[0, 2] - mat[2, 0]) * s,
+                (mat[1, 0] - mat[0, 1]) * s,
+                0.25 / s,
+            ]
+        )
+    else:
+        i = int(np.argmax(np.diag(mat)))
+        j, k = (i + 1) % 3, (i + 2) % 3
+        s = 2.0 * math.sqrt(1.0 + mat[i, i] - mat[j, j] - mat[k, k])
+        quat = np.zeros(4)
+        quat[3] = (mat[k, j] - mat[j, k]) / s
+        quat[i] = 0.25 * s
+        quat[j] = (mat[j, i] + mat[i, j]) / s
+        quat[k] = (mat[k, i] + mat[i, k]) / s
+    return quat / np.linalg.norm(quat)
+
+
+def tool_down_quat(yaw: float) -> np.ndarray:
+    """Tool-pointing-down orientation with the wrist yawed by ``yaw`` [rad].
+
+    ``Rz(yaw) * Rx(pi)``: the hand's local +Z (the tool axis) flips to world -Z.
+    DINO-WM yaws its pusher with the push direction; a round stick does not care
+    geometrically, but yawing keeps the wrist trailing the sweep instead of
+    folding the elbow into the table.
+    """
+    half = 0.5 * float(yaw)
+    # Rz(yaw) = (0, 0, sin, cos); Rx(pi) = (1, 0, 0, 0). Hamilton product of the two.
+    return np.array([math.cos(half), math.sin(half), 0.0, 0.0], dtype=np.float64)
+
+
+@wp.kernel
+def _hold_fingers(joint_q: wp.array2d[float], idx0: int, idx1: int, width: float):
+    """Pin the two finger coords after the IK solve: the tool pushes, not the fingers."""
+    world = wp.tid()
+    # Warp compiles kernel bodies itself; mypy reads them as Python and does not
+    # know wp.array2d supports indexed assignment.
+    joint_q[world, idx0] = width  # type: ignore[index]
+    joint_q[world, idx1] = width  # type: ignore[index]
+
+
+def _identity_quat() -> Any:
+    """Identity rotation as a Warp float32 quaternion.
+
+    Both spellings Warp offers trip over their own stubs while working fine at
+    runtime: ``wp.quat_identity()`` is generic and its ``dtype`` type-var rejects
+    every concrete float type, and ``wp.quatf`` is declared as taking
+    ``wp.float32`` scalars rather than Python floats. Wrapping it once keeps that
+    workaround in a single place instead of at each of its call sites.
+    """
+    return wp.quatf(0.0, 0.0, 0.0, 1.0)  # type: ignore[call-overload]
+
+
+def _quat_rotate(quat: np.ndarray, vec: np.ndarray) -> np.ndarray:
+    """Rotate ``vec`` by the ``(x, y, z, w)`` quaternion ``quat``."""
+    axis, w = np.asarray(quat[:3], dtype=np.float64), float(quat[3])
+    return vec + 2.0 * w * np.cross(axis, vec) + 2.0 * np.cross(axis, np.cross(axis, vec))
+
+
+class RopeScene:
+    """One Newton world: table, Franka with a push tool, and a rope.
+
+    Construction is expensive (asset download on first use, then Warp kernel
+    compilation), so build it once per process and drive it with
+    :meth:`reset` / :meth:`push`.
+    """
+
+    def __init__(self, cfg: RopeSceneConfig | None = None, device: str | None = None) -> None:
+        self.cfg = cfg or RopeSceneConfig()
+        self._device = device
+        self._build_model()
+        self._build_solvers()
+        self._build_ik()
+        self._build_cameras()
+        # reset() steps the sim, so the graph handle must exist (empty) first;
+        # capture then runs against an already-homed scene.
+        self._graph: Any = None
+        self.reset()
+        self._capture_graph()
+
+    # -- construction -----------------------------------------------------------
+
+    def _add_franka(self, builder: Any) -> None:
+        """Add the fixed-base FR3 at the table origin, seeded at the home pose."""
+        urdf = newton.utils.download_asset("franka_emika_panda") / "urdf/fr3_franka_hand.urdf"
+        builder.add_urdf(
+            str(urdf),
+            xform=wp.transform(wp.vec3(0.0, 0.0, self.cfg.table_height), _identity_quat()),
+            floating=False,
+            enable_self_collisions=False,
+            parse_visuals_as_colliders=False,
+            force_show_colliders=False,
+        )
+        builder.joint_q[: len(FRANKA_HOME)] = list(FRANKA_HOME)
+        builder.joint_target_q[: len(FRANKA_HOME)] = list(FRANKA_HOME)
+
+    def _build_model(self) -> None:
+        cfg = self.cfg
+        # Newton's public API types many Model/State arrays as optional and
+        # resolves several helper namespaces dynamically, so its handles are
+        # annotated Any at this boundary — the same convention the ManiSkill
+        # wrapper uses for its sim handle.
+        builder: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
+        builder.rigid_gap = 0.01
+        SolverMuJoCo.register_custom_attributes(builder)
+        SolverVBD.register_custom_attributes(builder)
+
+        # --- arm (added first, so its joint coords line up with the IK model's) ---
+        self._add_franka(builder)
+        self.franka_bodies = list(range(builder.body_count))
+        self.franka_joints = list(range(builder.joint_count))
+
+        # IsaacLab FRANKA_PANDA_HIGH_PD_CFG gains; stiff, low-effort fingers.
+        builder.joint_target_ke[:7] = [400.0] * 7
+        builder.joint_target_kd[:7] = [80.0] * 7
+        builder.joint_target_ke[7:9] = [1000.0, 1000.0]
+        builder.joint_target_kd[7:9] = [100.0, 100.0]
+        builder.joint_effort_limit[:4] = [87.0] * 4
+        builder.joint_effort_limit[4:7] = [12.0] * 3
+        builder.joint_effort_limit[7:9] = [1500.0, 1500.0]
+        builder.joint_armature[:7] = [1.0e-3] * 7
+        builder.joint_armature[7:9] = [0.0, 0.0]
+
+        # Full gravity compensation, so the position-controlled arm does not sag
+        # away from the IK solution while sweeping.
+        gravcomp = builder.custom_attributes["mujoco:gravcomp"]
+        if gravcomp.values is None:
+            gravcomp.values = {}
+        for body in self.franka_bodies:
+            gravcomp.values[body] = 1.0
+
+        # --- push tool, welded to the hand body past the closed fingers ---
+        self.hand_body = _label_index(builder.body_label, "fr3_hand")
+        half_tool = 0.5 * cfg.tool_length
+        builder.add_shape_capsule(
+            self.hand_body,
+            xform=wp.transform(wp.vec3(0.0, 0.0, HAND_TO_FINGERTIP + half_tool), _identity_quat()),
+            radius=cfg.tool_radius,
+            half_height=half_tool,
+            cfg=newton.ModelBuilder.ShapeConfig(
+                density=1000.0, ke=CONTACT_KE, kd=CONTACT_KD, mu=1.0, margin=0.0, gap=0.01
+            ),
+            color=(0.85, 0.25, 0.2),
+            label="push_tool",
+        )
+        self.tool_tip_offset = HAND_TO_FINGERTIP + cfg.tool_length
+        self.franka_shapes = list(range(builder.shape_count))
+
+        # Hand and fingers carry the tool; they are what VBD must see.
+        self.gripper_bodies = [
+            body
+            for body in self.franka_bodies
+            if "hand" in builder.body_label[body] or "finger" in builder.body_label[body]
+        ]
+        if not self.gripper_bodies:
+            raise RuntimeError("could not locate the Franka hand/finger bodies")
+        gripper = set(self.gripper_bodies)
+        for shape, body in enumerate(builder.shape_body):
+            if body in gripper:
+                builder.shape_material_ke[shape] = CONTACT_KE
+                builder.shape_material_kd[shape] = CONTACT_KD
+                builder.shape_material_mu[shape] = 1.0
+
+        # --- rope ---
+        rope_body_start = builder.body_count
+        rope_joint_start = builder.joint_count
+        rope_shape_start = builder.shape_count
+        direction = np.array([math.cos(cfg.rope_yaw), math.sin(cfg.rope_yaw), 0.0])
+        centre = np.array(
+            [cfg.rope_center[0], cfg.rope_center[1], cfg.table_height + cfg.rope_radius]
+        )
+        start = centre - 0.5 * cfg.rope_length * direction
+        rod = newton.Rod.create_straight(
+            start=wp.vec3(*start.tolist()),
+            direction=wp.vec3(*direction.tolist()),
+            length=cfg.rope_length,
+            segment_count=cfg.rope_segments,
+            twist_total=0.0,
+            radius=cfg.rope_radius,
+        )
+        builder.add_rod(
+            rod=rod,
+            body_frame_origin="com",
+            cfg=newton.ModelBuilder.ShapeConfig(
+                density=cfg.rope_density,
+                ke=CONTACT_KE,
+                kd=CONTACT_KD,
+                mu=1.0,
+                margin=0.0,
+                gap=0.01,
+            ),
+            stretch_stiffness=cfg.stretch_stiffness,
+            stretch_damping=1.0e-1,
+            bend_stiffness=cfg.bend_stiffness,
+            bend_damping=2.0e-3 * cfg.bend_stiffness,
+            color=(0.15, 0.35, 0.75),
+            label="rope",
+        )
+        self.rope_bodies = list(range(rope_body_start, builder.body_count))
+        self.rope_joints = list(range(rope_joint_start, builder.joint_count))
+        self.rope_shapes = list(range(rope_shape_start, builder.shape_count))
+
+        # --- table ---
+        self.ground_shapes = [
+            builder.add_ground_plane(
+                height=cfg.table_height,
+                cfg=newton.ModelBuilder.ShapeConfig(
+                    ke=CONTACT_KE, kd=CONTACT_KD, mu=1.0, margin=0.0, gap=0.01
+                ),
+                # Newton's default ground is near-black (0.125, 0.125, 0.15), which
+                # renders the rope as a bright line floating in a void. A light,
+                # matte tabletop puts the blue rope and the white arm against a
+                # plain background, as DINO-WM's table does.
+                color=(0.62, 0.59, 0.54),
+                label="table",
+            )
+        ]
+
+        builder.color()
+        self.model: Any = builder.finalize(device=self._device)
+        self.device = self.model.device
+        self.control: Any = self.model.control()
+        self.state_0: Any = self.model.state()
+        self.state_1: Any = self.model.state()
+
+    def _ground_pairs(self) -> Any:
+        """Shape pairs the main pipeline handles: everything dynamic against the table.
+
+        Tool-vs-rope contact is *not* here — it is produced by the proxy coupling's
+        own pipeline, which is what lets the VBD rope feel the MuJoCo arm.
+        """
+        dynamic = set(self.franka_shapes) | set(self.rope_shapes)
+        ground = set(self.ground_shapes)
+        pairs = [
+            (int(a), int(b))
+            for a, b in self.model.shape_contact_pairs.numpy()
+            if ({int(a), int(b)} & dynamic) and ({int(a), int(b)} & ground)
+        ]
+        if not pairs:
+            raise RuntimeError("no arm/rope-to-table contact pairs were generated")
+        return wp.array(np.asarray(pairs, dtype=np.int32), dtype=wp.vec2i, device=self.device)
+
+    def _build_solvers(self) -> None:
+        cfg = self.cfg
+        self.solver: Any = SolverCoupledProxy(
+            model=self.model,
+            entries=[
+                SolverCoupled.Entry(
+                    name="mjc",
+                    solver=lambda m: SolverMuJoCo(
+                        model=m,
+                        solver="newton",
+                        integrator="implicitfast",
+                        cone="elliptic",
+                        iterations=cfg.mujoco_iterations,
+                        ls_iterations=cfg.mujoco_ls_iterations,
+                        use_mujoco_contacts=False,
+                        njmax=256,
+                        nconmax=64,
+                    ),
+                    bodies=self.franka_bodies,
+                    joints=self.franka_joints,
+                ),
+                SolverCoupled.Entry(
+                    name="vbd",
+                    solver=lambda m: SolverVBD(
+                        model=m,
+                        iterations=cfg.vbd_iterations,
+                        rigid_compliant_alm=True,
+                        rigid_contact_history=False,
+                    ),
+                    bodies=self.rope_bodies,
+                    joints=self.rope_joints,
+                ),
+            ],
+            coupling=SolverCoupledProxy.Config(
+                proxies=[
+                    SolverCoupledProxy.Proxy(
+                        source="mjc",
+                        destination="vbd",
+                        bodies=self.gripper_bodies,
+                        mass_scale=1.0,
+                        mode="lagged",
+                        collision_pipeline=lambda model: newton.CollisionPipeline(
+                            model, broad_phase="explicit"
+                        ),
+                        collide_interval=1,
+                    )
+                ],
+                iterations=1,
+            ),
+        )
+        self.collision_pipeline: Any = newton.CollisionPipeline(
+            self.model, broad_phase="explicit", shape_pairs_filtered=self._ground_pairs()
+        )
+        self.contacts: Any = self.collision_pipeline.contacts()
+        self.solver.prepare_contacts(self.contacts)
+
+    def _build_ik(self) -> None:
+        """IK runs on a Franka-only model so the solver never sees the rope's bodies."""
+        ik_builder: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
+        self._add_franka(ik_builder)
+        self.ik_model: Any = ik_builder.finalize(device=self.device)
+        self.n_coords = self.ik_model.joint_coord_count
+
+        self.ik_joint_q: Any = wp.clone(self.model.joint_q.reshape((1, -1))[:, : self.n_coords])
+        self._home_ik_q = self.ik_joint_q.numpy().copy()
+        self._control_target_q: Any = self.control.joint_target_q.reshape((1, -1))
+        self._home_target_q = self._control_target_q.numpy().copy()
+        self._finger_idx = (self.n_coords - 2, self.n_coords - 1)
+
+        hand = _label_index(self.ik_model.body_label, "fr3_hand")
+        self._ik_target_pos: Any = wp.array(
+            [wp.vec3(0.0, 0.0, 0.0)], dtype=wp.vec3, device=self.device
+        )
+        self._ik_target_rot: Any = wp.array(
+            [wp.vec4(0.0, 0.0, 0.0, 1.0)], dtype=wp.vec4, device=self.device
+        )
+        objectives: list[Any] = [
+            ik.IKObjectivePosition(
+                link_index=hand,
+                # Command the tool *tip*, so an action's (x, y) is where the tip goes.
+                link_offset=wp.vec3(0.0, 0.0, self.tool_tip_offset),
+                target_positions=self._ik_target_pos,
+            ),
+            ik.IKObjectiveRotation(
+                link_index=hand,
+                link_offset_rotation=_identity_quat(),
+                target_rotations=self._ik_target_rot,
+            ),
+            ik.IKObjectiveJointLimit(
+                joint_limit_lower=wp.clone(
+                    self.model.joint_limit_lower.reshape((1, -1))[:, : self.n_coords]
+                ).flatten(),
+                joint_limit_upper=wp.clone(
+                    self.model.joint_limit_upper.reshape((1, -1))[:, : self.n_coords]
+                ).flatten(),
+                weight=10.0,
+            ),
+        ]
+        self.ik_solver: Any = ik.IKSolver(
+            model=self.ik_model,
+            n_problems=1,
+            objectives=objectives,
+            lambda_initial=0.05,
+            jacobian_mode=ik.IKJacobianType.ANALYTIC,
+        )
+
+    def _build_cameras(self) -> None:
+        cfg = self.cfg
+        # cast, not a plain annotation: mypy narrows an ``Any``-declared attribute
+        # back to the assigned type inside the scope that assigns it, and Newton
+        # resolves SensorTiledCamera.utils / .default_render_config dynamically.
+        self._sensor = cast(Any, SensorTiledCamera(model=self.model))
+        self._sensor.default_render_config.enable_shadows = True
+        self._sensor.default_render_config.enable_textures = True
+        self._sensor.utils.create_default_light(enable_shadows=True)
+
+        def camera(size: int, fov: float, eye: Any, target: Any) -> dict[str, Any]:
+            return {
+                "size": size,
+                "rays": self._sensor.utils.compute_camera_rays_pinhole(
+                    size, size, camera_fovs=math.radians(fov)
+                ),
+                "image": self._sensor.utils.create_color_image_output(size, size, 1),
+                "xform": wp.array(
+                    [[wp.transformf(wp.vec3f(*eye), wp.quatf(*_look_at(eye, target).tolist()))]],
+                    dtype=wp.transformf,
+                    device=self.device,
+                ),
+            }
+
+        self._cameras = {
+            "obs": camera(cfg.image_size, cfg.camera_fov, cfg.camera_eye, cfg.camera_target),
+            "scene": camera(
+                cfg.scene_image_size,
+                cfg.scene_camera_fov,
+                cfg.scene_camera_eye,
+                cfg.scene_camera_target,
+            ),
+        }
+
+    # -- state ------------------------------------------------------------------
+
+    def rope_state(self) -> np.ndarray:
+        """The rope's restorable state: every segment pose, flattened."""
+        return rope_state_mod.pack(self.state_0.body_q.numpy()[self.rope_bodies])
+
+    def tool_tip(self) -> np.ndarray:
+        """World position of the tool tip [m]."""
+        pose = self.state_0.body_q.numpy()[self.hand_body]
+        return np.asarray(pose[:3], dtype=np.float64) + _quat_rotate(
+            np.asarray(pose[3:], dtype=np.float64),
+            np.array([0.0, 0.0, self.tool_tip_offset]),
+        )
+
+    def tool_orientation(self) -> np.ndarray:
+        """World orientation of the hand (and so of the tool) as ``(x, y, z, w)``."""
+        return np.asarray(self.state_0.body_q.numpy()[self.hand_body][3:], dtype=np.float64)
+
+    def reset(self, rope_state: np.ndarray | None = None) -> None:
+        """Park the arm at home and put the rope at ``rope_state`` (its build pose if None).
+
+        The arm is re-homed on every reset and at the start of every push, which is
+        DINO-WM's convention (``flex_env.step`` calls ``reset_robot(rest_joints)``
+        before each primitive) — so the episode state is the rope alone.
+        """
+        poses = None
+        if rope_state is not None:
+            poses = rope_state_mod.unpack(rope_state)
+            if len(poses) != len(self.rope_bodies):
+                raise ValueError(
+                    f"rope state has {len(poses)} segments, scene has {len(self.rope_bodies)}"
+                )
+
+        self._home_arm()
+        if poses is not None:
+            body_q = self.state_0.body_q.numpy().copy()
+            body_q[self.rope_bodies] = poses
+            self.state_0.body_q.assign(body_q)
+            self.state_0.body_qd.zero_()
+            # Joint coords are the solvers' currency; resync them from the poses.
+            newton.eval_ik(self.model, self.state_0, self.state_0.joint_q, self.state_0.joint_qd)
+
+        # A restore teleports both the arm (from wherever the last push left it)
+        # and the rope. VBD is position-based and caches ``body_q_prev``, contact
+        # multipliers, and a coupling snapshot from the previous step, so without
+        # this the teleport is read as motion over one dt: measured 1.2 m of rope
+        # launch on the very next frame, diverging to metres within ten. Newton
+        # exposes exactly this hook for resetting environments.
+        self.solver.reset(self.state_0)
+
+    def _home_arm(self) -> None:
+        """Put both state buffers at the model's build pose and park IK there."""
+        for state in (self.state_0, self.state_1):
+            newton.eval_fk(self.model, self.model.joint_q, self.model.joint_qd, state)
+        self.state_0.body_qd.zero_()
+        self.state_1.body_qd.zero_()
+        newton.eval_ik(self.model, self.state_0, self.state_0.joint_q, self.state_0.joint_qd)
+        self.ik_joint_q.assign(self._home_ik_q)
+        self._control_target_q.assign(self._home_target_q)
+        self._tip = self.tool_tip()
+        # Seed the IK target with the pose the arm is already in. Without this it
+        # keeps whatever the last push left (or the origin, right after
+        # construction) and the arm lunges away from home on the next frame.
+        self._set_target(self._tip, self.tool_orientation())
+
+    # -- simulation -------------------------------------------------------------
+
+    def _simulate(self) -> None:
+        """One rendered frame: solve IK for the current target, then run the substeps.
+
+        Everything here is device work with a static launch sequence, so it is
+        safe to capture into a CUDA graph. The only per-frame input, the IK
+        target, is written by :meth:`_set_target` into arrays this reads.
+        """
+        cfg = self.cfg
+        self.ik_solver.step(self.ik_joint_q, self.ik_joint_q, iterations=cfg.ik_iterations)
+        wp.launch(
+            _hold_fingers,
+            dim=1,
+            inputs=[self.ik_joint_q, self._finger_idx[0], self._finger_idx[1], 0.0],
+            device=self.device,
+        )
+        wp.copy(dest=self._control_target_q[:, : self.n_coords], src=self.ik_joint_q)
+
+        dt = cfg.frame_dt / cfg.substeps
+        for _ in range(cfg.substeps):
+            self.state_0.clear_forces()
+            self.collision_pipeline.collide(self.state_0, self.contacts)
+            self.solver.step(self.state_0, self.state_1, self.control, self.contacts, dt)
+            newton.eval_ik(self.model, self.state_1, self.state_1.joint_q, self.state_1.joint_qd)
+            self.state_0, self.state_1 = self.state_1, self.state_0
+
+    def _capture_graph(self) -> None:
+        """Try to capture one frame; an even substep count keeps the state
+        double-buffer swap consistent across graph replays."""
+        self._graph = None
+        if not (self.cfg.use_cuda_graph and self.device.is_cuda):
+            return
+        if self.cfg.substeps % 2:
+            raise ValueError(
+                f"substeps must be even for CUDA graph capture, got {self.cfg.substeps}: "
+                "an odd count leaves state_0/state_1 swapped after each replay"
+            )
+        try:
+            with wp.ScopedDevice(self.device), wp.ScopedCapture() as capture:
+                self._simulate()
+            self._graph = capture.graph
+        except Exception:  # capture is an optimization, never a hard requirement
+            self._graph = None
+
+    def _step_frame(self) -> None:
+        if self._graph is not None:
+            with wp.ScopedDevice(self.device):
+                wp.capture_launch(self._graph)
+        else:
+            self._simulate()
+
+    def _set_target(self, position: np.ndarray, orientation: np.ndarray) -> None:
+        self._ik_target_pos.assign(np.asarray(position, dtype=np.float32).reshape(1, 3))
+        self._ik_target_rot.assign(np.asarray(orientation, dtype=np.float32).reshape(1, 4))
+
+    def settle(self, frames: int, on_frame: Any = None) -> None:
+        """Advance ``frames`` with the arm holding its current IK target.
+
+        Used after a state restore, so the rope resolves contact with the table
+        before anything observes or scores it.
+        """
+        for _ in range(int(frames)):
+            self._step_frame()
+            if on_frame is not None:
+                on_frame()
+
+    def push(self, action: np.ndarray, on_frame: Any = None) -> None:
+        """Execute one planar push primitive ``[x_start, y_start, x_end, y_end]`` [m].
+
+        DINO-WM's ``flex_env.step`` expands the same 4-D action into tool waypoints
+        and tracks them with IK; this does the same with Newton's GPU IK solver:
+        travel to above the start, descend, sweep to the end, lift, then settle.
+        ``on_frame`` is called once per rendered frame (used by the video script);
+        the env itself passes nothing and only observes the final state.
+        """
+        cfg = self.cfg
+        action = np.asarray(action, dtype=np.float64).reshape(4)
+        start_xy, end_xy = action[:2], action[2:]
+        # Yaw the wrist along the push, as DINO-WM does, so the arm trails the sweep.
+        delta = end_xy - start_xy
+        yaw = math.atan2(delta[1], delta[0]) if np.linalg.norm(delta) > 1e-9 else 0.0
+        orientation = tool_down_quat(yaw)
+
+        hover_z = cfg.table_height + cfg.hover_height
+        push_z = cfg.table_height + cfg.push_height
+        waypoints = [
+            self._tip,
+            np.array([start_xy[0], start_xy[1], hover_z]),
+            np.array([start_xy[0], start_xy[1], push_z]),
+            np.array([end_xy[0], end_xy[1], push_z]),
+            np.array([end_xy[0], end_xy[1], hover_z]),
+        ]
+
+        step_len = max(cfg.eef_speed * cfg.frame_dt, 1e-6)
+        for begin, finish in itertools.pairwise(waypoints):
+            steps = max(1, math.ceil(float(np.linalg.norm(finish - begin)) / step_len))
+            for i in range(1, steps + 1):
+                self._set_target(begin + (finish - begin) * (i / steps), orientation)
+                self._step_frame()
+                if on_frame is not None:
+                    on_frame()
+
+        # Hold the retracted pose so the rope stops ringing before it is observed.
+        for _ in range(cfg.settle_frames):
+            self._step_frame()
+            if on_frame is not None:
+                on_frame()
+        self._tip = waypoints[-1]
+
+    # -- rendering --------------------------------------------------------------
+
+    def render(self, view: str = "obs") -> np.ndarray:
+        """Raytrace one ``(size, size, 3)`` uint8 RGB frame from the named camera.
+
+        Headless by construction: :class:`newton.sensors.SensorTiledCamera` is a
+        Warp raytracer, so this needs no OpenGL/EGL/X11 context and runs over SSH
+        and on cluster nodes.
+        """
+        if view not in self._cameras:
+            raise ValueError(f"unknown camera {view!r}; have {sorted(self._cameras)}")
+        camera = self._cameras[view]
+        self.model.bvh_refit_shapes(self.state_0)
+        self.model.bvh_refit_particles(self.state_0)
+        self._sensor.update(
+            self.state_0,
+            camera["xform"],
+            camera["rays"],
+            color_image=camera["image"],
+            clear_data=SensorTiledCamera.GRAY_CLEAR_DATA,
+        )
+        size = camera["size"]
+        packed = camera["image"].numpy().reshape(size, size)
+        return packed.view(np.uint8).reshape(size, size, 4)[..., :3].copy()

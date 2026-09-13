@@ -49,6 +49,11 @@ recover from PLDM only when someone needs it) and the deformable/FleX env
 paper need).
 [update: the wall (two-room) env was since recovered complete from DINO-WM
 upstream and ported — `envs-tworoom` extra]
+[update: the deformable rope env was since ported onto NVIDIA Newton instead of
+FleX, which removes the custom-build blocker entirely — Newton is
+pip-installable and ships both a Cosserat rod model and the Franka asset.
+Franka FR3 + stick tool, `envs-rope` extra, docs/envs/rope.md. The granular
+and cloth FleX scenes remain unported.]
 
 ## Phase 2 — Models and data
 
