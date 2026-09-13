@@ -22,6 +22,7 @@ import numpy as np
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
 from jepa_agent.envs.rope import state as rope_state
 from jepa_agent.envs.rope.config import (
+    ROPE_PLACEMENT_MARGIN,
     WORKSPACE_X,
     WORKSPACE_Y,
     RopeSceneConfig,
@@ -41,6 +42,7 @@ class RopeAgentEnv(AgentEnv):
         image_size: int = 224,
         device: str | None = None,
         settle_frames_on_reset: int = 0,
+        start_settle_frames: int = 60,
         **scene_overrides: Any,
     ) -> None:
         self.image_size = int(image_size)
@@ -49,6 +51,14 @@ class RopeAgentEnv(AgentEnv):
         # restoring a hand-built state (e.g. a goal from ``transform_state``) that
         # has not been through the simulator.
         self.settle_frames_on_reset = int(settle_frames_on_reset)
+        # Distinct from the above, and not optional: a *sampled* start must be an
+        # equilibrium. The rope is placed by rigidly transforming the model's
+        # build pose, which is not one — simulating it settles the rope ~1.4 cm
+        # (0.8 cm of Chamfer) on the first frames. Without this every episode
+        # would begin with a visible unphysical lurch that no action caused.
+        # 60 frames converges the lurch; it does not stop the rope entirely, which
+        # creeps slowly forever (docs/envs/rope.md, "Settling and creep").
+        self.start_settle_frames = int(start_settle_frames)
         # Validated eagerly: an unknown knob should fail at construction, not
         # twenty minutes into a sweep when the sim is first touched.
         self.scene_config = RopeSceneConfig(image_size=self.image_size, **scene_overrides)
@@ -104,19 +114,14 @@ class RopeAgentEnv(AgentEnv):
 
         yaw = float(rng.uniform(0.0, np.pi))
         length = self.scene_config.rope_length
-        half_x = 0.5 * length * abs(np.cos(yaw))
-        half_y = 0.5 * length * abs(np.sin(yaw))
-        centre = np.array(
-            [
-                rng.uniform(WORKSPACE_X[0] + half_x, WORKSPACE_X[1] - half_x),
-                rng.uniform(WORKSPACE_Y[0] + half_y, WORKSPACE_Y[1] - half_y),
-            ]
-        )
+        half = 0.5 * length * np.array([abs(np.cos(yaw)), abs(np.sin(yaw))])
+        low, high = self._placement_bounds(half)
+        centre = rng.uniform(low, high)
         current = rope_state.positions(base)[:, :2].mean(axis=0)
         placed = rope_state.transform_state(base, yaw, tuple(centre - current))
 
         self.scene.reset(placed)
-        self.scene.settle(self.settle_frames_on_reset)
+        self.scene.settle(self.start_settle_frames)
         return self.scene.rope_state()
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
@@ -133,17 +138,32 @@ class RopeAgentEnv(AgentEnv):
         delta = rng.uniform(-reach, reach, size=2)
 
         goal = rope_state.transform_state(start_state, yaw, (float(delta[0]), float(delta[1])))
-        # Slide the whole goal back inside the workspace rather than rejecting the
-        # draw, so goal sampling always terminates.
+        # Slide the whole goal back inside the placement box rather than rejecting
+        # the draw, so goal sampling always terminates. Clamping the extremes
+        # rather than the centroid keeps the whole rope inside, whatever its yaw.
         cloud = rope_state.positions(goal)[:, :2]
-        shift = np.zeros(2)
-        for axis, (low, high) in enumerate((WORKSPACE_X, WORKSPACE_Y)):
-            shift[axis] = max(0.0, low - cloud[:, axis].min()) - max(
-                0.0, cloud[:, axis].max() - high
-            )
+        extent = 0.5 * (cloud.max(axis=0) - cloud.min(axis=0))
+        low, high = self._placement_bounds(extent)
+        centre = 0.5 * (cloud.max(axis=0) + cloud.min(axis=0))
+        shift = np.clip(centre, low, high) - centre
         if np.any(shift):
             goal = rope_state.transform_state(goal, 0.0, (float(shift[0]), float(shift[1])))
         return goal
+
+    def _placement_bounds(self, half_extent: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Centre bounds keeping a rope of the given half-extent inside the action
+        box with ``ROPE_PLACEMENT_MARGIN`` of approach room on every side.
+
+        Collapses to the box's midpoint on an axis too short to hold the rope,
+        rather than emitting an inverted range — ``rng.uniform(lo, hi)`` with
+        ``lo > hi`` returns values outside both bounds instead of failing.
+        """
+        box_low = np.array([WORKSPACE_X[0], WORKSPACE_Y[0]]) + ROPE_PLACEMENT_MARGIN
+        box_high = np.array([WORKSPACE_X[1], WORKSPACE_Y[1]]) - ROPE_PLACEMENT_MARGIN
+        low, high = box_low + half_extent, box_high - half_extent
+        mid = 0.5 * (box_low + box_high)
+        too_short = low > high
+        return np.where(too_short, mid, low), np.where(too_short, mid, high)
 
     def sample_random_action(self, seed: int, state: np.ndarray) -> np.ndarray:
         """One random push aimed through the rope described by ``state``.

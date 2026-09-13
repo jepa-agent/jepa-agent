@@ -1,10 +1,16 @@
 #!/usr/bin/env python
 """Render a video of the Franka executing random push actions in the rope env.
 
-Writes two files: a side-by-side ``<name>.mp4`` (wide scene view next to the
-exact 224x224 frame the env returns as ``obs["visual"]``) and ``<name>_obs.mp4``
-(the observation stream alone). Both are raytraced headlessly by Warp, so this
-runs over SSH and on cluster nodes with no display.
+Writes two files: a three-panel ``<name>.mp4`` — wide scene view, the exact
+224x224 frame the env returns as ``obs["visual"]``, and the goal — and
+``<name>_obs.mp4`` (the observation stream alone). Both are raytraced headlessly
+by Warp, so this runs over SSH and on cluster nodes with no display.
+
+The goal panel is the env rendered *at the goal state*, which is how the agent is
+shown a goal: `planning.tasks.from_random_state` calls
+``env.reset(seed, state_g)`` and keeps that frame as an ``ObsGoal``. The goal is
+never drawn into the observation itself — it is a separate image, and the
+privileged ``state_g`` behind it is what ``env.evaluate`` scores against.
 
     uv run --extra envs-rope python scripts/render_rope_rollout.py --pushes 8
 
@@ -22,6 +28,7 @@ from pathlib import Path
 
 import imageio.v3 as iio
 import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 
 from jepa_agent.envs.rope import state as rope_state
 from jepa_agent.envs.rope.wrapper import RopeAgentEnv
@@ -46,6 +53,19 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def label(frame: np.ndarray, text: str) -> np.ndarray:
+    """Caption a panel, so the three views are not guesswork."""
+    image = Image.fromarray(frame)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 0, image.width, 28], fill=(20, 20, 20))
+    try:
+        font = ImageFont.load_default(size=18)
+    except TypeError:  # Pillow < 10 has no sized default font
+        font = ImageFont.load_default()
+    draw.text((8, 5), text, fill=(235, 235, 235), font=font)
+    return np.asarray(image)
+
+
 def main() -> None:
     args = parse_args()
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -56,6 +76,16 @@ def main() -> None:
 
     start = env.sample_random_start_state(args.seed)
     goal = env.sample_random_goal_state(args.seed, start)
+
+    # The goal panel: the env rendered at the goal state, exactly as
+    # planning.tasks.from_random_state builds the ObsGoal the agent is shown.
+    goal_obs, _ = env.reset(args.seed, goal)
+    scale = scene.cfg.scene_image_size // goal_obs["visual"].shape[0]
+    goal_panel = label(
+        goal_obs["visual"].repeat(scale, axis=0).repeat(scale, axis=1),
+        "GOAL  (env rendered at state_g)",
+    )
+
     env.reset(args.seed, start)
 
     wide_frames: list[np.ndarray] = []
@@ -71,9 +101,9 @@ def main() -> None:
         obs_frames.append(obs)
         # Integer upscale, so the panel shows the observation's true resolution
         # rather than an interpolated flattery of it.
-        scale = scene.cfg.scene_image_size // obs.shape[0]
-        panel = obs.repeat(scale, axis=0).repeat(scale, axis=1)
-        wide_frames.append(np.concatenate([scene.render("scene"), panel], axis=1))
+        panel = label(obs.repeat(scale, axis=0).repeat(scale, axis=1), "OBSERVATION  (224x224)")
+        scene_panel = label(scene.render("scene"), "SCENE  (not an observation)")
+        wide_frames.append(np.concatenate([scene_panel, panel, goal_panel], axis=1))
 
     capture()
     rng = np.random.default_rng(args.seed)

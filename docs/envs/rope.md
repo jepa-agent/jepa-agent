@@ -61,15 +61,27 @@ the rope length:
 
 | | DINO-WM (FleX units) | here (metres) |
 |---|---|---|
-| rope length | 2.5 | 0.32 |
-| action box | ±4 (8 × 8) | x ∈ [0.33, 0.72], y ∈ [−0.26, 0.26] |
+| rope length | 2.5 | 0.26 |
+| action box | ±4 (8 × 8) | x ∈ [0.32, 0.72], y ∈ [−0.34, 0.34] |
 | start clearance from rope | 0.2 | 0.035 |
 | sweep overshoot past the rope | 1.0 | 0.13 |
 | frame size | 224² | 224² |
 | primitives per episode | 20 | 20 (a dataset convention, not an env constant — the episode layer sets the horizon) |
 
-Both workspace spans must exceed `rope_length`, or a rope laid along the short
-axis cannot be placed inside the box at all (pinned by a test).
+The box was measured, not guessed: sweeping the tool tip across the table and
+reading back its tracking error puts the FR3's usable planar region at x ≥ 0.32
+(nearer the base the arm folds on itself) and radius ≤ ~0.80 m — the far corner
+(0.72, 0.34) is 0.796 and tracks to 3 mm, while (0.78, 0.30) is 0.836 and misses
+by 26 mm.
+
+Both spans must exceed `rope_length` *plus* `ROPE_PLACEMENT_MARGIN` at each end
+(pinned by a test). Bare fitting is not enough: actions are aimed through the
+rope from a start point beside it, so the tool needs somewhere to stand on every
+side. A rope hard against the boundary can only be approached from one side, and
+every push then drives it further out until no valid action exists — random
+rollouts ratchet it into a corner and stall. Sampled starts and goals keep the
+margin; a rope can still be *pushed* to the boundary later, which is a real state
+this env can reach.
 
 ## Action semantics
 
@@ -128,7 +140,24 @@ as the same shape in the 224² frame. Like every success constant in this repo i
 is a science constant (`SUCCESS_CHAMFER_M`, pinned by `TestSuccessCriterion`);
 planning success rates are only comparable across runs that share it.
 
-## Goals
+## Goals, and where they are
+
+A goal is **not drawn into the observation**. It is a rope state, and it reaches
+the two consumers by two different routes:
+
+- **The env** gets the privileged `state_g` and scores it: `evaluate(state, task)`
+  is Chamfer distance to that state. Nothing is rendered.
+- **The agent** is shown a *goal image*: `planning.tasks.from_random_state` calls
+  `env.reset(seed, state_g)` and keeps the frame the env emits as an `ObsGoal`.
+  So the goal is a second image of the same scene, with the rope in the target
+  configuration and the arm at home — exactly the DINO-WM convention.
+
+That round trip is only sound because restoring a goal is exact. A goal state
+comes out of `transform_state` and has never been through the simulator, so it
+exercises the restore path harder than a recorded state does; a test covers it.
+
+`scripts/render_rope_rollout.py` renders that goal frame as the video's third
+panel, which is the quickest way to see what a given episode is aiming at.
 
 `sample_random_goal_state` rigidly moves the start rope — yaw `U(0, 90°)` about
 its own centroid plus an in-plane offset — and never re-simulates it, so a goal
@@ -138,17 +167,37 @@ point clouds to poses so the result is a *restorable* state. A goal that lands
 partly off the table is slid back inside the workspace rather than resampled, so
 goal sampling always terminates.
 
+Note what this makes the task: since starts are straight ropes and goals are
+rigid motions of them, a `random_state` goal is always a *straight rope,
+relocated* — the task is to translate and rotate the rope, never to bend it into
+a named shape. That is upstream's rope task as written. Goals that are genuinely
+bent come from the task sources that replay recorded trajectories (`dset`,
+`segments`), where `state_g` is a rope configuration some earlier push produced.
+
 ## Reproducibility
 
 Two different things, and only one of them holds.
 
 **State restore is exact.** `reset(seed, state)` reproduces the state vector
-bitwise, including after an arbitrary number of pushes (pinned by a test). This
-needs more than writing `body_q`: VBD is position-based and caches `body_q_prev`,
-contact multipliers and a coupling snapshot from the previous step, so a restore
-that only moved the bodies read as motion over one `dt` — measured 1.2 m of rope
-launch on the very next frame, diverging to 13 m within ten. The scene calls
-`solver.reset(state)`, Newton's documented hook for exactly this.
+bitwise, including after an arbitrary number of pushes, and including for a
+synthetic state no simulator produced (pinned by tests). Two things are needed,
+and each was a bug first:
+
+- VBD is position-based and caches `body_q_prev`, contact multipliers and a
+  coupling snapshot from the previous step, so a restore that only moved the
+  bodies read as motion over one `dt` — 1.2 m of rope launch on the very next
+  frame, diverging to 13 m within ten. The scene calls `solver.reset(state)`,
+  Newton's documented hook for resetting environments, and follows it with
+  `CollisionPipeline.reset_contact_matching()` to drop contact correspondence
+  across the discontinuity.
+- That reset must be passed **`flags=0`**. Its default resets every state
+  quantity, and a `BODY_Q` reset means *copy `model.body_q`* — the build pose —
+  not "keep what was just authored". With the default it silently discarded the
+  restored poses, so every episode began at the straight build rope and
+  `sample_random_start_state` had no effect at all. It also made the obvious
+  restore test pass vacuously, since "the start" was the build pose too; the
+  test suite now asserts that sampled starts differ from the build pose and
+  from each other.
 
 **Rollouts are not bitwise reproducible.** Replaying identical actions from a
 bitwise-identical restore gives rope states differing by ~2–3 mm after one push
@@ -158,6 +207,34 @@ associative); the growth is chaos — contact-rich deformable dynamics amplify i
 This is a property of the simulator, not of the wrapper, and it rules out the
 bitwise expert-replay test that pins the ManiSkill port. Compare rollouts
 statistically, not exactly.
+
+## Settling and creep
+
+Two different settles, with different jobs:
+
+- `start_settle_frames` (60, used by `sample_random_start_state`) is not
+  optional. A start is placed by rigidly transforming the model's build pose,
+  which is not an equilibrium: simulating it moves the rope ~1.4 cm (0.8 cm of
+  Chamfer) over the first few frames. Without settling, every episode would open
+  with a visible lurch no action caused.
+- `settle_frames_on_reset` (0) governs *restoring* a state, and is zero so that
+  a restore stays bit-exact. Raise it only when restoring a state that has not
+  been through the simulator and whose exactness you do not need.
+
+The rope does not come fully to rest. After the initial settle converges (~10
+frames) it creeps slowly and indefinitely — of the order of 0.1–10 mm of Chamfer
+over 20 parked frames, seed-dependent, and growing over hundreds. It is below the
+2 cm success threshold but not negligible against it, and it is a small amount of
+dynamics a world model cannot attribute to any action. The restore itself adds
+nothing on top: settling from a restored state matches settling from the same
+state with no intervening push, which is what the restore test asserts (as a
+*difference* between two settles, not an absolute bound, so it tests the restore
+rather than the creep).
+
+Drift is measured in Chamfer over positions, never as a max-difference on the raw
+state vector: rod segments are round capsules that twist freely about their own
+axis, so a quaternion difference can be near its maximum while the rope has not
+moved at all. That distinction is easy to get wrong and looks like an explosion.
 
 ## Performance
 

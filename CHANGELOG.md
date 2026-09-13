@@ -21,7 +21,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   This lifts the roadmap's descoping of the deformable env, which was blocked on
   an unmaintained custom FleX build.
 - `scripts/render_rope_rollout.py`: renders a rollout of random push actions to
-  mp4, side by side with the env's own observation stream.
+  mp4 as three labelled panels — a wide scene view, the env's own 224² observation,
+  and the goal (the env rendered at `state_g`, which is how
+  `planning.tasks.from_random_state` builds the `ObsGoal` an agent is shown).
 
 ### Changed
 

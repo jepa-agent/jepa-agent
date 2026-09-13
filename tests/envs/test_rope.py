@@ -12,6 +12,7 @@ import pytest
 
 from jepa_agent.envs.rope import state as rs
 from jepa_agent.envs.rope.config import (
+    ROPE_PLACEMENT_MARGIN,
     START_CLEARANCE,
     WORKSPACE_X,
     WORKSPACE_Y,
@@ -20,7 +21,7 @@ from jepa_agent.envs.rope.config import (
 from jepa_agent.envs.rope.wrapper import RopeAgentEnv
 
 
-def straight_rope(n=20, y=0.0, z=0.008, x0=0.37, x1=0.69):
+def straight_rope(n=20, y=0.0, z=0.008, x0=0.40, x1=0.66):
     """A straight resting rope as a state vector, identity orientations."""
     poses = np.zeros((n, rs.STATE_STRIDE), dtype=np.float32)
     poses[:, 0] = np.linspace(x0, x1, n)
@@ -98,6 +99,15 @@ class TestGoalTransform:
         norms = np.linalg.norm(rs.unpack(rotated)[:, 3:], axis=1)
         np.testing.assert_allclose(norms, 1.0, atol=1e-6)
 
+    def test_goals_differ_from_the_start_and_vary_by_seed(self):
+        """A goal equal to the start, or constant across seeds, is a silent no-op."""
+        env = RopeAgentEnv()
+        start = straight_rope()
+        goals = [env.sample_random_goal_state(seed, start) for seed in range(6)]
+        for goal in goals:
+            assert rs.chamfer_distance(rs.positions(goal), rs.positions(start)) > 1e-3
+        assert not any(np.array_equal(goals[0], other) for other in goals[1:])
+
     def test_height_is_untouched(self):
         state = straight_rope()
         moved = rs.transform_state(state, 1.4, (0.07, 0.02))
@@ -107,14 +117,26 @@ class TestGoalTransform:
 class TestActionSampling:
     """Ported from DINO-WM's ``sample_deform_actions``; see docs/envs/rope.md."""
 
-    def test_endpoints_stay_in_the_workspace(self):
+    @pytest.mark.parametrize(
+        ("y", "label"),
+        [(0.0, "centred"), (0.32, "at the boundary"), (0.45, "pushed outside the box")],
+    )
+    def test_endpoints_stay_in_the_workspace(self, y, label):
+        """Including when the rope has been pushed out of reach.
+
+        Random pushes ratchet the rope outwards, and once no valid start clears it
+        the sampler takes its degenerate fallback. That fallback swept through the
+        rope's raw centroid, so for an escaped rope it returned an out-of-bounds
+        action that the wrapper then silently clamped into a different push. A
+        centred rope never reaches that branch, which is why it went unnoticed.
+        """
         rng = np.random.default_rng(0)
-        state = straight_rope()
+        state = straight_rope(y=y)
         actions = np.stack([rs.sample_push_action(rng, state) for _ in range(200)])
-        assert (actions[:, [0, 2]] >= WORKSPACE_X[0]).all()
-        assert (actions[:, [0, 2]] <= WORKSPACE_X[1]).all()
-        assert (actions[:, [1, 3]] >= WORKSPACE_Y[0]).all()
-        assert (actions[:, [1, 3]] <= WORKSPACE_Y[1]).all()
+        assert (actions[:, [0, 2]] >= WORKSPACE_X[0]).all(), label
+        assert (actions[:, [0, 2]] <= WORKSPACE_X[1]).all(), label
+        assert (actions[:, [1, 3]] >= WORKSPACE_Y[0]).all(), label
+        assert (actions[:, [1, 3]] <= WORKSPACE_Y[1]).all(), label
 
     def test_start_clears_the_rope(self):
         rng = np.random.default_rng(1)
@@ -164,11 +186,13 @@ class TestActionSampling:
 
 
 class TestConstruction:
-    def test_rope_fits_inside_the_workspace(self):
-        """Both spans must exceed the rope, or it cannot be placed at any yaw."""
+    def test_rope_fits_with_approach_room_on_every_side(self):
+        """Both spans must exceed the rope plus a margin at each end, or a rope at
+        that yaw can only ever be approached from one side."""
         length = RopeSceneConfig().rope_length
-        assert WORKSPACE_X[1] - WORKSPACE_X[0] > length
-        assert WORKSPACE_Y[1] - WORKSPACE_Y[0] > length
+        needed = length + 2 * ROPE_PLACEMENT_MARGIN
+        assert WORKSPACE_X[1] - WORKSPACE_X[0] > needed
+        assert WORKSPACE_Y[1] - WORKSPACE_Y[0] > needed
 
     def test_unknown_knob_is_rejected_eagerly(self):
         with pytest.raises(TypeError):
@@ -233,6 +257,23 @@ def test_start_state_is_a_resting_rope_in_the_workspace(rope_env):
 
 @pytest.mark.gpu
 @pytest.mark.env
+def test_start_states_are_actually_randomized(rope_env):
+    """Guards the failure mode that made the restore test below vacuous.
+
+    ``solver.reset``'s default flags reset BODY_Q by *copying ``model.body_q``*,
+    so a reset that passed them silently discarded the authored poses and every
+    episode began at the straight build rope. Restoring "the start" was then
+    trivially exact, because the start was the build pose too.
+    """
+    build = rope_env.scene.rope_state()  # the fixture leaves the scene at build pose
+    first = rope_env.sample_random_start_state(1)
+    second = rope_env.sample_random_start_state(2)
+    assert rs.chamfer_distance(rs.positions(first), rs.positions(build)) > 1e-2
+    assert rs.chamfer_distance(rs.positions(first), rs.positions(second)) > 1e-2
+
+
+@pytest.mark.gpu
+@pytest.mark.env
 def test_reset_restores_the_state_exactly(rope_env):
     """Restore must be exact: the scene reset writes the poses and clears the
     solvers' cached previous step (docs/envs/rope.md)."""
@@ -242,6 +283,48 @@ def test_reset_restores_the_state_exactly(rope_env):
     rope_env.step(rs.sample_push_action(np.random.default_rng(0), start)[None])
     _, second = rope_env.reset(1, start)
     np.testing.assert_array_equal(second, start)
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_reset_restores_a_never_simulated_state(rope_env):
+    """The goal-image path: planning renders a goal by resetting to ``state_g``,
+    which ``transform_state`` built and no simulator has ever produced."""
+    start = rope_env.sample_random_start_state(4)
+    goal = rope_env.sample_random_goal_state(4, start)
+    obs, restored = rope_env.reset(4, goal)
+    np.testing.assert_array_equal(restored, goal)
+    assert obs["visual"].shape == (224, 224, 3)
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_restore_leaves_no_residue(rope_env):
+    """An intervening push must leave nothing behind in the solvers.
+
+    Stated as a *difference* between two settles rather than an absolute drift
+    bound, because the rope creeps slowly on its own (docs/envs/rope.md) and an
+    absolute bound would be testing the creep rather than the restore. Without
+    the history clear the rope left at 1.2 m on the frame after a restore, so
+    the two settles would diverge enormously.
+
+    Measured in Chamfer, not on the raw state vector: rod segments are round, so
+    they twist freely about their own axis, and a quaternion difference can be
+    large while the rope has not moved at all.
+    """
+    start = rope_env.sample_random_start_state(6)
+
+    rope_env.reset(6, start)
+    rope_env.scene.settle(20)
+    undisturbed = rs.positions(rope_env.scene.rope_state())
+
+    rope_env.step(rs.sample_push_action(np.random.default_rng(1), start)[None])
+    rope_env.reset(6, start)
+    rope_env.scene.settle(20)
+    after_push = rs.positions(rope_env.scene.rope_state())
+
+    residue = rs.chamfer_distance(undisturbed, after_push)
+    assert residue < 1e-3, f"restore left {residue:.3e} m of residue from the push"
 
 
 @pytest.mark.gpu

@@ -46,7 +46,7 @@ class RopeSceneConfig:
     """
 
     # -- rope ---------------------------------------------------------------
-    rope_length: float = 0.32
+    rope_length: float = 0.26
     rope_segments: int = 20
     rope_radius: float = 0.008
     rope_density: float = 100.0
@@ -120,18 +120,23 @@ class RopeSceneConfig:
         return 1.0 / float(self.fps)
 
 
-WORKSPACE_X = (0.33, 0.72)
-WORKSPACE_Y = (-0.26, 0.26)
+WORKSPACE_X = (0.32, 0.72)
+WORKSPACE_Y = (-0.34, 0.34)
 """Reachable table region [m] for the tool tip: both endpoints of a push action
 are clamped here. Chosen inside the Franka FR3's comfortable radial reach so IK
 never saturates the joint limits mid-sweep.
 
 This is where DINO-WM's PyFlex ``action_space: 4`` goes. That number is in FleX
 units, not metres, and its box is 8x8 around a 2.5-long rope — about 3x the rope
-length per side. The metric box here is 0.39 x 0.52 m around a 0.32 m rope,
-tighter because a real arm's reach, not a simulator's world size, is the limit.
+length per side. The metric box here is 0.40 x 0.68 m around a 0.26 m rope, tighter because a
+real arm's reach, not a simulator's world size, is the limit. The bounds were
+measured, not guessed: commanding the tool tip across the table and reading back
+its tracking error puts the FR3's usable planar region at x >= 0.32 (nearer the
+base the arm folds) and radius <= ~0.80 m; the far corner (0.72, 0.34) is 0.796.
+
 Both spans must exceed ``rope_length``, or a rope laid along the short axis
-cannot be placed inside the box at all.
+cannot be placed inside the box at all. Comfortably exceed it, in fact — see
+``ROPE_PLACEMENT_MARGIN``.
 """
 
 START_CLEARANCE = 0.035
@@ -146,3 +151,15 @@ PUSH_OVERSHOOT = 0.13
 """How far [m] past the aimed-at rope segment a sweep ends (DINO-WM's 1.0 FleX
 units). The sweep is aimed *through* the rope, which is what makes uniformly
 random actions actually move it."""
+
+
+ROPE_PLACEMENT_MARGIN = 0.05
+"""How far inside the action box [m] a sampled start or goal rope must stay.
+
+Actions are aimed *through* the rope from a start point beside it, so the tool
+needs somewhere to stand on every side. A rope placed hard against the boundary
+can only be approached from one side, and every push then drives it further out
+until no valid action exists at all — random rollouts ratchet the rope into a
+corner and stall. The margin reserves approach room; it does not prevent the rope
+being *pushed* to the boundary later, which is a real state this env can reach.
+"""

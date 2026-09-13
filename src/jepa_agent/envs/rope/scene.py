@@ -522,11 +522,20 @@ class RopeScene:
 
         # A restore teleports both the arm (from wherever the last push left it)
         # and the rope. VBD is position-based and caches ``body_q_prev``, contact
-        # multipliers, and a coupling snapshot from the previous step, so without
-        # this the teleport is read as motion over one dt: measured 1.2 m of rope
-        # launch on the very next frame, diverging to metres within ten. Newton
-        # exposes exactly this hook for resetting environments.
-        self.solver.reset(self.state_0)
+        # multipliers and a coupling snapshot from the previous step, so without
+        # clearing them the teleport reads as motion over one dt: measured 1.2 m
+        # of rope launch on the very next frame, diverging to metres within ten.
+        #
+        # ``flags=0`` is load-bearing. The default (``flags=None``) resets every
+        # state quantity, and BODY_Q resets mean "copy ``model.body_q``" — the
+        # build pose — not "restore what was just authored", so a default reset
+        # silently discards the poses written above and every episode starts from
+        # the straight build rope. With ``flags=0`` the solver clears its history
+        # only and rebaselines from the pose it is given at the next step.
+        self.solver.reset(self.state_0, flags=0)
+        # The pose moved discontinuously, so frame-to-frame contact correspondence
+        # from before the restore is meaningless; the pipeline owns that history.
+        self.collision_pipeline.reset_contact_matching()
 
     def _home_arm(self) -> None:
         """Put both state buffers at the model's build pose and park IK there."""

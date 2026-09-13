@@ -159,8 +159,11 @@ def sample_push_action(
         if np.all(end >= low) and np.all(end <= high):
             return np.concatenate([start, end]).astype(np.float32)
 
-    # Degenerate fallback: sweep the workspace diagonal through the rope centroid.
-    centre = cloud.mean(axis=0)
+    # Degenerate fallback: sweep the full x-range through the rope's centroid.
+    # The centroid is clipped into the box first — the rope can be pushed outside
+    # the tool's reach, and an unclipped centroid would make this return an
+    # action the caller has to clamp (silently turning it into a different push).
+    centre = np.clip(cloud.mean(axis=0), low, high)
     start = np.array([low[0], centre[1]])
     end = np.array([high[0], centre[1]])
     return np.concatenate([start, end]).astype(np.float32)
