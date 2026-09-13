@@ -28,13 +28,24 @@ FRANKA_HOME = (
 HAND_TO_FINGERTIP = 0.1034
 """Distance [m] from the ``fr3_hand`` body frame to the fingertips, along local +Z."""
 
-CONTACT_KE = 1.0e3
-CONTACT_KD = 1.0e-1
-"""Contact stiffness/damping shared by the rope, the tool and the table.
+CONTACT_KE = 6.0e4
+CONTACT_KD = 1.5e1
+CONTACT_MU = 0.9
+CONTACT_MARGIN = 0.001
+CONTACT_GAP = 0.002
+RIGID_GAP = 0.005
+"""Contact material shared by the rope, the tool and the table.
 
-From Newton's Franka-cable example (IsaacLab-derived). A rope this thin needs the
-soft contact model; stiffer values ring and eject segments.
+From Newton's ``example_mujoco_franka_vbd_cable_admm_solver``, which tunes these
+for exactly this arrangement (a Franka pushing a segmented payload under ADMM
+coupling). Two orders of magnitude stiffer than the softer settings its
+proxy-coupled sibling uses, because ADMM resolves robot-payload contact as real
+rigid contact from the model's collision pairs rather than through a lagged
+deformable proxy.
 """
+
+ROPE_MODELS = ("xpbd_chain", "vbd_cable")
+"""The two ways this env can model the rope; see :attr:`RopeSceneConfig.rope_model`."""
 
 
 @dataclass(frozen=True)
@@ -46,14 +57,68 @@ class RopeSceneConfig:
     """
 
     # -- rope ---------------------------------------------------------------
+    rope_model: str = "xpbd_chain"
+    """Which rope model to simulate — ``"xpbd_chain"`` or ``"vbd_cable"``.
+
+    Both discretize the rope into :attr:`rope_segments` capsule bodies and so
+    share one state layout, one metric and one action space; they differ in what
+    holds the capsules together and which solver advances them.
+
+    - ``"xpbd_chain"`` (default): rigid links joined by ball joints, solved by
+      :class:`newton.solvers.SolverXPBD`. Inextensible and robust — a rope that
+      cannot stretch is the right idealisation for planar pushing, and XPBD
+      handles the rigid-rigid contact ADMM hands it directly.
+    - ``"vbd_cable"``: a Cosserat rod (:class:`newton.Rod`) solved by
+      :class:`newton.solvers.SolverVBD`, with real stretch/bend/twist stiffness.
+      Richer and physically closer to a real cable, at more cost and more
+      parameters to get wrong.
+
+    Newton's own Franka-payload example makes the same call — XPBD chain by
+    default, VBD cable kept "as an alternate mode for A/B testing".
+    """
+
     rope_length: float = 0.26
-    rope_segments: int = 20
+    rope_segments: int = 12
+    """Capsule bodies in the rope, for either model.
+
+    Bounded above by capsule geometry, not by taste: a chain link's capsule
+    half-height is ``segment_length / 2 - radius``, so segments shorter than
+    ``2 * rope_radius`` degenerate to spheres. At 0.26 m and radius 0.008 that
+    caps useful counts near 12 (the reference example runs a segment length of
+    ~3.2x its radius).
+    """
     rope_radius: float = 0.008
-    rope_density: float = 100.0
-    stretch_stiffness: float = 1.0e2
-    bend_stiffness: float = 4.0e-4
-    """Bending stiffness [N.m^2]. The analogue of DINO-WM's ``stiffness: 0.8``
-    knob; larger values give a stiffer, straighter rope."""
+
+    # -- vbd_cable only -----------------------------------------------------
+    cable_density: float = 1400.0
+    cable_stretch_stiffness: float = 2.0e5
+    cable_stretch_damping: float = 2.0e-2
+    cable_bend_stiffness: float = 1.0e-3
+    """Bending stiffness [N.m^2] of the Cosserat rod: the analogue of DINO-WM's
+    ``stiffness: 0.8`` knob. Larger values give a stiffer, straighter rope.
+
+    Far below the reference example's 0.08, which is tuned for a 0.42 m payload of
+    radius 0.012 that is meant to hold its shape while being carried. At this
+    rope's scale 0.08 behaves like a rigid stick: it slides and rotates under a
+    push but does not visibly bend, which defeats the point of a deformable env.
+    """
+    cable_bend_damping_ratio: float = 2.0e-2
+    """Bend damping as a fraction of :attr:`cable_bend_stiffness`."""
+
+    # -- xpbd_chain only ----------------------------------------------------
+    chain_density: float = 900.0
+    chain_joint_friction: float = 0.02
+    chain_capsule_overlap: float = 0.5
+    """How far each link's capsule extends past its segment, in radii.
+
+    At 0 the capsules exactly abut and the rope renders as a string of separate
+    beads; overlapping them makes one continuous tube. Kept well under 1 because
+    capsule inertia is computed from its own volume, so overlap inflates the
+    rope's mass.
+    """
+    """Ball-joint friction between links. This is the chain's only bending
+    resistance — with none, the rope is a limp string that keeps whatever shape
+    it is pushed into."""
 
     # -- placement ----------------------------------------------------------
     rope_center: tuple[float, float] = (0.50, 0.0)
@@ -66,7 +131,7 @@ class RopeSceneConfig:
 
     # -- control ------------------------------------------------------------
     fps: int = 60
-    substeps: int = 10
+    substeps: int = 16
     eef_speed: float = 0.25
     """Tool-tip speed [m/s] along the push waypoints."""
     hover_height: float = 0.12
@@ -79,8 +144,18 @@ class RopeSceneConfig:
     is taken with the rope at rest (DINO-WM's episodes are quasi-static)."""
 
     # -- solvers ------------------------------------------------------------
-    vbd_iterations: int = 20
-    mujoco_iterations: int = 100
+    vbd_iterations: int = 8
+    xpbd_iterations: int = 16
+    xpbd_joint_linear_relaxation: float = 0.9
+    xpbd_joint_angular_relaxation: float = 0.5
+    admm_iterations: int = 5
+    admm_rho: float = 200.0
+    """ADMM penalty parameter."""
+    admm_gamma: float = 0.001
+    """ADMM proximal metric scale."""
+    admm_baumgarte: float = 0.5
+    """Fraction of position error corrected per ADMM solve."""
+    mujoco_iterations: int = 12
     mujoco_ls_iterations: int = 50
     ik_iterations: int = 24
     use_cuda_graph: bool = True
@@ -114,6 +189,12 @@ class RopeSceneConfig:
     scene_camera_target: tuple[float, float, float] = (0.40, 0.0, 0.25)
     scene_camera_fov: float = 45.0
     """Wide camera for videos only: far enough back to keep the whole arm in frame."""
+
+    def __post_init__(self) -> None:
+        if self.rope_model not in ROPE_MODELS:
+            raise ValueError(
+                f"unknown rope_model {self.rope_model!r}; expected one of {ROPE_MODELS}"
+            )
 
     @property
     def frame_dt(self) -> float:

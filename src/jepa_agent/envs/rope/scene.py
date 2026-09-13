@@ -51,17 +51,24 @@ import newton.utils
 import numpy as np
 import warp as wp
 from newton.sensors import SensorTiledCamera
-from newton.solvers import SolverMuJoCo, SolverVBD
-from newton.solvers.experimental.coupled import SolverCoupled, SolverCoupledProxy
+from newton.solvers import SolverMuJoCo, SolverVBD, SolverXPBD
+from newton.solvers.experimental.coupled import SolverCoupled, SolverCoupledADMM
 
 from jepa_agent.envs.rope import state as rope_state_mod
 from jepa_agent.envs.rope.config import (
+    CONTACT_GAP,
     CONTACT_KD,
     CONTACT_KE,
+    CONTACT_MARGIN,
+    CONTACT_MU,
     FRANKA_HOME,
     HAND_TO_FINGERTIP,
+    RIGID_GAP,
     RopeSceneConfig,
 )
+
+ROPE_COLOR = (0.15, 0.35, 0.75)
+"""Rope colour; the tool is red so the two never read as one object."""
 
 
 def _label_index(labels: list[str], suffix: str) -> int:
@@ -199,9 +206,10 @@ class RopeScene:
         # annotated Any at this boundary — the same convention the ManiSkill
         # wrapper uses for its sim handle.
         builder: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
-        builder.rigid_gap = 0.01
+        builder.rigid_gap = RIGID_GAP
         SolverMuJoCo.register_custom_attributes(builder)
-        SolverVBD.register_custom_attributes(builder)
+        if cfg.rope_model == "vbd_cable":
+            SolverVBD.register_custom_attributes(builder)
 
         # --- arm (added first, so its joint coords line up with the IK model's) ---
         self._add_franka(builder)
@@ -236,7 +244,12 @@ class RopeScene:
             radius=cfg.tool_radius,
             half_height=half_tool,
             cfg=newton.ModelBuilder.ShapeConfig(
-                density=1000.0, ke=CONTACT_KE, kd=CONTACT_KD, mu=1.0, margin=0.0, gap=0.01
+                density=1000.0,
+                ke=CONTACT_KE,
+                kd=CONTACT_KD,
+                mu=CONTACT_MU,
+                margin=CONTACT_MARGIN,
+                gap=CONTACT_GAP,
             ),
             color=(0.85, 0.25, 0.2),
             label="push_tool",
@@ -257,43 +270,14 @@ class RopeScene:
             if body in gripper:
                 builder.shape_material_ke[shape] = CONTACT_KE
                 builder.shape_material_kd[shape] = CONTACT_KD
-                builder.shape_material_mu[shape] = 1.0
+                builder.shape_material_mu[shape] = CONTACT_MU
 
-        # --- rope ---
+        # --- rope (either model; both yield rope_segments capsule bodies) ---
         rope_body_start = builder.body_count
         rope_joint_start = builder.joint_count
         rope_shape_start = builder.shape_count
-        direction = np.array([math.cos(cfg.rope_yaw), math.sin(cfg.rope_yaw), 0.0])
-        centre = np.array(
-            [cfg.rope_center[0], cfg.rope_center[1], cfg.table_height + cfg.rope_radius]
-        )
-        start = centre - 0.5 * cfg.rope_length * direction
-        rod = newton.Rod.create_straight(
-            start=wp.vec3(*start.tolist()),
-            direction=wp.vec3(*direction.tolist()),
-            length=cfg.rope_length,
-            segment_count=cfg.rope_segments,
-            twist_total=0.0,
-            radius=cfg.rope_radius,
-        )
-        builder.add_rod(
-            rod=rod,
-            body_frame_origin="com",
-            cfg=newton.ModelBuilder.ShapeConfig(
-                density=cfg.rope_density,
-                ke=CONTACT_KE,
-                kd=CONTACT_KD,
-                mu=1.0,
-                margin=0.0,
-                gap=0.01,
-            ),
-            stretch_stiffness=cfg.stretch_stiffness,
-            stretch_damping=1.0e-1,
-            bend_stiffness=cfg.bend_stiffness,
-            bend_damping=2.0e-3 * cfg.bend_stiffness,
-            color=(0.15, 0.35, 0.75),
-            label="rope",
-        )
+        emit = {"vbd_cable": self._emit_vbd_cable, "xpbd_chain": self._emit_xpbd_chain}
+        emit[cfg.rope_model](builder)
         self.rope_bodies = list(range(rope_body_start, builder.body_count))
         self.rope_joints = list(range(rope_joint_start, builder.joint_count))
         self.rope_shapes = list(range(rope_shape_start, builder.shape_count))
@@ -303,7 +287,11 @@ class RopeScene:
             builder.add_ground_plane(
                 height=cfg.table_height,
                 cfg=newton.ModelBuilder.ShapeConfig(
-                    ke=CONTACT_KE, kd=CONTACT_KD, mu=1.0, margin=0.0, gap=0.01
+                    ke=CONTACT_KE,
+                    kd=CONTACT_KD,
+                    mu=CONTACT_MU,
+                    margin=CONTACT_MARGIN,
+                    gap=CONTACT_GAP,
                 ),
                 # Newton's default ground is near-black (0.125, 0.125, 0.15), which
                 # renders the rope as a bright line floating in a void. A light,
@@ -321,35 +309,148 @@ class RopeScene:
         self.state_0: Any = self.model.state()
         self.state_1: Any = self.model.state()
 
-    def _ground_pairs(self) -> Any:
-        """Shape pairs the main pipeline handles: everything dynamic against the table.
+    def _rope_shape_cfg(self, density: float) -> Any:
+        return newton.ModelBuilder.ShapeConfig(
+            density=density,
+            ke=CONTACT_KE,
+            kd=CONTACT_KD,
+            mu=CONTACT_MU,
+            margin=CONTACT_MARGIN,
+            gap=CONTACT_GAP,
+        )
 
-        Tool-vs-rope contact is *not* here — it is produced by the proxy coupling's
-        own pipeline, which is what lets the VBD rope feel the MuJoCo arm.
+    def _rope_axis(self) -> tuple[np.ndarray, np.ndarray]:
+        """Start point and unit direction of the straight build rope."""
+        cfg = self.cfg
+        direction = np.array([math.cos(cfg.rope_yaw), math.sin(cfg.rope_yaw), 0.0])
+        centre = np.array(
+            [cfg.rope_center[0], cfg.rope_center[1], cfg.table_height + cfg.rope_radius]
+        )
+        return centre - 0.5 * cfg.rope_length * direction, direction
+
+    def _emit_vbd_cable(self, builder: Any) -> None:
+        """The rope as a Cosserat rod: real stretch, bend and twist stiffness."""
+        cfg = self.cfg
+        start, direction = self._rope_axis()
+        rod = newton.Rod.create_straight(
+            start=wp.vec3(*start.tolist()),
+            direction=wp.vec3(*direction.tolist()),
+            length=cfg.rope_length,
+            segment_count=cfg.rope_segments,
+            twist_total=0.0,
+            radius=cfg.rope_radius,
+        )
+        builder.add_rod(
+            rod=rod,
+            # "com", not the reference's "start": the chain's link frames sit at
+            # link centres, and both models must mean the same thing by a state
+            # entry for the A/B comparison (and one Chamfer metric) to be honest.
+            body_frame_origin="com",
+            cfg=self._rope_shape_cfg(cfg.cable_density),
+            stretch_stiffness=cfg.cable_stretch_stiffness,
+            stretch_damping=cfg.cable_stretch_damping,
+            bend_stiffness=cfg.cable_bend_stiffness,
+            bend_damping=cfg.cable_bend_damping_ratio * cfg.cable_bend_stiffness,
+            color=ROPE_COLOR,
+            label="vbd_cable",
+        )
+
+    def _emit_xpbd_chain(self, builder: Any) -> None:
+        """The rope as rigid capsule links joined by ball joints.
+
+        Inextensible by construction, which is the right idealisation for planar
+        pushing and much harder to blow up than a stiff rod. The ball joints'
+        ``friction`` is the chain's only bending resistance.
         """
-        dynamic = set(self.franka_shapes) | set(self.rope_shapes)
-        ground = set(self.ground_shapes)
-        pairs = [
-            (int(a), int(b))
-            for a, b in self.model.shape_contact_pairs.numpy()
-            if ({int(a), int(b)} & dynamic) and ({int(a), int(b)} & ground)
-        ]
-        if not pairs:
-            raise RuntimeError("no arm/rope-to-table contact pairs were generated")
-        return wp.array(np.asarray(pairs, dtype=np.int32), dtype=wp.vec2i, device=self.device)
+        cfg = self.cfg
+        start, direction = self._rope_axis()
+        segment_length = cfg.rope_length / cfg.rope_segments
+        half_segment = 0.5 * segment_length
+        # Capsules abut end-to-end at ``half_segment - radius``; extend them by
+        # ``chain_capsule_overlap`` radii so the rope reads as one tube rather
+        # than a string of beads. Guard the degenerate case, where a segment
+        # shorter than its own diameter would give a negative height.
+        half_height = max(
+            0.25 * cfg.rope_radius,
+            half_segment - (1.0 - cfg.chain_capsule_overlap) * cfg.rope_radius,
+        )
+        # Newton capsules run along local +Z; rotate so they lie along the chain.
+        capsule_rot = wp.quat_from_axis_angle(wp.vec3(0.0, 1.0, 0.0), 0.5 * math.pi)
+        shape_cfg = self._rope_shape_cfg(cfg.chain_density)
+
+        bodies: list[int] = []
+        joints: list[int] = []
+        for segment in range(cfg.rope_segments):
+            centre = start + direction * ((segment + 0.5) * segment_length)
+            body = builder.add_link(
+                xform=wp.transform(wp.vec3(*centre.tolist()), _identity_quat()),
+                label=f"rope_link_{segment}",
+            )
+            builder.add_shape_capsule(
+                body,
+                xform=wp.transform(wp.vec3(0.0, 0.0, 0.0), capsule_rot),
+                radius=cfg.rope_radius,
+                half_height=half_height,
+                cfg=shape_cfg,
+                color=ROPE_COLOR,
+                label=f"rope_capsule_{segment}",
+            )
+            bodies.append(body)
+            if segment == 0:
+                joints.append(builder.add_joint_free(child=body, label="rope_root"))
+                continue
+            joints.append(
+                builder.add_joint_ball(
+                    parent=bodies[segment - 1],
+                    child=body,
+                    friction=cfg.chain_joint_friction,
+                    parent_xform=wp.transform(wp.vec3(half_segment, 0.0, 0.0), _identity_quat()),
+                    child_xform=wp.transform(wp.vec3(-half_segment, 0.0, 0.0), _identity_quat()),
+                    # Neighbours always overlap; without this they fight each other.
+                    collision_filter_parent=True,
+                    label=f"rope_joint_{segment - 1}_{segment}",
+                )
+            )
+        builder.add_articulation(joints, label="rope_chain")
+
+    def _rope_solver(self) -> Any:
+        """Factory for the solver that advances the rope, chosen by ``rope_model``."""
+        cfg = self.cfg
+        if cfg.rope_model == "vbd_cable":
+            return lambda model: SolverVBD(
+                model=model,
+                iterations=cfg.vbd_iterations,
+                rigid_compliant_alm=True,
+                rigid_contact_history=False,
+            )
+        return lambda model: SolverXPBD(
+            model=model,
+            iterations=cfg.xpbd_iterations,
+            joint_linear_relaxation=cfg.xpbd_joint_linear_relaxation,
+            joint_angular_relaxation=cfg.xpbd_joint_angular_relaxation,
+            angular_damping=0.02,
+        )
 
     def _build_solvers(self) -> None:
+        """MuJoCo for the arm, XPBD or VBD for the rope, ADMM between them.
+
+        ADMM rather than proxy coupling: it resolves robot-rope contact as real
+        rigid contact drawn from the model's own collision pairs, so one coupling
+        path serves both rope models. Proxy coupling instead exposes the gripper
+        to the rope's solver as a virtual body, which only makes sense when that
+        solver is a deformable one.
+        """
         cfg = self.cfg
-        self.solver: Any = SolverCoupledProxy(
+        rope_entry = "vbd" if cfg.rope_model == "vbd_cable" else "xpbd"
+        self.solver: Any = SolverCoupledADMM(
             model=self.model,
             entries=[
                 SolverCoupled.Entry(
                     name="mjc",
-                    solver=lambda m: SolverMuJoCo(
-                        model=m,
+                    solver=lambda model: SolverMuJoCo(
+                        model=model,
                         solver="newton",
                         integrator="implicitfast",
-                        cone="elliptic",
                         iterations=cfg.mujoco_iterations,
                         ls_iterations=cfg.mujoco_ls_iterations,
                         use_mujoco_contacts=False,
@@ -360,37 +461,27 @@ class RopeScene:
                     joints=self.franka_joints,
                 ),
                 SolverCoupled.Entry(
-                    name="vbd",
-                    solver=lambda m: SolverVBD(
-                        model=m,
-                        iterations=cfg.vbd_iterations,
-                        rigid_compliant_alm=True,
-                        rigid_contact_history=False,
-                    ),
+                    name=rope_entry,
+                    solver=self._rope_solver(),
                     bodies=self.rope_bodies,
                     joints=self.rope_joints,
                 ),
             ],
-            coupling=SolverCoupledProxy.Config(
-                proxies=[
-                    SolverCoupledProxy.Proxy(
-                        source="mjc",
-                        destination="vbd",
-                        bodies=self.gripper_bodies,
-                        mass_scale=1.0,
-                        mode="lagged",
-                        collision_pipeline=lambda model: newton.CollisionPipeline(
-                            model, broad_phase="explicit"
-                        ),
-                        collide_interval=1,
-                    )
+            coupling=SolverCoupledADMM.Config(
+                iterations=cfg.admm_iterations,
+                rho=cfg.admm_rho,
+                gamma=cfg.admm_gamma,
+                baumgarte=cfg.admm_baumgarte,
+                rigid_contact_matching="latest",
+                contact_pairs=[
+                    SolverCoupledADMM.ContactPair(source="mjc", destination=rope_entry),
                 ],
-                iterations=1,
             ),
         )
-        self.collision_pipeline: Any = newton.CollisionPipeline(
-            self.model, broad_phase="explicit", shape_pairs_filtered=self._ground_pairs()
-        )
+        # Unfiltered, unlike the proxy arrangement: ADMM's contact pair reads the
+        # robot-rope pairs out of this pipeline, so filtering it to ground contacts
+        # would leave the rope untouchable.
+        self.collision_pipeline: Any = newton.CollisionPipeline(self.model)
         self.contacts: Any = self.collision_pipeline.contacts()
         self.solver.prepare_contacts(self.contacts)
 

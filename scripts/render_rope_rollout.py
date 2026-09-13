@@ -31,12 +31,19 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from jepa_agent.envs.rope import state as rope_state
+from jepa_agent.envs.rope.config import ROPE_MODELS, RopeSceneConfig
 from jepa_agent.envs.rope.wrapper import RopeAgentEnv
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--rope-model",
+        choices=list(ROPE_MODELS),
+        default=RopeSceneConfig().rope_model,
+        help="Which rope model to simulate.",
+    )
     parser.add_argument("--pushes", type=int, default=8, help="Push primitives to execute.")
     parser.add_argument(
         "--out",
@@ -70,7 +77,7 @@ def main() -> None:
     args = parse_args()
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
-    env = RopeAgentEnv()
+    env = RopeAgentEnv(rope_model=args.rope_model)
     scene = env.scene
     fps = max(1, scene.cfg.fps // args.render_every)
 
@@ -102,7 +109,7 @@ def main() -> None:
         # Integer upscale, so the panel shows the observation's true resolution
         # rather than an interpolated flattery of it.
         panel = label(obs.repeat(scale, axis=0).repeat(scale, axis=1), "OBSERVATION  (224x224)")
-        scene_panel = label(scene.render("scene"), "SCENE  (not an observation)")
+        scene_panel = label(scene.render("scene"), f"SCENE  ({args.rope_model})")
         wide_frames.append(np.concatenate([scene_panel, panel, goal_panel], axis=1))
 
     capture()

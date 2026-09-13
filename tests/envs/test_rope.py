@@ -12,6 +12,8 @@ import pytest
 
 from jepa_agent.envs.rope import state as rs
 from jepa_agent.envs.rope.config import (
+    CONTACT_GAP,
+    ROPE_MODELS,
     ROPE_PLACEMENT_MARGIN,
     START_CLEARANCE,
     WORKSPACE_X,
@@ -194,6 +196,25 @@ class TestConstruction:
         assert WORKSPACE_X[1] - WORKSPACE_X[0] > needed
         assert WORKSPACE_Y[1] - WORKSPACE_Y[0] > needed
 
+    def test_default_rope_model_is_the_xpbd_chain(self):
+        assert RopeSceneConfig().rope_model == "xpbd_chain"
+        assert set(ROPE_MODELS) == {"xpbd_chain", "vbd_cable"}
+
+    def test_unknown_rope_model_is_rejected(self):
+        """Must raise, not fall back: a typo silently giving the other model's
+        physics is the worst possible outcome for an A/B comparison."""
+        for bad in ("xpbd", "cable", "XPBD_CHAIN", ""):
+            with pytest.raises(ValueError, match="unknown rope_model"):
+                RopeAgentEnv(rope_model=bad)
+
+    def test_chain_capsules_overlap(self):
+        """Abutting capsules render as a string of beads rather than a rope."""
+        cfg = RopeSceneConfig()
+        half_segment = 0.5 * cfg.rope_length / cfg.rope_segments
+        half_height = half_segment - (1.0 - cfg.chain_capsule_overlap) * cfg.rope_radius
+        assert half_height > 0.0, "capsule degenerates to a sphere"
+        assert 2 * (half_height + cfg.rope_radius) > 2 * half_segment, "capsules do not overlap"
+
     def test_unknown_knob_is_rejected_eagerly(self):
         with pytest.raises(TypeError):
             RopeAgentEnv(no_such_knob=1.0)
@@ -227,13 +248,19 @@ class TestConstruction:
 # --- sim-backed: needs the envs-rope extra and a CUDA device ----------------
 
 
-@pytest.fixture(scope="module")
-def rope_env():
-    env = RopeAgentEnv()
+@pytest.fixture(scope="module", params=ROPE_MODELS)
+def rope_env(request):
+    """Every sim-backed test runs against both rope models.
+
+    They share a state layout, a metric and an action space, so every behavioural
+    guarantee below has to hold for either — otherwise the ``rope_model`` knob is
+    not really a swappable backend.
+    """
+    env = RopeAgentEnv(rope_model=request.param)
     try:
         env.sample_random_start_state(0)
     except Exception as exc:  # no Newton, no CUDA, or no asset cache on this node
-        pytest.skip(f"Newton rope sim unavailable: {exc}")
+        pytest.skip(f"Newton rope sim unavailable ({request.param}): {exc}")
     yield env
     env.close()
 
@@ -244,6 +271,7 @@ def test_start_state_is_a_resting_rope_in_the_workspace(rope_env):
     state = rope_env.sample_random_start_state(0)
     cloud = rs.positions(state)
     assert state.shape == (rope_env.scene_config.rope_segments * rs.STATE_STRIDE,)
+    assert len(rope_env.scene.rope_bodies) == rope_env.scene_config.rope_segments
     assert np.isfinite(state).all()
     assert (cloud[:, 0] >= WORKSPACE_X[0] - 0.02).all() and (
         cloud[:, 0] <= WORKSPACE_X[1] + 0.02
@@ -251,8 +279,12 @@ def test_start_state_is_a_resting_rope_in_the_workspace(rope_env):
     assert (cloud[:, 1] >= WORKSPACE_Y[0] - 0.02).all() and (
         cloud[:, 1] <= WORKSPACE_Y[1] + 0.02
     ).all()
-    # Resting on the table, at roughly one rope radius above it.
-    np.testing.assert_allclose(cloud[:, 2], rope_env.scene_config.rope_radius, atol=2e-3)
+    # Resting on the table. Segment frames sit one radius above the contact
+    # surface, and contacts engage at CONTACT_GAP, so that is the rest height —
+    # not the radius alone, which this test previously asserted and which passed
+    # only because the discrepancy was exactly its tolerance.
+    rest_height = rope_env.scene_config.rope_radius + CONTACT_GAP
+    np.testing.assert_allclose(cloud[:, 2], rest_height, atol=1e-3)
 
 
 @pytest.mark.gpu
