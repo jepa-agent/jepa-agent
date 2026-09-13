@@ -222,6 +222,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   criterion refer to the same end-of-episode state. `from_dset` keeps its
   fixed `goal_H`-ahead sub-goal.
 
+### Changed
+
+- The cluster launch template (`scripts/torch/env.example.sh`) and
+  `docs/cluster.md` now default MuJoCo rendering to `MUJOCO_GL=egl` (GPU) on
+  GPU nodes, with `osmesa` documented as the CPU-only fallback. osmesa is
+  ~200x slower per frame (1183 vs 5.6 ms per step+render on ogbench maze)
+  and turned a 50-episode MPPI eval into a 3h timeout; the same eval takes
+  7 minutes under EGL. The ogbench wrapper already honored an explicit
+  `MUJOCO_GL`, so no code changed.
+
 ### Fixed
 
 - ManiSkill PushCube uses the controller mmbench2 collected it with:

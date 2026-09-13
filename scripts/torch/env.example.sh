@@ -21,6 +21,9 @@ export DATASET_DIR=/path/to/datasets
 #   bin/micromamba create -p /scratch/$USER/.cache/jemalloc-env -c conda-forge jemalloc
 export SINGULARITYENV_LD_PRELOAD=/scratch/$USER/.cache/jemalloc-env/lib/libjemalloc.so.2
 
-# Headless mujoco rendering (mujoco envs only; the image provides libOSMesa).
-export MUJOCO_GL=osmesa
-export PYOPENGL_PLATFORM=osmesa
+# Headless mujoco rendering (mujoco envs only). On GPU nodes use EGL: it renders
+# on the GPU (~5 ms/frame), while osmesa is software rendering ~200x slower —
+# enough to turn a 50-episode MPPI eval into a multi-hour job. Set osmesa only
+# on CPU-only nodes without a working EGL (the image provides libOSMesa).
+export MUJOCO_GL=egl
+export PYOPENGL_PLATFORM=egl
