@@ -24,10 +24,10 @@ class CEMPlanner(BasePlanner):
         wm,
         objective_fn,
         preprocessor,
-        spec,
+        action_spec,
         wandb_run=None,
     ):
-        super().__init__(wm, objective_fn, preprocessor, spec, wandb_run)
+        super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
         self.horizon_fs_actions = horizon_fs_actions
         self.topk = topk
         self.num_samples = num_samples

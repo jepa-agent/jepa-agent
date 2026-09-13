@@ -6,6 +6,7 @@ torch = pytest.importorskip("torch")
 
 import training_helpers as th  # noqa: E402
 
+from jepa_agent.logging import NullRun, init_wandb  # noqa: E402
 from jepa_agent.models import (  # noqa: E402
     Decoder,
     JEPAWorldModel,
@@ -15,12 +16,7 @@ from jepa_agent.models import (  # noqa: E402
 )
 from jepa_agent.models.objectives import Loss, Objective, PredMSE, ReconMSE  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
-from jepa_agent.planning.planners.base import NullRun  # noqa: E402
-from jepa_agent.training.trainer import (  # noqa: E402
-    MetricAccumulator,
-    build_optimizers,
-    init_wandb,
-)
+from jepa_agent.training.trainer import MetricAccumulator, build_optimizers  # noqa: E402
 
 TRAINING_CFG = OmegaConf.create(
     {

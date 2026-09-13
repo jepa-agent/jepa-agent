@@ -66,7 +66,8 @@ def test_plan_root_composes_without_model_node():
     assert cfg.max_replans == 20
     assert cfg.objective.mode == "last"
     assert cfg.seed == 100
-    assert cfg.shift.shape is None and cfg.shift.visual is None
+    assert cfg.corruption is None
+    assert cfg.env.kwargs.shape == "T"
 
 
 @pytest.mark.parametrize(
@@ -132,10 +133,7 @@ def test_env_group_point_maze(option, maze):
     assert cfg.dataset.data_path.endswith(option)
 
 
-def test_shift_override():
-    cfg = make_cfg(
-        "plan",
-        ["ckpt_path=/tmp/x.pt", "shift.visual={corruption: blur}", "shift.shape={shape: L}"],
-    )
-    assert cfg.shift.visual.corruption == "blur"
-    assert cfg.shift.shape.shape == "L"
+def test_shift_overrides_are_plain_env_kwargs():
+    cfg = make_cfg("plan", ["ckpt_path=/tmp/x.pt", "corruption=blur", "env.kwargs.shape=L"])
+    assert cfg.corruption == "blur"
+    assert cfg.env.kwargs.shape == "L"

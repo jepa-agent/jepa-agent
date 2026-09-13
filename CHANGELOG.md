@@ -8,6 +8,91 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- Action conversion arguments and attributes are named `action_spec` throughout
+  the episode driver, episode views, planners, and planning session.
+- **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
+  `AgentEnv`, with three verbs — `reset(seed, state)`, `step(actions) ->
+  (frames, states)`, `evaluate(state, task) -> EvalResult` — plus
+  the opt-in `sample_random_start_state` / `sample_random_goal_state` and `close`. `VectorAgentEnv`
+  (an ABC) mirrors it with a leading env axis; `SyncVectorAgentEnv` stays in
+  `envs/vector.py` and the subprocess `AsyncVectorAgentEnv` moves to
+  `envs/vector_async.py`, so `envs/vector.py` imports without gymnasium.
+  `CorruptionWrapper` implements the same ABC over an inner env.
+- **The task is a value.** `evaluate(state, task)` is pure: the env remembers
+  nothing about an episode (no bound goal, no stored start or state). `task` is
+  what the env judges against — a goal state for the four envs here, `None` for
+  an env whose task lives in the world, an instruction or image later; a
+  goal-state env raises `TypeError` on `None`. The episode holds one task per
+  episode (`BatchEpisode(..., tasks=)`, `run_episode(..., tasks=)`) and is the
+  only place a task and a live state meet. The env no longer builds `Feedback`:
+  `BatchEpisode.step` calls `env.step`, scores every state of the block with
+  `env.evaluate(states, tasks)`, prepends its own acted-on frame, and hands the
+  agent `Feedback(obs, success, executed, episode_idx)`, all four fields
+  required. Goal-free episodes (all-False verdicts) no longer exist.
+- **`PlanTargets` is `TaskSpec`, and a task is data.** `TaskSpec(env_name,
+  state_0, params, state_g, goal, goal_H, gt_actions)` holds the B tasks a run
+  is scored on: start states and per-episode env knobs, `state_g` as what the
+  env judges against (`None` for an env that judges by itself), and `goal` as
+  what the agent is shown (an `ObsGoal`; a `TextGoal` saves and loads too; `None`
+  for an agent that needs no target — `BaseAgent.reset` takes `Goal | None`,
+  and a planner-backed agent raises `TypeError` on it like on any other
+  format it does not plan toward); no
+  start observation (the episode starts from its own reset's frame). Every
+  field is checked against one B at construction, `len(spec)` is B, and
+  `prepare_task_spec` checks B against `n_evals`, the seeds, and the vector
+  env; a segments file with fewer than `n_evals` segments raises instead of
+  shrinking the batch. `TaskContext.dset` is a `TrajDataset` or `None`. It is
+  saved as `task_spec.npz` (arrays plus JSON meta, no pickle) and `load(path,
+  env_name)` refuses another env's spec. Task sources are `TASK_SOURCES` /
+  `prepare_task_spec(task_source, TaskContext)`; the config keys are
+  `task_source` (was `goal_source`) and `task_spec_path` (was
+  `goal_file_path`, which took a `plan_targets.pkl` — those pickles no longer
+  load). Project hydra run dirs interpolate `${task_source}`.
+- **Every env knob is a constructor kwarg** listed in the env's config group
+  (PushT: `shape`, `color`, `agent_color`, `goal_color`; PointMaze: `maze` as a
+  preset or raw spec, `density_scale`, `damping_scale`; TwoRoom:
+  `wall_location`, `door_location`), so `env.kwargs.shape=L` is a shape shift
+  and an unknown knob is a `TypeError`. Image corruption is
+  `make_env(name, corruption=...)` / the plan-level `corruption:` key.
+- **Per-episode params ride on `reset`.** PushT and TwoRoom take their knobs as
+  keyword-only `reset` arguments that override the constructor value for that
+  episode; a knob left out reverts to it (TwoRoom accepts either knob alone). The dataset tuple's fourth element is that
+  mapping, named `params`; the two-room loader's keys are `wall_location` /
+  `door_location`. Goal sources pass the sampled trajectories' params into
+  `reset`, and `TaskSpec` saves them (`params`).
+- **The random task distribution is two samplers**: `sample_random_start_state(seed)`
+  and `sample_random_goal_state(seed, start_state)` replace the fused
+  `sample_random_init_goal_states`, so a task can couple the goal to the start
+  (TwoRoom's other room, ManiSkill's goal marker) and a start can be sampled
+  alone. The `random_state` task source composes them. Every env walks the
+  legacy RNG stream, so the (start, goal) pair for a seed is unchanged. Both
+  take the episode's reset knobs keyword-only where the distribution depends
+  on them (TwoRoom samples across the episode's wall, without moving it), and
+  the vector env passes each member's params, so `random_state` tasks follow
+  the dataset's layouts as they did before the refactor.
+- **One name per role in `agents` and `envs`.** `EpisodeLike` is gone: agents see
+  `EpisodeView` (`BatchEpisode.view` is the full-batch view) and build
+  `Context.from_view`. `PlannerLike` is gone: `PlannerAgent` takes a
+  `BasePlanner`. `Adaptation` is an ABC with `NullAdaptation` as the explicit
+  "no adaptation". The vector env's `_SubEnvView` is gone: `sub_env` returns
+  the member env.
+- **Run logging has one home**: `jepa_agent/logging.py` holds `RunLogger` (the
+  `wandb.Run` slice this code uses), `NullRun` (logging off, spelled out), and
+  `init_wandb`; the planners, the session, and the trainer import it from
+  there instead of the trainer reaching into a planner module.
+- **`Feedback.rows` -> `episode_idx`**, on `Feedback`, `EpisodeView`,
+  `BatchEpisode.step(actions, episode_idx=...)`, and `Goal.select`.
+- **Reports read the episode ledger** (`planning/report.py` replaces
+  `PlanEvaluator`): `BatchEpisode` records per-step `evaluate` metrics and,
+  when built with `keep_env_stride_frames`, every simulator frame;
+  `summarize` gives `success_rate` and `mean_<metric>` at the end of the reach
+  block (the legacy `action_len` attribution; else the last executed step); `save_video` / `save_latents` render from the kept
+  frames and the model's imagined rollout of the executed actions. Nothing is
+  re-executed after an episode. Per-sample runs pool one weight per sample;
+  their videos are named `output_final_s<i>_*.mp4`.
+- ManiSkill dataset configs take `data_path` explicitly (no default collection
+  name); the collection tests find collections through the `env_name` in each
+  manifest.
 - **World-model refactor (breaking).** `JEPAWorldModel` is now three core
   components under minimal contracts (`jepa_agent.models.base`) plus named
   heads and an objective:
@@ -67,6 +152,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   - Checkpoint format v2 (components `encoder`, `action_encoder`, `predictor`,
     `heads`, `objective`); v1 checkpoints upgrade on load.
 
+### Removed
+
+- `ShiftSpec` and the shift dataclasses (`envs/shifts.py`),
+  `SUPPORTED_SHIFT_AXES`, the `shift:` block of `plan.yaml`, and `build_shift`.
+- `EpisodeLike`, `PlannerLike`, `_SubEnvView`, `Context.from_episode` (now `from_view`).
+- `BaseEnvWrapper`, the episode's `EnvLike` protocol, `prepare`, `_prepare`,
+  `step_multiple`, `eval_state`, `rollout`, `update_env`, and the env-side
+  frame cache.
+- `PlanEvaluator` (`planning/evaluator.py`) and the `final_eval/mean_visual_dist`,
+  `mean_proprio_dist`, `mean_div_visual_emb`, `mean_div_proprio_emb` metrics,
+  which existed to check the port against the reference evaluator's numbers.
+- Rewards, dones, and infos from the env boundary (`step` returns frames and
+  states).
+
 ### Added
 
 - `docs/design/datasets.md`: the design for one trajectory-collection layout
@@ -89,7 +188,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   collection layout the loader reads, one collection per task with the
   regimes and a held-out `val-*` tree as named splits; widths come from
   `TASKS` and are checked against the data before anything is written.
-  Dataset configs for all eight tasks default to these `-1k` collections.
+  Dataset configs for all eight tasks take the converted collection's `data_path`.
 - ManiSkill3 tabletop tasks (PickCube / PokeCube / PushCube) as evaluation
   envs (`envs-maniskill` extra, `jepa_agent/envs/maniskill/`): lazy SAPIEN
   construction, state restore from the mmbench2 state layouts, and pure

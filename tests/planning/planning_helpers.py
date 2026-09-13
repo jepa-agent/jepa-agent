@@ -8,7 +8,8 @@ from torch import nn
 
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.data.preprocessor import Preprocessor
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, stack_obs_dicts
+from jepa_agent.data.traj_dataset import TrajDataset
+from jepa_agent.envs.core import AgentEnv, EvalResult, stack_obs_dicts
 from jepa_agent.models import (
     Encoder,
     JEPAWorldModel,
@@ -38,15 +39,13 @@ def make_preprocessor(action_dim: int = 2) -> Preprocessor:
     )
 
 
-class DummyAgentEnv(BaseEnvWrapper):
+class DummyAgentEnv(AgentEnv):
     """Point mass on the plane: state == proprio == position, moved by the action."""
 
-    SUPPORTED_SHIFT_AXES = frozenset()
-
-    def __init__(self, shift=None):
-        super().__init__(shift)
+    def __init__(self):
         self._pos = np.zeros(STATE_DIM)
-        self.env_infos: list[dict] = []  # records update_env payloads
+        self.reset_params: list[dict] = []  # records the params of every reset
+        self.sampler_knobs: list[dict] = []  # records the knobs every sampler call received
 
     def _obs(self):
         visual = np.zeros((RENDER, RENDER, 3), dtype=np.uint8)
@@ -54,34 +53,34 @@ class DummyAgentEnv(BaseEnvWrapper):
         visual[0, 0, :STATE_DIM] = pixel
         return {"visual": visual, "proprio": self._pos.astype(np.float32)}
 
-    def sample_random_init_goal_states(self, seed):
-        rng = np.random.RandomState(seed)
-        return rng.uniform(-1, 1, STATE_DIM), rng.uniform(-1, 1, STATE_DIM)
+    def sample_random_start_state(self, seed, **knobs):
+        self.sampler_knobs.append(dict(knobs))
+        return np.random.RandomState(seed).uniform(-1, 1, STATE_DIM)
 
-    def _prepare(self, seed, init_state):
-        self._pos = np.asarray(init_state, dtype=np.float64).copy()
+    def sample_random_goal_state(self, seed, start_state, **knobs):
+        self.sampler_knobs.append(dict(knobs))
+        rng = np.random.RandomState(seed)
+        rng.uniform(-1, 1, STATE_DIM)  # the start's draw
+        return rng.uniform(-1, 1, STATE_DIM)
+
+    def reset(self, seed, state, **params):
+        self.reset_params.append(dict(params))
+        self._pos = np.asarray(state, dtype=np.float64).copy()
         return self._obs(), self._pos.copy()
 
-    def step_multiple(self, actions):
+    def step(self, actions):
         obses, states = [], []
         for action in np.asarray(actions):
             self._pos = self._pos + action
             obses.append(self._obs())
             states.append(self._pos.copy())
-        n = len(states)
-        return (
-            stack_obs_dicts(obses),
-            np.zeros(n),
-            np.zeros(n, dtype=bool),
-            {"state": np.stack(states)},
-        )
+        return stack_obs_dicts(obses), np.stack(states)
 
-    def eval_state(self, goal_state, cur_state):
-        dist = float(np.linalg.norm(np.asarray(goal_state) - np.asarray(cur_state)))
+    def evaluate(self, state, task):
+        if task is None:
+            raise TypeError("DummyAgentEnv.evaluate() judges a goal state; got None")
+        dist = float(np.linalg.norm(np.asarray(task, dtype=np.float64) - np.asarray(state)))
         return EvalResult(success=dist < SUCCESS_DIST, metrics={"state_dist": dist})
-
-    def update_env(self, env_info):
-        self.env_infos.append(dict(env_info))
 
 
 class _LinearEncoder(nn.Module):
@@ -156,7 +155,7 @@ def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> JEPAWorldMode
     )
 
 
-def make_spec(frameskip: int = 1) -> ActionSpaceSpec:
+def make_action_spec(frameskip: int = 1) -> ActionSpaceSpec:
     """Identity-normalization spec over the dummy env's 2-D actions."""
     return ActionSpaceSpec(
         frameskip=frameskip,
@@ -167,7 +166,7 @@ def make_spec(frameskip: int = 1) -> ActionSpaceSpec:
 
 
 class ScriptedSubPlanner(BasePlanner):
-    """PlannerLike scripted planner: moves straight at the goal, at most
+    """Scripted BasePlanner: moves straight at the goal, at most
     ``max_step`` per axis, all in the first action of the horizon. Records
     every call for warm-start assertions."""
 
@@ -179,14 +178,14 @@ class ScriptedSubPlanner(BasePlanner):
         wm=None,
         objective_fn=None,
         preprocessor=None,
-        spec=None,
+        action_spec=None,
         wandb_run=None,
     ):
         super().__init__(
             wm if wm is not None else LinearWorldModel(),
             objective_fn,
             preprocessor if preprocessor is not None else make_preprocessor(),
-            spec if spec is not None else make_spec(),
+            action_spec if action_spec is not None else make_action_spec(),
             wandb_run,
         )
         self.horizon_fs_actions = horizon_fs_actions
@@ -218,10 +217,10 @@ class ScriptedSubPlanner(BasePlanner):
         return acts, np.full(cur.shape[0], np.inf)
 
 
-class DummyDset:
-    """Trajectory dataset matching the goals-module contract:
-    dset[i] -> (obs, act, state, env_info) with normalized torch actions,
-    plus get_seq_length (used for the cheap length check)."""
+class DummyDset(TrajDataset):
+    """Trajectory dataset for the task sources: dset[i] -> (obs, act, state,
+    params) with normalized torch actions, plus get_seq_length (used for the
+    cheap length check)."""
 
     def get_seq_length(self, idx):
         return self[idx][0]["visual"].shape[0]
@@ -247,7 +246,10 @@ class DummyDset:
                 "visual": torch.zeros(traj_len, 3, RENDER, RENDER),
                 "proprio": states.clone(),
             }
-            self._trajs.append((obs, actions, states, {"shape": f"shape_{i}"}))
+            # params in a loader's own currency: a string knob and, like the
+            # two-room loader's wall/door, a 0-d torch tensor
+            params = {"shape": f"shape_{i}", "wall_location": torch.tensor(30 + i)}
+            self._trajs.append((obs, actions, states, params))
 
     def __len__(self):
         return len(self._trajs)

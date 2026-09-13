@@ -78,7 +78,7 @@ class SmokeDecoder(Decoder):
 
 
 class SyntheticTrajDataset(TrajDataset):
-    """In-memory trajectories with the (obs, act, state, env_info) contract and
+    """In-memory trajectories with the (obs, act, state, params) contract and
     the stats attributes planning/goal code reads."""
 
     def __init__(self, n_traj: int = 4, traj_len: int = 12, seed: int = 0):

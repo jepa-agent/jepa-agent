@@ -9,7 +9,7 @@ evaluated in the env by the eval layer, once per episode.
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Protocol, runtime_checkable
+from typing import Any
 
 import numpy as np
 import torch
@@ -18,32 +18,22 @@ from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.agents.base import Context, Goal, ObsGoal
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
+from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.objectives import ObjectiveFn
-
-
-@runtime_checkable
-class RunLogger(Protocol):
-    """The slice of a wandb run object planners use; satisfied by ``wandb.Run``."""
-
-    def log(self, data: dict[str, Any], /) -> None: ...
-
-
-class NullRun:
-    """No-op stand-in when wandb logging is disabled."""
-
-    def log(self, data: dict[str, Any], **kwargs: Any) -> None:
-        pass
 
 
 class BasePlanner(ABC):
     """Freezes the world model and holds what every flat planner needs."""
+
+    horizon_fs_actions: int
+    """How far one plan imagines, in frameskip actions; concrete planners set it."""
 
     def __init__(
         self,
         wm: Any,  # structurally a JEPAWorldModel (encode/rollout/encoder.split); dummies in tests
         objective_fn: ObjectiveFn,
         preprocessor: Preprocessor,
-        spec: ActionSpaceSpec,
+        action_spec: ActionSpaceSpec,
         wandb_run: RunLogger | None = None,
     ) -> None:
         self.wm = wm
@@ -52,8 +42,8 @@ class BasePlanner(ABC):
             param.requires_grad = False
         self.objective_fn = objective_fn
         self.preprocessor = preprocessor
-        self.spec = spec
-        self.action_dim = spec.action_dim
+        self.action_spec = action_spec
+        self.action_dim = action_spec.action_dim
         self.device = next(wm.parameters()).device
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
         self.logging_prefix = "plan_0"

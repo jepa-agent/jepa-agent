@@ -1,87 +1,188 @@
 # Environment API design
 
-How `jepa_agent.envs` exposes environments to agents, evaluators, and data
-collection: one small typed protocol, distribution-shift axes as first-class
-API, and batched execution behind a matching vector protocol. Sensor
-corruption lives at the env boundary, and vectorization is two
-implementations of one protocol.
+How `jepa_agent.envs` exposes environments to the episode driver, the goal
+sources, and the reports: one small contract, the goal bound on the env apart
+from the world reset, success judged by the env and applied by the episode, and
+batched execution behind a matching vector contract. Sensor corruption lives at
+the env boundary, and vectorization is two implementations of one contract.
 
-## Interface
+## Composition
 
-- `AgentEnv`: a `@runtime_checkable typing.Protocol` in `jepa_agent/envs/core.py`:
-  `sample_random_init_goal_states(seed)`; `prepare(seed, init_state, goal=None)`
-  (binds the episode triple — the goal is format-open, each env accepts what it
-  can score); `step(env_actions) -> Feedback` (incremental, from the current
-  state: obs frames plus the success verdict, checked at every state of the
-  block); `step_multiple(actions)`; `rollout(seed, init_state, actions)`;
-  `eval_state(goal_state, cur_state)`; `update_env(env_info)`.
-- Boundary types: numpy arrays in/out at the env boundary; torch stays above it.
-- `eval_state` returns a typed `EvalResult(success: bool, metrics: dict[str, float])`.
-  Per-env success predicates are science constants:
-  each env has a doc under [docs/envs/](../envs/) stating its criterion, pinned
-  by a `TestSuccessCriterion` boundary suite in that env's test file.
-- `BaseEnvWrapper` (ABC) implements `prepare`/`step`/`rollout` on top of
-  `_prepare` + `step_multiple`, centralizing shift validation, goal binding,
-  and the step-frame cache — in-repo envs inherit it; external implementations
-  (e.g. a future robot interface) only need to satisfy the Protocol.
+An env is a world plus a way to judge a state under a task, behind one
+contract; it remembers nothing about an episode. The episode holds the tasks,
+so `env.evaluate(states, tasks)` inside it is the only place a task and a live
+state meet; it is also the only thing that builds a `Feedback` and the only
+record of what happened. Nothing is ever re-executed.
 
-## Distribution-shift axes as first-class API
-
-The four shift axes are the lab's scientific focus; they stop being stringly
-`++env_kwargs_override` dicts and become frozen dataclasses:
-
-```python
-ShiftSpec(
-    shape: ShapeShift | None,      # e.g. PushT block: T/I/L/Z/square/small_tee
-    visual: VisualShift | None,    # colors, corruptions
-    dynamics: DynamicsShift | None,# density_scale, damping_scale (consumed at MJCF build)
-    layout: LayoutShift | None,    # per-episode maze_spec
-)
+```
+ dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, params, state_g, goal)
+                                                                 │
+ session   env.reset(seeds, state_0, params)
+           run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g)           ▼
+           ┌────────────────── BatchEpisode.step — the seam ────────────────────────────┐
+           │ agent.act(view) ─► actions ─► action_spec.to_env ─► env.step ─► obses (B,T,…), states (B,T,S)
+           │                                       env.evaluate(states, tasks) ─► success, metrics (B,T)
+           │ Feedback(obs=[last_obs | obses], success) ─► agent.adapt        states stay in here
+           └────────────────────────────────────────────────────────────────────────────┘
+ report    summarize(episode) ─► success_rate, metrics;  save_video(episode, obs_g, wm)   (reads the ledger)
 ```
 
-- Envs receive it at construction: `make_env(name, shift=...)`.
-- Each env declares which axes it supports and raises on unsupported ones.
-- Mirrored as hydra structured configs so overrides are typed paths
-  (`env.shift.dynamics.density_scale=1.5`).
+```python
+# envs/core.py — numpy only; torch never crosses
+ObsDict = dict[str, np.ndarray]                # keys are the env's (e.g. "visual", "proprio")
+
+@dataclass(frozen=True)
+class EvalResult:  success: bool; metrics: dict[str, float]
+
+@dataclass
+class Feedback:                                # the agent's transition record; built by the episode, never by an env
+    obs: ObsDict                               # (n, T+1, ...) env stride, the acted-on frame in front
+    success: np.ndarray                        # (n, T) one verdict per env step
+    executed: Tensor                           # (n, T_fs, A_fs) frameskip actions that ran (torch, typed Any here)
+    episode_idx: np.ndarray                    # (n,) which of the batch's B episodes each entry is
+
+class AgentEnv(ABC):                           # one env = world + task; every wrapper implements it directly
+    def reset(self, seed: int, state: (S,)) -> (ObsDict, (S,))   # world: restore; per-episode knobs are keyword-only args, reverting to the constructor value when left out
+    def step(self, actions: (T, A)) -> (ObsDict, (T, S))         # advance the live sim; T frames, T states
+    def evaluate(self, state: (S,), task) -> EvalResult          # the criterion, pure and sim-free: state + task in, verdict out; nothing remembered
+    def sample_random_start_state(self, seed, **knobs) -> (S,)           # opt-in: a random start under the episode's reset knobs; raises where there is no start distribution
+    def sample_random_goal_state(self, seed, start_state: (S,), **knobs) -> (S,)   # opt-in: a random goal for that start (tasks may couple the two)
+    def close(self) -> None                                      # default: no-op
+
+def stack_obs_dicts(dcts) -> ObsDict
+```
+
+```python
+# concrete — every knob is a constructor kwarg, listed in the env's config group; per-episode ones repeat on reset
+#                                                                                             reset params
+PushTAgentEnv(with_velocity, with_target, render_size, shape, color, agent_color, goal_color)   shape, color, agent_color, goal_color
+PointMazeAgentEnv(maze, reward_type, reset_target, with_target, render_size, density_scale, damping_scale)   —
+TwoRoomAgentEnv(render_size, img_size, wall_location, door_location, device)                    wall_location, door_location
+ManiSkillAgentEnv(task, image_size, action_repeat, max_episode_steps)                           —
+# all four judge success against the bound goal; ManiSkill keeps its task objects (make_env, build_state, restore, eval, goal_from_init)
+```
+
+```python
+# envs/registration.py
+register_env(name, factory)
+make_env(name, corruption: str | None = None, **kwargs) -> AgentEnv    # factory(**kwargs); CorruptionWrapper when asked
+
+# envs/corruption.py
+CorruptionWrapper(env: AgentEnv, corruption, level=None, seed=None)    # an AgentEnv over an AgentEnv
+    reset, step:                              corrupt the "visual" frames
+    evaluate, sample_*, close:                delegate
+```
+
+```python
+# envs/vector.py — leading axis = env index; no gymnasium
+class VectorAgentEnv(ABC):
+    num_envs: int
+    def reset(self, seeds, states: (B, S), params: Sequence[Mapping] | None = None) -> (ObsDict, (B, S))
+    def step(self, actions: (B, T, A)) -> (ObsDict (B, T, ...), (B, T, S))
+    def evaluate(self, states: (B, *, S), tasks) -> dict[str, np.ndarray]   # one task per member -> {"success": (B, *), <metric>: (B, *)}
+    def sample_random_start_state(self, seeds, params=None) -> (B, S)                     # each member samples under its own params
+    def sample_random_goal_state(self, seeds, start_states: (B, S), params=None) -> (B, S)
+    def sub_env(self, index: int) -> AgentEnv                            # one member env, for per-sample protocols
+    def close(self) -> None
+
+SyncVectorAgentEnv(env_fns)      # in-process loop
+
+# envs/vector_async.py — the one env module that imports gymnasium
+AsyncVectorAgentEnv(env_fns)     # gymnasium AsyncVectorEnv; the worker shim slices its own row for each *_batched call
+```
+
+```python
+# agents/episode.py — the seam and the record (docs/design/agents.md)
+class BatchEpisode:
+    def __init__(self, env: VectorAgentEnv, obs_0, action_spec, *, tasks, budget_replans, n_taken_fs_actions,
+                 keep_env_stride_frames=False)              # tasks: one per episode, held here, never shown to the agent
+    def step(self, actions: (n, k, A_fs), episode_idx=None) -> Feedback:
+        full = scatter into (B, k, A_fs); finished episodes get the no-op
+        obses, states = self.env.step(self.action_spec.to_env(full))
+        verdicts = self.env.evaluate(states, self.tasks)                 # the one place a task and a live state meet
+        record actions, frames (fs stride; env stride if kept), metrics, sticky done, reach step
+        return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
+
+# planning (planning/tasks.py)
+TaskSpec(env_name, state_0, params, state_g | None, goal: Goal | None, goal_H, gt_actions)   # B tasks, every field checked against B; state_g is what the env judges against, goal what the agent is shown
+  save(path) / load(path, env_name)                                        # task_spec.npz — arrays + JSON meta, no pickle; another env's spec is refused
+data:      dset[i] -> (obs, act, state, params)                            # the fourth element is the env's reset params
+task sources (TASK_SOURCES; a new suite = one new entry)
+  replay (dset, random_action, segments):  env.reset(seeds, state_0, params); obses, states = env.step(actions); state_g = the last state, goal = ObsGoal(the last frame)
+  random_state:  state_0 = env.sample_random_start_state(seeds, params); state_g = env.sample_random_goal_state(seeds, state_0, params); goal = ObsGoal(env.reset(...))
+  file:          TaskSpec.load(task_spec_path, env_name)
+session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g)   # tasks = [None] * B if state_g is None
+           per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
+report (planning/report.py)
+  summarize(episode) -> {"success_rate", "mean_<metric>"}     # metrics at the reach block's end, else the last executed step
+  save_video(episode, obs_g, wm, ...), save_latents(...)      # kept simulator frames vs the model's imagined rollout
+```
+
+## Rules
+
+What the contract assumes, and nothing more:
+
+- **A flat state vector** that, with the episode's params, determines the frame.
+  Every env here has one.
+- **The criterion is a function of one state and one task.** Envs whose sim
+  computes the verdict carry it in the state vector and ignore the task.
+- **Actions are `(T, A)` arrays applied incrementally** to a live sim.
+- **Observations are a dict of arrays** with env-defined keys.
+
+It does not assume a goal vector in the criterion, a gymnasium surface,
+proprioception, a random task distribution, per-episode params, determinism,
+or exact restore. Each of those is per-env and either opt-in or absent.
+
+- **Numpy in, numpy out.** Torch stays above the env boundary;
+  `Feedback.executed` is the one torch field, and the episode fills it.
+- **The task is a value, not env state.** `evaluate(state, task)` takes both
+  and remembers neither, so no call's meaning depends on an earlier one; a
+  replay that has no task (a task source replaying dataset actions) is `reset`
+  then `step` with nothing to evaluate.
+- **`evaluate` never needs a sim.** Lazy-sim envs (ManiSkill) do not boot for
+  it, which is what lets the criterion tests — and reward callbacks in
+  dataloader workers — score stored states. Each env's criterion is a science
+  constant with a page under [docs/envs/](../envs/) and a `TestSuccessCriterion`
+  boundary suite.
+- **The episode is the seam and the record.** States, params, and goal states
+  flow into it; `Feedback` flows out to the agent; everything the reports
+  say is read from its ledger. Nothing is re-executed, so metrics and videos
+  describe the trajectory that produced the success flags.
+- **No rewards, dones, or infos at the boundary.** `step` returns frames and
+  states. When a consumer needs rewards, they go on `step`'s return and on
+  `Feedback` (docs/tbd.md).
+- **Two ABCs, one per shape.** `AgentEnv` for env authors, `VectorAgentEnv` for
+  consumers. A missing method fails at instantiation.
+- **Knobs are kwargs.** Whatever an env can vary — block shape and colors,
+  maze spec and dynamics scales, wall and door — is a constructor argument
+  listed in the env's config group, so `env.kwargs.shape=L` is a shape shift
+  and an unknown knob is a `TypeError`. Per-episode knobs repeat as
+  keyword-only arguments of `reset`, overriding the constructor value for that
+  episode; a knob left out reverts to it.
+- **Corruption is a sensor property**, identical for every env: `make_env`
+  installs `CorruptionWrapper` around whatever env it built when `corruption`
+  is set (plan-level `corruption:` key). Each frame is rendered and corrupted
+  once; the episode prepends its own copy of the acted-on frame.
+- **Adding an env** is one wrapper with the three verbs (plus the two samplers if
+  it has a random task distribution), one `register_env` entry, one criterion
+  test pinning `evaluate` against dataset states, and one page under
+  `docs/envs/`.
 
 ## Gymnasium integration
 
-- Register under a namespace: `jepa_agent/PushT-v0` via `gymnasium.register`
-  (the id exposes the raw sim, e.g. `PushTEnv`).
-- Agent-env wrappers compose their gymnasium-style sim at `.sim`, keeping the
-  episode-facing `step` (Feedback semantics) and the sim's 5-tuple gym `step`
-  on separate classes. The async vectorizer's worker shim adapts the wrapper
-  back to the gymnasium surface, reading the composed sim's spaces.
+- The ids `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0` expose the raw sim
+  (`PushTEnv`); the `AgentEnv` composes it at `.sim` and is not itself a
+  `gymnasium.Env`.
+- `AsyncVectorAgentEnv` needs that composed sim: its worker shim reads the
+  sim's spaces and adapts the `AgentEnv` to the surface
+  `gymnasium.vector.AsyncVectorEnv` requires. gymnasium's `call()` broadcasts
+  identical arguments to every worker, so the shim slices the batched seeds,
+  states, params, and actions down to its own row — without it every worker
+  would run env 0's episode (guarded by the Async == Sync equivalence test).
+  Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill) set
+  `env.sync_only` and vectorize in process.
 - Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`; runtime MJCF
-  generation uses `mujoco.MjSpec` (dynamics-shift knobs live there).
-
-## Vectorization (as landed)
-
-`jepa_agent/envs/vector.py` defines a `VectorAgentEnv` Protocol (the batched
-mirror of `AgentEnv`; leading axis = env index) with two implementations:
-
-- `SyncVectorAgentEnv` — an in-process loop. Used for per-sample protocols
-  (`agent.per_sample`, the AdaJEPA evaluation), where subprocess parallelism
-  buys nothing: `sub_env(i)` hands out single-env views for batch-1 episodes.
-  Entry points pick it automatically (`env.sync_only`, `agent.per_sample`).
-- `AsyncVectorAgentEnv` — subprocess workers via
-  `gymnasium.vector.AsyncVectorEnv`. gymnasium's `call()` **broadcasts
-  identical arguments to every worker**, so each worker wraps its env in an
-  index-aware shim that slices the batched seeds/states/actions down to its
-  own row. This shim is correctness-critical — without it every worker would
-  run env 0's episode — and is guarded by an Async≡Sync equivalence test.
-
-## Sensor-level corruption
-
-Image corruption ("blur", "snp1", "snp5", "dark") is declared on the shift
-spec (`ShiftSpec.visual.corruption`) but implemented at the env boundary, not
-inside envs or the evaluator: a corrupted camera is a property of the sensor,
-identical for every env. `make_env` strips
-the corruption field before the env validates its shift axes (an env's
-"visual" axis support means renderer colors) and installs an env-agnostic
-`CorruptionWrapper`, so agents, the evaluator, test-time adaptation, and any
-future data-collection stream all observe the corrupted world uniformly —
-including goal images rendered during goal preparation.
+  generation uses `mujoco.MjSpec` (the dynamics knobs live there).
 
 ## Rendering (single source of truth)
 

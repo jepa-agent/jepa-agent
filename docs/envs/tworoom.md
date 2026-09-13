@@ -4,7 +4,7 @@ Two rooms separated by a vertical wall with a door (the DINO-WM "wall" task);
 a Gaussian dot agent moves by continuous 2-D displacement actions
 (`next = pos + 2·action`) and is clipped against walls, door lips, and borders
 (`jepa_agent.envs.tworoom.TwoRoomAgentEnv`). Goals sampled by
-`sample_random_init_goal_states` always lie in the *other* room, so success
+`sample_random_goal_state` always lie in the *other* room from the start, so success
 implies crossing through the door.
 
 | | |
@@ -13,8 +13,8 @@ implies crossing through the door.
 | state | `[dot_x, dot_y]` on the raw 65px grid |
 | action | 2-D displacement (doubled by the transition function) |
 | observation | `visual` float32 HWC in [0, 255] (`render_size`, default 224 — float resize matches the data-collection pipeline exactly), `proprio` = dot position |
-| shift axes | `layout` (`wall_location`, `door_location`) |
-| per-sample `update_env` | `fix_wall_location`, `fix_door_location` (from the dataset's per-trajectory layouts) |
+| knobs (constructor kwargs) | `wall_location`, `door_location` |
+| per-episode `reset` params | `wall_location`, `door_location` (the dataset's per-trajectory layouts; either alone, the other reverts to the constructor value) |
 | dataset | `jepa_agent.data.envs.tworoom` — tensor episodes on disk, no video decoding |
 | vectorization | no gymnasium surface -> `SyncVectorAgentEnv` only (`env.sync_only`) |
 

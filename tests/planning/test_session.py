@@ -14,6 +14,7 @@ pytest.importorskip("hydra")
 import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
+from jepa_agent.envs.corruption import CorruptionWrapper  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
 from jepa_agent.planning.session import PlanningSession  # noqa: E402
@@ -56,7 +57,7 @@ def make_cfg(**overrides):
     cfg = {
         "seed": 3,
         "n_evals": N_EVALS,
-        "goal_source": "dset",
+        "task_source": "dset",
         "goal_H": 3,
         "max_replans": 1,
         "agent": copy.deepcopy(FROZEN_AGENT_CFG),
@@ -93,7 +94,8 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
     assert session.planner.horizon_fs_actions == 3  # horizon_env_steps null -> goal_H
     assert session.agent.n_taken_fs_actions == 3  # n_taken null -> full horizon
     assert session.eval_seed == [1, 4]  # seed * n + 1
-    assert (tmp_path / "plan_targets.pkl").exists()
+    assert (tmp_path / "task_spec.npz").exists()  # saved although the loader's params are tensors
+    assert all(isinstance(p["wall_location"], int) for p in session.task_spec.params)
 
     logs = session.perform_planning()
     # dataset goals are a few small steps away; GD on the exact linear model solves them
@@ -109,7 +111,7 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     random.seed(0)
     cfg = make_cfg(
-        goal_source="random_state",
+        task_source="random_state",
         goal_H=4,
         max_replans=3,
         planner=copy.deepcopy(SCRIPTED_CFG),
@@ -134,17 +136,17 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
     assert not session.per_sample and session.adaptation is None
     # pure optimizer: the planner has no env access; the frozen arm gets blue
     assert not hasattr(session.planner, "evaluator")
-    assert session.planner.spec is session.spec
-    assert session.evaluator.viz_tag_color == (44, 96, 206)
+    assert session.planner.action_spec is session.action_spec
+    assert session.tag_color == (44, 96, 206)
     # action_dim is the frameskip-flattened env action dim
-    assert session.action_dim == 4 and session.spec.action_dim == 4
-    assert np.array_equal(session.targets.state_0.shape, (N_EVALS, 2))
+    assert session.action_dim == 4 and session.action_spec.action_dim == 4
+    assert np.array_equal(session.task_spec.state_0.shape, (N_EVALS, 2))
 
 
 def test_session_rejects_misaligned_env_step_counts(env, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     random.seed(0)
-    cfg = make_cfg(goal_source="random_state", planner=copy.deepcopy(SCRIPTED_CFG))
+    cfg = make_cfg(task_source="random_state", planner=copy.deepcopy(SCRIPTED_CFG))
     cfg["planner"]["horizon_env_steps"] = 3  # not divisible by frameskip=2
     with pytest.raises(ValueError, match="not divisible by frameskip"):
         PlanningSession(
@@ -185,7 +187,7 @@ def test_session_per_sample_adaptation_end_to_end(env, tmp_path, monkeypatch):
         frameskip=1,
     )
     assert session.per_sample and session.adaptation is not None
-    assert session.evaluator.viz_tag_color == (214, 58, 46)  # adaptive arm: red
+    assert session.tag_color == (214, 58, 46)  # adaptive arm: red
     trainer = session.adaptation.trainer
     snapshot = [
         p.detach().clone()
@@ -225,11 +227,61 @@ def test_session_per_sample_adaptation_end_to_end(env, tmp_path, monkeypatch):
     assert curve and curve[-1]["mpc/success_rate"] == 1.0
 
 
+class NoisyRecordingEnv(CorruptionWrapper):
+    """Fresh salt-and-pepper noise on every frame, remembering every frame its
+    ``reset`` emitted."""
+
+    def __init__(self):
+        super().__init__(ph.DummyAgentEnv(), corruption="snp5", seed=None)
+        self.reset_obs: list[dict[str, np.ndarray]] = []
+
+    def reset(self, seed, state, **params):
+        obs, state_0 = super().reset(seed, state, **params)
+        self.reset_obs.append(obs)
+        return obs, state_0
+
+
+@pytest.mark.parametrize("per_sample", [False, True])
+def test_episode_starts_from_the_frame_the_live_env_emitted(tmp_path, monkeypatch, per_sample):
+    """A replaying task source resets the env to the start once to render its
+    replay; under fresh-noise corruption that frame differs from the one the
+    episode's own reset emits, and the agent must start from the latter."""
+    monkeypatch.chdir(tmp_path)
+    random.seed(0)
+    env = SyncVectorAgentEnv([NoisyRecordingEnv for _ in range(N_EVALS)])
+    cfg = make_cfg(
+        task_source="dset",
+        max_replans=1,
+        planner=copy.deepcopy(SCRIPTED_CFG),
+        agent={**copy.deepcopy(FROZEN_AGENT_CFG), "per_sample": per_sample},
+    )
+    session = PlanningSession(
+        cfg,
+        wm=ph.LinearWorldModel(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    session.perform_planning()
+    for i, episode in enumerate(session.episodes):
+        rows = range(N_EVALS) if not per_sample else [i]
+        for row, member in zip(rows, [env.envs[r] for r in rows], strict=True):
+            assert isinstance(member, NoisyRecordingEnv)
+            first = episode.observed["visual"][row if not per_sample else 0, 0]
+            source_render, episode_render = (
+                member.reset_obs
+            )  # the source's reset, then the episode's
+            assert np.array_equal(first, episode_render["visual"])
+            assert not np.array_equal(first, source_render["visual"])
+    env.close()
+
+
 def test_session_accepts_omegaconf(env, tmp_path, monkeypatch):
     omegaconf = pytest.importorskip("omegaconf")
     monkeypatch.chdir(tmp_path)
     random.seed(0)
-    cfg = omegaconf.OmegaConf.create(make_cfg(seed=1, goal_source="random_state", goal_H=2))
+    cfg = omegaconf.OmegaConf.create(make_cfg(seed=1, task_source="random_state", goal_H=2))
     session = PlanningSession(
         cfg,
         wm=ph.LinearWorldModel(),

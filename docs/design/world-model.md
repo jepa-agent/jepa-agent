@@ -221,7 +221,7 @@ nothing in models/planning/training imports a concrete env.
 ## wandb conventions
 
 All logging is config-driven through `wandb.*` keys (`entity`, `project`,
-`mode`) and `jepa_agent.training.init_wandb`; project names live only in
+`mode`) and `jepa_agent.logging.init_wandb`; project names live only in
 config. The default `mode: disabled` returns a no-op logger without importing
 wandb, so tests and CI run offline. Training logs per-epoch means of the
 objective's `logs` (one metric per term, named after the term) plus open-loop

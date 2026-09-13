@@ -7,11 +7,8 @@ pytest.importorskip("cv2")
 
 from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.pusht import PushTAgentEnv
-from jepa_agent.envs.vector import (
-    AsyncVectorAgentEnv,
-    SyncVectorAgentEnv,
-    VectorAgentEnv,
-)
+from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
+from jepa_agent.envs.vector_async import AsyncVectorAgentEnv
 
 pytestmark = pytest.mark.env
 
@@ -37,48 +34,45 @@ def async_env():
     env.close()
 
 
-def test_sync_satisfies_protocol(sync_env):
+def test_sync_is_a_vector_env(sync_env):
     assert isinstance(sync_env, VectorAgentEnv)
     assert sync_env.num_envs == N
 
 
 def test_sync_batched_shapes(sync_env):
-    inits, goals = sync_env.sample_random_init_goal_states(SEEDS)
-    assert inits.shape == (N, 7)
-    obses, states = sync_env.prepare(SEEDS, inits)
+    inits = sync_env.sample_random_start_state(SEEDS)
+    goals = sync_env.sample_random_goal_state(SEEDS, inits)
+    assert inits.shape == (N, 7) and goals.shape == (N, 7)
+    obses, states = sync_env.reset(SEEDS, inits)
     assert obses["visual"].shape == (N, RENDER, RENDER, 3)
     assert states.shape == (N, 7)
 
     actions = np.zeros((N, 4, 2))
-    obses, rewards, _dones, infos = sync_env.step_multiple(actions)
+    obses, stepped = sync_env.step(actions)
     assert obses["visual"].shape == (N, 4, RENDER, RENDER, 3)
-    assert rewards.shape == (N, 4)
-    assert infos["state"].shape == (N, 4, 7)
+    assert stepped.shape == (N, 4, 7)
 
-    result = sync_env.eval_state(goals, states)
+    result = sync_env.evaluate(states, goals)  # (N, S) -> (N,)
     assert result["success"].shape == (N,)
     assert result["state_dist"].shape == (N,)
+    per_step = sync_env.evaluate(stepped, goals)  # (N, T, S) -> (N, T): one verdict per env step
+    assert per_step["success"].shape == (N, 4) and per_step["success"].dtype == bool
+    assert per_step["state_dist"].shape == (N, 4)
 
 
-def test_sync_goal_conditioned_step(sync_env):
-    inits, goals = sync_env.sample_random_init_goal_states(SEEDS)
-    sync_env.prepare(SEEDS, inits, goals)
-
-    feedback = sync_env.step(np.zeros((N, 4, 2)))
-    # T+1 frames incl. the acted-on frame; per-env-step success verdicts
-    assert feedback.obs["visual"].shape == (N, 5, RENDER, RENDER, 3)
-    assert feedback.success.shape == (N, 4) and feedback.success.dtype == bool
-    # incremental: a second call continues without re-preparing
-    feedback = sync_env.step(np.zeros((N, 2, 2)))
-    assert feedback.obs["visual"].shape == (N, 3, RENDER, RENDER, 3)
+def test_evaluate_at_the_goal_is_a_success(sync_env):
+    inits = sync_env.sample_random_start_state(SEEDS)
+    goals = sync_env.sample_random_goal_state(SEEDS, inits)
+    assert sync_env.evaluate(goals, goals)["success"].all()
+    assert not sync_env.evaluate(inits, goals)["success"].all()
 
 
 def test_sub_env_is_agent_env(sync_env):
     sub = sync_env.sub_env(1)
     assert isinstance(sub, AgentEnv)
-    init, _ = sub.sample_random_init_goal_states(seed=4)
-    obses, _states = sub.rollout(seed=4, init_state=init, actions=np.zeros((3, 2)))
-    assert obses["visual"].shape == (4, RENDER, RENDER, 3)
+    sub.reset(seed=4, state=sub.sample_random_start_state(seed=4))
+    obses, _states = sub.step(np.zeros((3, 2)))
+    assert obses["visual"].shape == (3, RENDER, RENDER, 3)
 
 
 def test_async_sub_env_unsupported(async_env):
@@ -88,30 +82,38 @@ def test_async_sub_env_unsupported(async_env):
 
 def test_async_equals_sync(sync_env, async_env):
     """The index-slicing shim must give every worker its own seed/state/actions."""
-    inits, goals = sync_env.sample_random_init_goal_states(SEEDS)
-    inits_a, goals_a = async_env.sample_random_init_goal_states(SEEDS)
+    inits, inits_a = (
+        sync_env.sample_random_start_state(SEEDS),
+        async_env.sample_random_start_state(SEEDS),
+    )
+    goals = sync_env.sample_random_goal_state(SEEDS, inits)
+    goals_a = async_env.sample_random_goal_state(SEEDS, inits_a)
     assert np.array_equal(inits, inits_a)
     assert np.array_equal(goals, goals_a)
 
     rng = np.random.RandomState(0)
     actions = rng.uniform(-0.5, 0.5, size=(N, 5, 2))
-    obs_s, states_s = sync_env.rollout(SEEDS, inits, actions)
-    obs_a, states_a = async_env.rollout(SEEDS, inits, actions)
+    params = [{"shape": "L"}, {"shape": "T"}, {"shape": "Z"}]  # per-row, so the shim must slice
+    sync_env.reset(SEEDS, inits, params)
+    async_env.reset(SEEDS, inits, params)
+    obs_s, states_s = sync_env.step(actions)
+    obs_a, states_a = async_env.step(actions)
     assert np.array_equal(states_s, states_a)
     assert np.array_equal(obs_s["visual"], obs_a["visual"])
 
-    eval_s = sync_env.eval_state(goals, states_s[:, -1])
-    eval_a = async_env.eval_state(goals, states_a[:, -1])
+    eval_s = sync_env.evaluate(states_s[:, -1], goals)
+    eval_a = async_env.evaluate(states_a[:, -1], goals)
     assert np.array_equal(eval_s["success"], eval_a["success"])
     assert np.allclose(eval_s["state_dist"], eval_a["state_dist"])
 
 
 def test_envs_actually_differ_across_indices(sync_env):
     """Guard against broadcast bugs: different seeds must give different states."""
-    inits, _ = sync_env.sample_random_init_goal_states(SEEDS)
+    inits = sync_env.sample_random_start_state(SEEDS)
     assert not np.array_equal(inits[0], inits[1])
 
 
-def test_update_env_per_index(sync_env):
-    sync_env.update_env([{"shape": "L"}, {"shape": "Z"}, {"shape": "T"}])
+def test_reset_applies_per_index_params(sync_env):
+    inits = sync_env.sample_random_start_state(SEEDS)
+    sync_env.reset(SEEDS, inits, [{"shape": "L"}, {"shape": "Z"}, {"shape": "T"}])
     assert [e.sim.shape for e in sync_env.envs] == ["L", "Z", "T"]

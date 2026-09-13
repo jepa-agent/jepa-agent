@@ -1,4 +1,5 @@
-"""Training: the world-model trainer and its evaluation/logging utilities.
+"""Training: the world-model trainer and its evaluation utilities (run
+logging lives in :mod:`jepa_agent.logging`).
 
 The training objective itself lives with the model
 (:mod:`jepa_agent.models.objectives`), so the trainer — which pulls the
@@ -8,9 +9,9 @@ accelerate stack — is imported lazily: importing the package never pays for it
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from jepa_agent.training.trainer import Trainer, init_wandb, seed_everything
+    from jepa_agent.training.trainer import Trainer, seed_everything
 
-__all__ = ["Trainer", "init_wandb", "seed_everything"]
+__all__ = ["Trainer", "seed_everything"]
 
 
 def __getattr__(name: str) -> Any:

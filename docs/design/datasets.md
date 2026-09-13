@@ -87,7 +87,7 @@ episode came from and whether it is fit to serve as an evaluation goal:
 episode_split      (E,)   int16    index into manifest.splits
 episode_seed       (E,)   int64    the collector's seed, -1 when unknown
 episode_success    (E,)   bool     the env's native success criterion on the final state
-episode_goal_dist  (E,)   float32  eval_state distance from the first state to the last
+episode_goal_dist  (E,)   float32  evaluate distance (state_dist) from the first state to the last
 stats/<split>/<array>_mean, stats/<split>/<array>_std     per-column, per split
 ```
 
@@ -131,7 +131,7 @@ over a different set of episodes recomputes from those rows.
     {"name": "expert", "episodes": [0, 200], "policy": "scripted"},
     {"name": "val-expert", "episodes": [1000, 1100], "policy": "scripted"}
   ],
-  "episodes": {"success": "env:maniskill_pushcube.eval_state", "goal_dist": "env:maniskill_pushcube.eval_state.state_dist"},
+  "episodes": {"success": "env:maniskill_pushcube.evaluate", "goal_dist": "env:maniskill_pushcube.evaluate.state_dist"},
   "files": [
     {"path": "collection.safetensors", "episodes": [0, 1100], "bytes": 4300000000, "sha256": "…"}
   ],
@@ -326,7 +326,7 @@ two-room's the agent plus the door and wall locations that today sit in side
 files; ManiSkill's the robot joints and every actor pose including the goal
 markers, and #16's replay test shows that restoring a recorded state and
 rendering reproduces the collection's frame bitwise; Meta-World's will be once
-#18 puts the goal into the state. `BaseEnvWrapper._prepare(seed, init_state)`
+#18 puts the goal into the state. `AgentEnv.reset(seed, state, **params)`
 is already "restore, then render". So for sim collections the frames are a
 function of the states, and the layout should say so.
 
@@ -341,7 +341,7 @@ class Renders(Protocol):
 
 Each env implements it once from pieces it already has: the task object's
 `restore` and the wrapper's frame read. `params` are the per-episode
-environment parameters the AgentEnv API already feeds through `update_env`,
+environment parameters the AgentEnv API already feeds through `reset(**params)`,
 two-room's door and wall locations being the existing case; the manifest names
 which `episode_*` arrays are those parameters, so rendering an episode needs
 nothing outside the collection.

@@ -33,6 +33,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from jepa_agent.agents.adaptation import Adaptation
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.core import Feedback
@@ -321,7 +322,7 @@ def _cuda_sync() -> None:
         torch.cuda.synchronize()
 
 
-class AdaJEPAAdaptation:
+class AdaJEPAAdaptation(Adaptation):
     """Finetune the world model on executed segments between replans.
 
     ``on_feedback`` turns each executed block into a training segment (the
@@ -366,8 +367,8 @@ class AdaJEPAAdaptation:
         )
         self._obs_buffer: list[dict[str, torch.Tensor]] = []
         self._act_buffer: list[torch.Tensor] = []
-        self._rows_buffer: list[np.ndarray | None] = []
-        """Which episode rows each buffered segment covers (None = all of its rows)."""
+        self._episode_idx_buffer: list[np.ndarray] = []
+        """Which episodes of the batch each buffered segment covers."""
         self._segment_scores: list[float] = []
         self._num_replans = 0
 
@@ -376,7 +377,7 @@ class AdaJEPAAdaptation:
         replay buffer and cadence counter (independent adaptation)."""
         self.trainer.reset()
         self._obs_buffer, self._act_buffer, self._segment_scores = [], [], []
-        self._rows_buffer = []
+        self._episode_idx_buffer = []
         self._num_replans = 0
 
     def restore(self) -> None:
@@ -389,7 +390,7 @@ class AdaJEPAAdaptation:
         obs_seq, act_seq = self._extract_segment(feedback)
         self._obs_buffer.append(obs_seq)
         self._act_buffer.append(act_seq)
-        self._rows_buffer.append(None if feedback.rows is None else np.asarray(feedback.rows))
+        self._episode_idx_buffer.append(np.asarray(feedback.episode_idx))
         self._trim_buffer()
         self._num_replans += 1
         if self._num_replans % self.finetune_every:
@@ -401,10 +402,10 @@ class AdaJEPAAdaptation:
         obs_seqs, act_seqs = self._obs_buffer, self._act_buffer
         if merge:
             # Contiguous segments concatenate along time, which needs the same
-            # rows in every segment: under active-set planning a later segment
-            # covers only the rows still live, so earlier ones are cut down to
-            # those rows (done is sticky -> rows only ever shrink).
-            obs_seqs, act_seqs = self._align_rows(obs_seqs, act_seqs, self._rows_buffer)
+            # episodes in every segment: under active-set planning a later
+            # segment covers only the episodes still live, so earlier ones are
+            # cut down to those (done is sticky -> the set only ever shrinks).
+            obs_seqs, act_seqs = self._align_episodes(obs_seqs, act_seqs, self._episode_idx_buffer)
         step_losses = self.trainer.finetune(obs_seqs, act_seqs, merge=merge)
         if self.replay_mode == "hard":
             self._segment_scores = self.trainer.score_segments(self._obs_buffer, self._act_buffer)
@@ -436,25 +437,22 @@ class AdaJEPAAdaptation:
         return self.preprocessor.transform_obs(obs_chunk), executed.detach().cpu()
 
     @staticmethod
-    def _align_rows(
+    def _align_episodes(
         obs_seqs: list[dict[str, torch.Tensor]],
         act_seqs: list[torch.Tensor],
-        rows_list: list[np.ndarray | None],
+        idx_list: list[np.ndarray],
     ) -> tuple[list[dict[str, torch.Tensor]], list[torch.Tensor]]:
-        """Restrict every segment to the rows they all share (row indices are
+        """Restrict every segment to the episodes they all share (indices are
         sorted, as ``BatchEpisode.step`` emits them). No-op when the segments
         already agree."""
-        rows = [
-            np.arange(a.shape[0]) if r is None else np.asarray(r)
-            for a, r in zip(act_seqs, rows_list, strict=True)
-        ]
-        if all(np.array_equal(r, rows[0]) for r in rows[1:]):
+        idxs = [np.asarray(r) for r in idx_list]
+        if all(np.array_equal(r, idxs[0]) for r in idxs[1:]):
             return obs_seqs, act_seqs
-        common = rows[0]
-        for r in rows[1:]:
+        common = idxs[0]
+        for r in idxs[1:]:
             common = np.intersect1d(common, r)
         obs_out, act_out = [], []
-        for obs, act, r in zip(obs_seqs, act_seqs, rows, strict=True):
+        for obs, act, r in zip(obs_seqs, act_seqs, idxs, strict=True):
             pos = torch.as_tensor(np.searchsorted(r, common))
             obs_out.append({k: v[pos] for k, v in obs.items()})
             act_out.append(act[pos])
@@ -463,14 +461,15 @@ class AdaJEPAAdaptation:
     def _trim_buffer(self) -> None:
         """Prune the replay buffer in place, mirroring the trim the paper's
         planning loop applied before each finetune."""
-        obs_buffer, act_buffer, rows_buffer = self._obs_buffer, self._act_buffer, self._rows_buffer
+        obs_buffer, act_buffer = self._obs_buffer, self._act_buffer
+        idx_buffer = self._episode_idx_buffer
         scores = self._segment_scores
         if not self.replay_mode or len(obs_buffer) <= self.replay_size:
             return
         if self.replay_mode == "recent" or not scores:
             del obs_buffer[: -self.replay_size]
             del act_buffer[: -self.replay_size]
-            del rows_buffer[: -self.replay_size]
+            del idx_buffer[: -self.replay_size]
             self._segment_scores = scores[-self.replay_size :]
             return
         # hard: keep top-N by previous scores; newest (unscored) segments always kept.
@@ -480,5 +479,5 @@ class AdaJEPAAdaptation:
         )
         obs_buffer[:] = [obs_buffer[i] for i in top_idx]
         act_buffer[:] = [act_buffer[i] for i in top_idx]
-        rows_buffer[:] = [rows_buffer[i] for i in top_idx]
+        idx_buffer[:] = [idx_buffer[i] for i in top_idx]
         self._segment_scores = [scores[i] for i in top_idx]
