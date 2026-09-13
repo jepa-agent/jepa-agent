@@ -12,7 +12,7 @@ hydra:
   job:
     chdir: true
   run:
-    dir: outputs/train/${env.name}_f${frameskip}_h${model.predictor.num_hist}_p${model.predictor.num_pred}/${now:%Y-%m-%d_%H-%M-%S}
+    dir: outputs/train/${env.name}_f${frameskip}_h${model.predictor.num_hist}_p${model.predictor.num_pred}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
   sweep:
     dir: outputs/train/${env.name}_f${frameskip}_h${model.predictor.num_hist}_p${model.predictor.num_pred}
     subdir: ${hydra.job.num}
