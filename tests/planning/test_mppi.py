@@ -1,0 +1,223 @@
+"""MPPI over a TD-MPC2-style model surface, checked against known dynamics."""
+
+import pytest
+
+torch = pytest.importorskip("torch")
+pytest.importorskip("torchvision")
+pytest.importorskip("imageio")
+pytest.importorskip("tqdm")
+
+import numpy as np  # noqa: E402
+import planning_helpers as ph  # noqa: E402
+from torch import nn  # noqa: E402
+
+from jepa_agent.agents.base import Context, ObsGoal, TextGoal  # noqa: E402
+from jepa_agent.agents.episode import run_episode  # noqa: E402
+from jepa_agent.agents.planning_agent import PlannerAgent  # noqa: E402
+from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
+from jepa_agent.models import Encoder, WorldModel  # noqa: E402
+from jepa_agent.planning.planners.base import BasePlanner  # noqa: E402
+from jepa_agent.planning.planners.mppi import MPPIPlanner  # noqa: E402
+from jepa_agent.planning.session import PlanningSession  # noqa: E402
+
+HORIZON = 3
+
+
+class _OneStream(Encoder):
+    """The value model's encoder: the position as one visual token."""
+
+    emb_dim = 2
+    num_tokens = 1
+
+    def forward(self, obs):
+        return torch.as_tensor(np.asarray(obs["proprio"]), dtype=torch.float32).unsqueeze(2)
+
+
+class LinearValueModel(WorldModel):
+    """TD-MPC2 surface over known 2-D point dynamics: the latent IS the
+    position, one step adds the action, and reward/Q are exact negative goal
+    distances — so MPPI's value estimates are ground truth."""
+
+    action_bound = 1.0
+
+    def __init__(self):
+        super().__init__()
+        self.anchor = nn.Parameter(torch.zeros(1))  # device/freezing anchor
+        self.heads = nn.ModuleDict()  # world-model consumer surface: no decoder probe
+
+    def encode(self, obs):
+        return torch.as_tensor(np.asarray(obs["proprio"]), dtype=torch.float32).unsqueeze(2)
+
+    def next(self, z, action):
+        return z + action
+
+    def reward_value(self, z, action, z_goal):
+        return -(z + action - z_goal).norm(dim=-1)
+
+    def q_value(self, z, action, z_goal, target=False, reduce="mean"):
+        return -(z + action - z_goal).norm(dim=-1)
+
+    def pi(self, z, z_goal):
+        direction = (z_goal - z).clamp(-self.action_bound, self.action_bound)
+        zeros = torch.zeros(z.shape[0])
+        return direction, {"mean": direction, "log_prob": zeros, "scaled_entropy": zeros}
+
+    # world-model consumer surface (final eval + probes): one fused stream
+    encoder = _OneStream()
+    num_hist = 1
+
+    def rollout(self, obs_0, act):
+        z = self.encode({k: v[:, -1:] for k, v in obs_0.items() if v is not None})[:, 0, 0]
+        latents = [z]
+        for t in range(act.shape[1]):
+            z = self.next(z, act[:, t])
+            latents.append(z)
+        return torch.stack(latents, dim=1).unsqueeze(2)
+
+
+def make_obs(positions):
+    positions = np.asarray(positions, dtype=np.float32)
+    b = positions.shape[0]
+    return {
+        "visual": np.zeros((b, 1, 3, ph.RENDER, ph.RENDER), dtype=np.float32),
+        "proprio": positions[:, None, :],
+    }
+
+
+def make_planner(**overrides):
+    kwargs: dict = dict(
+        horizon_fs_actions=HORIZON,
+        wm=LinearValueModel(),
+        objective_fn=None,
+        preprocessor=ph.make_preprocessor(),
+        action_spec=ph.make_action_spec(),
+        num_samples=128,
+        num_elites=16,
+        num_pi_trajs=8,
+        iterations=4,
+    )
+    kwargs.update(overrides)
+    return MPPIPlanner(**kwargs)
+
+
+def test_is_a_base_planner():
+    planner = make_planner()
+    assert isinstance(planner, BasePlanner)
+    assert planner.horizon_fs_actions == HORIZON
+
+
+def test_rejects_models_without_the_surface():
+    with pytest.raises(TypeError, match="TD-MPC2-style"):
+        make_planner(wm=ph.LinearWorldModel())
+
+
+def test_plans_toward_the_goal_within_bounds():
+    torch.manual_seed(0)
+    starts = [[0.0, 0.0], [1.0, -1.0]]
+    goals = [[1.5, -0.5], [-0.5, 0.5]]
+    planner = make_planner()
+    actions, action_len = planner.plan(
+        Context(obs=make_obs(starts), actions=torch.zeros(2, 0, 2)),
+        ObsGoal(make_obs(goals)),
+    )
+    assert actions.shape == (2, HORIZON, 2)
+    assert actions.abs().max() <= planner.wm.action_bound
+    assert np.all(action_len == np.inf)
+    finals = torch.tensor(starts) + actions.sum(dim=1)
+    assert torch.allclose(finals, torch.tensor(goals), atol=0.15)
+
+
+def test_rejects_non_obs_goals_and_multi_frame_context():
+    planner = make_planner()
+    context = Context(obs=make_obs([[0.0, 0.0]]), actions=torch.zeros(1, 0, 2))
+    with pytest.raises(TypeError, match="ObsGoal"):
+        planner.plan(context, TextGoal("push"))
+    two_frames = Context(
+        obs={k: np.repeat(v, 2, axis=1) for k, v in make_obs([[0.0, 0.0]]).items()},
+        actions=torch.zeros(1, 1, 2),
+    )
+    with pytest.raises(ValueError, match="single frame"):
+        planner.plan(two_frames, ObsGoal(make_obs([[1.0, 0.0]])))
+
+
+def test_overlong_warm_start_is_truncated():
+    torch.manual_seed(0)
+    planner = make_planner(iterations=1, num_samples=8, num_elites=4, num_pi_trajs=0)
+    warm = torch.rand(1, HORIZON + 4, 2)  # longer than the horizon
+    actions, _ = planner.plan(
+        Context(obs=make_obs([[0.0, 0.0]]), actions=torch.zeros(1, 0, 2)),
+        ObsGoal(make_obs([[1.0, 0.0]])),
+        warm_start=warm,
+    )
+    assert actions.shape == (1, HORIZON, 2)
+
+
+def test_drives_run_episode_to_the_goal():
+    """PlannerAgent(MPPI) through the episode driver on the dummy point env."""
+    torch.manual_seed(0)
+    env = SyncVectorAgentEnv([ph.DummyAgentEnv])
+    start, goal = np.array([[0.0, 0.0]]), np.array([[1.4, -0.8]])
+    obs_0, _ = env.reset([0], start, [{}])
+    agent = PlannerAgent(make_planner(), n_taken_fs_actions=1)
+    episode = run_episode(
+        agent,
+        env,
+        {k: np.asarray(v)[:, None] for k, v in obs_0.items()},  # one frame of context
+        ObsGoal(make_obs(goal)),
+        ph.make_action_spec(),
+        tasks=goal,
+        max_replans=6,
+    )
+    assert episode.done.all()
+    assert np.isfinite(episode.env_steps_to_success[0])
+
+
+def test_session_end_to_end_with_mppi(tmp_path, monkeypatch):
+    """The full evaluation path over an MPPI arm: session construction from
+    the planner=mppi config shape, episodes through run_episode, final eval."""
+    import random
+
+    monkeypatch.chdir(tmp_path)
+    torch.manual_seed(0)
+    random.seed(0)
+    env = SyncVectorAgentEnv([ph.DummyAgentEnv for _ in range(2)])
+    session = PlanningSession(
+        {
+            "seed": 3,
+            "n_evals": 2,
+            "task_source": "dset",
+            "goal_H": 3,
+            "max_replans": 4,
+            "agent": {
+                "name": "planner",
+                "n_taken_env_steps": 1,
+                "per_sample": False,
+                "reuse_actions": True,
+                "adapt": None,
+            },
+            "planner": {
+                "_target_": "jepa_agent.planning.planners.mppi.MPPIPlanner",
+                "horizon_env_steps": 3,
+                "num_samples": 64,
+                "num_elites": 8,
+                "num_pi_trajs": 4,
+                "iterations": 3,
+            },
+            "objective": {
+                "_target_": "jepa_agent.planning.objectives.create_objective_fn",
+                "alpha": 1.0,
+                "base": 1.0,
+                "mode": "last",
+            },
+            "n_plot_samples": 1,
+            "decode_for_viz": False,
+        },
+        wm=LinearValueModel(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    logs = session.perform_planning()
+    assert logs["final_eval/success_rate"] == 1.0
+    env.close()

@@ -1,0 +1,12 @@
+# MPPI over a TD-MPC2 checkpoint (kind=tdmpc2); paper planning settings.
+_target_: jepa_agent.planning.planners.mppi.MPPIPlanner
+name: mppi
+horizon_env_steps: 15 # imagined horizon per replan, env steps (3 fs actions at frameskip 5)
+num_samples: 512
+num_elites: 64
+num_pi_trajs: 24 # action sequences rolled out under the policy prior
+iterations: 6
+temperature: 0.5 # elite-weight sharpness MULTIPLIER (original semantics)
+min_std: 0.05
+max_std: 2.0
+discount: 0.99
