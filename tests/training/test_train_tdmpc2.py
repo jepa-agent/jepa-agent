@@ -1,0 +1,200 @@
+"""TD-MPC2 training: hindsight windows, reward functions, and the trainer
+loop end to end on synthetic trajectories."""
+
+import pytest
+
+torch = pytest.importorskip("torch")
+pytest.importorskip("hydra")
+
+import numpy as np  # noqa: E402
+from omegaconf import OmegaConf  # noqa: E402
+from training_helpers import SyntheticTrajDataset64  # noqa: E402
+
+from jepa_agent.envs.core import EvalResult  # noqa: E402
+from jepa_agent.training.train_tdmpc2 import (  # noqa: E402
+    HindsightSlicerDataset,
+    TDMPC2Trainer,
+    make_reward_fn,
+)
+
+HORIZON, FRAMESKIP = 2, 2
+
+
+def shaped_fn(states, goal_state):
+    return -(states - goal_state).pow(2).mean(dim=-1).sqrt()
+
+
+def make_slicer(**overrides):
+    kwargs: dict = dict(
+        dataset=SyntheticTrajDataset64(n_traj=2, traj_len=12),
+        horizon=HORIZON,
+        frameskip=FRAMESKIP,
+        reward_fn=shaped_fn,
+        goal_future_env_steps=4,
+    )
+    kwargs.update(overrides)
+    return HindsightSlicerDataset(**kwargs)
+
+
+def test_hindsight_slicer_shapes_and_goals():
+    np.random.seed(0)  # noqa: NPY002 -- slicer draws from the global RNG
+    dset = make_slicer()
+    # every start with a full window: 2 trajs x (12 - 4) windows
+    assert len(dset) == 2 * (12 - HORIZON * FRAMESKIP)
+    obs, act, goal_obs, reward = dset[0]
+    assert obs["visual"].shape == (HORIZON + 1, 3, 64, 64)
+    assert obs["proprio"].shape == (HORIZON + 1, 2)
+    assert act.shape == (HORIZON, 2 * FRAMESKIP)
+    assert goal_obs["visual"].shape == (1, 3, 64, 64)
+    assert reward.shape == (HORIZON,)
+    # goals lie in the window's future, within the episode
+    for _i, start, goal_idx in dset.slices:
+        assert start + FRAMESKIP <= goal_idx <= 11
+        assert goal_idx <= start + HORIZON * FRAMESKIP + 4
+
+
+def test_hindsight_reward_matches_states():
+    np.random.seed(0)  # noqa: NPY002 -- slicer draws from the global RNG
+    dset = make_slicer()
+    i, start, goal_idx = dset.slices[0]
+    _, _, _, reward = dset[0]
+    raw = dset.dataset.states[i]
+    frame_idx = list(range(start, start + HORIZON * FRAMESKIP + 1, FRAMESKIP))
+    expected = shaped_fn(raw[frame_idx][1:], raw[goal_idx])
+    assert torch.allclose(reward, expected)
+
+
+def test_sparse_reward_uses_the_env_criterion(monkeypatch):
+    class StubEnv:
+        def evaluate(self, cur_state, goal_state):
+            return EvalResult(
+                success=bool(np.linalg.norm(goal_state - cur_state) < 0.5), metrics={}
+            )
+
+    import jepa_agent.envs.registration as registration
+
+    monkeypatch.setattr(registration, "make_env", lambda name: StubEnv())
+    fn = make_reward_fn("sparse", "anyenv", torch.zeros(2), torch.ones(2))
+    states = torch.tensor([[0.0, 0.0], [3.0, 0.0]])
+    goal = torch.tensor([0.1, 0.0])
+    assert fn(states, goal).tolist() == [1.0, 0.0]
+
+
+def test_shaped_reward_is_negative_scaled_distance():
+    fn = make_reward_fn("shaped", "anyenv", torch.zeros(2), 2 * torch.ones(2))
+    states = torch.tensor([[2.0, 2.0]])
+    goal = torch.tensor([0.0, 0.0])
+    assert torch.allclose(fn(states, goal), torch.tensor([-1.0]))
+
+
+def make_cfg():
+    return OmegaConf.create(
+        {
+            "frameskip": FRAMESKIP,
+            "env": {"name": "dummy"},
+            "wandb": {"mode": "disabled"},
+            "dataset": {
+                "_target_": "training_helpers.load_synthetic_dataset64",
+                "n_traj": 2,
+                "traj_len": 12,
+            },
+            "model": {
+                "image_size": 64,
+                "latent_dim": 16,
+                "mlp_dim": 24,
+                "num_bins": 11,
+                "vmin": -5.0,
+                "vmax": 5.0,
+                "num_q": 3,
+                "encoder": {
+                    "_target_": "jepa_agent.models.tdmpc2.TDMPC2Encoder",
+                    "enc_dim": 24,
+                    "trunk": {
+                        "_target_": "jepa_agent.models.tdmpc2.ConvTrunk",
+                        "image_size": 64,
+                        "num_channels": 8,
+                    },
+                },
+                "predictor": {
+                    "_target_": "jepa_agent.models.predictors.MLPPredictor",
+                    "mlp_dim": 24,
+                    "out_act": {"_target_": "jepa_agent.models.tdmpc2.SimNorm", "dim": 8},
+                },
+            },
+            "training": {
+                "seed": 0,
+                "batch_size": 4,
+                "epochs": 1,
+                "save_every_x_epoch": 1,
+                "num_workers": 0,
+                "horizon": HORIZON,
+                "reward": "shaped",
+                "goal_future_env_steps": 4,
+                "lr": 1e-3,
+                "enc_lr_scale": 0.3,
+                "rho": 0.5,
+                "discount": 0.9,
+                "consistency_coef": 20.0,
+                "reward_coef": 0.1,
+                "value_coef": 0.1,
+                "entropy_coef": 1e-4,
+                "grad_clip": 20.0,
+            },
+        }
+    )
+
+
+def test_trainer_end_to_end(tmp_path, monkeypatch):
+    """One epoch on synthetic data: losses finite, weights and EMA targets
+    move, and the checkpoint reloads as a TDMPC2 of kind 'tdmpc2'."""
+    monkeypatch.chdir(tmp_path)
+    trainer = TDMPC2Trainer(make_cfg())
+    enc_before = [p.detach().clone() for p in trainer.model.encoder.parameters()]
+    pi_before = [p.detach().clone() for p in trainer.model.policy.parameters()]
+    tq_before = [p.detach().clone() for p in trainer.model.target_qs.parameters()]
+
+    trainer.run()
+
+    assert trainer.epoch == 1
+    assert any(
+        not torch.equal(p, b)
+        for p, b in zip(trainer.model.encoder.parameters(), enc_before, strict=True)
+    )
+    assert any(
+        not torch.equal(p, b)
+        for p, b in zip(trainer.model.policy.parameters(), pi_before, strict=True)
+    )
+    assert any(
+        not torch.equal(p, b)
+        for p, b in zip(trainer.model.target_qs.parameters(), tq_before, strict=True)
+    )
+
+    from jepa_agent.models.checkpoint import load_model
+    from jepa_agent.models.tdmpc2 import TDMPC2
+
+    model, ckpt = load_model(tmp_path / "checkpoints" / "model_latest.pt")
+    assert ckpt.kind == "tdmpc2"
+    assert isinstance(model, TDMPC2)
+    assert ckpt.meta["frameskip"] == FRAMESKIP
+    for p, q in zip(trainer.model.parameters(), model.parameters(), strict=True):
+        assert torch.equal(p.cpu(), q)
+
+
+def test_update_returns_finite_losses(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    trainer = TDMPC2Trainer(make_cfg())
+    batch = next(iter(trainer.dataloaders["train"]))
+    logs = trainer.update(batch)
+    assert set(logs) == {"consistency_loss", "reward_loss", "value_loss", "loss", "pi_loss"}
+    assert all(np.isfinite(v) for v in logs.values())
+
+
+def test_policy_update_restores_q_requires_grad(tmp_path, monkeypatch):
+    """The policy step freezes the Q parameters for its backward (mirroring the
+    original's detached Q ensemble) and restores them, so the model step keeps
+    training the Q heads and no policy gradient leaks into them."""
+    monkeypatch.chdir(tmp_path)
+    trainer = TDMPC2Trainer(make_cfg())
+    batch = next(iter(trainer.dataloaders["train"]))
+    trainer.update(batch)
+    assert all(p.requires_grad for p in trainer.model.qs.parameters())

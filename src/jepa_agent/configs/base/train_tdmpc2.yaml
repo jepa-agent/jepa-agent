@@ -1,0 +1,49 @@
+# @package _global_
+# TD-MPC2 training base: offline goal-conditioned training on the trajectory
+# datasets (jepa_agent.training.train_tdmpc2). Compose directly (config name
+# "train_tdmpc2") or extend from a project primary config.
+# Swap components: tdmpc2/encoder@model.encoder=<name>,
+#                  tdmpc2/predictor@model.predictor=<name>.
+defaults:
+  - /config
+  - /env: pusht
+  - /dataset: pusht
+  - /tdmpc2/encoder@model.encoder: conv
+  - /tdmpc2/predictor@model.predictor: mlp
+  - _self_
+
+frameskip: 5
+
+model:
+  image_size: 224
+  latent_dim: 512
+  simnorm_dim: 8
+  mlp_dim: 512
+  num_bins: 101
+  vmin: -10.0
+  vmax: 10.0
+  num_q: 5
+  q_dropout: 0.01
+  log_std_min: -10.0
+  log_std_max: 2.0
+  action_bound: 3.0 # policy/planner bound, in normalized fs-action units
+  tau: 0.01 # EMA rate of the target Q ensemble
+
+training:
+  seed: 0
+  batch_size: 256
+  epochs: 5
+  save_every_x_epoch: 1
+  num_workers: 8
+  horizon: 3 # latent rollout length, fs actions
+  reward: sparse # sparse (env success criterion) | shaped (z-scored distance)
+  goal_future_env_steps: 100 # hindsight goals sampled this far past the window
+  lr: 3e-4
+  enc_lr_scale: 0.3 # encoder lr = lr * enc_lr_scale, as in the original
+  rho: 0.5 # temporal loss weighting
+  discount: 0.99
+  consistency_coef: 20.0
+  reward_coef: 0.1
+  value_coef: 0.1
+  entropy_coef: 1e-4
+  grad_clip: 20.0
