@@ -188,9 +188,17 @@ class RopeAgentEnv(AgentEnv):
             # Out-of-reach endpoints would leave IK saturated against the joint
             # limits and the tool somewhere other than commanded; clamp instead.
             self.scene.push(np.clip(action, self.action_low, self.action_high))
+            rope = self.scene.rope_state()
+            if not np.isfinite(rope).all():
+                # Loud, not silent: a diverged solver otherwise returns NaN states
+                # that flow into a dataset or a planner and are hard to trace back.
+                raise RuntimeError(
+                    f"rope sim diverged during a push (model={self.scene_config.rope_model}, "
+                    f"action={np.asarray(action).tolist()}); the state is not finite"
+                )
             frames.append(self.scene.render("obs"))
             proprios.append(np.zeros(1, dtype=np.float32))
-            states.append(self.scene.rope_state())
+            states.append(rope)
         obs: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
         return obs, np.stack(states)
 

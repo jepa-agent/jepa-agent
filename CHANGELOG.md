@@ -23,11 +23,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
   The rope itself has **two interchangeable models behind a `rope_model` knob**,
   as Newton's own `example_mujoco_franka_vbd_cable_admm_solver` does:
-  `xpbd_chain` (default) is rigid capsule links on ball joints solved by
-  `SolverXPBD`; `vbd_cable` is a Cosserat rod (`newton.Rod`) solved by
-  `SolverVBD`. Both discretize the rope into `rope_segments` capsule bodies, so
-  they share one state layout, one metric and one action space, and every
-  sim-backed test runs against both.
+  `xpbd_chain` (default) is rigid capsule links on hinges off a planar root,
+  solved by `SolverXPBD` — **14 rope DOF** (3 root + 11 hinges), strictly
+  in-plane; `vbd_cable` is a Cosserat rod (`newton.Rod`) solved by `SolverVBD`,
+  fully 3-D at 44 DOF. Both discretize the rope into `rope_segments` capsule
+  bodies, so they share one state layout, one metric and one action space, and
+  every sim-backed test runs against both.
 
   This lifts the roadmap's descoping of the deformable env, which was blocked on
   an unmaintained custom FleX build.

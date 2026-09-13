@@ -35,12 +35,50 @@ genuinely swappable backend, and the sim-backed tests run against both.
 
 | | `xpbd_chain` (default) | `vbd_cable` |
 |---|---|---|
-| what holds it together | ball joints between rigid links (`add_joint_ball`, root on `add_joint_free`) | a Cosserat rod (`newton.Rod` + `add_rod`) |
+| what holds it together | rigid links on hinges (`add_joint_revolute`) off a planar root (`add_joint_d6`) | a Cosserat rod (`newton.Rod` + `add_rod`) |
 | solver | `SolverXPBD` | `SolverVBD` |
-| stretch | inextensible by construction | `cable_stretch_stiffness` (stiff enough to be inextensible in practice) |
-| bending resistance | `chain_joint_friction` only | `cable_bend_stiffness`, a real physical parameter |
-| twist | none | modelled |
-| cost | ~9.5 s/push | ~11.6 s/push |
+| **rope DOF** | **14** = 3 (root x, y, yaw) + 11 hinges | 44 (11 `ROD` joints) |
+| motion | strictly planar — cannot lift, flip or twist | full 3-D |
+| stretch | inextensible by construction | `cable_stretch_stiffness` (inextensible in practice) |
+| bending resistance | `chain_bend_stiffness` + `chain_joint_friction`, with a hard `chain_bend_limit` | `cable_bend_stiffness` |
+| twist | not represented | modelled |
+| cost | ~11.8 s/push | ~11.6 s/push |
+
+### Why the chain is planar
+
+The chain started as a free root plus ball joints — 39 DOF — mirroring the
+reference example, where the payload is *carried* and needs all of them. Here the
+rope is pushed flat on a table, scored by Chamfer on positions, and watched from
+near overhead, so out-of-plane freedom represents nothing the task can express.
+Constraining it to 14 DOF is not a compromise but a closer fit, and it buys three
+things beyond the DOF count:
+
+- Revolute joints expose `target_ke` (**real bending stiffness**) and
+  `limit_lower/upper` (**a hard cap on bend angle**). A ball joint exposes
+  neither, which left joint friction as the only bending knob — and friction
+  resists unfolding as much as folding, so raising it made folds *more* likely,
+  not less (measured: median end-to-end 0.30 at friction 1.0 vs 0.54 at 0.02,
+  3/5 rollouts folded vs 0/5).
+- The fold-onto-itself failure is gone. Over 5 seeds x 8 random pushes the planar
+  chain holds a median end-to-end ratio of 0.913 with a spread of 0.878-0.915
+  (the ball-joint chain: median 0.540, spread 0.412-0.913), and minimum segment
+  spacing stays at 100% of nominal.
+- Out-of-plane spread is exactly zero, once both models are built at the true
+  contact rest height (`RopeScene.rest_height`, one radius plus `CONTACT_GAP`).
+  Built at `table + radius` instead, the chain sat *inside* the contact gap and
+  spent the episode with its links pushed 2 mm up against the joint constraint.
+
+The cost: the rope can no longer be lifted, flipped or twisted. Nothing in this
+task does any of those, but a future task that picks the rope up needs the cable
+model or a free root.
+
+**A planar root removes table friction**, which is easy to miss: holding the rope
+at a fixed height kinematically means it never presses into the table, so there
+is no normal force and hence no Coulomb friction, and a pushed rope would glide
+on forever. `chain_slide_friction` / `chain_slide_damping` put that friction back
+on the root's two linear axes. Since the rope has exactly 14 DOF, damping the
+root's translation and every hinge covers the whole configuration space. Measured
+drift with the arm parked afterwards: 4.3 mm over 60 frames.
 
 Newton's own Franka-payload example makes the same call — XPBD chain by default,
 the VBD cable kept "as an alternate mode for A/B testing" — and this port follows
@@ -65,23 +103,22 @@ for a 0.42 m payload of radius 0.012 being *carried*, not a 0.26 m rope being
   reference's `half_segment - radius` the capsules exactly abut and the rope
   renders as a string of separate beads rather than one tube.
 
-`chain_joint_friction` is left at the reference's 0.02, and that is a measured
-decision rather than an inherited one. The chain is limp, and over a long random
-rollout it sometimes folds onto itself into a bunch — visible at the end of the
-shipped example video. Joint friction is the only bending knob a Newton ball
-joint exposes, so the obvious fix is to raise it. Across 5 seeds x 8 random
-pushes:
+`chain_bend_stiffness` is the chain's single most important knob and spans its
+whole useful range in under two orders of magnitude — see its docstring for the
+measured table. Briefly: 1e-3 (the default) bends clearly and never folds; at 1e-2
+the rope is effectively rigid *and* one seed went non-finite; at 5e-2 the
+end-to-end ratio is exactly the straight-rope value. A stiffer setting is easy to
+mistake for a better-behaved rope when it has simply stopped deforming, so check
+against the straight-rope reference (0.9167 at the default discretisation), not
+by eye.
 
-| `chain_joint_friction` | median end-to-end / rope length | rollouts folded (< 0.4) |
-|---|---|---|
-| 0.02 (kept) | 0.54 | 0 / 5 |
-| 1.0 | 0.30 | 3 / 5 |
+`RopeAgentEnv.step` raises if a push leaves the state non-finite, rather than
+returning NaNs that would flow into a dataset or a planner unnoticed.
 
-Raising it makes folding *more* likely, not less — friction resists unfolding as
-much as folding, so once a fold forms it locks in. Note also how noisy this is:
-on any single rollout the two settings are indistinguishable (individual values
-span 0.18–0.91 either way), and an early single-sample comparison pointed the
-opposite way. Tune this on medians across seeds or not at all.
+Beware how noisy any single rollout is: individual end-to-end values span
+0.18–0.91 across seeds at fixed settings, and an early single-sample comparison
+of joint friction pointed the exact opposite way from the 5-seed result. Tune
+these on medians across seeds or not at all.
 
 ## Scene
 - **Arm** — the stock Franka FR3 (`fr3_franka_hand.urdf`, fetched by
@@ -111,8 +148,10 @@ taken from it directly. Its sibling `example_franka_cable_ik_pick_place.py`
 supplied the original IK and keyframing, and its cable settings mirror IsaacLab's
 `franka_cable_env_cfg`.
 
-The rope rests at `rope_radius + CONTACT_GAP` above the table, not at
-`rope_radius`: contacts engage at the gap.
+Both models build the rope at `rope_radius + CONTACT_GAP` above the table, not at
+`rope_radius`: contacts engage at the gap, so that is where a rope rests. The
+cable therefore starts where it would settle anyway, and the chain's planar root
+does not fight the table.
 
 ## Units
 

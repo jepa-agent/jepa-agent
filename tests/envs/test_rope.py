@@ -289,6 +289,39 @@ def test_start_state_is_a_resting_rope_in_the_workspace(rope_env):
 
 @pytest.mark.gpu
 @pytest.mark.env
+def test_chain_is_planar_and_low_dof(rope_env):
+    """The chain is 14 DOF and strictly in-plane; the cable is neither.
+
+    Pinned because the DOF count is a deliberate modelling choice, not an
+    incidental one: a free root plus ball joints would silently restore the 39-DOF
+    model, along with the out-of-plane folding it allowed.
+    """
+    import newton
+
+    scene = rope_env.scene
+    dof_start = scene.model.joint_qd_start.numpy()
+    dofs = sum(int(dof_start[j + 1] - dof_start[j]) for j in scene.rope_joints)
+    kinds = {int(scene.model.joint_type.numpy()[j]) for j in scene.rope_joints}
+
+    if rope_env.scene_config.rope_model == "xpbd_chain":
+        assert dofs == 14, f"chain should be 3 (planar root) + 11 hinges, got {dofs}"
+        assert kinds == {int(newton.JointType.D6), int(newton.JointType.REVOLUTE)}
+    else:
+        assert kinds == {int(newton.JointType.ROD)}
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_rope_rests_at_the_contact_height(rope_env):
+    """Both models build the rope where it would settle, so neither starts by
+    fighting the table (the chain previously sat inside the contact gap)."""
+    state = rope_env.sample_random_start_state(9)
+    heights = rs.positions(state)[:, 2]
+    np.testing.assert_allclose(heights, rope_env.scene.rest_height(), atol=1e-4)
+
+
+@pytest.mark.gpu
+@pytest.mark.env
 def test_start_states_are_actually_randomized(rope_env):
     """Guards the failure mode that made the restore test below vacuous.
 

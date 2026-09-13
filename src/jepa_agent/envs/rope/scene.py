@@ -319,13 +319,23 @@ class RopeScene:
             gap=CONTACT_GAP,
         )
 
+    def rest_height(self) -> float:
+        """Height [m] of a rope segment's frame when the rope lies at rest.
+
+        One radius clears the table, and contacts engage at ``CONTACT_GAP``, so a
+        resting rope floats that much higher. Building both models at this height
+        rather than at ``table + radius`` means the cable starts where it would
+        settle anyway, and the chain's planar root does not spend the episode
+        fighting the table's contact force (measured before: 2 mm of links being
+        pushed up against the joint constraint).
+        """
+        return self.cfg.table_height + self.cfg.rope_radius + CONTACT_GAP
+
     def _rope_axis(self) -> tuple[np.ndarray, np.ndarray]:
         """Start point and unit direction of the straight build rope."""
         cfg = self.cfg
         direction = np.array([math.cos(cfg.rope_yaw), math.sin(cfg.rope_yaw), 0.0])
-        centre = np.array(
-            [cfg.rope_center[0], cfg.rope_center[1], cfg.table_height + cfg.rope_radius]
-        )
+        centre = np.array([cfg.rope_center[0], cfg.rope_center[1], self.rest_height()])
         return centre - 0.5 * cfg.rope_length * direction, direction
 
     def _emit_vbd_cable(self, builder: Any) -> None:
@@ -356,11 +366,16 @@ class RopeScene:
         )
 
     def _emit_xpbd_chain(self, builder: Any) -> None:
-        """The rope as rigid capsule links joined by ball joints.
+        """The rope as rigid capsule links, constrained to the table plane.
 
-        Inextensible by construction, which is the right idealisation for planar
-        pushing and much harder to blow up than a stiff rod. The ball joints'
-        ``friction`` is the chain's only bending resistance.
+        14 DOF: a planar root (x, y, yaw) plus one hinge per interior joint. The
+        rope is strictly 2D — it cannot lift, flip, twist or buckle out of plane —
+        which is the task's actual dimensionality (planar pushing, Chamfer scored
+        on positions, near-overhead camera) and removes the fold-onto-itself
+        failure that out-of-plane freedom allowed. Inextensible by construction.
+
+        Replaces a free root plus ball joints, which cost 39 DOF and, worse, gave
+        no bending-stiffness or bend-limit knob: revolute joints have both.
         """
         cfg = self.cfg
         start, direction = self._rope_axis()
@@ -377,6 +392,7 @@ class RopeScene:
         # Newton capsules run along local +Z; rotate so they lie along the chain.
         capsule_rot = wp.quat_from_axis_angle(wp.vec3(0.0, 1.0, 0.0), 0.5 * math.pi)
         shape_cfg = self._rope_shape_cfg(cfg.chain_density)
+        dof = newton.ModelBuilder.JointDofConfig
 
         bodies: list[int] = []
         joints: list[int] = []
@@ -397,15 +413,43 @@ class RopeScene:
             )
             bodies.append(body)
             if segment == 0:
-                joints.append(builder.add_joint_free(child=body, label="rope_root"))
+                # Planar root: slide in x/y and yaw about z, at the rope's rest
+                # height. Its linear axes carry the friction the table no longer
+                # supplies (see chain_slide_friction).
+                joints.append(
+                    builder.add_joint_d6(
+                        -1,
+                        body,
+                        parent_xform=wp.transform(
+                            wp.vec3(0.0, 0.0, float(start[2])), _identity_quat()
+                        ),
+                        linear_axes=[
+                            dof(
+                                axis=axis,
+                                friction=cfg.chain_slide_friction,
+                                damping=cfg.chain_slide_damping,
+                            )
+                            for axis in (newton.Axis.X, newton.Axis.Y)
+                        ],
+                        angular_axes=[dof(axis=newton.Axis.Z, friction=cfg.chain_joint_friction)],
+                        label="rope_root",
+                    )
+                )
                 continue
             joints.append(
-                builder.add_joint_ball(
-                    parent=bodies[segment - 1],
-                    child=body,
-                    friction=cfg.chain_joint_friction,
+                builder.add_joint_revolute(
+                    bodies[segment - 1],
+                    body,
+                    # World +Z while the rope stays planar, which the root enforces.
+                    axis=newton.Axis.Z,
                     parent_xform=wp.transform(wp.vec3(half_segment, 0.0, 0.0), _identity_quat()),
                     child_xform=wp.transform(wp.vec3(-half_segment, 0.0, 0.0), _identity_quat()),
+                    target_pos=0.0,
+                    target_ke=cfg.chain_bend_stiffness,
+                    target_kd=cfg.chain_bend_damping,
+                    limit_lower=-cfg.chain_bend_limit,
+                    limit_upper=cfg.chain_bend_limit,
+                    friction=cfg.chain_joint_friction,
                     # Neighbours always overlap; without this they fight each other.
                     collision_filter_parent=True,
                     label=f"rope_joint_{segment - 1}_{segment}",

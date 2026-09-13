@@ -108,6 +108,54 @@ class RopeSceneConfig:
     # -- xpbd_chain only ----------------------------------------------------
     chain_density: float = 900.0
     chain_joint_friction: float = 0.02
+    """Coulomb friction on each hinge, resisting in-plane bending."""
+    chain_bend_stiffness: float = 1.0e-3
+    """Hinge spring toward straight [N.m/rad] — the chain's real bending stiffness.
+
+    A revolute joint exposes this (and :attr:`chain_bend_limit`); the ball joint
+    it replaced exposed neither, which left joint friction as the only bending
+    knob and friction resists unfolding as much as folding.
+
+    Note the hinges are vertical, so gravity exerts no torque about them: on a
+    flat table this stiffness and the hinge friction are the *only* things
+    resisting the pusher — which makes this value the single most important knob
+    for how rope-like the chain behaves, and it spans its whole useful range in
+    under two orders of magnitude. Measured over 3 seeds x 4 pushes, as median
+    end-to-end distance over rope length (0.917 = perfectly straight):
+
+    | stiffness | end-to-end | |
+    |---|---|---|
+    | 0      | 0.758 | bends freely, one seed near folding (0.38) |
+    | 1e-4   | 0.774 | |
+    | 1e-3   | 0.855 | **default** — clearly deformable, no folds |
+    | 3e-3   | 0.883 | |
+    | 1e-2   | ~0.91 | effectively rigid, and one seed went non-finite |
+    | 5e-2   | 0.9167 | exactly the straight-rope value: a rigid stick |
+
+    Above ~3e-3 the rope stops being a rope. Do not raise this without re-checking
+    both numbers — a value that merely looks stiffer is easy to confuse with one
+    that has stopped deforming at all.
+    """
+    chain_bend_damping: float = 1.0e-3
+    chain_bend_limit: float = 0.7
+    """Hard cap on each hinge angle [rad]. A real rope has a minimum bend radius;
+    without a cap the chain can fold back on itself at a single joint. At 0.7 rad
+    (40 deg) per hinge the rope can still coil right around, it just cannot kink."""
+
+    chain_slide_friction: float = 0.4
+    chain_slide_damping: float = 1.0
+    """Friction [N] and viscous damping on the planar root's two linear axes.
+
+    These stand in for table friction, which the planar root otherwise removes:
+    holding the rope at a fixed height kinematically means it never presses into
+    the table, so there is no normal force and no Coulomb friction from it. With
+    the rope confined to 14 DOF (3 root + 11 hinge), damping the root's
+    translation and every hinge covers the whole configuration space, so nothing
+    glides on forever.
+
+    0.4 N is roughly the real thing: the rope weighs ~0.05 kg, so mu 0.9 against
+    the table would give ~0.47 N.
+    """
     chain_capsule_overlap: float = 0.5
     """How far each link's capsule extends past its segment, in radii.
 
