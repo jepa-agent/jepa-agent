@@ -8,6 +8,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **`JEPAWorldModel.rollout_from_z(z, act)`** (`models/jepa_wm.py`, design:
+  `docs/design/world-model.md`): rolls out from already-encoded seed latents;
+  `rollout(obs_0, act)` is now a wrapper that encodes and calls it. Planners use
+  it to encode the starting frames once per plan and repeat the latent, instead
+  of repeating the pixels and re-encoding them for every candidate -- removing
+  `opt_steps x n_evals` encoder passes per plan. The single-step-prediction
+  guard still runs before any encoding.
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
