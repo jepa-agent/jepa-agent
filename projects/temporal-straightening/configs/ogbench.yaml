@@ -8,7 +8,8 @@ defaults:
   - override /env: ogbench_point_maze
   - override /dataset: ogbench_point_maze
   - override /model/encoder: dino_channel
-  - override /model/decoder: none
+  - override /model/head@model.heads.decoder: none
+  - override /model/objective: latent
   - override /model/proprio_encoder: none
   - _self_
 
