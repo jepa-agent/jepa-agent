@@ -87,7 +87,7 @@ def maze_env():
 
     env = OGBenchAgentEnv(task=TASK, image_size=64)
     try:
-        env.sample_random_init_goal_states(0)
+        env.sample_random_start_state(0)
     except Exception as exc:  # no EGL/GL on this node
         pytest.skip(f"OGBench renderer unavailable: {exc}")
     yield env
@@ -104,11 +104,12 @@ def test_satisfies_protocol(maze_env):
 
 @pytest.mark.gpu
 @pytest.mark.env
-def test_prepare_step_rollout_shapes(maze_env):
+def test_reset_and_step_shapes(maze_env):
     env = maze_env
-    init, goal = env.sample_random_init_goal_states(3)
+    init = env.sample_random_start_state(3)
+    goal = env.sample_random_goal_state(3, init)
     assert init.shape == (9,) and goal.shape == (9,)
-    obs, state = env.prepare(3, init, goal=goal)
+    obs, state = env.reset(3, init)
     assert obs["visual"].shape == (64, 64, 3) and obs["visual"].dtype == np.uint8
     # restore places the agent and goal from the state
     t = og.TASKS[TASK]
@@ -116,6 +117,7 @@ def test_prepare_step_rollout_shapes(maze_env):
     np.testing.assert_allclose(state[t.layout["goal"]], init[t.layout["goal"]], atol=1e-4)
 
     actions = np.zeros((4, env.action_dim), dtype=np.float32)
-    obses, states = env.rollout(3, init, actions)
-    assert obses["visual"].shape == (5, 64, 64, 3)
-    assert states.shape == (5, 9)
+    env.reset(3, init)
+    obses, states = env.step(actions)
+    assert obses["visual"].shape == (4, 64, 64, 3)
+    assert states.shape == (4, 9)

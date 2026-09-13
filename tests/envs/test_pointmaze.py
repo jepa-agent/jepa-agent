@@ -3,7 +3,7 @@ import pytest
 
 pytest.importorskip("mujoco")
 
-from jepa_agent.envs import AgentEnv, DynamicsShift, LayoutShift, ShiftSpec
+from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.pointmaze import (
     MAZE_SPECS,
     MEDIUM_MAZE,
@@ -119,11 +119,9 @@ def test_sparse_reward_at_target():
     assert reward == 1.0
 
 
-def test_dynamics_shift_scales_model():
+def test_dynamics_knobs_scale_model():
     base = PointMazeAgentEnv()
-    shifted = PointMazeAgentEnv(
-        shift=ShiftSpec(dynamics=DynamicsShift(damping_scale=3.0, density_scale=2.0))
-    )
+    shifted = PointMazeAgentEnv(damping_scale=3.0, density_scale=2.0)
     assert np.allclose(shifted.env.model.dof_damping, 3.0 * base.env.model.dof_damping)
     body_id = base.env.model.body("particle").id
     assert shifted.env.model.body_mass[body_id] == pytest.approx(
@@ -131,8 +129,8 @@ def test_dynamics_shift_scales_model():
     )
 
 
-def test_layout_shift_swaps_maze():
-    env = PointMazeAgentEnv(shift=ShiftSpec(layout=LayoutShift(maze_spec=MEDIUM_MAZE)))
+def test_raw_maze_spec_swaps_maze():
+    env = PointMazeAgentEnv(maze=MEDIUM_MAZE)
     assert env.env.str_maze_spec == MEDIUM_MAZE
     assert env.env.maze_arr.shape == (8, 8)
 
@@ -143,27 +141,30 @@ def test_maze_presets():
     assert env.env.str_maze_spec == MEDIUM_MAZE
 
 
-def test_sample_random_init_goal_states_umaze():
+def test_start_and_goal_samplers_umaze():
     env = PointMazeAgentEnv(maze="u_maze")
-    init, goal = env.sample_random_init_goal_states(seed=3)
+    init = env.sample_random_start_state(seed=3)
+    goal = env.sample_random_goal_state(3, init)
     for state in (init, goal):
         x, y = state[0], state[1]
         assert ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
             (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
         )
         assert np.all(np.abs(state[2:]) <= 5.3)
-    init2, _ = env.sample_random_init_goal_states(seed=3)
-    assert np.array_equal(init, init2)
+    assert np.array_equal(init, env.sample_random_start_state(seed=3))
+    assert not np.array_equal(init, goal)
 
 
-def test_sample_random_init_goal_states_medium_uses_cells():
+def test_start_and_goal_samplers_medium_use_cells():
     env = PointMazeAgentEnv(maze="medium")
-    init, goal = env.sample_random_init_goal_states(seed=3)
+    init = env.sample_random_start_state(seed=3)
+    goal = env.sample_random_goal_state(3, init)
     # positions are cell centers +- 0.25
     for state in (init, goal):
         cell = np.round(state[:2])
         assert np.all(np.abs(state[:2] - cell) <= 0.25 + 1e-9)
         assert tuple(cell) in {tuple(map(float, c)) for c in env.env.empty_and_goal_locations}
+    assert tuple(np.round(goal[:2])) != tuple(np.round(init[:2]))  # the goal is another cell
 
 
 class TestSuccessCriterion:
@@ -176,15 +177,15 @@ class TestSuccessCriterion:
 
     @pytest.fixture(scope="class")
     def env(self):
-        return PointMazeAgentEnv()  # eval_state needs no rendering
+        return PointMazeAgentEnv()  # evaluate needs no rendering
 
     def test_distance_threshold_is_half_a_cell(self, env):
-        assert env.eval_state(self.GOAL, self.GOAL + np.array([0.49, 0, 0, 0])).success
-        assert not env.eval_state(self.GOAL, self.GOAL + np.array([0.51, 0, 0, 0])).success
+        assert env.evaluate(self.GOAL + np.array([0.49, 0, 0, 0]), self.GOAL).success
+        assert not env.evaluate(self.GOAL + np.array([0.51, 0, 0, 0]), self.GOAL).success
 
     def test_velocities_excluded_from_success_but_in_state_dist(self, env):
         cur = self.GOAL + np.array([0.0, 0.0, 5.0, 5.0])  # same position, very different velocity
-        result = env.eval_state(self.GOAL, cur)
+        result = env.evaluate(cur, self.GOAL)
         assert result.success
         assert result.metrics["state_dist"] == pytest.approx(np.sqrt(50))
 
@@ -193,17 +194,17 @@ class TestSuccessCriterion:
 
 
 @needs_gl
-def test_wrapper_prepare_and_rollout_render():
+def test_wrapper_prepare_and_step_render():
     env = PointMazeAgentEnv(render_size=32)
     assert isinstance(env, AgentEnv)
-    obs, _state = env.prepare(seed=1, init_state=INIT)
+    obs, _state = env.reset(seed=1, state=INIT)
     assert obs["visual"].shape == (32, 32, 3) and obs["visual"].dtype == np.uint8
     assert obs["visual"].std() > 1  # not a blank frame
     assert obs["proprio"].shape == (4,)
 
-    obses, states = env.rollout(seed=1, init_state=INIT, actions=np.zeros((3, 2)))
-    assert obses["visual"].shape == (4, 32, 32, 3)
-    assert states.shape == (4, 4)
+    obses, states = env.step(np.zeros((3, 2)))
+    assert obses["visual"].shape == (3, 32, 32, 3)
+    assert states.shape == (3, 4)
     env.close()
 
 
@@ -235,11 +236,13 @@ def test_render_camera_matches_dataset_convention():
 def test_make_env_and_sync_vectorization():
     venv = SyncVectorAgentEnv([lambda: make_env("point_maze", render_size=32) for _ in range(2)])
     try:
-        inits, goals = venv.sample_random_init_goal_states([1, 2])
+        inits = venv.sample_random_start_state([1, 2])
+        goals = venv.sample_random_goal_state([1, 2], inits)
         assert inits.shape == (2, 4)
-        obses, states = venv.rollout([1, 2], inits, np.zeros((2, 3, 2)))
-        assert obses["visual"].shape == (2, 4, 32, 32, 3)
-        result = venv.eval_state(goals, states[:, -1])
+        venv.reset([1, 2], inits)
+        obses, states = venv.step(np.zeros((2, 3, 2)))
+        assert obses["visual"].shape == (2, 3, 32, 32, 3)
+        result = venv.evaluate(states[:, -1], goals)
         assert result["success"].shape == (2,)
     finally:
         venv.close()

@@ -1,4 +1,4 @@
-"""Flat planners behind the native PlannerLike seam: pure optimizers over one
+"""Flat planners behind BasePlanner: pure optimizers over one
 plan — Context/Goal in, actions out; no loop, no env, no evaluator."""
 
 import pytest
@@ -12,8 +12,8 @@ import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.base import Context, ObsGoal, TextGoal  # noqa: E402
-from jepa_agent.agents.planning_agent import PlannerLike  # noqa: E402
 from jepa_agent.planning.objectives import create_objective_fn  # noqa: E402
+from jepa_agent.planning.planners.base import BasePlanner  # noqa: E402
 from jepa_agent.planning.planners.cem import CEMPlanner  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
 
@@ -45,7 +45,7 @@ def make_gd(**overrides):
         wm=ph.LinearWorldModel(),
         objective_fn=create_objective_fn(alpha=1.0, base=1.0, mode="last"),
         preprocessor=ph.make_preprocessor(),
-        spec=ph.make_spec(),
+        action_spec=ph.make_action_spec(),
     )
     kwargs.update(overrides)
     return GDPlanner(**kwargs)
@@ -53,7 +53,7 @@ def make_gd(**overrides):
 
 def test_planners_satisfy_planner_like():
     gd = make_gd()
-    assert isinstance(gd, PlannerLike)
+    assert isinstance(gd, BasePlanner)
     assert gd.horizon_fs_actions == 4
 
 
@@ -98,7 +98,7 @@ def test_cem_warm_start_is_clamped_to_horizon():
         wm=ph.LinearWorldModel(),
         objective_fn=create_objective_fn(alpha=1.0, base=1.0, mode="last"),
         preprocessor=ph.make_preprocessor(),
-        spec=ph.make_spec(),
+        action_spec=ph.make_action_spec(),
     )
     warm = torch.arange(5, dtype=torch.float32)[None, :, None].expand(1, 5, 2)
     mu, sigma = planner.init_mu_sigma(1, warm)
@@ -107,21 +107,21 @@ def test_cem_warm_start_is_clamped_to_horizon():
 
 
 def test_gd_zero_init_is_the_env_noop():
-    """sample_type=zero seeds with normalize(0_env) = spec.fs_noop, matching
+    """sample_type=zero seeds with normalize(0_env) = action_spec.fs_noop, matching
     the legacy zeros -> normalize -> flatten path bitwise."""
     from jepa_agent.agents.action_space import ActionSpaceSpec
 
-    spec = ActionSpaceSpec(
+    action_spec = ActionSpaceSpec(
         frameskip=1,
         env_action_dim=2,
         action_mean=np.array([0.5, -0.25], dtype=np.float32),
         action_std=np.ones(2, dtype=np.float32),
     )
-    planner = make_gd(sample_type="zero", spec=spec)
+    planner = make_gd(sample_type="zero", action_spec=action_spec)
     actions = planner.init_actions(2)
     assert actions.shape == (2, 4, 2)
-    assert torch.all(actions == spec.fs_noop)
-    assert not torch.all(spec.fs_noop == 0)
+    assert torch.all(actions == action_spec.fs_noop)
+    assert not torch.all(action_spec.fs_noop == 0)
 
 
 def test_gd_rejects_multi_frame_context_and_non_obs_goals():
@@ -153,9 +153,9 @@ def test_cem_converges_to_goal():
         wm=ph.LinearWorldModel(),
         objective_fn=create_objective_fn(alpha=1.0, base=1.0, mode="last"),
         preprocessor=ph.make_preprocessor(),
-        spec=ph.make_spec(),
+        action_spec=ph.make_action_spec(),
     )
-    assert isinstance(planner, PlannerLike)
+    assert isinstance(planner, BasePlanner)
     actions, action_len = planner.plan(make_context(starts), ObsGoal(make_obs(goals)))
     assert actions.shape == (1, 3, 2)
     assert np.all(action_len == np.inf)

@@ -99,17 +99,17 @@ def test_expert_replay_tracks_collection(task):
 
     env = OGBenchAgentEnv(task=task, image_size=64)
     try:
-        _obs0, state0 = env.prepare(seed=0, init_state=rec_states[0])
+        _obs0, state0 = env.reset(seed=0, state=rec_states[0])
     except Exception as exc:  # no EGL on this node
         pytest.skip(f"OGBench renderer unavailable: {exc}")
     try:
-        obses, _r, _d, infos = env.step_multiple(rec_actions)
+        obses, replayed = env.step(rec_actions)
     finally:
         env.close()
 
     xy = spec.layout["xy"]
     restore_err = np.abs((state0[xy] - rec_states[0, xy]) * OBS_SCALE).max()
-    replay_xy = infos["state"][:, xy] * OBS_SCALE
+    replay_xy = replayed[:, xy] * OBS_SCALE
     rec_xy = rec_states[1:, xy] * OBS_SCALE
     traj_err = np.abs(replay_xy - rec_xy).max(axis=1)
     print(

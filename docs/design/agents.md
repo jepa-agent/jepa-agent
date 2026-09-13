@@ -10,41 +10,41 @@ directly; test-time adaptation is the agent's learning step. The evaluation
 layer calls the driver and summarizes the episode.
 
 ```
-eval layer   tasks.py ──► env.prepare(seed, state_0, goal) ──► run_episode(agent, env, obs_0, goal, spec, budget)
+eval layer   tasks.py (TaskSpec) ──► env.reset(seed, state_0, params) ──► run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g, budget)
                                           │
 agents          reset ─► [ agent.act(episode.active) ─► episode.step ─► agent.adapt ]* ─► BatchEpisode
-                                                           │  scatter live rows (others: no-op) · to_env · env.step · record
-                                       Env (sim state · seeds · goal · success scorer inside)
+                                                           │  scatter live episodes (others: no-op) · to_env · env.step · env.evaluate · record
+                                       Env (sim state · goal · criterion inside; states reach the episode only)
 
 planning     planners/ = flat optimizers (no loop, no env)
 ```
 
 ```python
-def run_episode(agent, env, obs_0, goal, spec, *, budget) -> BatchEpisode:
+def run_episode(agent, env, obs_0, goal, action_spec, *, budget) -> BatchEpisode:
     agent.reset(goal)
-    episode = BatchEpisode(env, obs_0, spec, budget_replans=..., n_taken_fs_actions=...)
+    episode = BatchEpisode(env, obs_0, action_spec, budget_replans=..., n_taken_fs_actions=...)
     while episode.replans_left and episode.any_active and not agent.should_stop():
-        # the live rows only — done is sticky, so the view only ever shrinks
+        # the live episodes only — done is sticky, so the view only ever shrinks
         view = episode.active
-        # plan or forward pass for those rows: (len(view.rows), n_taken, action_dim)
+        # plan or forward pass for those: (len(view.episode_idx), n_taken, action_dim)
         actions = agent.act(view)
-        # scatter into the full block (finished rows: env no-op) -> to_env ->
-        # env.step -> record; returns the live rows' transition record
-        feedback = episode.step(actions, view.rows)
+        # scatter into the full block (finished episodes: env no-op) -> to_env ->
+        # env.step -> env.evaluate -> record; returns the live episodes' transition record
+        feedback = episode.step(actions, view.episode_idx)
         # learn from what ran and what happened
         episode.log(agent.adapt(feedback))
     return episode
 ```
 
-This loop is the whole system. `act` decides for the rows still running;
+This loop is the whole system. `act` decides for the episodes still running;
 `step` executes — scattering those decisions into the lockstep batch with the
-env no-op for finished rows, converting currency, stepping the env, and
-recording, atomically, so stepping without recording is impossible and a
+env no-op for finished episodes, converting currency, stepping the env,
+scoring every state with the env's `evaluate`, and recording, atomically, so stepping without recording is impossible and a
 finished row can never receive a planned action; `adapt` learns from the
 resulting transition. Planning cost is therefore proportional to the number
-of live rows per replan rather than `max_replans × B`
+of live episodes per replan rather than `max_replans × B`
 (`projects/planning_optimization/active_set_planning.md` has the benchmark).
-The caller prepares the env first and supplies the budget as `max_replans`
+The caller resets the env first, hands the episode its `tasks`, and supplies the budget as `max_replans`
 and/or `max_env_steps` (a whole number of replans; given together, the two
 must agree exactly).
 
@@ -58,23 +58,24 @@ must agree exactly).
    layer. MPC is `run_episode` driving a planner-backed agent.
 2. **The episode is explicit, and it executes.** Loop state — executed
    actions, observed frames, done flags — lives in a `BatchEpisode` that is
-   bound to the prepared env, the `ActionSpaceSpec`, and the replan budget.
+   bound to the reset env, the `ActionSpaceSpec`, and the replan budget.
    Its `step` is the only way to advance the env, and it always records;
    `act` reads the live-row view (`episode.active`). The eval bookkeeping
    (`done`, `fs_actions_to_success`, `logs`) is off-limits to agents by
    convention — and is not in the view at all.
-3. **Privilege lives in the env.** The episode triple — seed, init state,
-   goal — binds at `prepare`; sim state, goal, and the success scorer stay
-   inside; `step` strips states and infos, and the per-env-step `success`
-   verdicts are the task's only disclosure. Metrics are derived in the
-   episode.
+3. **Privilege stays behind the episode.** The env restores the world
+   (`reset`), advances it (`step` returns frames and states), and judges one
+   state under one task (`evaluate(state, task)`, pure). The episode holds the
+   tasks and is the seam: it scores every state of a block with `evaluate` and
+   hands the agent only frames and per-env-step `success` verdicts. States and
+   tasks never reach the agent; metrics are recorded in the episode's ledger.
 4. **Goals are format-open, at both seams.** Agent-side, `Goal` variants
    are frozen dataclasses (`ObsGoal`, `TextGoal`, ...) and an agent raises
-   `TypeError` on formats it doesn't accept; `Goal.select(rows)` yields the
-   goal for the rows in view (batched formats index themselves, batch-free
-   ones are shared). Env-side, `prepare`'s goal is
-   likewise open — a privileged state vector today, an instruction or image
-   for future task envs — and each env accepts what it can score.
+   `TypeError` on formats it doesn't accept; `Goal.select(episode_idx)`
+   yields the goal for the episodes in view (batched formats index
+   themselves, batch-free ones are shared). Env-side, the task is a value the
+   episode passes to `evaluate`: a privileged goal state here, `None` for an
+   env whose task lives in the world, an instruction or image later.
 
 ## Time scales
 
@@ -109,15 +110,15 @@ class ActionSpaceSpec:              # world-shape facts + the conversions
     def to_fs_count(n_env_steps)    # exact divide or raise
 ```
 
-(Finished rows get `fs_noop` by construction — `BatchEpisode.step` scatters
-only the live rows' actions — so there is no separate masking helper.)
+(Finished episodes get `fs_noop` by construction — `BatchEpisode.step`
+scatters only the live episodes' actions — so there is no separate masking helper.)
 
 ## The episode (`agents/episode.py`)
 
 ```python
-class BatchEpisode:                     # the episode in progress: env + spec + budget + ledger
-    env, spec                           # the prepared env and the currency converter
-    budget_replans, budget_fs_actions   # the caller's budget; ledger size = replans * n_taken
+class BatchEpisode:                     # the episode in progress: env + action_spec + budget + ledger
+    env, action_spec, tasks                    # the reset env, the currency converter, one task per episode
+    budget_replans, budget_fs_actions, budget_env_steps
     actions: Tensor                     # (B, budget_fs_actions, action_dim),
                                         #   preallocated, cursor-written per replan —
                                         #   cadence-agnostic: step() appends whatever
@@ -125,50 +126,58 @@ class BatchEpisode:                     # the episode in progress: env + spec + 
     obs: ObsDict                        # (B, budget_fs_actions + 1, ...) per key,
                                         #   preallocated; frame t = the observation
                                         #   after t executed fs actions (frame 0 = obs_0)
+    frames: ObsDict | None              # (B, budget_env_steps + 1, ...) every simulator
+                                        #   frame, kept only with keep_env_stride_frames
+                                        #   (videos, latent dumps)
+    metrics: dict[str, ndarray]         # (B, budget_env_steps) per metric the env's
+                                        #   evaluate reports, one value per env step
     executed: Tensor                    # (B, num_fs_actions, action_dim) view
     observed: ObsDict                   # (B, num_fs_actions + 1, ...) view — what
                                         #   history-conditioned agents read
     last_obs: ObsDict                   # (B, 1, ...) view: the latest frame
+    env_frames: ObsDict                 # (B, num_env_steps + 1, ...) view of frames
     done: np.ndarray                    # (B,) STICKY success — the episode ORs the
                                         #   env's instantaneous verdicts
     fs_actions_to_success: np.ndarray   # (B,) fs actions until first success, attributed
                                         #   to the reach block's end (np.inf if never)
     env_steps_to_success: np.ndarray    # (B,) the exact first-reach env step —
                                         #   plots stop here
-    num_replans: int                    # decisions taken (= blocks executed) so far
-    num_fs_actions: int                 # frameskip actions executed so far
+    num_replans, num_fs_actions, num_env_steps
     logs: list[dict]                    # one dict per replan (incl. t_act_s, n_active)
-    replans_left, any_active: bool      # budget left / some row not done
-    batch_size: int; rows: ndarray      # B, and arange(B) — the full-batch view
-    active: EpisodeView                 # the live rows: same read surface, rows = where(~done)
-    def step(self, actions, rows=None) -> Feedback
-                                        # THE execution verb for (len(rows), n, d) actions
-                                        #   (default rows: the live ones): scatter into a full
-                                        #   block, other rows = fs_noop -> to_env -> env.step ->
-                                        #   record (obs subsampled [::frameskip]; done |=
-                                        #   success); returns the live rows' transition record
+    replans_left, any_active: bool      # budget left / some episode not done
+    batch_size: int; episode_idx: ndarray   # B, and arange(B) — the full-batch view
+    active: EpisodeView                 # the live episodes: same read surface, where(~done)
+    def step(self, actions, episode_idx=None) -> Feedback
+                                        # THE execution verb for (n, k, d) actions
+                                        #   (default: the live episodes): scatter into a full
+                                        #   block, other rows = fs_noop -> to_env -> env.step
+                                        #   -> env.evaluate -> record (obs subsampled
+                                        #   [::frameskip], metrics, done |= success);
+                                        #   returns the live episodes' transition record
     def log(self, entry) -> None        # per-replan metrics, stamped with the replan index
 
-class EpisodeView:                      # what act() receives: EpisodeLike over the live rows
-    rows: ndarray                       # (B_live,) indices into the full batch
-    batch_size                          # the FULL batch (row-indexed agent state sizes by it)
-    spec, num_fs_actions, executed, observed, last_obs   # restricted to rows
+class EpisodeView:                      # what act() receives: the read surface over the live episodes
+    episode_idx: ndarray                # (B_live,) indices into the full batch
+    batch_size                          # the FULL batch (per-episode agent state sizes by it)
+    action_spec, num_fs_actions, executed, observed, last_obs   # restricted to episode_idx
 ```
 
 - Everything model-facing in the episode is data the agent produced or
   already saw; its eval bookkeeping (`done`, `fs_actions_to_success`,
   `logs`) is off-limits to agents by convention (the view an agent receives
-  simply omits finished rows, so `done` is not even inferable from it).
+  simply omits finished episodes, so `done` is not even inferable from it).
 - Obs are retained at the fs stride (`step` subsamples the env-stride
-  response); env-stride history is transient in `Feedback.obs`.
-- Batches run in lockstep: finished rows keep executing the env no-op —
-  never planned for, since `step` scatters only the live rows' actions — and
+  response); env-stride history is transient in `Feedback.obs` unless the
+  episode was built with `keep_env_stride_frames` (the session does this
+  when it will write videos or latent dumps).
+- Batches run in lockstep: finished episodes keep executing the env no-op —
+  never planned for, since `step` scatters only the live episodes' actions — and
   a reach mid-block still executes its block in full. Success is sticky in
   the episode; metrics attribute it to the reach block's end
   (`fs_actions_to_success`, comparable across protocols) while plots and
   videos stop at the exact reach step (`env_steps_to_success`), so
   post-success drift appears in no number and no frame. A reach-*and-stay*
-  notion of success would be a new `eval_state` criterion; the loop stays
+  notion of success would be a new `evaluate` criterion; the loop stays
   the same.
 - Planning a shrinking batch changes nothing semantically but is not
   bitwise-identical to planning the full batch: GPU kernels pick algorithms
@@ -183,18 +192,18 @@ class BaseAgent(ABC):
     n_taken_fs_actions: int             # frameskip actions executed PER REPLAN
     adaptation: Adaptation              # NullAdaptation when not learning
 
-    def act(self, episode) -> Tensor    # (len(episode.rows), n_taken_fs_actions, action_dim);
+    def act(self, episode) -> Tensor    # (len(episode.episode_idx), n_taken_fs_actions, action_dim);
                                         #   abstract. The driver passes episode.active, so
-                                        #   finished rows are never planned for; row-indexed
+                                        #   finished episodes are never planned for; per-episode
                                         #   agent state (a warm-start memo) indexes by
-                                        #   episode.rows. Reactive agents read last_obs;
+                                        #   episode.episode_idx. Reactive agents read last_obs;
                                         #   history-conditioned agents the executed ground
                                         #   truth. Eval bookkeeping is not in view
-    def reset(self, goal) -> None       # fresh episodes; default body begins the
+    def reset(self, goal: Goal | None) -> None   # fresh episodes (None: the agent needs no target); default body begins the
                                         #   adaptation's episode scope; subclasses
                                         #   raise TypeError on unsupported goals
     def adapt(self, feedback) -> dict | None
-                                        # the live rows' transition record: what ran +
+                                        # the live episodes' transition record: what ran +
                                         #   the env's response; default:
                                         #   adaptation.on_feedback(feedback)
     def should_stop(self) -> bool       # optional self-termination
@@ -202,19 +211,19 @@ class BaseAgent(ABC):
 
 `act` takes the episode view rather than an observation because
 history-conditioned policies (transformer BC, VLA-style) need the executed
-ground truth at the next `act`, and because the rows in view change as
-episodes finish — an agent with row-indexed state (a planner's warm-start
-memo) indexes it by `episode.rows`, sizing it by `episode.batch_size`.
+ground truth at the next `act`, and because the episodes in view change as
+episodes finish — an agent with per-episode state (a planner's warm-start
+memo) indexes it by `episode.episode_idx`, sizing it by `episode.batch_size`.
 
 ### Concrete agents
 
-- `PlannerAgent(planner: PlannerLike, n_taken_fs_actions,
+- `PlannerAgent(planner: BasePlanner, n_taken_fs_actions,
   n_context_fs_actions=0, reuse_actions, adaptation)` — `act` builds the
   `Context` from the view (seam below) and replans toward
-  `goal.select(rows)`, warm-started from the unexecuted tail of the previous
-  plan — a memo about the future, private to the agent, kept for the full
-  batch and indexed by the rows in view (replan 0 sees every row and done is
-  sticky, so a live row always has an entry). Frozen MPC is
+  `goal.select(episode_idx)`, warm-started from the unexecuted tail of the
+  previous plan — a memo about the future, private to the agent, kept for
+  the full batch and indexed by the episodes in view (replan 0 sees every
+  episode and done is sticky, so a live episode always has an entry). Frozen MPC is
   `PlannerAgent(gd)`; AdaJEPA is `PlannerAgent(gd, adaptation=...)` — the
   experiment arm is a constructor argument.
 - `PolicyAgent(policy, n_taken_fs_actions, adaptation)` — `act` is a forward
@@ -229,7 +238,7 @@ class Context:                      # observable history, fs stride
     actions: Tensor                 # (B, k, action_dim) executed fs actions
                                     #   between them
 
-class PlannerLike(Protocol):
+class BasePlanner(ABC):              # planning/planners/base.py: the flat optimizers' base
     horizon_fs_actions: int | None
     def plan(self, context: Context, goal: Goal,
              warm_start: Tensor | None = None,   # unexecuted previous tail
@@ -250,16 +259,16 @@ evaluates the chosen actions in the env, once per episode.
 ## Adaptation (`agents/adaptation.py`)
 
 ```python
-class Adaptation(Protocol):
+class Adaptation(ABC):
     def begin_episode(self) -> None     # restore weights + clear buffers;
                                         #   continual learners keep state here
     def on_feedback(self, feedback) -> dict | None
 
-class NullAdaptation: ...               # both no-ops; the default
+class NullAdaptation(Adaptation): ...   # both no-ops: "no adaptation", spelled out; the default
 ```
 
-- A strategy sees the **live rows'** transition, pooled across them (finished
-  rows produce no transition, so nothing ever trains on a parked episode's
+- A strategy sees the **live episodes'** transition, pooled across them
+  (finished episodes produce no transition, so nothing ever trains on a parked episode's
   no-op steps); per-trajectory adaptation (the AdaJEPA paper protocol) is a
   driver-level choice — batch-1 episodes per task.
 - Strategies count their own replans for cadence (reset in
@@ -267,7 +276,7 @@ class NullAdaptation: ...               # both no-ops; the default
 - The AdaJEPA strategy (`agents/adajepa.py`) is `AdaJEPAAdaptation`: the
   paper's replay buffer (`recent<N>`/`hard<N>`) and finetune cadence around
   `AdaJEPATrainer`, which owns the weight-update mechanics (snapshot/restore,
-  the shared training `prediction_loss`). Which parameters adaptation may
+  the shared training `prediction_mse`). Which parameters adaptation may
   touch is an experiment config choice: `adapt.predictor_params` /
   `adapt.encoder_params` name `select_params` modes (`all`, `last_block`,
   `last_child`, `non_backbone`, `projector`), resolved adaptation-side.
@@ -277,69 +286,65 @@ class NullAdaptation: ...               # both no-ops; the default
 
 ## The env (`envs/core.py`, `envs/vector.py`)
 
-The env is world + task: it holds the sim, defines the task distribution, and
-owns success end to end — the criterion (`eval_state`, a pure function) and
-its episode-time evaluation against its own live state.
+The env is world + task (design: [envs.md](envs.md)). It binds the goal and
+restores the world, advances the sim, and judges a state; it never sees the
+agent and never builds a `Feedback`.
 
 ```python
-class AgentEnv(Protocol):               # numpy in, numpy out
-    def prepare(seed, init_state, goal=None) -> (obs, state)
-                                        # the episode triple, bound atomically. goal is
-                                        #   format-open: a privileged state vector today,
-                                        #   an instruction/image for future task envs —
-                                        #   each env accepts what it can score (TypeError
-                                        #   otherwise); None = goal-free, run to budget
-    def step(env_actions) -> Feedback   # INCREMENTAL: continues from the current state
-    def eval_state(goal_state, cur_state) -> EvalResult   # the pure criterion
-    def rollout(seed, init_state, actions)                # one-shot re-simulation
-    ...                                 # task sampling, update_env — unchanged
+class AgentEnv(ABC):                    # numpy in, numpy out; remembers nothing about an episode
+    def reset(seed, state, **knobs) -> (obs, state)   # restore the world under this
+                                        #   episode's params (keyword-only, per env)
+    def step(actions) -> (obses, states)              # INCREMENTAL: T frames, T states
+    def evaluate(state, task) -> EvalResult           # the pure criterion: state + task
+                                        #   in, verdict out; TypeError on a missing task
+    def sample_random_start_state(seed, **knobs), sample_random_goal_state(seed, start_state, **knobs)   # opt-in
+    def close()
 
 @dataclass
-class Feedback:                         # one executed block as a transition record. The
-                                        #   env returns its response for every row it
-                                        #   stepped; episode.step completes it with the
-                                        #   actions that ran and restricts it to the live
-                                        #   rows. Agent-visible, so only agent-legitimate
-                                        #   fields ride on it — states, rewards (the JEPA
-                                        #   models are reward-free; docs/tbd.md), and infos
-                                        #   NEVER; step strips them.
+class Feedback:                         # one executed block as a transition record, built
+                                        #   by episode.step: frames, verdicts, the actions
+                                        #   that ran, and the episodes they cover. Agent-
+                                        #   visible, so only agent-legitimate fields ride on
+                                        #   it — states, rewards (the JEPA models are
+                                        #   reward-free; docs/tbd.md), and infos NEVER.
     obs: ObsDict                        # env-stride, n_taken_fs_actions*frameskip + 1
-                                        #   frames incl. the acted-on frame (the env
-                                        #   caches its last frame; prepare seeds it)
-    success: np.ndarray                 # (rows, T) per-env-step verdicts vs the bound
-                                        #   goal — reach-then-leave counts, and the reach
-                                        #   step is exact; all-False when no goal is bound
-    executed: Tensor | None             # (rows, T_fs, action_dim) what ran, model
-                                        #   currency; None from the env, filled by step
-    rows: ndarray | None                # (B_live,) which episode rows this record covers;
-                                        #   None from the env (= every row it stepped)
+                                        #   frames incl. the acted-on frame (the episode's
+                                        #   own last_obs, prepended)
+    success: np.ndarray                 # (n, T) per-env-step verdicts from env.evaluate —
+                                        #   reach-then-leave counts, and the reach step is exact
+    executed: Tensor                    # (n, T_fs, action_dim) what ran, model currency
+    episode_idx: ndarray                # (n,) which episodes of the batch this record covers
 ```
 
-- The episode's typed surface on the env (`EnvLike`, in
-  `agents/episode.py`) is `step` alone — states, `eval_state`, and `rollout`
-  stay behind it. The env steps forward once per replan, always for the full
-  batch (finished rows execute the no-op, so the ledger stays rectangular);
-  the eval layer re-simulates a single time at the end (`env.rollout`) for
-  videos and metrics, scoring success at the same per-frame grain as `step` —
-  one source of truth, O(T) env steps per episode.
-- Plotting: the final comparison plot/video comes from that one rollout
-  through the evaluator; per-replan env videos are prefix slices of it. One
-  caveat: per-replan *decoder* frames under evolving adapted weights aren't
-  post-hoc recoverable — a strategy that needs them can dump them in
-  `adapt()`, where it owns the model.
+- The episode types its env as `VectorAgentEnv` and calls two things on it:
+  `step` and `evaluate(states, tasks)`, with the tasks it was given. The env steps forward once per replan, always for the
+  full batch (finished episodes execute the no-op, so the ledger stays
+  rectangular). Nothing is re-executed afterwards: metrics, videos, and latent
+  dumps are read from the ledger (`planning/report.py`), so they describe the
+  trajectory that produced the success flags — O(T) env steps per episode.
+- Plotting: the final comparison plot/video pairs the kept simulator frames
+  with the decoder's view of the model's imagined rollout of the executed
+  actions. One caveat: per-replan *decoder* frames under evolving adapted
+  weights aren't post-hoc recoverable — a strategy that needs them can dump
+  them in `adapt()`, where it owns the model.
 - Corruption: each frame is rendered (and corrupted) exactly once, so
   adaptation sees the same pixels the agent saw.
 
-### Construction: one sampling, one prepare
+### Construction: one sampling, one reset
 
 ```python
 # eval layer (session): tasks.py samples the tasks, then defines the episode
-targets = prepare_targets(goal_source, ctx)  # obs_0, obs_g, state_0, state_g
-env.prepare(eval_seed, targets.state_0, goals=targets.state_g)
-# the episode triple — AFTER goal prep
-#   (task sampling may park the sim elsewhere)
+tasks = prepare_task_spec(task_source, ctx)  # TaskSpec: state_0, params, state_g, goal
+obs_0, _ = env.reset(eval_seed, tasks.state_0, tasks.params)
+# the episode — AFTER task prep (task sampling may park the sim elsewhere)
 episode = run_episode(
-    agent, env, targets.obs_0, ObsGoal(targets.obs_g), spec, max_replans=max_replans
+    agent,
+    env,
+    obs_0,
+    tasks.goal,
+    action_spec,
+    tasks=tasks.state_g,
+    max_replans=max_replans,
 )  # eval budget (paper: 20) —
 #   may exceed goal_H env steps
 ```
@@ -349,8 +354,8 @@ episode = run_episode(
 - Batched evaluation: sample tasks (`planning/tasks.py`; sources `dset` /
   `random_action` / `random_state` / `file` / `segments`, objectives
   `last`/`all`/`staged` — registries, a new entry = a function + a config),
-  `env.prepare` once, call `run_episode` once, summarize (`final_eval/*`
-  metrics, videos, via one closing `env.rollout`).
+  `env.reset` once, call `run_episode` once with the tasks, summarize
+  from the ledger (`final_eval/*` metrics, videos; `planning/report.py`).
 - Per-sample AdaJEPA protocol: a plain loop over batch-1 envs (`sub_env`) —
   fresh weights per trajectory fall out of `reset(goal)`; reports assemble
   from `BatchEpisode.logs`, under the `mpc/` metric prefix (the metric
@@ -378,5 +383,5 @@ protocol is `agent=adajepa`. Planners condition on a single frame today
   so policy checkpoints load through the same module (format v1 unchanged;
   absent `kind` → world model).
 - `PolicyAgent` + goal-conditioned BC — the first non-planner agent; with
-  it, `session`/`tasks`/`evaluator`/`runner` may become an `evaluation/`
+  it, `session`/`tasks`/`report`/`runner` may become an `evaluation/`
   package, leaving `planning/` as pure optimizers.

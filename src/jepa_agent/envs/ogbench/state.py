@@ -258,7 +258,7 @@ class CubeTask(OGBenchTask):
 
     def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
         raise NotImplementedError(
-            "cube goals come from dataset segments (goal_source=dset); deriving a "
+            "cube goals come from dataset segments (task_source=dset); deriving a "
             "random goal from a single init state is not defined for manipulation"
         )
 

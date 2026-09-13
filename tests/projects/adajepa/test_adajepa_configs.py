@@ -21,8 +21,8 @@ def test_train_config_composes():
     assert cfg.env.name == "pusht"
     assert cfg.wandb.project == "adajepa"
     # stop-grad-only anticollapse default carries through the project layer
-    assert cfg.model.target._target_.endswith("StopGradTarget")
-    assert cfg.model.regularizers == {}
+    assert cfg.model.objective.losses.pred_mse.target == "stop-grad"
+    assert "curv" not in cfg.model.objective.losses
 
 
 def test_plan_config_composes():
@@ -40,7 +40,7 @@ def test_adajepa_config_composes():
     assert cfg.agent.adapt.replay_buffer == "recent5"
     assert cfg.planner._target_.endswith("GDPlanner")
     assert cfg.objective.mode == "staged"
-    assert cfg.goal_source == "segments"
+    assert cfg.task_source == "segments"
     assert cfg.decode_for_viz is False
 
 
@@ -53,7 +53,7 @@ def test_adajepa_config_swaps_to_cem_arm():
     assert cfg.planner._target_.endswith("CEMPlanner")
     # the paper protocol from the primary config survives the group swap
     assert cfg.agent.name == "adajepa"
-    assert cfg.goal_source == "segments" and cfg.objective.mode == "staged"
+    assert cfg.task_source == "segments" and cfg.objective.mode == "staged"
 
 
 def test_frozen_baseline_arm_override():

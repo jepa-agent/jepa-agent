@@ -1,5 +1,11 @@
-# Env group: name resolves through jepa_agent.envs.registration.make_env.
+# Env group: name resolves through jepa_agent.envs.registration.make_env; kwargs
+# are the env's constructor arguments. Block shape and colors are among them, so
+# `env.kwargs.shape=L` is a shape shift and `env.kwargs.color=Red` a visual one.
 name: pusht
 kwargs:
   with_velocity: true
   with_target: true
+  shape: T
+  color: LightSlateGray
+  agent_color: RoyalBlue
+  goal_color: null

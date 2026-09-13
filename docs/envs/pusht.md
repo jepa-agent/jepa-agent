@@ -4,7 +4,7 @@ Push a block into a goal zone with a circular agent, in a pymunk 2-D physics
 world rendered at 512px and resized with cv2 (the resize is part of the
 observation function — never swap it). `pusht` and `pushobj` share the env
 class (`jepa_agent.envs.pusht.PushTAgentEnv`); PushObj differs only in the
-dataset/goal segments and the shape shifts exercised at eval time.
+dataset/goal segments and the block shapes exercised at eval time.
 
 | | |
 |---|---|
@@ -12,8 +12,8 @@ dataset/goal segments and the shape shifts exercised at eval time.
 | state | `[agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]` — velocities with `with_velocity=true` |
 | action | 2-D agent target position (PD-controlled), pixel space |
 | observation | `visual` uint8 HWC (`render_size`, default 224), `proprio` = agent position (+velocity) |
-| shift axes | `shape` (block: T/I/L/Z/square/small_tee), `visual` (block/agent/goal colors); corruption via `ShiftSpec.visual.corruption` (env-boundary wrapper) |
-| per-sample `update_env` | `shape`, `color`, `agent_color`, `goal_color` (applied at next `prepare`) |
+| knobs (constructor kwargs) | `shape` (block: T/I/L/Z/square/small_tee), `color`, `agent_color`, `goal_color`; image corruption is `make_env(..., corruption=...)` (env-boundary wrapper) |
+| per-episode `reset` params | `shape`, `color`, `agent_color`, `goal_color` (override the constructor value for one episode; a knob left out reverts to it) |
 | dataset | `jepa_agent.data.envs.pusht` — mp4 episodes via torchcodec + precomputed stats |
 | vectorization | gymnasium surface -> Sync or Async |
 

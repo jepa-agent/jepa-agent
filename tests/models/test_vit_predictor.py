@@ -2,14 +2,24 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from jepa_agent.models.predictors.vit import ViTPredictor, generate_mask_matrix  # noqa: E402
+from typing import Any, cast  # noqa: E402
+
+from torch import nn  # noqa: E402
+
+from jepa_agent.models import Fusion  # noqa: E402
+from jepa_agent.models.predictors.vit import ViTPredictor, block_causal_mask  # noqa: E402
+
+D_ACT = 4
 
 
-def make_predictor(num_patches=4, num_frames=3, dim=16):
+def make_predictor(num_tokens=4, num_hist=3, dim=16, fusion=Fusion.BROADCAST, action_emb_dim=D_ACT):
     return ViTPredictor(
-        num_patches=num_patches,
-        num_frames=num_frames,
+        num_hist=num_hist,
+        num_pred=1,
+        num_tokens=num_tokens,
         dim=dim,
+        action_emb_dim=action_emb_dim,
+        fusion=fusion,
         depth=2,
         heads=2,
         mlp_dim=32,
@@ -17,50 +27,133 @@ def make_predictor(num_patches=4, num_frames=3, dim=16):
     )
 
 
-def test_runs_on_cpu():
+def make_inputs(b=2, t=3, p=4, dim=16, d_act=D_ACT):
+    return torch.randn(b, t, p, dim), torch.randn(b, t, 1, d_act)
+
+
+@pytest.mark.parametrize("fusion", [Fusion.BROADCAST, Fusion.TOKEN])
+def test_output_matches_observation_layout(fusion):
     # The original hardcoded the causal mask to CUDA; CPU must work now.
+    d_act = D_ACT if fusion is Fusion.BROADCAST else 16
+    predictor = make_predictor(fusion=fusion, action_emb_dim=d_act)
+    z, a = make_inputs(d_act=d_act)
+    out = predictor(z, a)
+    assert out.shape == z.shape  # action tokens/dims never leak out
+
+
+def test_broadcast_widens_tokens_and_token_appends_one():
+    assert make_predictor(fusion=Fusion.BROADCAST).model_dim == 16 + D_ACT
+    assert make_predictor(fusion=Fusion.BROADCAST).seq_tokens == 4
+    token = make_predictor(fusion=Fusion.TOKEN, action_emb_dim=16)
+    assert token.model_dim == 16 and token.seq_tokens == 5
+    assert token.pos_embedding.shape == (1, 3 * 5, 16)
+
+
+@pytest.mark.parametrize("fusion", [Fusion.BROADCAST, Fusion.TOKEN])
+def test_mask_follows_the_fused_input(fusion):
+    """The mask is built from the fused tensor at forward time: one block per
+    frame actually given, one row per token the transformer sees (including the
+    appended action token), so it cannot disagree with the input."""
+    d_act = D_ACT if fusion is Fusion.BROADCAST else 16
+    predictor = make_predictor(num_tokens=4, num_hist=3, fusion=fusion, action_emb_dim=d_act)
+    seen: list[Any] = []
+    attention = cast(nn.ModuleList, predictor.transformer.layers[0])[0]
+    attention.register_forward_hook(lambda _module, args, _out: seen.append(args[1]))
+    for t in (2, 3):
+        z, a = make_inputs(t=t, p=4, d_act=d_act)
+        predictor(z, a)
+        n = t * predictor.seq_tokens
+        assert seen[-1].shape == (n, n)
+        assert torch.equal(seen[-1], block_causal_mask(predictor.seq_tokens, t))
+    assert predictor.pos_embedding.shape[1] == 3 * predictor.seq_tokens
+
+
+def test_rejects_more_frames_than_num_hist():
+    predictor = make_predictor(num_hist=3)
+    z, a = make_inputs(t=4)
+    with pytest.raises(ValueError, match="num_hist"):
+        predictor(z, a)
+
+
+def test_rejects_misaligned_action_frames():
     predictor = make_predictor()
-    out = predictor(torch.randn(2, 3 * 4, 16))
-    assert out.shape == (2, 12, 16)
+    z, _ = make_inputs(t=3)
+    _, a = make_inputs(t=2)
+    with pytest.raises(ValueError, match="aligned"):
+        predictor(z, a)
+
+
+def test_token_fusion_requires_matching_width():
+    with pytest.raises(ValueError, match="TOKEN fusion"):
+        make_predictor(fusion=Fusion.TOKEN, action_emb_dim=D_ACT)
 
 
 def test_mask_is_block_causal():
-    mask = generate_mask_matrix(2, 3)[0, 0]
-    assert mask.shape == (6, 6)
+    mask = block_causal_mask(2, 3)
+    assert mask.shape == (6, 6) and mask.dtype == torch.bool
     # frame i attends to patches of frames <= i
-    assert torch.equal(mask[:2, :2], torch.ones(2, 2))
-    assert torch.equal(mask[:2, 2:], torch.zeros(2, 4))
-    assert torch.equal(mask[4:, :], torch.ones(2, 6))
+    assert mask[:2, :2].all() and not mask[:2, 2:].any()
+    assert mask[2:4, :4].all() and not mask[2:4, 4:].any()
+    assert mask[4:, :].all()
 
 
-def test_causality():
-    """Perturbing a later frame must not change earlier frames' outputs."""
+@pytest.mark.parametrize("fusion", [Fusion.BROADCAST, Fusion.TOKEN])
+def test_causality(fusion):
+    """Perturbing a later frame (latent or action) must not change earlier outputs."""
+    torch.manual_seed(0)
+    d_act = D_ACT if fusion is Fusion.BROADCAST else 16
+    predictor = make_predictor(fusion=fusion, action_emb_dim=d_act).eval()
+    z, a = make_inputs(b=1, d_act=d_act)
+    y1 = predictor(z, a)
+    z2, a2 = z.clone(), a.clone()
+    # Perturb one feature dim of the last frame. A uniform shift across all
+    # dims would be cancelled exactly by the first LayerNorm.
+    z2[:, -1, :, 0] += 10.0
+    a2[:, -1, :, 0] += 10.0
+    y2 = predictor(z2, a2)
+    assert torch.allclose(y1[:, :-1], y2[:, :-1], atol=1e-6)
+    assert not torch.allclose(y1[:, -1], y2[:, -1], atol=1e-6)
+
+
+def test_actions_condition_the_prediction():
     torch.manual_seed(0)
     predictor = make_predictor().eval()
-    x = torch.randn(1, 12, 16)
-    y1 = predictor(x)
-    x2 = x.clone()
-    # Perturb one feature dim of the last frame's patches. A uniform shift
-    # across all dims would be cancelled exactly by the first LayerNorm,
-    # leaving only float noise to trip the inequality below.
-    x2[:, 8:, 0] += 10.0
-    y2 = predictor(x2)
-    assert torch.allclose(y1[:, :8], y2[:, :8], atol=1e-6)
-    assert not torch.allclose(y1[:, 8:], y2[:, 8:], atol=1e-6)
+    z, a = make_inputs()
+    assert not torch.allclose(predictor(z, a), predictor(z, a + 1.0), atol=1e-6)
+
+
+def test_shorter_history_than_num_hist_runs():
+    predictor = make_predictor(num_hist=3).eval()
+    z, a = make_inputs(t=2)
+    assert predictor(z, a).shape == z.shape
+
+
+def test_rejects_token_count_and_action_shape_mismatch():
+    predictor = make_predictor()
+    z, a = make_inputs(p=5)
+    with pytest.raises(ValueError, match="tokens/frame"):
+        predictor(z, a)
+    z, a = make_inputs()
+    with pytest.raises(ValueError, match="action embeddings"):
+        predictor(z, torch.randn(2, 3, 1, D_ACT + 1))
 
 
 def test_two_predictors_coexist():
     # The original kept mask geometry in module-level globals: a second
     # instantiation corrupted the first. Both sizes must work in one process.
-    small = make_predictor(num_patches=2, num_frames=2)
-    large = make_predictor(num_patches=6, num_frames=4)
-    assert small(torch.randn(1, 4, 16)).shape == (1, 4, 16)
-    assert large(torch.randn(1, 24, 16)).shape == (1, 24, 16)
+    small = make_predictor(num_tokens=2, num_hist=2)
+    large = make_predictor(num_tokens=6, num_hist=4)
+    z, a = make_inputs(t=2, p=2)
+    assert small(z, a).shape == z.shape
+    z, a = make_inputs(t=4, p=6)
+    assert large(z, a).shape == z.shape
 
 
-def test_mask_not_in_state_dict():
+def test_no_mask_state():
+    """Nothing about the mask is a parameter or buffer: it is derived per forward."""
     predictor = make_predictor()
-    assert not any("causal_mask" in k for k in predictor.state_dict())
+    assert not any("mask" in k for k in predictor.state_dict())
+    assert not any("mask" in name for name, _ in predictor.named_buffers())
 
 
 def test_select_params_last_block():

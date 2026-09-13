@@ -9,7 +9,34 @@ val_batches_per_log: 8 # held-out batches probed as val_* at each mid-epoch flus
 decoder_start_epoch: 1 # start optimizing the decoder at this epoch
 num_reconstruct_samples: 5
 encoder_lr: 1e-5
-decoder_lr: 3e-4
-predictor_lr: 5e-4
+proprio_encoder_lr: 5e-4
 action_encoder_lr: 5e-4
+predictor_lr: 5e-4
+decoder_lr: 3e-4
+# Optimizer groups: world-model attribute paths, a class in torch.optim, an lr. A path that
+# resolves to nothing (encoder.proprio without a proprio tokenizer, heads.decoder without a
+# decoder) is skipped; a group with nothing trainable is not built. Every trainable parameter
+# must land in exactly one group, heads included: a recipe that adds a head adds its group
+# (see model/loss/curv_pooled.yaml).
+optimizers:
+  encoder:
+    modules: [encoder.visual]
+    optimizer: Adam
+    lr: ${training.encoder_lr}
+  proprio_encoder:
+    modules: [encoder.proprio]
+    optimizer: AdamW
+    lr: ${training.proprio_encoder_lr}
+  action_encoder:
+    modules: [action_encoder]
+    optimizer: AdamW
+    lr: ${training.action_encoder_lr}
+  predictor:
+    modules: [predictor]
+    optimizer: AdamW
+    lr: ${training.predictor_lr}
+  decoder:
+    modules: [heads.decoder]
+    optimizer: Adam
+    lr: ${training.decoder_lr}
 mixed_precision: bf16 # accelerate mixed-precision mode; 'no' on CPU

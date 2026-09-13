@@ -23,14 +23,14 @@ class GDPlanner(BasePlanner):
         wm,
         objective_fn,
         preprocessor,
-        spec,
+        action_spec,
         wandb_run=None,
         optimizer="adam",
         use_cosine_scheduler=True,
         scheduler_eta_min=0.0,
         adamw_weight_decay=0.01,
     ):
-        super().__init__(wm, objective_fn, preprocessor, spec, wandb_run)
+        super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
         self.horizon_fs_actions = horizon_fs_actions
         self.action_noise = action_noise
         self.sample_type = sample_type
@@ -52,7 +52,7 @@ class GDPlanner(BasePlanner):
             if self.sample_type == "randn":
                 new_actions = torch.randn(n_evals, remaining_t, self.action_dim)
             elif self.sample_type == "zero":  # the env NO-OP in model currency
-                new_actions = self.spec.fs_noop.repeat(n_evals, remaining_t, 1)
+                new_actions = self.action_spec.fs_noop.repeat(n_evals, remaining_t, 1)
             else:
                 raise ValueError(
                     f"Invalid sample_type: {self.sample_type!r}. Expected 'zero' or 'randn'."
@@ -88,7 +88,7 @@ class GDPlanner(BasePlanner):
             self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
         )
         with torch.no_grad():
-            z_obs_g = self.wm.encode_obs(trans_obs_g)
+            z_obs_g = self.wm.encoder.split(self.wm.encode(trans_obs_g))
 
         n_evals = next(iter(obs_0.values())).shape[0]
         actions = self.init_actions(n_evals, warm_start).to(self.device)
@@ -98,10 +98,7 @@ class GDPlanner(BasePlanner):
 
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
-            i_z_obses, _i_zs = self.wm.rollout(
-                obs_0=trans_obs_0,
-                act=actions,
-            )
+            i_z_obses = self.wm.encoder.split(self.wm.rollout(obs_0=trans_obs_0, act=actions))
             loss = self.objective_fn(i_z_obses, z_obs_g, step=step)  # (n_evals, )
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
             total_loss.backward()

@@ -1,0 +1,28 @@
+# @package _global_
+# Pooled curvature (the straightening paper's aggcos): ONE entry that registers
+# the MLP pooling head under `agg`, points the curv term at it, and gives the
+# head its optimizer group, so the head name is written once. Compose on top of
+# a config that already has the curv term (its weight is kept):
+#   --config-name=straighten +model/loss=curv_pooled
+# in_dim follows the encoder's token width (dino_channel: projector_out_dim;
+# resnet_spatial: dim; plain DINO: 384); num_tokens assumes the 224px grid.
+model:
+  heads:
+    agg:
+      _target_: jepa_agent.models.MLPPoolHead
+      num_tokens: 196
+      in_dim: ${oc.select:model.encoder.projector_out_dim,${oc.select:model.encoder.dim,384}}
+      out_dim: 128
+      hidden_dim: 512
+      trainable: true
+  objective:
+    losses:
+      curv:
+        _target_: jepa_agent.models.objectives.Curv
+        head: agg
+training:
+  optimizers:
+    agg:
+      modules: [heads.agg]
+      optimizer: Adam
+      lr: ${training.encoder_lr}

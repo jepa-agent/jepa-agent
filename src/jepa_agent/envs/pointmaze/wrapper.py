@@ -1,15 +1,16 @@
 """PointMazeAgentEnv: the AgentEnv surface over the mujoco point maze.
 
-Layout shift swaps the maze spec; dynamics shift scales geom density and joint
-damping at MJCF build time. No gymnasium surface -> ``SyncVectorAgentEnv`` only.
+``maze`` is a preset name or a raw maze-spec string (the layout knob);
+``density_scale`` and ``damping_scale`` scale geom density and joint damping at
+MJCF build time (the dynamics knobs). No gymnasium surface ->
+``SyncVectorAgentEnv`` only.
 """
 
-from collections.abc import Mapping
-from typing import Any, ClassVar
+from typing import Any
 
 import numpy as np
 
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict, stack_obs_dicts
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pointmaze.env import (
     MAZE_SPECS,
     STATE_RANGES,
@@ -17,32 +18,22 @@ from jepa_agent.envs.pointmaze.env import (
     U_MAZE_EVAL,
     PointMazeEnv,
 )
-from jepa_agent.envs.shifts import ShiftSpec
 
 SUCCESS_DIST = 0.5
 
 
-class PointMazeAgentEnv(BaseEnvWrapper):
-    SUPPORTED_SHIFT_AXES: ClassVar[frozenset[str]] = frozenset({"layout", "dynamics"})
-
+class PointMazeAgentEnv(AgentEnv):
     def __init__(
         self,
-        shift: ShiftSpec | None = None,
         maze: str = "u_maze",
         reward_type: str = "sparse",
         reset_target: bool = False,
         with_target: bool = False,
         render_size: int = 224,
+        density_scale: float = 1.0,
+        damping_scale: float = 1.0,
     ) -> None:
-        super().__init__(shift=shift)
         maze_spec = MAZE_SPECS.get(maze, maze)  # preset name or a raw spec string
-        density_scale, damping_scale = 1.0, 1.0
-        if self.shift.layout is not None and self.shift.layout.maze_spec is not None:
-            maze_spec = self.shift.layout.maze_spec
-        if self.shift.dynamics is not None:
-            density_scale = self.shift.dynamics.density_scale
-            damping_scale = self.shift.dynamics.damping_scale
-
         self.env = PointMazeEnv(
             maze_spec=maze_spec,
             reward_type=reward_type,
@@ -54,85 +45,85 @@ class PointMazeAgentEnv(BaseEnvWrapper):
         )
         self.action_dim = self.env.action_dim
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
-        rs = np.random.RandomState(seed)
-        env = self.env
+    # -- random task distribution -------------------------------------------------
+    # Both samplers walk the same RandomState(seed) stream the legacy pair sampler
+    # used (start draws first, then goal draws), so (sample_random_start_state(seed),
+    # sample_random_goal_state(seed, that start)) is the legacy (init, goal) pair.
 
-        if env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
-
-            def generate_state_umaze() -> np.ndarray:
-                valid = False
-                x = y = 0.0
-                while not valid:
-                    x = rs.uniform(0.5, 3.1)
-                    y = rs.uniform(0.5, 3.1)
-                    valid = ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
-                        (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
-                    )
-                return np.array(
-                    [
-                        x,
-                        y,
-                        rs.uniform(low=STATE_RANGES[2][0], high=STATE_RANGES[2][1]),
-                        rs.uniform(low=STATE_RANGES[3][0], high=STATE_RANGES[3][1]),
-                    ]
-                )
-
-            return generate_state_umaze(), generate_state_umaze()
-
-        def sample_location(exclude=None) -> np.ndarray:
-            locations = env.empty_and_goal_locations
-            loc = locations[rs.randint(len(locations))]
-            if exclude is not None and tuple(loc) == tuple(exclude):
-                loc = locations[rs.randint(len(locations))]
-            return np.array(loc)
-
-        init_loc = sample_location()
-        goal_loc = sample_location(exclude=init_loc)
-
-        def loc_to_state(loc_xy: np.ndarray) -> np.ndarray:
-            qpos = loc_xy + rs.uniform(low=-0.25, high=0.25, size=2)
-            qvel = np.array(
-                [
-                    rs.uniform(low=STATE_RANGES[2][0], high=STATE_RANGES[2][1]),
-                    rs.uniform(low=STATE_RANGES[3][0], high=STATE_RANGES[3][1]),
-                ]
+    def _umaze_state(self, rs: np.random.RandomState) -> np.ndarray:
+        valid = False
+        x = y = 0.0
+        while not valid:
+            x = rs.uniform(0.5, 3.1)
+            y = rs.uniform(0.5, 3.1)
+            valid = ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
+                (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
             )
-            return np.concatenate([qpos, qvel], axis=0)
+        return np.array([x, y, *self._random_velocity(rs)])
 
-        return loc_to_state(init_loc), loc_to_state(goal_loc)
+    @staticmethod
+    def _random_velocity(rs: np.random.RandomState) -> list[float]:
+        return [
+            rs.uniform(low=STATE_RANGES[2][0], high=STATE_RANGES[2][1]),
+            rs.uniform(low=STATE_RANGES[3][0], high=STATE_RANGES[3][1]),
+        ]
 
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def _cell(self, rs: np.random.RandomState, exclude: tuple[float, ...] | None) -> np.ndarray:
+        locations = self.env.empty_and_goal_locations
+        loc = locations[rs.randint(len(locations))]
+        if exclude is not None and tuple(map(float, loc)) == exclude:
+            loc = locations[rs.randint(len(locations))]
+        return np.array(loc)
+
+    def _cell_state(self, rs: np.random.RandomState, cell: np.ndarray) -> np.ndarray:
+        qpos = cell + rs.uniform(low=-0.25, high=0.25, size=2)
+        return np.concatenate([qpos, self._random_velocity(rs)], axis=0)
+
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
+        """U-maze: a uniform position in the corridor; other mazes: a random empty
+        cell with +-0.25 jitter. Velocities uniform over the state ranges."""
+        rs = np.random.RandomState(seed)
+        if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
+            return self._umaze_state(rs)
+        start_cell = self._cell(rs, exclude=None)
+        self._cell(rs, exclude=tuple(map(float, start_cell)))  # the goal's cell draw
+        return self._cell_state(rs, start_cell)
+
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        """U-maze: an independent corridor position; other mazes: a random empty
+        cell other than the start's."""
+        rs = np.random.RandomState(seed)
+        if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
+            self._umaze_state(rs)  # the start's draw
+            return self._umaze_state(rs)
+        start_cell = self._cell(rs, exclude=None)  # the start's cell draw
+        goal_cell = self._cell(rs, exclude=tuple(map(float, np.round(start_state[:2]))))
+        self._cell_state(rs, start_cell)  # the start's jitter + velocity draws
+        return self._cell_state(rs, goal_cell)
+
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.prepare_for_render()
         self.env.seed(seed)
-        self.env.set_init_state(init_state)
+        self.env.set_init_state(state)
         obs, state = self.env.reset()
         return dict(obs), np.asarray(state)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
-        obses, rewards, dones, states = [], [], [], []
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        obses, states = [], []
         for action in np.asarray(actions):
-            obs, reward, done, info = self.env.step(action)
+            obs, _reward, _done, info = self.env.step(action)
             obses.append(dict(obs))
-            rewards.append(reward)
-            dones.append(done)
             states.append(np.asarray(info["state"]))
-        return (
-            stack_obs_dicts(obses),
-            np.asarray(rewards, dtype=np.float64),
-            np.asarray(dones, dtype=bool),
-            {"state": np.stack(states)},
-        )
+        return stack_obs_dicts(obses), np.stack(states)
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        goal_state = np.asarray(task, dtype=np.float64)
+        cur_state = np.asarray(state, dtype=np.float64)
         success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        pass  # point maze has no per-sample env parameters
 
     def close(self) -> None:
         self.env.close()

@@ -1,12 +1,12 @@
 """OGBench AgentEnv (point-maze and cube).
 
-Composes an OGBench MuJoCo env behind :class:`BaseEnvWrapper`. Everything that
+Composes an OGBench MuJoCo env behind :class:`~jepa_agent.envs.core.AgentEnv`. Everything that
 differs between families — how the sim is built, the state vector, restore, goal
 derivation, success, per-substep tracking, and proprioception — lives on the task
 object (:class:`jepa_agent.envs.ogbench.state.OGBenchTask`), so this wrapper never
 branches on which env it is.
 
-The sim is built lazily on first use (``eval_state`` is a pure function, so reward
+The sim is built lazily on first use (``evaluate`` is a pure function, so reward
 callbacks in dataloader workers never boot MuJoCo). Each stored frame is one
 wrapper step = ``task.action_repeat`` env steps (4 for point mazes, 1 for cube);
 the task's ``pre_substep`` captures whatever it needs across the repeat (the point
@@ -18,19 +18,18 @@ Proprioception comes from the task (a zero placeholder for point mazes, the arm'
 """
 
 import os
-from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
 
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
 from jepa_agent.envs.ogbench.state import TASKS, OGBenchTask
 
 
-class OGBenchAgentEnv(BaseEnvWrapper):
-    """AgentEnv over one OGBench env (CPU/GPU MuJoCo, single scene)."""
-
-    SUPPORTED_SHIFT_AXES = frozenset()
+class OGBenchAgentEnv(AgentEnv):
+    """AgentEnv over one OGBench env (CPU/GPU MuJoCo, single scene). No
+    per-episode knobs: ``reset`` takes none, and a task source that hands some
+    over fails loudly."""
 
     def __init__(
         self,
@@ -38,9 +37,7 @@ class OGBenchAgentEnv(BaseEnvWrapper):
         image_size: int = 224,
         action_repeat: int | None = None,
         max_episode_steps: int = 1000,
-        shift: Any = None,
     ) -> None:
-        super().__init__(shift)
         if task not in TASKS:
             raise ValueError(f"Unknown OGBench task '{task}'. Known: {sorted(TASKS)}")
         self.task = task
@@ -94,46 +91,40 @@ class OGBenchAgentEnv(BaseEnvWrapper):
 
     # -- AgentEnv surface ---------------------------------------------------------
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
+        """The env's own reset distribution under ``seed``."""
         self.env.reset(seed=int(seed))
-        init = self._task.build_state(self._base)
-        return init, self._task.goal_from_init(init)
+        return self._task.build_state(self._base)
 
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        """The task's goal for an episode starting at ``start_state`` (the goal the
+        env drew for that start lives in the state, so no further draw)."""
+        return self._task.goal_from_init(np.asarray(start_state))
+
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.reset(seed=int(seed))
-        self._task.restore(self._base, np.asarray(init_state))
+        self._task.restore(self._base, np.asarray(state))
         return self._obs_dict(), self._task.build_state(self._base)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         actions = np.asarray(actions, dtype=np.float32)
         if actions.ndim != 2 or actions.shape[1] != self.action_dim:
             raise ValueError(
                 f"{self.task} expects actions (T, {self.action_dim}), got {actions.shape}"
             )
-        frames, proprios, rewards, dones, states = [], [], [], [], []
+        frames, proprios, states = [], [], []
         for action in actions:
-            reward_sum, done, ctx = 0.0, False, None
+            ctx = None
             for _ in range(self.action_repeat):
                 ctx = self._task.pre_substep(self._base)  # before this env step
-                _obs, reward, terminated, truncated, _info = self.env.step(action)
-                reward_sum += float(np.asarray(reward))
-                done = done or bool(terminated) or bool(truncated)
+                self.env.step(action)
             frames.append(self._frame())
             proprios.append(self._task.read_proprio(self._base))
-            rewards.append(reward_sum)
-            dones.append(done)
             states.append(self._task.build_state(self._base, ctx))
         obses: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
-        infos = {"state": np.stack(states)}
-        return obses, np.asarray(rewards), np.asarray(dones), infos
+        return obses, np.stack(states)
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        return self._task.eval(np.asarray(goal_state), np.asarray(cur_state))
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        if env_info:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no updatable parameters; got {sorted(env_info)}"
-            )
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        return self._task.eval(np.asarray(task), np.asarray(state))

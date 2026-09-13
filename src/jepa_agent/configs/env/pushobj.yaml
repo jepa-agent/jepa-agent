@@ -1,6 +1,11 @@
-# PushObj shares the PushT env class; it differs in dataset/goal segments and
-# the shape-shift axis exercised at eval time.
+# PushObj shares the PushT env class; it differs in the dataset/goal segments and
+# the block shapes exercised at eval time (per sample from the data, or
+# `env.kwargs.shape=<shape>` for the whole run).
 name: pushobj
 kwargs:
   with_velocity: true
   with_target: true
+  shape: T
+  color: LightSlateGray
+  agent_color: RoyalBlue
+  goal_color: null

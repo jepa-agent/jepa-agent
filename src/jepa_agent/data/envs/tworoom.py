@@ -91,7 +91,7 @@ class TwoRoomDataset(TrajDataset):
             obs,
             act,
             state,
-            {"fix_door_location": door_location[0], "fix_wall_location": wall_location[0]},
+            {"door_location": door_location[0], "wall_location": wall_location[0]},
         )
 
     def __getitem__(self, idx: int):

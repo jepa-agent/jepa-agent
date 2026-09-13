@@ -1,2 +1,0 @@
-_target_: jepa_agent.models.encoders.DummyEncoder
-emb_dim: 7

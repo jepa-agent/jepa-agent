@@ -12,9 +12,9 @@ hydra:
   job:
     chdir: true
   run:
-    dir: outputs/plan_cem/${env.name}_${goal_source}_gH${goal_H}_seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
+    dir: outputs/plan_cem/${env.name}_${task_source}_gH${goal_H}_seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
   sweep:
-    dir: outputs/plan_cem/${env.name}_${goal_source}_gH${goal_H}_seed${seed}
+    dir: outputs/plan_cem/${env.name}_${task_source}_gH${goal_H}_seed${seed}
     subdir: ${hydra.job.num}
 
 max_replans: 1

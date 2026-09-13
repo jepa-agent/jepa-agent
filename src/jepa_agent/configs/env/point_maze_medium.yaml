@@ -3,5 +3,7 @@ kwargs:
   maze: medium
   reward_type: sparse
   reset_target: false
+  density_scale: 1.0
+  damping_scale: 1.0
 # No gymnasium surface -> in-process vectorization only.
 sync_only: true
