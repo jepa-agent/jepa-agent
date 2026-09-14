@@ -4,10 +4,10 @@ The success criterion and state layout are simulator-free (numpy only), so the
 success-criterion suite runs everywhere. The sim-backed tests need the
 ``envs-metaworld`` extra AND a GL-capable node; they skip when either is missing.
 
-Run them with process isolation: ``uv run pytest -m env --forked`` (or the pytest-free
-``scripts/accept_metaworld.py``). The two *rendering* tests are marked ``forked`` because
-MuJoCo's EGL context cannot be re-created within one process — a second rendering test in
-the same interpreter segfaults. The verdict test never renders, so it runs in-process.
+The two *rendering* tests are marked ``forked`` because MuJoCo's EGL context cannot be
+re-created within one process — a second rendering test in the same interpreter segfaults;
+``pytest-forked`` runs each in its own subprocess. The verdict test never renders, so it
+runs in-process.
 
 The two acceptance tests mirror the collection tests asked for in review:
 
