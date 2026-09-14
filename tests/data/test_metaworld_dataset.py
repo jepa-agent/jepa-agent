@@ -8,10 +8,15 @@ manifest splits. No metaworld/MuJoCo needed.
 import json
 
 import numpy as np
-import torch
+import pytest
 
-from jepa_agent.data.envs.metaworld import MetaworldDataset, load_metaworld_slice_train_val
-from jepa_agent.envs.metaworld.state import OBS_DIM
+torch = pytest.importorskip("torch")  # torch is an optional extra; skip (not error) when absent
+
+from jepa_agent.data.envs.metaworld import (  # noqa: E402
+    MetaworldDataset,
+    load_metaworld_slice_train_val,
+)
+from jepa_agent.envs.metaworld.state import OBS_DIM  # noqa: E402
 
 E, TMAX, S, H = (
     4,
