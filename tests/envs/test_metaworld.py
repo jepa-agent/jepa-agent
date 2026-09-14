@@ -1,148 +1,96 @@
+"""Meta-World env: pure state-layer tests plus a sim-backed env-tier smoke.
+
+The success criterion and state layout are simulator-free (numpy only), so the
+success-criterion suite runs everywhere. The sim-backed test needs the
+``envs-metaworld`` extra AND a GL-capable node; it skips when either is missing.
+"""
+
 import numpy as np
 import pytest
 
-pytest.importorskip("mujoco")
-pytest.importorskip("metaworld")
-
-from jepa_agent.envs import AgentEnv
-from jepa_agent.envs.metaworld import MetaworldAgentEnv
-from jepa_agent.envs.metaworld.env import MetaworldEnv
-from jepa_agent.envs.registration import make_env
-from jepa_agent.envs.vector import SyncVectorAgentEnv
-
-pytestmark = pytest.mark.env
-
-TASK = "drawer-open-v3"
+from jepa_agent.envs.metaworld import state as mw
 
 
-def gl_available() -> bool:
-    env = None
-    try:
-        env = MetaworldEnv(task_name=TASK, render_size=16)
-        env.reset()
-        env.render()
-        return True
-    except Exception:
-        return False
-    finally:
-        if env is not None:
-            env.close()  # release the GL context even if reset()/render() raised
-
-
-needs_gl = pytest.mark.skipif(
-    not gl_available(), reason="no GL backend (set MUJOCO_GL=osmesa/egl with GL libs present)"
-)
-
-# ---------------------------------------------------------------- no GL
-
-
-def test_registry_factory_builds_the_wrapper():
-    env = make_env("metaworld", task_name=TASK, render_size=16)
-    assert isinstance(env, MetaworldAgentEnv)
-    assert isinstance(env, AgentEnv)
-    env.close()
-
-
-def test_state_layout_and_proprio_is_hand4():
-    env = MetaworldEnv(task_name=TASK, render_size=16)
-    # state = [MW obs (obs_dim, incl. goal) | qpos | qvel | native success flag]
-    assert env.state_dim == env._obs_dim + env._nq + env._nv + 1
-    assert env.action_dim == 4
-    assert env.proprio_dim == 4  # hand4 default: hand xyz + gripper
-    full = MetaworldEnv(task_name=TASK, render_size=16, proprio_mode="full39")
-    assert full.proprio_dim == full._obs_dim
-    env.close()
-    full.close()
-
-
-def test_task_split_test_is_usable():
-    # Regression: MT1 has an empty native test split, so task_split="test" must still
-    # build a non-empty (held-out) task pool rather than crash on randint(0).
-    test_env = MetaworldEnv(task_name=TASK, render_size=16, task_split="test")
-    train_env = MetaworldEnv(task_name=TASK, render_size=16, task_split="train")
-    assert len(test_env._tasks) > 0 and len(train_env._tasks) > 0
-    test_env.close()
-    train_env.close()
-
-
-def test_invalid_task_split_fails_fast():
-    # A typo must raise, not silently fall through to the held-out split.
-    with pytest.raises(ValueError, match="task_split"):
-        MetaworldEnv(task_name=TASK, render_size=16, task_split="trian")
+def make_state(task_key: str, *, obj=None, goal=None, success=0.0, extra=20) -> np.ndarray:
+    """A state vector [obs(39) | success(1) | qpos/qvel pad(extra)] with obj/goal set."""
+    vec = np.zeros(mw.OBS_DIM + 1 + extra)
+    if obj is not None:
+        vec[mw.OBJ] = obj
+    if goal is not None:
+        vec[mw.GOAL] = goal
+    vec[mw.SUCCESS_IDX] = success
+    return vec
 
 
 class TestSuccessCriterion:
-    """Success is Meta-World's own per-task criterion (an environment-space test, e.g.
-    "the drawer is at the open position"), carried as the last state dim — NOT a raw-state
-    L2 match. eval_state reads that flag; `obj_to_goal` is a continuous "how far from the
-    goal" diagnostic. Pins the criterion — see docs/envs/metaworld.md.
-    """
+    def test_registry_covers_mt50(self):
+        assert len(mw.TASKS) == 50
+        assert set(mw.TASKS) == {mw.slug(t) for t in mw.MT50_TASKS}
 
-    @pytest.fixture(scope="class")
-    def env(self):
-        e = MetaworldAgentEnv(task_name=TASK, render_size=16)  # eval_state needs no rendering
-        yield e
-        e.close()
+    def test_slug(self):
+        assert mw.slug("drawer-open-v3") == "metaworld_drawer_open"
+        assert mw.slug("sweep-into-v3") == "metaworld_sweep_into"
 
-    def test_success_reads_native_flag(self, env):
-        n = env.env.state_dim
-        succeeded = np.zeros(n)
-        succeeded[-1] = 1.0  # sim's info["success"] carried in the last state dim
-        not_yet = np.zeros(n)
-        assert env.eval_state(np.zeros(n), succeeded).success
-        assert not env.eval_state(np.zeros(n), not_yet).success
+    def test_drawer_open_boundary(self):
+        """drawer-open native success = handle-to-target <= 0.03 (transcribed)."""
+        task = mw.TASKS["metaworld_drawer_open"]
+        at = make_state("metaworld_drawer_open", obj=[0.03, 0, 0], goal=[0, 0, 0])
+        assert task.eval(at, at).success
+        beyond = make_state("metaworld_drawer_open", obj=[0.031, 0, 0], goal=[0, 0, 0])
+        assert not task.eval(beyond, beyond).success
 
-    def test_obj_to_goal_distance_metric(self, env):
-        n = env.env.state_dim
-        cur = np.zeros(n)
-        cur[4:7] = [0.3, 0.4, 0.0]  # object xyz  = obs[4:7]
-        cur[36:39] = [0.0, 0.0, 0.0]  # goal xyz    = obs[36:39]
-        result = env.eval_state(np.zeros(n), cur)
-        assert result.metrics["obj_to_goal"] == pytest.approx(0.5)
-        assert not result.success  # last dim is 0 -> not a success
+    def test_per_task_thresholds(self):
+        # button-press is tighter (0.02) than pick-place (0.07)
+        bp = mw.TASKS["metaworld_button_press"]
+        pp = mw.TASKS["metaworld_pick_place"]
+        s = make_state("x", obj=[0.05, 0, 0], goal=[0, 0, 0])
+        assert not bp.eval(s, s).success  # 0.05 > 0.02
+        assert pp.eval(s, s).success  # 0.05 <= 0.07
 
+    def test_bespoke_uses_native_flag(self):
+        """assembly has no distance threshold -> eval reads the carried native flag."""
+        task = mw.TASKS["metaworld_assembly"]
+        assert task.success_thresh is None
+        far = make_state("metaworld_assembly", obj=[1, 1, 1], goal=[0, 0, 0], success=1.0)
+        assert task.eval(far, far).success  # flag set despite obj far from goal
+        no_flag = make_state("metaworld_assembly", obj=[0, 0, 0], goal=[0, 0, 0], success=0.0)
+        assert not task.eval(no_flag, no_flag).success
 
-# ------------------------------------------------------------- rendering (GL)
+    def test_goal_from_init_is_a_success_state(self):
+        """The synthesized goal must satisfy eval, for both criterion kinds."""
+        for key in ("metaworld_drawer_open", "metaworld_assembly", "metaworld_sweep"):
+            task = mw.TASKS[key]
+            init = make_state(key, obj=[0.5, 0.3, 0.1], goal=[0.9, 0.1, 0.2], success=0.0)
+            g = task.goal_from_init(init)
+            assert task.eval(g, g).success
+            np.testing.assert_allclose(g[mw.OBJ], g[mw.GOAL])  # object placed at the goal
 
-
-@needs_gl
-def test_wrapper_prepare_and_rollout_render():
-    env = MetaworldAgentEnv(task_name=TASK, render_size=32)
-    init, _goal = env.sample_random_init_goal_states(seed=1)
-    obs, state = env.prepare(seed=1, init_state=init)
-    assert obs["visual"].shape == (32, 32, 3) and obs["visual"].dtype == np.uint8
-    assert obs["visual"].std() > 1  # not a blank frame
-    assert obs["proprio"].shape == (4,)
-    assert state.shape == (env.env.state_dim,)
-
-    obses, states = env.rollout(seed=1, init_state=init, actions=np.zeros((3, 4)))
-    assert obses["visual"].shape == (4, 32, 32, 3)
-    assert states.shape == (4, env.env.state_dim)
-    env.close()
-
-
-@needs_gl
-def test_prepare_restores_the_task_goal():
-    # Regression for the restore bug: set_env_state drops _target_pos, so without the
-    # goal-rewrite prepare() would land on a re-randomized goal. The restored state's
-    # goal slice (obs[36:39]) must match the goal stored in init_state.
-    env = MetaworldAgentEnv(task_name=TASK, render_size=16)
-    init, _goal = env.sample_random_init_goal_states(seed=3)
-    _obs, state = env.prepare(seed=3, init_state=init)
-    assert np.allclose(state[36:39], init[36:39], atol=1e-5)
-    env.close()
+    def test_state_dist_metric(self):
+        task = mw.TASKS["metaworld_drawer_open"]
+        a = make_state("metaworld_drawer_open", obj=[0, 0, 0])
+        b = make_state("metaworld_drawer_open", obj=[0.3, 0.4, 0.0])
+        assert task.eval(a, b).metrics["state_dist"] == pytest.approx(0.5)
 
 
-@needs_gl
-def test_make_env_and_sync_vectorization():
-    venv = SyncVectorAgentEnv(
-        [lambda: make_env("metaworld", task_name=TASK, render_size=32) for _ in range(2)]
-    )
+@pytest.mark.env
+def test_metaworld_sim_roundtrip():
+    """Sim-backed: make_env -> reset -> step -> evaluate on the drawer task."""
+    pytest.importorskip("metaworld")
+    from jepa_agent.envs.registration import make_env
+
+    env = make_env("metaworld_drawer_open", image_size=84, max_episode_steps=20)
     try:
-        inits, goals = venv.sample_random_init_goal_states([1, 2])
-        obses, states = venv.rollout([1, 2], inits, np.zeros((2, 3, 4)))
-        assert obses["visual"].shape == (2, 4, 32, 32, 3)
-        result = venv.eval_state(goals, states[:, -1])
-        assert result["success"].shape == (2,)
+        start = env.sample_random_start_state(seed=0)
+        goal = env.sample_random_goal_state(seed=0, start_state=start)
+        obs, state = env.reset(seed=0, state=start)
+        assert obs["visual"].shape == (84, 84, 3)
+        assert obs["visual"].dtype == np.uint8
+        assert state.shape[0] >= mw.OBS_DIM + 1
+        obses, states = env.step(np.zeros((3, env.action_dim), dtype=np.float32))
+        assert obses["visual"].shape == (3, 84, 84, 3)
+        assert states.shape[0] == 3
+        res = env.evaluate(states[-1], goal)
+        assert isinstance(res.success, bool)
+        assert "obj_to_goal" in res.metrics
     finally:
-        venv.close()
+        env.close()

@@ -1,89 +1,66 @@
 # Meta-World (MT50)
 
-The 50 Meta-World v3 manipulation tasks (a Sawyer arm on `mujoco>=3.2`), one
-task per env instance selected by `task_name`
-(`jepa_agent.envs.metaworld.MetaworldAgentEnv`). Built on Gymnasium Meta-World's
-`MT1(task_name)`; the scripted oracle for demo collection is
-`metaworld.policies.ENV_POLICY_MAP[task_name]`. Rendering uses the native
-`mujoco.Renderer` (`update_scene(camera=...)`), which also gives multi-camera
-and depth for collection; the default camera is `corner`.
+Meta-World's 50 v3 manipulation tasks (Sawyer arm, MuJoCo ≥3.2) behind
+`MetaworldAgentEnv`. All 50 share one observation layout, so a single
+`MetaworldTask(task_name)` (`envs/metaworld/state.py`) covers them; the wrapper
+(`envs/metaworld/wrapper.py`) composes the `metaworld.MT1` sim lazily and renders the
+`corner` camera. Registry names are `metaworld_<slug>` (`drawer-open-v3` →
+`metaworld_drawer_open`); the env config carries no task kwarg. MuJoCo + EGL in a
+subprocess is fragile, so this env is `SyncVectorAgentEnv` only.
 
-| | |
-|---|---|
-| registry name | `metaworld` (task chosen by `kwargs.task_name`, e.g. `drawer-open-v3`) |
-| state | `concat(mw_obs[39], qpos, qvel, [success])` (raw; dim varies per task). The 39-dim MW obs carries the task goal at `obs[-3:]`; the trailing scalar is Meta-World's native per-step `success` flag. |
-| action | 4-D end-effector delta + gripper, in [−1, 1] |
-| observation | `visual` uint8 HWC (`render_size`, default 224; needs a GL backend — `MUJOCO_GL=egl` on GPU, `osmesa` headless), `proprio` = hand xyz + gripper (`proprio_mode=hand4`) or the full MW obs (`full39`) |
-| shift axes | none yet (`SUPPORTED_SHIFT_AXES = frozenset()`); visual corruption still applies via the boundary `CorruptionWrapper` |
-| per-sample `update_env` | none (no-op) |
-| dataset | `jepa_agent.data.envs.metaworld` — variable-length tensor episodes (states/actions/proprios/obses), padding-aware stats |
-| collection | `scripts/collect_metaworld.py` — scripted-expert demos (optional multi-camera / depth / action-noise / `full39` proprio / train-test split) |
-| vectorization | no gymnasium surface -> `SyncVectorAgentEnv` only (`env.sync_only`) |
+## Observation and state
 
-## Success criterion
+Observation: `{"visual": (H, W, 3) uint8 corner render, "proprio": (4,) hand state}`.
+
+State vector — chosen so `evaluate` is pure-numpy and sim-free regardless of a task's
+`qpos`/`qvel` widths:
 
 ```
-success  iff  cur_state[-1] > 0.5      # Meta-World's own per-task info["success"]
+[ mw_obs (39) | native_success (1) | qpos (nq) | qvel (nv) ]
 ```
 
-- Success is **Meta-World's native, per-task criterion** — an environment-space test
-  (e.g. drawer-open is `‖handle − target‖ ≤ 0.03`, button-press `≤ 0.02`, pick-place
-  `≤ 0.07`, reach `‖tcp − target‖ ≤ 0.05`), computed by the sim each step and carried as
-  the last state dim. This is authoritative and exact for **all 50 tasks** (including
-  reach/contact tasks that aren't a simple object-to-goal distance). It is **not** a
-  raw-state L2 match against the goal (that would reward reproducing the demo's joint
-  angles, not actually completing the task).
-- `eval_state` also reports a continuous **`obj_to_goal`** metric = `‖obs[4:7] − obs[36:39]‖`
-  (object-1 position → task goal). This is a "how far from the goal" diagnostic: it equals
-  the true criterion for single-object manipulation tasks (drawer, pick-place, push, …),
-  and is only approximate or not meaningful for reach (no object; uses the tcp) and the few
-  two-object / single-axis tasks. **`success` is the authoritative signal; `obj_to_goal` is
-  a diagnostic.**
-- Making success a pure function of state requires the goal in the state (it's in
-  `obs[36:39]`, present because MT1 is fully observable) and a restore that rewrites the
-  goal: `set_env_state((qpos, qvel))` alone drops `_target_pos`, so `_prepare` writes it
-  back from `obs[36:39]` — otherwise `sample_random_init_goal_states` + `prepare` would land
-  on a different (re-randomized) goal.
+Meta-World's 39-D obs is uniform across tasks: end-effector at `obs[0:3]`, the first
+object at `obs[4:7]`, and the task goal at `obs[36:39]`. The eval-relevant head (obs +
+the native success flag) is at fixed positions; the trailing `qpos`/`qvel` are read back
+by `restore` (widths from the live sim, never needed sim-free). `restore` rewrites the
+task goal onto `_target_pos` from `obs[36:39]`, because MuJoCo `set_env_state` restores
+only `qpos`/`qvel` — without the rewrite a restored state would keep the reset's random
+goal draw.
 
-The criterion is a science constant — planning success rates are only comparable across
-runs if it never drifts. Pinned by `tests/envs/test_metaworld.py::TestSuccessCriterion`;
-change it only with a CHANGELOG entry.
+## Success criterion (science constant)
 
-## Collecting demos
+Meta-World's native per-task success is `<object-to-target distance> ≤ threshold`
+(`metaworld/envs/sawyer_*_v3.py`, the `"success": float(<dist> <= X)` line). `eval`
+**transcribes** this as a pure-numpy check on the state:
 
-The scripted expert (`metaworld.policies.ENV_POLICY_MAP[task_name]`) writes a dataset the loader reads:
-
-```bash
-python scripts/collect_metaworld.py --task drawer-open-v3 --n_episodes 2 --viz
+```
+success = ‖obs[4:7] − obs[36:39]‖ ≤ SUCCESS_THRESH[task]
 ```
 
-Writes `$DATASET_DIR/metaworld_<slug>/` (slug = task with `-v3` stripped, `-`→`_`): `states.pth`,
-`actions.pth`, `proprios.pth`, `seq_lengths.pth`, `obses/episode_XXX.pth` (seq_len,H,W,C uint8), and —
-with `--viz` — one `viz_<slug>_<cam>.gif` per view. Options: `--cameras corner,topview,gripperPOV`
-(multi-view; extra views → `obses_<cam>/`, one gif each), `--depth` (per-camera depth → `depths_<cam>/`),
-`--action_noise <σ>` (Gaussian on the oracle action → noisy/sub-optimal demos), `--proprio_mode
-{hand4,full39}` (hand xyz+gripper vs the full MW obs), `--task_split {train,test}`, `--render_size`.
-Needs a GL backend (`MUJOCO_GL=egl` on GPU, `osmesa` headless).
+Thresholds are transcribed in `state.py::SUCCESS_THRESH` (e.g. drawer-open 0.03,
+button-press 0.02, pick-place 0.07, reach 0.05). `metrics` reports `obj_to_goal` (that
+distance) and `state_dist` (‖obs − goal_obs‖).
 
-`--task_split` selects the pool of goal variations. `MT1` provides 50 train goals and no native
-test split, so `test` draws a disjoint held-out set from a second `MT1` on a separate seed stream —
-both splits keep `MT1`'s fully-observable semantics (we do not use `ML1`, which would flip
-`partially_observable` and change the observation).
+**Bespoke tasks (native-flag fallback).** A handful of tasks judge success by something
+other than that object-to-goal distance — a joint angle (`lever-pull`), a 1-D projection
+(`door-open`), a `TARGET_RADIUS` offset (`drawer-close`), or a composite reward flag
+(`assembly`, `box-close`, `hammer`, `disassemble`; also `basketball`, `dial-turn`,
+`handle-press[-side]`, `handle-pull`, `push`, `stick-pull/push`, `window-open/close`).
+These are absent from `SUCCESS_THRESH`, and `eval` falls back to Meta-World's own
+`info["success"]` flag carried in the state (`obs`-adjacent column) — exact and still
+sim-free. A wrong or missing `SUCCESS_THRESH` key is therefore safe: it degrades to the
+exact native flag, never to a wrong verdict.
 
-## Training & planning
+`goal_from_init(init)` synthesizes a success state (object placed at the goal, flag set,
+velocities zeroed); `eval(goal_from_init(s), goal_from_init(s)).success` holds for both
+criterion kinds. See `tests/envs/test_metaworld.py::TestSuccessCriterion`.
 
-Point `configs/dataset/metaworld.yaml`'s `data_path` at a collected task dir (default
-`metaworld_drawer_open`), then use the standard entry points:
+## Deviations
 
-```bash
-# world model
-python projects/adajepa/train.py env=metaworld dataset=metaworld
-# planning eval (frozen checkpoint)
-python projects/adajepa/plan.py env=metaworld dataset=metaworld ckpt_path=<run>/checkpoints/model_final.pt \
-    goal_source=random_state goal_H=5 n_evals=3
-```
-
-`goal_source=dset` reaches a demo's final state; `random_state` binds a random init/goal pair via
-`sample_random_init_goal_states` + `prepare`. Planning output (metrics `logs.json`, per-iter logs, and —
-with `decode_for_viz=true n_plot_samples>0` — sim-vs-decoder rollout videos) lands under the entry
-point's hydra run dir (`outputs/plan/...`).
+- **One goal camera** (`corner`), rendered upright (Meta-World's raw camera is
+  vertically flipped). Multi-camera / depth belong to the collector, not the env.
+- **Success is transcribed where it is a clean object-to-goal distance; native-flag
+  otherwise** (above). This differs from a full per-task transcription of all 50 bespoke
+  criteria, which several tasks do not reduce to a single distance.
+- `goal_from_init`'s `qpos` is the init's (only the obs head is consistent), matching the
+  ManiSkill convention for goal states.

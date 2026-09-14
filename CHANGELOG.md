@@ -6,7 +6,26 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Added
+
+- Meta-World MT50 environment (`envs/metaworld/`, `envs-metaworld` extra:
+  metaworld/gymnasium/mujoco≥3.2). All 50 v3 tasks are registered as
+  `metaworld_<slug>` behind a single `MetaworldAgentEnv` on the `AgentEnv` contract
+  (`reset`/`step`/`evaluate`/`sample_random_start_state`/`sample_random_goal_state`),
+  composing a lazy `metaworld.MT1` sim (`SyncVectorAgentEnv` only). One uniform
+  `MetaworldTask` (obs is task-uniform) carries the state layout
+  (`obs‖success‖qpos‖qvel`), `restore` (with the `_target_pos` goal rewrite), and
+  `goal_from_init`. Success is Meta-World's native per-task criterion: transcribed as
+  `‖obs[4:7]−obs[36:39]‖ ≤ threshold` (pure numpy) where it is an object-to-goal
+  distance, and the carried native flag for the bespoke tasks; see
+  `docs/envs/metaworld.md`. Env configs `configs/env/metaworld_<slug>.yaml`;
+  `tests/envs/test_metaworld.py` (pure-numpy `TestSuccessCriterion` + a sim-backed
+  `env`-tier smoke).
+
 ### Changed
+
+- Adding `envs-metaworld` pins `mujoco` to 3.3.0 (metaworld's cap; still ≥3.2, in-spec
+  for `envs-maze`/`envs-maniskill`).
 
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
