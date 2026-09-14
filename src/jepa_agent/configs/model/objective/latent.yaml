@@ -1,0 +1,7 @@
+# Latent prediction only (no decoder). Pair with model/head@model.heads.decoder=none.
+_target_: jepa_agent.models.objectives.Objective
+losses:
+  pred_mse:
+    _target_: jepa_agent.models.objectives.PredMSE
+    target: stop-grad # stop-grad: target side detached | online: both sides train (ema planned)
+    weight: 1.0

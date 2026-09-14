@@ -1,6 +1,6 @@
 """ManiSkill3 tabletop AgentEnv.
 
-Composes a ManiSkill3 (SAPIEN) sim behind :class:`BaseEnvWrapper`. Frames come
+Composes a ManiSkill3 (SAPIEN) sim behind :class:`AgentEnv`. Frames come
 from the task's human render camera (``render_rgb_array``, ``obs_mode="none"``);
 the state vector, restore, goal derivation, and success criterion all live on the
 task object (:class:`jepa_agent.envs.maniskill.state.ManiSkillTask`), so this
@@ -8,29 +8,26 @@ wrapper holds only the sim lifecycle and the AgentEnv surface — no per-task
 branching. Add a task by adding a :class:`ManiSkillTask` subclass, not by editing
 this file.
 
-The sim is constructed lazily on first use: ``eval_state`` is a pure function,
+The sim is constructed lazily on first use: ``evaluate`` is a pure function,
 so reward callbacks in dataloader workers never boot SAPIEN or need Vulkan.
 
-Restore semantics: ``_prepare`` resets the sim, then the task overwrites robot
+Restore semantics: ``reset`` resets the sim, then the task overwrites robot
 qpos/qvel and object/goal poses from the state vector, zeroing object velocities.
 Object velocities are not part of the observation, so mid-episode states replay
 with objects momentarily at rest — an approximation shared with the dataset's own
 convention (episodes start at rest).
 """
 
-from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
 
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
 from jepa_agent.envs.maniskill.state import TASKS, ManiSkillTask, _np
 
 
-class ManiSkillAgentEnv(BaseEnvWrapper):
+class ManiSkillAgentEnv(AgentEnv):
     """AgentEnv over one ManiSkill3 tabletop task (CPU sim, single scene)."""
-
-    SUPPORTED_SHIFT_AXES = frozenset()
 
     def __init__(
         self,
@@ -38,9 +35,7 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
         image_size: int = 224,
         action_repeat: int = 2,
         max_episode_steps: int = 1000,
-        shift: Any = None,
     ) -> None:
-        super().__init__(shift)
         if task not in TASKS:
             raise ValueError(f"Unknown ManiSkill task '{task}'. Known: {sorted(TASKS)}")
         self.task = task
@@ -105,45 +100,37 @@ class ManiSkillAgentEnv(BaseEnvWrapper):
 
     # -- AgentEnv surface ---------------------------------------------------------
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
+        """The task's own episode initialization for ``seed``."""
         self.env.reset(seed=int(seed))
-        init = self._task.build_state(self._base)
-        return init, self._task.goal_from_init(init)
+        return self._task.build_state(self._base)
 
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        """A success state of the start's world (its goal marker), at rest."""
+        return self._task.goal_from_init(np.asarray(start_state))
+
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.reset(seed=int(seed))
-        self._task.restore(self._base, np.asarray(init_state))
+        self._task.restore(self._base, np.asarray(state))
         return self._obs_dict(), self._task.build_state(self._base)
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         actions = np.asarray(actions, dtype=np.float32)
         if actions.ndim != 2 or actions.shape[1] != self.action_dim:
             raise ValueError(
                 f"{self.task} expects actions (T, {self.action_dim}), got {actions.shape}"
             )
-        frames, proprios, rewards, dones, states = [], [], [], [], []
+        frames, proprios, states = [], [], []
         for action in actions:
-            reward_sum, done = 0.0, False
             for _ in range(self.action_repeat):
-                _obs, reward, terminated, truncated, _info = self.env.step(action)
-                reward_sum += float(_np(reward))
-                done = done or bool(_np(terminated)) or bool(_np(truncated))
+                self.env.step(action)  # reward / termination stay inside the sim
             frames.append(self._frame())
             proprios.append(np.zeros(1, dtype=np.float32))
-            rewards.append(reward_sum)
-            dones.append(done)
             states.append(self._task.build_state(self._base))
         obses: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
-        infos = {"state": np.stack(states)}
-        return obses, np.asarray(rewards), np.asarray(dones), infos
+        return obses, np.stack(states)
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        return self._task.eval(np.asarray(goal_state), np.asarray(cur_state))
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        if env_info:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no updatable parameters; got {sorted(env_info)}"
-            )
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        return self._task.eval(np.asarray(task), np.asarray(state))

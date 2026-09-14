@@ -1,4 +1,0 @@
-# Proprio/action tiled across patches, concatenated on the feature dim (legacy concat_dim=1).
-_target_: jepa_agent.models.FeatureConcat
-num_proprio_repeat: 1
-num_action_repeat: 1

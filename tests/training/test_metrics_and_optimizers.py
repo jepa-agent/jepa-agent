@@ -1,50 +1,66 @@
 import pytest
+from omegaconf import OmegaConf
 
 torch = pytest.importorskip("torch")
 
-from types import SimpleNamespace  # noqa: E402
 
 import training_helpers as th  # noqa: E402
 
-from jepa_agent.models import FeatureConcat, JEPAWorldModel  # noqa: E402
+from jepa_agent.logging import NullRun, init_wandb  # noqa: E402
+from jepa_agent.models import (  # noqa: E402
+    Decoder,
+    JEPAWorldModel,
+    Modality,
+    ProprioceptiveEmbedding,
+    VisualProprioEncoder,
+)
+from jepa_agent.models.objectives import Loss, Objective, PredMSE, ReconMSE  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
-from jepa_agent.planning.planners.base import NullRun  # noqa: E402
-from jepa_agent.training.losses import StopGradTarget  # noqa: E402
-from jepa_agent.training.trainer import (  # noqa: E402
-    MetricAccumulator,
-    build_optimizers,
-    init_wandb,
+from jepa_agent.training.trainer import MetricAccumulator, build_optimizers  # noqa: E402
+
+TRAINING_CFG = OmegaConf.create(
+    {
+        "optimizers": {
+            "encoder": {"modules": ["encoder.visual"], "optimizer": "Adam", "lr": 1e-5},
+            "proprio_encoder": {"modules": ["encoder.proprio"], "optimizer": "AdamW", "lr": 5e-4},
+            "action_encoder": {"modules": ["action_encoder"], "optimizer": "AdamW", "lr": 5e-4},
+            "predictor": {"modules": ["predictor"], "optimizer": "AdamW", "lr": 5e-4},
+            "decoder": {"modules": ["heads.decoder"], "optimizer": "Adam", "lr": 3e-4},
+        },
+    }
 )
 
-TRAINING_CFG = SimpleNamespace(
-    encoder_lr=1e-5, predictor_lr=5e-4, action_encoder_lr=5e-4, decoder_lr=3e-4
-)
 
-
-def make_wm(predictor=True, decoder=True, proprio=True):
-    conditioner = FeatureConcat(proprio_emb_dim=3 if proprio else 0, action_emb_dim=2)
-    vit = None
-    if predictor:
-        vit = ViTPredictor(
-            num_patches=conditioner.num_tokens(4),
-            num_frames=2,
-            dim=conditioner.predictor_dim(8),
-            depth=1,
-            heads=2,
-            mlp_dim=16,
-            dim_head=4,
-        )
-    return JEPAWorldModel(
-        image_size=th.IMG,
+def make_wm(decoder=True, proprio=True, decoder_trainable=True):
+    encoder = VisualProprioEncoder(
+        visual=th.SmokeEncoder(),
+        proprio=ProprioceptiveEmbedding(in_chans=2, emb_dim=3, modality=Modality.PROPRIO)
+        if proprio
+        else None,
+    )
+    action_encoder = ProprioceptiveEmbedding(in_chans=2, emb_dim=2, modality=Modality.ACTION)
+    predictor = ViTPredictor(
         num_hist=2,
         num_pred=1,
-        encoder=th.SmokeEncoder(),
-        proprio_encoder=torch.nn.Linear(2, 3) if proprio else None,
-        action_encoder=torch.nn.Linear(2, 2),
-        predictor=vit,
-        decoder=th.SmokeDecoder(8) if decoder else None,
-        conditioner=conditioner,
-        target=StopGradTarget(),
+        num_tokens=encoder.num_tokens,
+        dim=encoder.emb_dim,
+        action_emb_dim=2,
+        depth=1,
+        heads=2,
+        mlp_dim=16,
+        dim_head=4,
+    )
+    heads: dict[str, Decoder] = {}
+    losses: dict[str, Loss] = {"pred_mse": PredMSE()}
+    if decoder:
+        heads["decoder"] = th.SmokeDecoder(8, trainable=decoder_trainable)
+        losses["recon_mse"] = ReconMSE()
+    return JEPAWorldModel(
+        encoder=encoder,
+        action_encoder=action_encoder,
+        predictor=predictor,
+        heads=heads,
+        objective=Objective(losses=losses),
     )
 
 
@@ -69,21 +85,47 @@ def test_init_wandb_disabled_is_offline_noop():
     assert isinstance(run, NullRun)
 
 
+def params_of(opt):
+    return {id(p) for g in opt.param_groups for p in g["params"]}
+
+
 def test_build_optimizers_full_model():
-    opts = build_optimizers(make_wm(), TRAINING_CFG)
-    assert set(opts) == {"encoder", "predictor", "action_proprio", "decoder"}
+    wm = make_wm()
+    opts = build_optimizers(wm, TRAINING_CFG)
+    assert set(opts) == {"encoder", "proprio_encoder", "action_encoder", "predictor", "decoder"}
     assert isinstance(opts["encoder"], torch.optim.Adam)
     assert isinstance(opts["predictor"], torch.optim.AdamW)
     assert opts["encoder"].param_groups[0]["lr"] == pytest.approx(1e-5)
     assert opts["decoder"].param_groups[0]["lr"] == pytest.approx(3e-4)
+    assert params_of(opts["encoder"]) == {id(p) for p in wm.encoder.visual.parameters()}
+    assert params_of(opts["proprio_encoder"]) == {id(p) for p in wm.encoder.proprio.parameters()}
+    assert params_of(opts["action_encoder"]) == {id(p) for p in wm.action_encoder.parameters()}
 
 
-def test_build_optimizers_component_gating():
-    opts = build_optimizers(make_wm(predictor=False, decoder=False), TRAINING_CFG)
-    assert set(opts) == {"encoder"}
+def test_build_optimizers_skips_absent_modules_and_frozen_heads():
+    assert "decoder" not in build_optimizers(make_wm(decoder=False), TRAINING_CFG)
+    assert "proprio_encoder" not in build_optimizers(make_wm(proprio=False), TRAINING_CFG)
+    assert "decoder" not in build_optimizers(make_wm(decoder_trainable=False), TRAINING_CFG)
 
-    # proprio-ablated: the action/proprio optimizer covers only the action tokenizer
-    wm = make_wm(proprio=False)
-    opts = build_optimizers(wm, TRAINING_CFG)
-    n_params = sum(len(g["params"]) for g in opts["action_proprio"].param_groups)
-    assert n_params == len(list(wm.action_encoder.parameters()))
+
+def test_build_optimizers_every_trainable_parameter_lands_in_one_group():
+    wm = make_wm()
+    missing_predictor = OmegaConf.create(TRAINING_CFG)
+    del missing_predictor.optimizers["predictor"]
+    with pytest.raises(ValueError, match=r"no optimizer group.*predictor"):
+        build_optimizers(wm, missing_predictor)
+
+    twice = OmegaConf.create(TRAINING_CFG)
+    twice.optimizers["also_predictor"] = {"modules": ["predictor"], "optimizer": "Adam", "lr": 1e-3}
+    with pytest.raises(ValueError, match=r"groups 'predictor' and 'also_predictor'"):
+        build_optimizers(wm, twice)
+
+    typo = OmegaConf.create(TRAINING_CFG)
+    typo.optimizers["predictor"]["modules"] = ["predictr"]  # resolves to nothing, then uncovered
+    with pytest.raises(ValueError, match=r"no optimizer group"):
+        build_optimizers(wm, typo)
+
+    no_head_group = OmegaConf.create(TRAINING_CFG)
+    del no_head_group.optimizers["decoder"]  # a head nobody assigned a group
+    with pytest.raises(ValueError, match=r"no optimizer group.*heads\.decoder"):
+        build_optimizers(wm, no_head_group)

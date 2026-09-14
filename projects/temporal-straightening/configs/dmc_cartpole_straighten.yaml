@@ -1,17 +1,18 @@
 # AggCos companion to dmc_cartpole.yaml.
 defaults:
   - base/train
-  - /model/regularizer@model.regularizers.curvature: curvature
+  - /model/loss@model.objective.losses.curv: curv
+  - /model/loss: curv_pooled
   - override /env: dmc_cartpole_swingup
   - override /dataset: dmc_cartpole_swingup
   - override /model/encoder: dino_channel
   - _self_
 
 model:
-  regularizers:
-    curvature:
-      mode: aggcos
-      weight: 0.1
+  objective:
+    losses:
+      curv:
+        weight: 0.1
 
 hydra:
   searchpath:

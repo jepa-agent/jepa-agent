@@ -45,8 +45,8 @@ def make_smoke_checkpoint(path):
             config_name="train",
             overrides=[
                 "model.image_size=32",
-                "model.num_hist=2",
-                "model.num_pred=1",
+                "model.predictor.num_hist=2",
+                "model.predictor.num_pred=1",
                 "model.action_emb_dim=4",
                 "model.proprio_emb_dim=3",
                 "model.predictor.depth=1",
@@ -56,7 +56,7 @@ def make_smoke_checkpoint(path):
         )
     with open_dict(cfg):
         cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
-        cfg.model.decoder = {"_target_": "training_helpers.SmokeDecoder"}
+        cfg.model.heads.decoder = {"_target_": "training_helpers.SmokeDecoder"}
     # PushT without velocity: proprio is the 2-D agent position, actions are 2-D
     model = build_jepa_wm(cfg.model, action_dim=4, proprio_dim=2)  # frameskip 2 -> 4
     save_checkpoint(
@@ -80,7 +80,7 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
                 f"ckpt_path={ckpt_path}",
                 "n_evals=2",
                 "seed=7",
-                "goal_source=random_state",
+                "task_source=random_state",
                 "goal_H=4",
                 "n_plot_samples=1",
                 "max_replans=1",
@@ -102,7 +102,7 @@ def test_plan_entry_end_to_end(tmp_path, monkeypatch):
     logs = plan_entry.run_planning(cfg)
 
     assert "final_eval/success_rate" in logs
-    assert (run_dir / "plan_targets.pkl").exists()
+    assert (run_dir / "task_spec.npz").exists()
     assert (run_dir / "logs.json").exists()
     # decoder viz: final side-by-side grid + per-sample rollout videos
     assert (run_dir / "output_final.png").exists()

@@ -1,6 +1,6 @@
 # @package _global_
-# Planning-evaluation base: loads a checkpoint, builds the env under an
-# optional shift, and runs a PlanningSession. Compose directly (config name
+# Planning-evaluation base: loads a checkpoint, builds the env, and runs a
+# PlanningSession. Compose directly (config name
 # "plan") or extend from a project primary config via `- base/plan`.
 defaults:
   - /config
@@ -16,21 +16,16 @@ frameskip: null # null -> read from the checkpoint meta
 
 seed: 100
 n_evals: 50
-goal_source: dset # dset | random_action | random_state | file | segments
+task_source: dset # dset | random_action | random_state | file | segments (planning/tasks.py)
 goal_H: 25
 max_replans: 20 # replan budget per episode (1 = open-loop)
 n_plot_samples: 10
 decode_for_viz: true
 save_latents: true # dump per-eval latent trajectories (.npz); false skips the extra encoder passes
 debug_dset_init: false
-goal_file_path: null # goal_source=file: a PlanTargets pickle
-segments_path: null # goal_source=segments: pre-sampled segment pickle
-env_kwargs_override: null # e.g. {color: Red, goal_color: Green}
-
-# Distribution shift applied at env construction (jepa_agent.envs.shifts).
-# Examples: {shape: {shape: L}} or {visual: {corruption: blur}}.
-shift:
-  shape: null
-  visual: null
-  layout: null
-  dynamics: null
+task_spec_path: null # task_source=file: the task_spec.npz an earlier run saved
+segments_path: null # task_source=segments: pre-sampled segment pickle
+env_kwargs_override: null # task_source=segments only: force block/agent/goal colors into every episode, e.g. {color: Red, goal_color: Green}; other sources take knobs via env.kwargs
+# Sensor-level image corruption on every frame the env emits (jepa_agent.envs.corruption):
+# blur | snp1 | snp5 | dark. Every other shift is an env kwarg (e.g. env.kwargs.shape=L).
+corruption: null

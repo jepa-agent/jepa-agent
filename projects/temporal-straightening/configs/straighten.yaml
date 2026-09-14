@@ -1,19 +1,21 @@
 # The paper method: curvature regularization of latent trajectories at 1e-1.
-# mode=cos for global-feature encoders (dino_global, small_resnet);
-# mode=aggcos for patch encoders with a pooling head (dino_channel,
-# resnet_spatial) — override model.regularizers.curvature.mode per encoder.
+# Per-token curvature (legacy mode=cos) for global-feature encoders
+# (dino_global, small_resnet). Patch encoders (dino_channel, resnet_spatial)
+# use the pooled variant (legacy mode=aggcos), one recipe that registers the
+# MLP pooling head and points the term at it:
+#   +model/loss=curv_pooled
 defaults:
   - base/train
-  - /model/regularizer@model.regularizers.curvature: curvature
+  - /model/loss@model.objective.losses.curv: curv
   - override /env: point_maze
   - override /dataset: point_maze
   - _self_
 
 model:
-  regularizers:
-    curvature:
-      mode: cos
-      weight: 0.1
+  objective:
+    losses:
+      curv:
+        weight: 0.1
 
 hydra:
   searchpath:
@@ -21,9 +23,9 @@ hydra:
   job:
     chdir: true
   run:
-    dir: outputs/straighten/${env.name}_${model.regularizers.curvature.mode}${model.regularizers.curvature.weight}/${now:%Y-%m-%d_%H-%M-%S}
+    dir: outputs/straighten/${env.name}_curv${model.objective.losses.curv.weight}/${now:%Y-%m-%d_%H-%M-%S}
   sweep:
-    dir: outputs/straighten/${env.name}_${model.regularizers.curvature.mode}${model.regularizers.curvature.weight}
+    dir: outputs/straighten/${env.name}_curv${model.objective.losses.curv.weight}
     subdir: ${hydra.job.num}
 
 wandb:

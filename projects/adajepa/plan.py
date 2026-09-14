@@ -1,9 +1,9 @@
-"""Planning-evaluation entry point: checkpoint -> env under shift -> PlanningSession.
+"""Planning-evaluation entry point: checkpoint -> env -> PlanningSession.
 
 Frozen arm:   python projects/adajepa/plan.py ckpt_path=/path/model_final.pt
 AdaJEPA arm:  python projects/adajepa/plan.py --config-name=adajepa \\
                   ckpt_path=... segments_path=...
-Shifted eval: ... 'shift.visual={corruption: blur}' or 'shift.shape={shape: L}'
+Shifted eval: ... corruption=blur or env.kwargs.shape=L
 """
 
 import logging

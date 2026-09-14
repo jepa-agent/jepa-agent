@@ -11,8 +11,8 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
 
 ## Phase 1 — Environments
 
-- [x] `jepa_agent/envs/core.py`: `AgentEnv` Protocol, `BaseEnvWrapper` ABC, typed
-      `ShiftSpec` (design: [docs/design/envs.md](design/envs.md))
+- [x] `jepa_agent/envs/core.py`: the `AgentEnv` ABC (`bind_goal` / `reset` / `step` /
+      `evaluate`) and its `VectorAgentEnv` mirror (design: [docs/design/envs.md](design/envs.md))
 - [x] Port PushT/PushObj (pymunk — no MuJoCo, physics reproduces exactly);
       `[envs-pusht]` extra
       [also: sensor-level `CorruptionWrapper` installed at the env boundary]
@@ -59,7 +59,8 @@ upstream and ported — `envs-tworoom` extra]
 - [x] Encoders (DINOv2 hub, ResNet variants, ViT), ViTPredictor, decoders
       (VQVAE, transposed-conv), world-model composition, proprio/action tokenizers
       [done except the standalone ViT encoder — dead code in adajepa, dropped;
-      composition uses swappable conditioning/target/regularizer strategies,
+      composition is one Encoder/Predictor/Head contract each plus a
+      weighted-sum objective of loss terms,
       see [docs/design/world-model.md](design/world-model.md); proprio fully
       ablatable]
 - [x] `TrajDataset` / `TrajSlicerDataset` and per-env loaders; replace `decord`
@@ -84,18 +85,23 @@ upstream and ported — `envs-tworoom` extra]
 - [x] `BasePlanner` ABC; GD, CEM, and MPC planners; objectives
       [plus goal-source/objective registries, eval-task sampling
       (`planning/tasks.py`), and `PlanningSession`; planners live under
-      `planning/planners/` as pure optimizers behind the `PlannerLike` seam
-      (wm + objective + spec — no env access); MPC is no longer a planner
+      `planning/planners/` as pure optimizers behind `BasePlanner`
+      (wm + objective + action_spec — no env access); MPC is no longer a planner
       class — the session drives the agent loop (`run_episode`,
       docs/design/agents.md); the legacy MPC classes were retired after the
       migration's bitwise parity gates (in-repo + cluster re-run) passed]
 - [x] Test-time adaptation (AdaJEPA) as a planner component
-      [shares the training `prediction_loss`; parameter subsets are an
+      [shares the training `prediction_mse`; parameter subsets are an
       adaptation-side config choice (`select_params` modes via
       `agent.adapt.*`), never a component method; now composed into agents
       as the `AdaJEPAAdaptation` strategy, not welded to a planner]
-- [x] `PlanEvaluator`: world-model vs. simulator rollouts, success metrics,
-      comparison videos; `[eval]` extra
+- [x] `planning/report.py`: success and metrics from the episode ledger,
+      simulator-vs-decoder comparison videos; `[eval]` extra
+- [ ] Planning logging and eval reporting (#31): clean up the sinks (log once
+      through `RunLogger`, per-replan reporting into `report.py`), then log
+      artifacts to the run, one per-episode eval table joined to
+      `task_spec.npz`, and richer videos (decoder-free, whole episode, replan
+      marks, chosen rows)
 
 ## Phase 4 — Training and cluster
 

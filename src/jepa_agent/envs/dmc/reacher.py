@@ -10,7 +10,6 @@ from jepa_agent.envs.dmc.spec import (
     LINK_LENGTHS,
     REACHER_HARD,
 )
-from jepa_agent.envs.shifts import ShiftSpec
 
 
 def _fingertip_xy(joint_angles: np.ndarray) -> np.ndarray:
@@ -32,19 +31,21 @@ class DMCReacherAgentEnv(DMCVisualGoalEnv):
 
     def __init__(
         self,
-        shift: ShiftSpec | None = None,
         render_size: int = 84,
         action_repeat: int = 2,
         camera_id: int | str = 0,
         hide_target: bool = True,
+        density_scale: float = 1.0,
+        damping_scale: float = 1.0,
     ) -> None:
         self.hide_target = bool(hide_target)
         self._target_geom_id = -1
         super().__init__(
-            shift=shift,
             render_size=render_size,
             action_repeat=action_repeat,
             camera_id=camera_id,
+            density_scale=density_scale,
+            damping_scale=damping_scale,
         )
         self._wrist_joint_id = int(self.env.physics.model.name2id("wrist", "joint"))
 
@@ -53,26 +54,32 @@ class DMCReacherAgentEnv(DMCVisualGoalEnv):
         if self.hide_target:
             self.env.physics.model.geom_rgba[self._target_geom_id] = np.array([0, 0, 0, 0])
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
-        rng = np.random.RandomState(seed)
+    def _sample_pose(self, rng: np.random.RandomState) -> np.ndarray:
         wrist_lo, wrist_hi = self.env.physics.model.jnt_range[self._wrist_joint_id]
+        return np.array(
+            [
+                rng.uniform(-np.pi, np.pi),
+                rng.uniform(wrist_lo, wrist_hi),
+                0.0,
+                0.0,
+            ],
+            dtype=np.float64,
+        )
 
-        def sample_pose() -> np.ndarray:
-            return np.array(
-                [
-                    rng.uniform(-np.pi, np.pi),
-                    rng.uniform(wrist_lo, wrist_hi),
-                    0.0,
-                    0.0,
-                ],
-                dtype=np.float64,
-            )
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
+        return self._sample_pose(np.random.RandomState(seed))
 
-        return sample_pose(), sample_pose()
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        del start_state
+        rng = np.random.RandomState(seed)
+        self._sample_pose(rng)  # preserve the legacy pair sampler's first draw
+        return self._sample_pose(rng)
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        goal = self._validate_state(goal_state)
-        cur = self._validate_state(cur_state)
+    def evaluate(self, state: np.ndarray, task: object) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        goal = self._validate_state(np.asarray(task))
+        cur = self._validate_state(state)
         angle_delta = wrapped_angle_delta(cur[:2], goal[:2])
         joint_dist = float(np.linalg.norm(angle_delta))
         fingertip_dist = float(np.linalg.norm(_fingertip_xy(cur[:2]) - _fingertip_xy(goal[:2])))

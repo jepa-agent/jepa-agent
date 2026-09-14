@@ -24,8 +24,8 @@ world (1.2, 1.2)** — maze cell `(w, h)` has its world center at
 | state | `[x, y, vel_x, vel_y]` (qpos ‖ qvel) |
 | action | 2-D motor torque in [−1, 1] |
 | observation | `visual` uint8 HWC (`render_size`, default 224; needs a GL backend — `MUJOCO_GL=osmesa` headless), `proprio` = state |
-| shift axes | `layout` (`maze_spec` — presets: u_maze/medium/large + `_eval` variants), `dynamics` (`density_scale`, `damping_scale`, applied at MJCF build time) |
-| per-sample `update_env` | none (no-op) |
+| knobs (constructor kwargs) | `maze` (presets: u_maze/medium/large + `_eval` variants, or a raw maze-spec string), `density_scale`, `damping_scale` (applied at MJCF build time) |
+| per-episode `reset` params | none |
 | dataset | `jepa_agent.data.envs.point_maze` — variable-length tensor episodes, padding-aware stats |
 | vectorization | no gymnasium surface -> `SyncVectorAgentEnv` only (`env.sync_only`) |
 

@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("dm_control")
 
-from jepa_agent.envs import AgentEnv, DynamicsShift, ShiftSpec
+from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.dmc.ball_in_cup import DMCBallInCupAgentEnv
 from jepa_agent.envs.dmc.cartpole import DMCCartpoleAgentEnv
 from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv
@@ -42,8 +42,10 @@ def test_reacher_identity_and_target_are_explicit() -> None:
 def test_random_visual_state_goals_are_deterministic_and_valid() -> None:
     env = DMCReacherAgentEnv(render_size=16)
     try:
-        init, goal = env.sample_random_init_goal_states(seed=7)
-        init_again, goal_again = env.sample_random_init_goal_states(seed=7)
+        init = env.sample_random_start_state(seed=7)
+        goal = env.sample_random_goal_state(seed=7, start_state=init)
+        init_again = env.sample_random_start_state(seed=7)
+        goal_again = env.sample_random_goal_state(seed=7, start_state=init_again)
         np.testing.assert_array_equal(init, init_again)
         np.testing.assert_array_equal(goal, goal_again)
         assert init.shape == goal.shape == (4,)
@@ -68,8 +70,10 @@ def test_new_task_identity_and_random_states(env_cls, state_dim, action_dim) -> 
         assert env.action_dim == action_dim
         np.testing.assert_array_equal(env.action_min, np.full(action_dim, -1.0))
         np.testing.assert_array_equal(env.action_max, np.full(action_dim, 1.0))
-        init, goal = env.sample_random_init_goal_states(seed=7)
-        init_again, goal_again = env.sample_random_init_goal_states(seed=7)
+        init = env.sample_random_start_state(seed=7)
+        goal = env.sample_random_goal_state(seed=7, start_state=init)
+        init_again = env.sample_random_start_state(seed=7)
+        goal_again = env.sample_random_goal_state(seed=7, start_state=init_again)
         np.testing.assert_array_equal(init, init_again)
         np.testing.assert_array_equal(goal, goal_again)
         assert init.shape == goal.shape == (state_dim,)
@@ -91,7 +95,7 @@ class TestSuccessCriterion:
     def test_exact_pose_succeeds_despite_velocity(self, success_env) -> None:
         goal = np.array([0.4, -0.8, 0.0, 0.0])
         cur = np.array([0.4, -0.8, 8.0, -8.0])
-        result = success_env.eval_state(goal, cur)
+        result = success_env.evaluate(cur, goal)
         assert result.success
         assert result.metrics["joint_dist"] == pytest.approx(0.0)
         assert result.metrics["fingertip_dist"] == pytest.approx(0.0)
@@ -99,8 +103,8 @@ class TestSuccessCriterion:
 
     def test_joint_threshold_is_strict(self, success_env) -> None:
         goal = np.zeros(4)
-        inside = success_env.eval_state(goal, np.array([JOINT_SUCCESS_DIST - 1e-3, 0, 0, 0]))
-        outside = success_env.eval_state(goal, np.array([JOINT_SUCCESS_DIST + 1e-3, 0, 0, 0]))
+        inside = success_env.evaluate(np.array([JOINT_SUCCESS_DIST - 1e-3, 0, 0, 0]), goal)
+        outside = success_env.evaluate(np.array([JOINT_SUCCESS_DIST + 1e-3, 0, 0, 0]), goal)
         assert inside.success
         assert not outside.success
         assert inside.metrics["fingertip_dist"] < FINGERTIP_SUCCESS_DIST
@@ -108,7 +112,7 @@ class TestSuccessCriterion:
     def test_joint_angles_wrap(self, success_env) -> None:
         goal = np.array([np.pi - 0.05, 0.0, 0.0, 0.0])
         cur = np.array([-np.pi + 0.05, 0.0, 0.0, 0.0])
-        result = success_env.eval_state(goal, cur)
+        result = success_env.evaluate(cur, goal)
         assert result.success
         assert result.metrics["joint_dist"] == pytest.approx(0.1)
 
@@ -126,21 +130,21 @@ class TestCartpoleSuccessCriterion:
     def test_exact_pose_succeeds_despite_velocity(self, cartpole_success_env) -> None:
         goal = np.array([0.4, -0.8, 0.0, 0.0])
         cur = np.array([0.4, -0.8, 8.0, -8.0])
-        result = cartpole_success_env.eval_state(goal, cur)
+        result = cartpole_success_env.evaluate(cur, goal)
         assert result.success
         assert result.metrics["velocity_dist"] > 0
 
     def test_thresholds_are_strict(self, cartpole_success_env) -> None:
         goal = np.zeros(4)
-        inside = cartpole_success_env.eval_state(
-            goal,
+        inside = cartpole_success_env.evaluate(
             np.array([CART_SUCCESS_DIST - 1e-3, POLE_ANGLE_SUCCESS_DIST - 1e-3, 0, 0]),
+            goal,
         )
-        outside_cart = cartpole_success_env.eval_state(
-            goal, np.array([CART_SUCCESS_DIST + 1e-3, 0, 0, 0])
+        outside_cart = cartpole_success_env.evaluate(
+            np.array([CART_SUCCESS_DIST + 1e-3, 0, 0, 0]), goal
         )
-        outside_angle = cartpole_success_env.eval_state(
-            goal, np.array([0, POLE_ANGLE_SUCCESS_DIST + 1e-3, 0, 0])
+        outside_angle = cartpole_success_env.evaluate(
+            np.array([0, POLE_ANGLE_SUCCESS_DIST + 1e-3, 0, 0]), goal
         )
         assert inside.success
         assert not outside_cart.success
@@ -149,7 +153,7 @@ class TestCartpoleSuccessCriterion:
     def test_pole_angle_wraps(self, cartpole_success_env) -> None:
         goal = np.array([0.0, np.pi - 0.025, 0.0, 0.0])
         cur = np.array([0.0, -np.pi + 0.025, 0.0, 0.0])
-        result = cartpole_success_env.eval_state(goal, cur)
+        result = cartpole_success_env.evaluate(cur, goal)
         assert result.success
         assert result.metrics["pole_angle_dist"] == pytest.approx(0.05)
 
@@ -167,21 +171,21 @@ class TestBallInCupSuccessCriterion:
     def test_exact_pose_succeeds_despite_velocity(self, ball_in_cup_success_env) -> None:
         goal = np.zeros(8)
         cur = np.array([0, 0, 0, 0, 4, -4, 8, -8], dtype=np.float64)
-        result = ball_in_cup_success_env.eval_state(goal, cur)
+        result = ball_in_cup_success_env.evaluate(cur, goal)
         assert result.success
         assert result.metrics["velocity_dist"] > 0
 
     def test_thresholds_are_strict(self, ball_in_cup_success_env) -> None:
         goal = np.zeros(8)
-        inside = ball_in_cup_success_env.eval_state(
-            goal,
+        inside = ball_in_cup_success_env.evaluate(
             np.array([CUP_SUCCESS_DIST - 1e-3, 0, BALL_SUCCESS_DIST - 1e-3, 0, 0, 0, 0, 0]),
+            goal,
         )
-        outside_cup = ball_in_cup_success_env.eval_state(
-            goal, np.array([CUP_SUCCESS_DIST + 1e-3, 0, 0, 0, 0, 0, 0, 0])
+        outside_cup = ball_in_cup_success_env.evaluate(
+            np.array([CUP_SUCCESS_DIST + 1e-3, 0, 0, 0, 0, 0, 0, 0]), goal
         )
-        outside_ball = ball_in_cup_success_env.eval_state(
-            goal, np.array([0, 0, BALL_SUCCESS_DIST + 1e-3, 0, 0, 0, 0, 0])
+        outside_ball = ball_in_cup_success_env.evaluate(
+            np.array([0, 0, BALL_SUCCESS_DIST + 1e-3, 0, 0, 0, 0, 0]), goal
         )
         assert inside.success
         assert not outside_cup.success
@@ -192,7 +196,8 @@ def test_dynamics_shift_scales_mass_inertia_and_damping() -> None:
     base = DMCReacherAgentEnv(render_size=16)
     shifted = DMCReacherAgentEnv(
         render_size=16,
-        shift=ShiftSpec(dynamics=DynamicsShift(density_scale=2.0, damping_scale=3.0)),
+        density_scale=2.0,
+        damping_scale=3.0,
     )
     try:
         for body in ("arm", "hand", "finger"):
@@ -218,7 +223,8 @@ def test_new_task_dynamics_shift_scales_dynamic_bodies(env_cls) -> None:
     base = env_cls(render_size=16)
     shifted = env_cls(
         render_size=16,
-        shift=ShiftSpec(dynamics=DynamicsShift(density_scale=2.0, damping_scale=3.0)),
+        density_scale=2.0,
+        damping_scale=3.0,
     )
     try:
         dynamic_bodies = np.flatnonzero(base.env.physics.model.body_mass > 0)
@@ -243,8 +249,8 @@ def _gl_available() -> bool:
         return False
     try:
         env = DMCReacherAgentEnv(render_size=16)
-        state, _ = env.sample_random_init_goal_states(seed=0)
-        env.prepare(seed=0, init_state=state)
+        state = env.sample_random_start_state(seed=0)
+        env.reset(seed=0, state=state)
         env.close()
         return True
     except Exception:
@@ -284,21 +290,23 @@ def test_collector_keeps_float64_replay_master(tmp_path) -> None:
 
 
 @pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
-def test_prepare_step_and_registry_render_hwc_uint8() -> None:
+def test_reset_step_and_registry_render_hwc_uint8() -> None:
     env = make_env("dmc_reacher_hard", render_size=32, action_repeat=2)
     assert isinstance(env, DMCReacherAgentEnv)
     try:
-        init, goal = env.sample_random_init_goal_states(seed=3)
-        obs, restored = env.prepare(seed=3, init_state=init, goal=goal)
+        init = env.sample_random_start_state(seed=3)
+        goal = env.sample_random_goal_state(seed=3, start_state=init)
+        obs, restored = env.reset(seed=3, state=init)
         np.testing.assert_allclose(restored, init)
         assert obs["visual"].shape == (32, 32, 3)
         assert obs["visual"].dtype == np.uint8
         assert obs["visual"].std() > 1
         assert obs["proprio"].shape == (4,)
 
-        feedback = env.step(np.zeros((2, 2), dtype=np.float32))
-        assert feedback.obs["visual"].shape == (3, 32, 32, 3)
-        assert feedback.success.shape == (2,)
+        step_obs, states = env.step(np.zeros((2, 2), dtype=np.float32))
+        assert step_obs["visual"].shape == (2, 32, 32, 3)
+        assert states.shape == (2, 4)
+        assert isinstance(env.evaluate(states[-1], goal).success, bool)
     finally:
         env.close()
 
@@ -308,9 +316,9 @@ def test_hidden_native_target_cannot_change_visual_goal() -> None:
     env = DMCReacherAgentEnv(render_size=32, hide_target=True)
     try:
         state = np.array([0.7, -1.1, 0.0, 0.0])
-        obs_a, _ = env.prepare(seed=1, init_state=state)
+        obs_a, _ = env.reset(seed=1, state=state)
         target_a = env.env.physics.model.geom_pos[env._target_geom_id].copy()
-        obs_b, _ = env.prepare(seed=2, init_state=state)
+        obs_b, _ = env.reset(seed=2, state=state)
         target_b = env.env.physics.model.geom_pos[env._target_geom_id].copy()
         # Different seeds place the native target differently, but with the
         # target hidden the same arm pose must define the exact same pixels.
@@ -328,21 +336,23 @@ def test_hidden_native_target_cannot_change_visual_goal() -> None:
         ("dmc_ball_in_cup_catch", DMCBallInCupAgentEnv, 8, 2),
     ],
 )
-def test_new_tasks_prepare_step_and_registry(env_name, env_cls, state_dim, action_dim) -> None:
+def test_new_tasks_reset_step_and_registry(env_name, env_cls, state_dim, action_dim) -> None:
     env = make_env(env_name, render_size=32, action_repeat=2)
     assert isinstance(env, env_cls)
     try:
-        init, goal = env.sample_random_init_goal_states(seed=3)
-        obs, restored = env.prepare(seed=3, init_state=init, goal=goal)
+        init = env.sample_random_start_state(seed=3)
+        goal = env.sample_random_goal_state(seed=3, start_state=init)
+        obs, restored = env.reset(seed=3, state=init)
         np.testing.assert_allclose(restored, init)
         assert obs["visual"].shape == (32, 32, 3)
         assert obs["visual"].dtype == np.uint8
         assert obs["visual"].std() > 1
         assert obs["proprio"].shape == (state_dim,)
 
-        feedback = env.step(np.zeros((2, action_dim), dtype=np.float32))
-        assert feedback.obs["visual"].shape == (3, 32, 32, 3)
-        assert feedback.success.shape == (2,)
+        step_obs, states = env.step(np.zeros((2, action_dim), dtype=np.float32))
+        assert step_obs["visual"].shape == (2, 32, 32, 3)
+        assert states.shape == (2, state_dim)
+        assert isinstance(env.evaluate(states[-1], goal).success, bool)
     finally:
         env.close()
 
@@ -366,19 +376,18 @@ def test_float64_midtrajectory_state_replays_original_suffix(env_cls, actions) -
     source = env_cls(render_size=32, action_repeat=2)
     replay = env_cls(render_size=32, action_repeat=2)
     try:
-        init, _goal = source.sample_random_init_goal_states(seed=42)
-        source.prepare(seed=42, init_state=init)
-        _obs, _rewards, _dones, prefix_info = source.step_multiple(actions[:1])
-        stored_midpoint = prefix_info["state"][-1]
-        expected_obs, _rewards, _dones, expected_info = source.step_multiple(actions[1:])
+        init = source.sample_random_start_state(seed=42)
+        source.reset(seed=42, state=init)
+        _obs, prefix_states = source.step(actions[:1])
+        stored_midpoint = prefix_states[-1]
+        expected_obs, expected_states = source.step(actions[1:])
 
-        replay_obs, replay_states = replay.rollout(
-            seed=42, init_state=stored_midpoint, actions=actions[1:]
-        )
+        replay.reset(seed=42, state=stored_midpoint)
+        replay_obs, replay_states = replay.step(actions[1:])
         assert stored_midpoint.dtype == np.float64
         for key, expected in expected_obs.items():
-            np.testing.assert_array_equal(expected, replay_obs[key][1:])
-        np.testing.assert_array_equal(expected_info["state"], replay_states[1:])
+            np.testing.assert_array_equal(expected, replay_obs[key])
+        np.testing.assert_array_equal(expected_states, replay_states)
     finally:
         source.close()
         replay.close()

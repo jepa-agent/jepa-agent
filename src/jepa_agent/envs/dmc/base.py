@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any, ClassVar
 
 import numpy as np
 
-from jepa_agent.envs.core import BaseEnvWrapper, ObsDict, stack_obs_dicts
+from jepa_agent.envs.core import AgentEnv, ObsDict, stack_obs_dicts
 from jepa_agent.envs.dmc.spec import DMCTaskSpec
-from jepa_agent.envs.shifts import ShiftSpec
 
 
 def wrapped_angle_delta(a: np.ndarray | float, b: np.ndarray | float) -> np.ndarray:
@@ -17,24 +15,27 @@ def wrapped_angle_delta(a: np.ndarray | float, b: np.ndarray | float) -> np.ndar
     return (np.asarray(a) - np.asarray(b) + np.pi) % (2 * np.pi) - np.pi
 
 
-class DMCVisualGoalEnv(BaseEnvWrapper):
+class DMCVisualGoalEnv(AgentEnv):
     """Common state restore, rendering, stepping, and dynamics shifts."""
 
     SPEC: ClassVar[DMCTaskSpec]
-    SUPPORTED_SHIFT_AXES: ClassVar[frozenset[str]] = frozenset({"dynamics"})
 
     def __init__(
         self,
-        shift: ShiftSpec | None = None,
         render_size: int = 84,
         action_repeat: int = 2,
         camera_id: int | str = 0,
+        density_scale: float = 1.0,
+        damping_scale: float = 1.0,
     ) -> None:
-        super().__init__(shift=shift)
         if render_size < 1:
             raise ValueError(f"render_size must be positive, got {render_size}")
         if action_repeat < 1:
             raise ValueError(f"action_repeat must be positive, got {action_repeat}")
+        if density_scale <= 0:
+            raise ValueError(f"density_scale must be positive, got {density_scale}")
+        if damping_scale <= 0:
+            raise ValueError(f"damping_scale must be positive, got {damping_scale}")
 
         # Lazy import keeps ``import jepa_agent.envs`` free of simulator
         # dependencies when the optional envs-dmc extra is not installed.
@@ -61,13 +62,12 @@ class DMCVisualGoalEnv(BaseEnvWrapper):
         self.action_min = np.asarray(action_spec.minimum, dtype=np.float64).copy()
         self.action_max = np.asarray(action_spec.maximum, dtype=np.float64).copy()
 
-        if self.shift.dynamics is not None:
-            dynamics = self.shift.dynamics
+        if density_scale != 1.0 or damping_scale != 1.0:
             physics = self.env.physics
             dynamic_bodies = np.flatnonzero(physics.model.body_mass > 0)
-            physics.model.body_mass[dynamic_bodies] *= dynamics.density_scale
-            physics.model.body_inertia[dynamic_bodies] *= dynamics.density_scale
-            physics.model.dof_damping[:] *= dynamics.damping_scale
+            physics.model.body_mass[dynamic_bodies] *= density_scale
+            physics.model.body_inertia[dynamic_bodies] *= density_scale
+            physics.model.dof_damping[:] *= damping_scale
         self._after_reset()
 
     def _after_reset(self) -> None:
@@ -110,11 +110,15 @@ class DMCVisualGoalEnv(BaseEnvWrapper):
         self._after_reset()
         return self._state()
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
-        return self._sample_reset_state(seed), self._sample_reset_state(seed + 1)
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
+        return self._sample_reset_state(seed)
 
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        state = self._validate_state(init_state)
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        del start_state
+        return self._sample_reset_state(seed + 1)
+
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        state = self._validate_state(state)
         self.env.task.random.seed(int(seed))
         self.env.reset()
         self._after_reset()
@@ -123,41 +127,20 @@ class DMCVisualGoalEnv(BaseEnvWrapper):
         restored = self._state()
         return self._obs(), restored
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         actions = np.asarray(actions, dtype=np.float64)
         if actions.ndim != 2 or actions.shape[1] != self.action_dim:
             raise ValueError(
                 f"{self.SPEC.env_name} expects actions (T, {self.action_dim}), got {actions.shape}"
             )
 
-        obses, rewards, dones, states = [], [], [], []
+        obses, states = [], []
         for action in actions:
-            total_reward = 0.0
-            done = False
             for _ in range(self.action_repeat):
-                time_step = self.env.step(action)
-                total_reward += float(time_step.reward or 0.0)
-                done = done or time_step.last()
-                if done:
-                    break
+                self.env.step(action)
             obses.append(self._obs())
-            rewards.append(total_reward)
-            dones.append(done)
             states.append(self._state())
-        return (
-            stack_obs_dicts(obses),
-            np.asarray(rewards, dtype=np.float64),
-            np.asarray(dones, dtype=bool),
-            {"state": np.stack(states)},
-        )
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        if env_info:
-            raise NotImplementedError(
-                f"{type(self).__name__} has no per-sample parameters; got {sorted(env_info)}"
-            )
+        return stack_obs_dicts(obses), np.stack(states)
 
     def close(self) -> None:
         if not self._closed:

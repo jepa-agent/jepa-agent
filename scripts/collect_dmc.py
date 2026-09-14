@@ -62,8 +62,8 @@ def _collect_episode(
     env: Any, output: Path, job: tuple[int, int, int]
 ) -> tuple[int, np.ndarray, np.ndarray]:
     episode, seed, steps = job
-    init_state, _goal_state = env.sample_random_init_goal_states(seed)
-    obs, state = env.prepare(seed=seed, init_state=init_state)
+    init_state = env.sample_random_start_state(seed)
+    obs, state = env.reset(seed=seed, state=init_state)
     rng = np.random.RandomState(seed + 1)
 
     frames = np.empty((steps, env.render_size, env.render_size, 3), dtype=np.uint8)
@@ -77,9 +77,9 @@ def _collect_episode(
         frames[t] = obs["visual"]
         states[t] = state
         actions[t] = action
-        next_obs, _rewards, _dones, info = env.step_multiple(action[None])
+        next_obs, next_states = env.step(action[None])
         obs = {key: value[0] for key, value in next_obs.items()}
-        state = info["state"][0]
+        state = next_states[0]
 
     path = output / "obses" / f"episode_{episode:06d}.pth"
     temporary = path.with_suffix(".pth.tmp")

@@ -12,7 +12,7 @@ Usage::
 
     python scripts/openloop_decode_metrics.py \\
         --ckpt outputs/.../decoder/<run>/checkpoints/model_latest.pt \\
-        --data_path <collections_root>/ms-reach-1k --splits val-expert \\
+        --data_path <collections_root>/<collection> --splits val-expert \\
         --out outputs/.../openloop/<run>.json
 """
 
@@ -50,9 +50,9 @@ def main() -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, ckpt = load_jepa_wm(args.ckpt, device=device)
     model.eval()
-    if model.decoder is None:
-        raise SystemExit(f"{args.ckpt}: model has no decoder; use a decoder-run checkpoint")
-    num_hist = int(ckpt.config.num_hist)
+    if "decoder" not in model.heads:
+        raise SystemExit(f"{args.ckpt}: model has no decoder head; use a decoder-run checkpoint")
+    num_hist = int(ckpt.config.predictor.num_hist)
 
     manifest = json.loads((Path(args.data_path) / "manifest.json").read_text())
     dset = ManiSkillDataset(
@@ -85,13 +85,10 @@ def main() -> None:
             k: torch.stack([o[k] for o in obs_0]).to(device) for k in obs_0[0] if k != "proprio"
         }
         batch_obs["proprio"] = torch.stack([o["proprio"] for o in obs_0]).to(device)
-        z_obses, _ = model.rollout(batch_obs, torch.stack(acts).to(device))
+        z = model.rollout(batch_obs, torch.stack(acts).to(device))
         # z index num_hist - 1 + h is the horizon-h prediction of frame t + num_hist - 1 + h
-        pred_z = {
-            k: (v[:, num_hist : num_hist + args.horizon] if v is not None else None)
-            for k, v in z_obses.items()
-        }
-        decoded = model.decode_obs(pred_z)[0]["visual"].clamp(-1, 1).cpu()  # (b, H, 3, h, w)
+        pred_z = z[:, num_hist : num_hist + args.horizon]
+        decoded = model.decode(pred_z).clamp(-1, 1).cpu()  # (b, H, 3, h, w)
         gt_t = torch.stack(gt)  # (b, H, 3, h, w), [-1, 1]
         base_t = torch.stack(last_ctx)[:, None].expand_as(gt_t)  # copy-last baseline
 

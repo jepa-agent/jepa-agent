@@ -2,8 +2,8 @@
 
 Layout: ``planners/`` (the planner zoo, flat optimizers), ``objectives.py``
 (what to optimize), ``tasks.py`` (sampling the eval task set),
-``evaluator.py`` (final scoring in the env), ``session.py`` (assembles one
+``report.py`` (summaries and artifacts from the finished episode), ``session.py`` (assembles one
 planning evaluation and drives the agent loop), and ``runner.py``
-(entry-point glue: checkpoint -> env under shift -> session).
+(entry-point glue: checkpoint -> env -> session).
 Import from the submodules directly.
 """

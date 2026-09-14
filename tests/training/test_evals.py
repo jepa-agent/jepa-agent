@@ -20,22 +20,25 @@ class _TrajectoryDataset:
         return {"visual": visual}, actions, torch.zeros(self.observations, 1), {}
 
 
+class _Encoder:
+    @staticmethod
+    def split(z):
+        return {"visual": z}
+
+
 class _RolloutModel:
-    decoder = None
+    def __init__(self) -> None:
+        self.encoder = _Encoder()
+        self.heads: dict[str, object] = {}
 
     @staticmethod
-    def encode_obs(obs):
-        return {"visual": obs["visual"]}
+    def encode(obs):
+        return obs["visual"]
 
     @staticmethod
     def rollout(obs, actions):
         final_context = obs["visual"][:, -1:]
-        rollout = final_context.repeat(1, actions.shape[1], 1, 1, 1)
-        return {"visual": rollout}, None
-
-    @staticmethod
-    def emb_criterion(prediction, target):
-        return (prediction - target).square().mean()
+        return final_context.repeat(1, actions.shape[1], 1, 1, 1)
 
 
 def test_openloop_rollout_accepts_exact_minimum_length() -> None:

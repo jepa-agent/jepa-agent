@@ -8,5 +8,7 @@ kwargs:
   action_repeat: 2
   camera_id: 0
   hide_target: true
+  density_scale: 1.0
+  damping_scale: 1.0
 # dm_control has no gymnasium surface and MuJoCo render contexts are not fork-safe.
 sync_only: true

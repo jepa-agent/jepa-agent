@@ -12,9 +12,11 @@ class DMCBallInCupAgentEnv(DMCVisualGoalEnv):
 
     SPEC = BALL_IN_CUP_CATCH
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        goal = self._validate_state(goal_state)
-        cur = self._validate_state(cur_state)
+    def evaluate(self, state: np.ndarray, task: object) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        goal = self._validate_state(np.asarray(task))
+        cur = self._validate_state(state)
         cup_delta = cur[:2] - goal[:2]
         ball_delta = cur[2:4] - goal[2:4]
         cup_dist = float(np.linalg.norm(cup_delta))

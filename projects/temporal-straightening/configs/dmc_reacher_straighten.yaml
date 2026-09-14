@@ -2,17 +2,18 @@
 # features use the encoder aggregation head for the curvature loss.
 defaults:
   - base/train
-  - /model/regularizer@model.regularizers.curvature: curvature
+  - /model/loss@model.objective.losses.curv: curv
+  - /model/loss: curv_pooled
   - override /env: dmc_reacher_hard
   - override /dataset: dmc_reacher_hard
   - override /model/encoder: dino_channel
   - _self_
 
 model:
-  regularizers:
-    curvature:
-      mode: aggcos
-      weight: 0.1
+  objective:
+    losses:
+      curv:
+        weight: 0.1
 
 hydra:
   searchpath:

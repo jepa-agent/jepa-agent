@@ -66,7 +66,7 @@ def test_env_name_mapping():
 
 def test_convert_layout_and_conventions(raw, tmp_path):
     root, ref = raw
-    out = tmp_path / "ms-push-cube-1k"
+    out = tmp_path / "collection"
     manifest = convert(root, TASK, ["expert", "mixed-a"], out, val_root=root / "val")
 
     assert [(e["split"], e["global_range"]) for e in manifest["episode_index_map"]] == [

@@ -1,0 +1,7 @@
+# Temporal straightening. head: null = per-token curvature (legacy cos). For
+# curvature on a pooled global feature (legacy aggcos) compose the recipe that
+# registers the pooling head and names it here in one place:
+#   +model/loss=curv_pooled
+_target_: jepa_agent.models.objectives.Curv
+head: null
+weight: 0.01

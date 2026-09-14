@@ -1,0 +1,6 @@
+_target_: jepa_agent.models.objectives.ReconMSE
+head: decoder
+source: z # z | z_pred: the latent decoded
+modality: visual # the observed stream the decoded frames are scored against
+detach: true # true: the decoder trains alone | false: pixels also train the encoder
+weight: 1.0

@@ -20,12 +20,12 @@ On SLURM, `source env.sh` and wrap any command below with
 ```bash
 uv run python projects/adajepa/train.py --config-name=pushobj_gem     # stop-grad only
 uv run python projects/adajepa/train.py --config-name=pushobj_gem_straighten \
-    model.regularizers.curvature.weight=1e-2                          # + straightening
+    model.objective.losses.curv.weight=1e-2                           # + straightening
 ```
 
 Multi-GPU: `uv run accelerate launch projects/adajepa/train.py ...`. Ablations
-are one-line overrides (`model/encoder=...`, `model/target=online`,
-`model/proprio_encoder=none`). Checkpoints land in
+are one-line overrides (`model/encoder=...`,
+`model.objective.losses.pred_mse.target=online`, `model/proprio_encoder=none`). Checkpoints land in
 `outputs/train/<wandb.name>/checkpoints/`; wandb is config-driven
 (`wandb.mode=online` to log).
 
@@ -40,8 +40,8 @@ uv run python projects/adajepa/plan.py --config-name=pushobj_eval \
 uv run python projects/adajepa/plan.py --config-name=pushobj_eval agent=planner \
     ckpt_path=... segments_path=...
 
-# distribution shifts at the env boundary
-uv run python projects/adajepa/plan.py ... 'shift.visual={corruption: blur}' 'shift.shape={shape: L}'
+# distribution shifts: a sensor-level corruption, or any env knob
+uv run python projects/adajepa/plan.py ... corruption=blur env.kwargs.shape=L
 ```
 
 The agent group (`agent=adajepa|planner`) carries the replan cadence and the
