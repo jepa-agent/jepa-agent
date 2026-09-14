@@ -76,9 +76,11 @@ class TestSuccessCriterion:
 def test_metaworld_sim_roundtrip():
     """Sim-backed: make_env -> reset -> step -> evaluate on the drawer task."""
     pytest.importorskip("metaworld")
+    from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
     from jepa_agent.envs.registration import make_env
 
     env = make_env("metaworld_drawer_open", image_size=84, max_episode_steps=20)
+    assert isinstance(env, MetaworldAgentEnv)  # narrow AgentEnv -> concrete (for action_dim)
     try:
         start = env.sample_random_start_state(seed=0)
         goal = env.sample_random_goal_state(seed=0, start_state=start)
