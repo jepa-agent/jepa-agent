@@ -25,11 +25,11 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
 
-from jepa_agent.agents.rl_agents.ppo import ActorCritic, PPOConfig
 from jepa_agent.agents.rl_agents.rope_task import RopeGoalTask, RopeTaskConfig
 from jepa_agent.envs.rope import state as rope_state
 from jepa_agent.envs.rope.vector import RopeVectorAgentEnv
@@ -51,6 +51,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=1234)
     parser.add_argument("--device", default=None)
     parser.add_argument("--out", type=Path, default=None, help="Optional JSON summary.")
+    parser.add_argument(
+        "--algo", default="ppo", help="Which config the checkpoint was trained with."
+    )
     return parser.parse_args()
 
 
@@ -59,13 +62,25 @@ def main() -> int:
     env = RopeVectorAgentEnv(args.num_envs, render_obs=False)
     task = RopeGoalTask(env, RopeTaskConfig(horizon=args.horizon), seed=args.seed)
 
-    policy: ActorCritic | None = None
+    policy: Any = None
+    to_obs: Any = None
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
     if args.policy not in ("random", "null"):
-        payload = torch.load(args.policy, map_location=device, weights_only=False)
-        policy = ActorCritic(task.obs_dim, task.action_dim, PPOConfig()).to(device)
-        policy.load_state_dict(payload["policy"])
-        policy.eval()
+        # Go through rsl_rl's runner rather than reconstructing the network: the
+        # checkpoint's shape is the algorithm's business, and FlashSAC's actor is
+        # not the same object as PPO's.
+        from rsl_rl.runners import OffPolicyRunner, OnPolicyRunner
+
+        from jepa_agent.agents.rl_agents.configs import ALGORITHMS
+        from jepa_agent.agents.rl_agents.rsl_env import RopeRslVecEnv
+
+        vec_env = RopeRslVecEnv(task, device=str(device))
+        cfg = ALGORITHMS[args.algo](num_steps_per_env=args.horizon)
+        runner_cls = OffPolicyRunner if args.algo == "flashsac" else OnPolicyRunner
+        runner = runner_cls(vec_env, cfg, log_dir=None, device=str(device))
+        runner.load(args.policy)
+        policy = runner.get_inference_policy(str(device))
+        to_obs = vec_env.to_obs
 
     rng = np.random.default_rng(args.seed)
     successes, finals, starts, diverged = [], [], [], 0
@@ -86,10 +101,10 @@ def main() -> int:
                 )
             else:
                 with torch.no_grad():
-                    # The mean, not a sample: evaluation asks what the policy
-                    # believes, not how widely it is still exploring.
-                    obs_t = torch.as_tensor(obs, dtype=torch.float32, device=device)
-                    action = policy.actor(obs_t).cpu().numpy()
+                    # rsl_rl's inference policy is already the deterministic
+                    # head: evaluation asks what the policy believes, not how
+                    # widely it is still exploring.
+                    action = policy(to_obs(obs)).cpu().numpy()
             obs, _, _, info = task.step(action)
             if info["diverged"]:
                 diverged += 1

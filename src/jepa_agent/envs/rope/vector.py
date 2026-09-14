@@ -160,10 +160,13 @@ class RopeVectorAgentEnv(VectorAgentEnv):
         self.scene.settle(self.settle_frames_on_reset)
         return self._obs(), self.scene.rope_state()
 
-    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def step(self, actions: np.ndarray, on_frame: Any = None) -> tuple[ObsDict, np.ndarray]:
         """``(B, T, 4)`` actions -> ``(B, T, ...)`` frames and ``(B, T, S)`` states.
 
         The batch advances together: one ``T`` step is one push in every world.
+        ``on_frame`` is called once per *simulated* frame, not per push — the
+        hook a video recorder needs to see the arm move rather than only the
+        before-and-after of each push.
         """
         actions = np.asarray(actions, dtype=np.float32)
         if actions.ndim != 3 or actions.shape[0] != self._num_envs or actions.shape[2] != 4:
@@ -172,7 +175,9 @@ class RopeVectorAgentEnv(VectorAgentEnv):
         for step in range(actions.shape[1]):
             # Out-of-reach endpoints would leave IK saturated against the joint
             # limits and the tool somewhere other than commanded; clamp instead.
-            self.scene.push(np.clip(actions[:, step], self.action_low, self.action_high))
+            self.scene.push(
+                np.clip(actions[:, step], self.action_low, self.action_high), on_frame=on_frame
+            )
             rope = self.scene.rope_state()
             if not np.isfinite(rope).all():
                 bad = np.flatnonzero(~np.isfinite(rope).all(axis=1))

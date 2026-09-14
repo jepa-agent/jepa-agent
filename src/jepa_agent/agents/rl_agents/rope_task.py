@@ -198,7 +198,9 @@ class RopeGoalTask:
         self._episode += 1
         return self._observe()
 
-    def step(self, actions: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    def step(
+        self, actions: np.ndarray, on_frame: Any = None
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
         """One push per env. Returns ``(obs, reward, done, info)``.
 
         ``done`` is the horizon, shared by every env — the caller resets the whole
@@ -207,7 +209,7 @@ class RopeGoalTask:
         """
         env_actions = self.clear_starts(self.to_env_action(actions))
         try:
-            _, states = self.env.step(env_actions[:, None, :])
+            _, states = self.env.step(env_actions[:, None, :], on_frame=on_frame)
         except RuntimeError as exc:
             # The solver went non-finite. Clearing the start point (above) makes
             # this rare, but the sim is only marginally stable under some contact
@@ -219,11 +221,14 @@ class RopeGoalTask:
             # policy about the integrator rather than about the rope.
             self.diverged += 1
             self._last_divergence = str(exc)
+            # Read the verdicts before resetting clears them, so the logged
+            # success rate is a number rather than a NaN in the dashboard.
+            reached = self._reached.copy()
             obs = self.reset()
             aborted: dict[str, Any] = {
                 "chamfer": self._chamfer.copy(),
-                "reached": self._reached.copy(),
-                "success_rate": float("nan"),
+                "reached": reached,
+                "success_rate": float(reached.mean()),
                 "final": True,
                 "diverged": True,
                 "closed": np.zeros(self.num_envs),

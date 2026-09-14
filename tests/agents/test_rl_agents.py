@@ -1,8 +1,10 @@
-"""PPO baseline over the batched rope env.
+"""RL baselines on the rope env: the task MDP and the rsl_rl adapter.
 
-Most of this is sim-free on purpose: the action mapping, the reward's shape and
-GAE are where a baseline silently becomes a different algorithm or a different
-task, and none of them need a simulator to check.
+The algorithms are rsl_rl's and are tested there. What is ours — and what can go
+silently wrong — is the MDP definition (action mapping, reward shape, start
+legality) and our half of rsl_rl's env contract, above all ``time_outs``, which
+decides whether a truncated episode is bootstrapped or treated as the end of the
+world.
 """
 
 import numpy as np
@@ -10,11 +12,6 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from jepa_agent.agents.rl_agents.ppo import (  # noqa: E402
-    ActorCritic,
-    PPOConfig,
-    compute_gae,
-)
 from jepa_agent.agents.rl_agents.rope_task import (  # noqa: E402
     RopeGoalTask,
     RopeTaskConfig,
@@ -59,13 +56,12 @@ class TestActionMapping:
     def test_start_is_projected_clear_of_the_rope(self, task):
         """A policy can aim a descent straight down onto the rope; the env's
         contact solver has never seen that (``sample_push_action`` guarantees
-        ``START_CLEARANCE``) and it goes non-finite. Projection is what keeps the
-        policy inside the action set the env is tuned for."""
+        ``START_CLEARANCE``) and it goes non-finite."""
         cloud = np.stack([np.linspace(0.40, 0.66, 12), np.zeros(12)], axis=1)
         on_the_rope = np.array([0.50, 0.0, 0.70, 0.0])
         cleared = RopeGoalTask._clear_start(on_the_rope, cloud)
         assert np.linalg.norm(cleared[:2] - cloud, axis=1).min() >= START_CLEARANCE - 1e-6
-        np.testing.assert_allclose(cleared[2:], on_the_rope[2:]), "the sweep end must not move"
+        np.testing.assert_allclose(cleared[2:], on_the_rope[2:])
 
     def test_a_clear_start_is_left_alone(self, task):
         cloud = np.stack([np.linspace(0.40, 0.66, 12), np.zeros(12)], axis=1)
@@ -85,59 +81,55 @@ class TestActionMapping:
         assert task.obs_dim == 6 * task.env.scene_config.rope_segments
 
 
-class TestGAE:
-    def test_undiscounted_returns_are_reward_to_go(self):
-        """gamma = lambda = 1 with no episode boundary: the return at t is every
-        later reward plus the bootstrap, which is checkable by hand."""
-        rewards = torch.tensor([[1.0], [2.0], [3.0]])
-        values = torch.zeros(3, 1)
-        dones = torch.zeros(3, 1)
-        last = torch.tensor([4.0])
-        _, returns = compute_gae(rewards, values, dones, last, gamma=1.0, lam=1.0)
-        torch.testing.assert_close(returns.squeeze(-1), torch.tensor([10.0, 9.0, 7.0]))
+class TestConfigs:
+    def test_both_algorithms_are_offered(self):
+        from jepa_agent.agents.rl_agents.configs import ALGORITHMS
 
-    def test_done_cuts_the_bootstrap(self):
-        """Without this, value leaks backwards across an episode boundary and the
-        agent is credited for a future it will never see."""
-        rewards = torch.tensor([[1.0], [2.0]])
-        values = torch.zeros(2, 1)
-        dones = torch.tensor([[1.0], [0.0]])
-        last = torch.tensor([100.0])
-        _, returns = compute_gae(rewards, values, dones, last, gamma=1.0, lam=1.0)
-        assert float(returns[0]) == pytest.approx(1.0)
-        assert float(returns[1]) == pytest.approx(102.0)
+        assert set(ALGORITHMS) == {"ppo", "flashsac"}
 
-    def test_advantage_is_return_minus_value(self):
-        rewards = torch.randn(5, 3)
-        values = torch.randn(5, 3)
-        dones = torch.zeros(5, 3)
-        last = torch.randn(3)
-        adv, returns = compute_gae(rewards, values, dones, last, 0.99, 0.95)
-        torch.testing.assert_close(adv, returns - values)
+    def test_flashsac_declares_everything_the_algorithm_requires(self):
+        """rsl_rl validates the runner config at construction; a missing
+        ``replay`` section cost a smoke-test run to discover."""
+        from jepa_agent.agents.rl_agents.configs import flashsac_cfg
 
+        cfg = flashsac_cfg()
+        for key in (
+            "algorithm",
+            "actor",
+            "critic",
+            "replay",
+            "obs_groups",
+            "multi_gpu",
+            "torch_compile_mode",
+        ):
+            assert key in cfg, f"FlashSAC requires {key!r} in the runner config"
 
-class TestActorCritic:
-    def test_shapes(self):
-        net = ActorCritic(obs_dim=12, action_dim=4, cfg=PPOConfig())
-        obs = torch.zeros(7, 12)
-        action, logp, value = net.act(obs)
-        assert action.shape == (7, 4)
-        assert logp.shape == (7,) and value.shape == (7,)
-        logp2, entropy, value2 = net.evaluate(obs, action)
-        torch.testing.assert_close(logp, logp2)
-        assert entropy.shape == (7,) and value2.shape == (7,)
+    def test_replay_warmup_exceeds_a_sample_batch(self):
+        """Gradient steps begin once ``min_length`` is reached; below one batch
+        the first updates would resample a handful of transitions repeatedly."""
+        from jepa_agent.agents.rl_agents.configs import flashsac_cfg
 
-    def test_starts_near_deterministic_and_centred(self):
-        """A small output gain keeps the initial policy near the middle of the
-        workspace rather than slamming the box edges from step one."""
-        net = ActorCritic(obs_dim=12, action_dim=4, cfg=PPOConfig())
-        mean = net.actor(torch.zeros(4, 12))
-        assert mean.abs().max() < 0.5
+        cfg = flashsac_cfg()
+        assert cfg["replay"]["min_length"] >= cfg["replay"]["sample_batch_size"]
+        assert cfg["replay"]["capacity"] > cfg["replay"]["min_length"]
 
-    def test_log_std_is_learnable(self):
-        net = ActorCritic(obs_dim=12, action_dim=4, cfg=PPOConfig())
-        assert net.log_std.requires_grad
-        assert net.log_std.shape == (4,)
+    def test_critic_value_bracket_covers_the_reward_scale(self):
+        """FlashSAC's critic is distributional: returns outside [min_v, max_v]
+        land in the end bins and the value is silently wrong."""
+        from jepa_agent.agents.rl_agents.configs import flashsac_cfg
+
+        cfg = flashsac_cfg()
+        # Reward is Chamfer closed in rope-lengths (order 1 across an episode)
+        # plus at most one success bonus.
+        plausible_return = 20 * 0.1 + 1.0
+        assert cfg["critic"]["min_v"] <= -plausible_return
+        assert cfg["critic"]["max_v"] >= plausible_return
+
+    def test_both_algorithms_agree_on_the_observation_groups(self):
+        """A silent difference here would make the two runs incomparable."""
+        from jepa_agent.agents.rl_agents.configs import flashsac_cfg, ppo_cfg
+
+        assert ppo_cfg()["obs_groups"] == flashsac_cfg()["obs_groups"]
 
 
 # --- sim-backed --------------------------------------------------------------
@@ -170,21 +162,37 @@ def test_reward_telescopes_to_the_distance_closed():
 
 @pytest.mark.gpu
 @pytest.mark.env
-def test_ppo_runs_and_changes_the_policy():
-    """A smoke test with teeth: one update must actually move the weights."""
-    from jepa_agent.agents.rl_agents.ppo import PPOTrainer
+def test_rsl_adapter_reports_truncation_as_a_time_out():
+    """The contract detail that would silently ruin training.
 
-    env = RopeVectorAgentEnv(4, render_obs=False)
+    Every termination here is the horizon expiring, never a terminal state. If
+    ``extras["time_outs"]`` did not mark it, rsl_rl would stop bootstrapping the
+    value at the episode boundary and the agent would be trained to believe the
+    world ends every ``horizon`` pushes.
+    """
+    from jepa_agent.agents.rl_agents.rsl_env import RopeRslVecEnv
+
+    env = RopeVectorAgentEnv(2, render_obs=False)
     task = RopeGoalTask(env, RopeTaskConfig(horizon=2), seed=0)
-    cfg = PPOConfig(rollout_steps=2, total_steps=8, update_epochs=2, minibatches=2)
     try:
-        trainer = PPOTrainer(task, cfg)
-        before = next(trainer.policy.actor.parameters()).detach().clone()
-        history = trainer.train()
+        vec = RopeRslVecEnv(task, device="cuda")
     except Exception as exc:
         pytest.skip(f"Newton rope sim unavailable: {exc}")
 
-    assert history, "no updates were recorded"
-    assert trainer.env_steps >= cfg.total_steps
-    assert not torch.allclose(before, next(trainer.policy.actor.parameters()))
+    obs = vec.get_observations()
+    assert "policy" in obs and obs["policy"].shape == (2, task.obs_dim)
+
+    actions = torch.zeros(2, task.action_dim, device=vec.device)
+    _, _, done, _ = vec.step(actions)
+    assert not done.any(), "episode ended before the horizon"
+    assert int(vec.episode_length_buf.max().item()) == 1
+
+    obs, reward, done, extras = vec.step(actions)
+    assert done.all(), "the horizon did not end the episode"
+    torch.testing.assert_close(extras["time_outs"], done)
+    assert int(vec.episode_length_buf.max().item()) == 0, "episode length was not reset"
+    assert torch.isfinite(obs["policy"]).all(), "post-reset observation is not finite"
+    assert torch.isfinite(reward).all()
+    # The log block feeds the dashboard; a NaN there is a real annoyance.
+    assert all(np.isfinite(v) for v in extras["log"].values())
     env.close()

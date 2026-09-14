@@ -61,13 +61,25 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   separately. That independence is asserted directly, since it would otherwise
   fail silently: identical actions give identical worlds, and a world's outcome
   does not shift when its neighbours act differently, both to within 0.7 mm.
-- **PPO baseline on the rope env** (`jepa_agent.agents.rl_agents`, docs:
-  `docs/rl-baseline.md`): a task module turning the batched env into a
-  fixed-horizon goal-reaching MDP with a potential-based reward, PPO over it, and
-  a `python -m jepa_agent.agents.rl_agents.train` entry point. **No new
-  dependency** — the env is already batched in the simulator, which is the shape
-  PPO consumes, so a third-party trainer would have needed a gymnasium shim
-  costing about as much code as the algorithm.
+- **RL baselines on the rope env** (`jepa_agent.agents.rl_agents`, extra `rl`,
+  docs: `docs/rl-baseline.md`): a task module turning the batched env into a
+  fixed-horizon goal-reaching MDP with a potential-based reward, an
+  `rsl_rl.env.VecEnv` adapter over it, and **two algorithms — PPO
+  (`OnPolicyRunner`) and FlashSAC (`OffPolicyRunner`)** — behind
+  `python -m jepa_agent.agents.rl_agents.train --algo {ppo,flashsac}`.
+
+  rsl_rl rather than a hand-rolled trainer because the env is batched *inside
+  the simulator* (N worlds in one Newton model), which is the shape rsl_rl is
+  built for, so the adapter is a currency change (numpy/dict -> torch/TensorDict)
+  rather than a vectorization layer — and it brings the run directory
+  (TensorBoard scalars incl. `/rope/*`, periodic checkpoints, resolved config,
+  a git diff of the working tree), resume, and ONNX/JIT export. Rollout videos
+  are recorded between `learn()` chunks, since rsl_rl has no per-iteration hook.
+
+  FlashSAC is unreleased — leggedrobotics/rsl_rl **PR #227**. The published
+  dependency stays plain (`rsl-rl-lib>=5.4`) with a `[tool.uv.sources]` override
+  resolving it to the PR branch and `uv.lock` pinning the commit, so a wheel from
+  an index gets upstream rsl_rl and PPO only.
 
   It acts on the **privileged rope state**, so it is an oracle-state upper bound
   rather than a like-for-like comparison with a world-model agent reading

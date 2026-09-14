@@ -1,17 +1,24 @@
-# RL baseline (PPO) on the rope env
+# RL baselines on the rope env (rsl_rl: PPO and FlashSAC)
 
 The number a world model plus a planner has to beat. Lives in
 `jepa_agent.agents.rl_agents`, trained and scored on its own rather than through
 `run_episode` — see "Why it is not a `BaseAgent`" below.
 
 ```bash
-uv run --extra envs-rope python -m jepa_agent.agents.rl_agents.train \
-    --num-envs 64 --total-steps 200000
+# on-policy
+uv run --extra envs-rope --extra rl python -m jepa_agent.agents.rl_agents.train \
+    --algo ppo --num-envs 64 --iterations 500
+
+# off-policy
+uv run --extra envs-rope --extra rl python -m jepa_agent.agents.rl_agents.train \
+    --algo flashsac --num-envs 64 --iterations 500
+
+tensorboard --logdir outputs/rope_rl
 ```
 
 | | |
 |---|---|
-| algorithm | PPO — clipped surrogate, GAE(λ), separate value trunk, state-independent log-σ |
+| algorithms | **rsl_rl**'s PPO (`OnPolicyRunner`) and **FlashSAC** (`OffPolicyRunner`) |
 | observation | **privileged rope state**: the rope's `(x, y)` cloud, the goal's, and their difference, normalised over the workspace — `6 × rope_segments` dims (72 by default) |
 | action | the env's own 4-D push primitive, `[-1, 1]⁴` mapped onto the workspace box |
 | reward | potential-based: Chamfer closed by this push, in rope-lengths, plus a one-off bonus on first reaching `SUCCESS_CHAMFER_M` |
@@ -29,18 +36,47 @@ Comparisons to a planner are therefore only fair through the env's own criterion
 (`evaluate`, Chamfer < 2 cm) on the same goal distribution — not through returns,
 which are an artefact of the shaping below.
 
-## Three decisions worth knowing about
+## Why rsl_rl
 
-**PPO is written out, not pulled in.** The env is batched *inside the simulator*
-(N worlds in one Newton model), which is already the synchronous `(num_envs, …)`
-shape PPO consumes. A third-party trainer would need a gymnasium shim costing
-about as much code as the algorithm, plus a dependency and a lock entry. PPO also
-has no replay buffer, target network or entropy auto-tuning to get subtly wrong.
+The env is batched *inside the simulator* — N worlds in one Newton model — which
+is exactly the shape rsl_rl is built for (it is the IsaacLab/legged-gym trainer).
+So the adapter (`rsl_env.py`) is a currency change, numpy to torch and dict to
+`TensorDict`, not a vectorization layer. In return we get two algorithms, the
+run directory below, checkpoint/resume, and ONNX/JIT export, none of which is
+ours to maintain.
+
+FlashSAC is not in an rsl_rl release: it lives in leggedrobotics/rsl_rl **PR
+#227**. `pyproject.toml` keeps the published dependency plain (`rsl-rl-lib>=5.4`)
+and a `[tool.uv.sources]` override resolves it to the PR branch, with `uv.lock`
+pinning the commit. **A wheel installed from an index therefore gets upstream
+rsl_rl and PPO only** — FlashSAC needs this repo's lockfile. Delete the override
+when the PR merges.
+
+## The run directory
+
+rsl_rl owns it, under `--out/<algo>-<timestamp>/`:
+
+| | |
+|---|---|
+| `events.out.tfevents.*` | TensorBoard scalars, including `/rope/chamfer`, `/rope/closed`, `/rope/success_rate`, `/rope/diverged` |
+| `model_<iter>.pt` | periodic checkpoints (`save_interval`), resumable with `--resume` |
+| `resolved_config.json` | the exact train + env config the run used |
+| `git/jepa-agent.diff` | the working-tree diff at launch — rsl_rl records it so a run is reproducible |
+| `videos/rollout_<iter>.mp4` | a rendered episode every `--video-every` iterations, scene view beside the goal |
+
+Videos are ours, not rsl_rl's: `learn()` has no per-iteration hook, so training
+runs in chunks and records between them. A scalar curve cannot say *why* a rope
+policy is stuck — whether it misses the rope, shoves it off the table, or nudges
+it correctly but too slowly — and one rendered episode can. A failed render logs
+and continues; it is never worth losing a run over.
+
+## Other decisions worth knowing about
 
 **Episodes are fixed-horizon and synchronous.** Per-env auto-reset would mean
 restoring a subset of worlds, but `RopeScene.reset` re-homes every arm and clears
 the solver history for the whole model — a partial reset would perturb the envs
-meant to keep running. Fixed horizons cost PPO nothing.
+meant to keep running. Fixed horizons cost on-policy PPO nothing, and the
+adapter reports them as time-outs so off-policy bootstrapping stays correct too.
 
 **The reward is potential-based**, paying the Chamfer *closed* per push rather
 than `-chamfer` every step: the return stays bounded and the optimal policy is
@@ -74,18 +110,15 @@ divergence abandons the episode, resets the batch, and increments
 `task.diverged`; it does not kill the run and it is not scored, since paying a
 penalty would teach the policy about the integrator rather than about the rope.
 
-## Logging
+## Every termination is a time-out
 
-Every update writes one line to stdout and one JSON object to
-`<out>/train_log.jsonl` (env steps, mean reward, success rate, median Chamfer,
-steps/s). A W&B dashboard is opt-in through the repo's usual `wandb.*` keys:
+The rope task has no absorbing state; episodes end because the horizon does.
+rsl_rl distinguishes the two through `extras["time_outs"]` and uses it to
+bootstrap the value at truncation. Omitting it would train the agent to believe
+the world ends every `horizon` pushes — a silent, plausible-looking corruption,
+so the adapter asserts it in a test.
 
-```bash
-... --wandb-mode online --wandb-project <project>
-```
-
-Project and entity are flags with no defaults, so nothing is hardcoded and the
-default stays `disabled`, matching `configs/config.yaml`.
+`--logger wandb` switches the dashboard; the default is `tensorboard`.
 
 ## Why it is not a `BaseAgent`
 

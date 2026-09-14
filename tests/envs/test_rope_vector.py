@@ -191,6 +191,32 @@ def test_step_shapes_and_finiteness(batched):
 
 @pytest.mark.gpu
 @pytest.mark.env
+def test_reset_recovers_a_corrupted_simulator(batched):
+    """The RL baseline's divergence recovery assumes a reset heals a NaN'd sim.
+
+    If it did not, one non-finite push would poison every later episode with
+    NaN observations and the run would degrade silently instead of failing. The
+    claim is that reset rewrites every body pose from finite states, zeroes
+    velocities and clears the solver history, so nothing survives it.
+    """
+    starts = batched.sample_random_start_state([0, 1, 2, 3])
+    batched.reset([0, 1, 2, 3], starts)
+
+    scene = batched.scene
+    poisoned = scene.state_0.body_q.numpy().copy()
+    poisoned[:] = np.nan
+    scene.state_0.body_q.assign(poisoned)
+    assert not np.isfinite(scene.state_0.body_q.numpy()).all()
+
+    _, states = batched.reset([0, 1, 2, 3], starts)
+    assert np.isfinite(states).all(), "reset did not clear the NaN state"
+    # And the sim must still step sanely afterwards, not merely read back finite.
+    _, stepped = batched.step(batched.sample_random_action([0, 1, 2, 3], states)[:, None, :])
+    assert np.isfinite(stepped).all()
+
+
+@pytest.mark.gpu
+@pytest.mark.env
 def test_batching_does_not_change_the_task():
     """One world in the batched env must reproduce the single-env task.
 
