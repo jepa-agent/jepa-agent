@@ -61,6 +61,26 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   separately. That independence is asserted directly, since it would otherwise
   fail silently: identical actions give identical worlds, and a world's outcome
   does not shift when its neighbours act differently, both to within 0.7 mm.
+- **PPO baseline on the rope env** (`jepa_agent.agents.rl_agents`, docs:
+  `docs/rl-baseline.md`): a task module turning the batched env into a
+  fixed-horizon goal-reaching MDP with a potential-based reward, PPO over it, and
+  a `python -m jepa_agent.agents.rl_agents.train` entry point. **No new
+  dependency** — the env is already batched in the simulator, which is the shape
+  PPO consumes, so a third-party trainer would have needed a gymnasium shim
+  costing about as much code as the algorithm.
+
+  It acts on the **privileged rope state**, so it is an oracle-state upper bound
+  rather than a like-for-like comparison with a world-model agent reading
+  224x224 frames, and it is trained and scored on its own — `EpisodeView` exposes
+  only frames and verdicts, so a state-based policy cannot enter `run_episode`
+  without breaching that seam.
+
+  Policy actions are projected clear of the rope before execution.
+  `sample_push_action` guarantees `START_CLEARANCE` for every random action, so
+  the contact solver had only ever seen pushes that respect it; a policy can aim
+  a descent straight down onto the rope, which drove the sim non-finite 2240
+  steps into the first run. A divergence now abandons the episode and resets
+  rather than killing the run.
 - `scripts/render_rope_rollout.py`: renders a rollout of random push actions to
   mp4 (with `--rope-model`) as three labelled panels — a wide scene view, the
   env's own 224² observation, and the goal (the env rendered at `state_g`, the
