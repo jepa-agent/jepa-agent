@@ -1,51 +1,41 @@
 """Push-T / Push-Obj as an :class:`~jepa_agent.envs.core.AgentEnv`."""
 
-from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
 
-from jepa_agent.envs.core import BaseEnvWrapper, EvalResult, ObsDict, stack_obs_dicts
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pusht.env import PushTEnv
-from jepa_agent.envs.shifts import ShiftSpec
 
 
-class PushTAgentEnv(BaseEnvWrapper):
-    """PushT with the planner-facing interface and shift support.
+class PushTAgentEnv(AgentEnv):
+    """PushT with the planner-facing interface.
 
-    Shape shifts pick the block geometry (T/I/L/Z/square/small_tee/+); visual
-    shifts recolor block/agent/goal. Visual *corruption* is not applied here —
-    it is a sensor-level transform installed by ``make_env`` as a wrapper.
+    The block geometry (``shape``: T/I/L/Z/square/small_tee/+) and the block,
+    agent, and goal colors are constructor kwargs; :meth:`reset` may override any
+    of them for one episode. Visual *corruption* is not applied
+    here — it is a sensor-level transform installed by ``make_env`` as a wrapper.
 
     The gymnasium-style sim is COMPOSED at ``.sim``, never inherited: the
-    episode-facing ``step`` (Feedback semantics) and the sim's single-action
-    gym ``step`` never share a class, so there is no MRO to pin. The async
-    vectorizer reads the sim's spaces through :attr:`observation_space` /
-    :attr:`action_space`.
+    block-wise ``step`` here and the sim's single-action gym ``step`` never
+    share a class, so there is no MRO to pin. The async vectorizer reads the
+    sim's spaces through :attr:`observation_space` / :attr:`action_space`.
     """
-
-    SUPPORTED_SHIFT_AXES = frozenset({"shape", "visual"})
 
     def __init__(
         self,
-        shift: ShiftSpec | None = None,
         with_velocity: bool = True,
         with_target: bool = True,
         render_size: int = 224,
+        shape: str = "T",
+        color: str = "LightSlateGray",
+        agent_color: str = "RoyalBlue",
+        goal_color: str | None = None,
     ) -> None:
-        super().__init__(shift=shift)
-
-        shape = "T"
-        color = "LightSlateGray"
-        agent_color = "RoyalBlue"
-        goal_color: str | None = None
-        if self.shift.shape is not None:
-            shape = self.shift.shape.shape
-        if self.shift.visual is not None:
-            color = self.shift.visual.color or color
-            agent_color = self.shift.visual.agent_color or agent_color
-            goal_color = self.shift.visual.goal_color
-
+        #: the env's setting; a reset may override any of them for one episode
+        self._knobs: dict[str, Any] = dict(
+            shape=shape, color=color, agent_color=agent_color, goal_color=goal_color
+        )
         self.sim = PushTEnv(
             with_velocity=with_velocity,
             with_target=with_target,
@@ -69,39 +59,46 @@ class PushTAgentEnv(BaseEnvWrapper):
     def close(self) -> None:
         self.sim.close()
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    def _draw_state(self, rs: np.random.RandomState) -> np.ndarray:
+        """One state from the sim's legacy reset distribution (the same draws
+        ``PushTEnv.reset`` makes when no state is given)."""
+        state = [
+            rs.randint(50, 450),
+            rs.randint(50, 450),
+            rs.randint(100, 400),
+            rs.randint(100, 400),
+            rs.randn() * 2 * np.pi - np.pi,
+        ]
+        if self.sim.with_velocity:
+            state += [0, 0]  # agent velocities default 0
+        return np.array(state)
+
+    def sample_random_start_state(self, seed: int, **knobs: Any) -> np.ndarray:
+        """The first draw of ``RandomState(seed)``: the sim's own random start.
+        The reset knobs (shape, colors) do not change the distribution."""
+        del knobs
+        return self._draw_state(np.random.RandomState(seed))
+
+    def sample_random_goal_state(
+        self, seed: int, start_state: np.ndarray, **knobs: Any
+    ) -> np.ndarray:
+        """An independent random pose — the second draw of the same stream, so the
+        (start, goal) pair for a seed is the legacy pair."""
+        del knobs
         rs = np.random.RandomState(seed)
+        self._draw_state(rs)  # the start's draw
+        return self._draw_state(rs)
 
-        def generate_state() -> np.ndarray:
-            state = [
-                rs.randint(50, 450),
-                rs.randint(50, 450),
-                rs.randint(100, 400),
-                rs.randint(100, 400),
-                rs.randn() * 2 * np.pi - np.pi,
-            ]
-            if self.sim.with_velocity:
-                state += [0, 0]  # agent velocities default 0
-            return np.array(state)
-
-        return generate_state(), generate_state()
-
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        """Per-sample overrides from goal-source data; applied at the next reset."""
-        if "shape" in env_info:
-            self.sim.shape = env_info["shape"]
-        if "color" in env_info:
-            self.sim.color = env_info["color"]
-        if "agent_color" in env_info:
-            self.sim.agent_color = env_info["agent_color"]
-        if "goal_color" in env_info:
-            self.sim.goal_color_override = env_info["goal_color"]
-
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        """State layout: [agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]."""
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        """``task`` is the goal state. State layout: [agent_x, agent_y, block_x,
+        block_y, angle, (vel_x, vel_y)]."""
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        goal_state = np.asarray(task, dtype=np.float64)
+        cur_state = np.asarray(state, dtype=np.float64)
         pos_diff = np.linalg.norm(goal_state[:4] - cur_state[:4])
         # Shortest arc between the two angles, normalizing the raw difference to
-        # [-pi, pi) first. Only random goals need this: goal_source=random_state
+        # [-pi, pi) first. Only random goals need this: task_source=random_state
         # draws unwrapped goal angles (randn()*2pi - pi), and the bare
         # min(d, 2pi - d) previously went negative for d > 2pi, silently passing
         # the orientation check (inherited from upstream dino_wm). Goals were
@@ -112,23 +109,34 @@ class PushTAgentEnv(BaseEnvWrapper):
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
-    def _prepare(self, seed: int, init_state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+    def reset(
+        self,
+        seed: int,
+        state: np.ndarray,
+        *,
+        shape: str | None = None,
+        color: str | None = None,
+        agent_color: str | None = None,
+        goal_color: str | None = None,
+    ) -> tuple[ObsDict, np.ndarray]:
+        """Per-episode knobs (a dataset trajectory's block shape, an eval-time
+        color override) apply to this episode only; a knob left out reverts to
+        the constructor value."""
+        given = dict(shape=shape, color=color, agent_color=agent_color, goal_color=goal_color)
+        knobs = self._knobs | {key: val for key, val in given.items() if val is not None}
+        self.sim.shape = knobs["shape"]
+        self.sim.color = knobs["color"]
+        self.sim.agent_color = knobs["agent_color"]
+        self.sim.goal_color_override = knobs["goal_color"]
         self.sim.seed(seed)
-        self.sim.reset_to_state = init_state
+        self.sim.reset_to_state = state
         obs, info = self.sim.reset()
         return obs, info["state"]
 
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
-        obses, rewards, dones, infos = [], [], [], []
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        obses, states = [], []
         for action in actions:
-            obs, reward, terminated, truncated, info = self.sim.step(action)
+            obs, _reward, _terminated, _truncated, info = self.sim.step(action)
             obses.append(obs)
-            rewards.append(reward)
-            dones.append(terminated or truncated)
-            infos.append(info)
-        stacked_infos = {
-            key: np.stack([np.asarray(info[key]) for info in infos]) for key in infos[0]
-        }
-        return stack_obs_dicts(obses), np.stack(rewards), np.stack(dones), stacked_infos
+            states.append(np.asarray(info["state"]))
+        return stack_obs_dicts(obses), np.stack(states)

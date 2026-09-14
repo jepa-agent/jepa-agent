@@ -1,0 +1,23 @@
+# Latent prediction with stop-grad targets + decoder reconstruction on
+# detached latents (logged-only on the predictions). Weight 0 = monitor only.
+# Term fields: docs/design/objectives.md.
+_target_: jepa_agent.models.objectives.Objective
+losses:
+  pred_mse:
+    _target_: jepa_agent.models.objectives.PredMSE
+    target: stop-grad # stop-grad: target side detached | online: both sides train (ema planned)
+    weight: 1.0
+  recon_mse:
+    _target_: jepa_agent.models.objectives.ReconMSE
+    head: decoder
+    source: z # z | z_pred: the latent decoded
+    modality: visual # the observed stream the decoded frames are scored against
+    detach: true # true: the decoder trains alone | false: pixels also train the encoder
+    weight: 1.0
+  pred_recon_mse:
+    _target_: jepa_agent.models.objectives.ReconMSE
+    head: decoder
+    source: z_pred
+    modality: visual
+    detach: true # false would let pixels train the predictor too
+    weight: 0.0

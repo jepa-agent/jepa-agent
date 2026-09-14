@@ -5,6 +5,7 @@ import torch
 from torch import nn
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.models import Decoder, Encoder, Modality
 
 IMG = 32
 
@@ -13,36 +14,71 @@ def identity_transform(x):
     return x
 
 
-class SmokeEncoder(nn.Module):
+class SmokeEncoder(Encoder):
     """Conv encoder producing a 2x2 patch grid over 32px frames."""
 
     def __init__(self, emb_dim: int = 8):
         super().__init__()
         self.emb_dim = emb_dim
-        self.latent_ndim = 2
-        self.patch_size: int | None = None
+        self.num_tokens = 4
         self.conv = nn.Conv2d(3, emb_dim, kernel_size=IMG // 2, stride=IMG // 2)
 
     def forward(self, x):
-        return self.conv(x).flatten(2).transpose(1, 2)  # (b, 4, emb_dim)
+        b, t = x.shape[:2]
+        return self.conv(x.flatten(0, 1)).flatten(2).transpose(1, 2).unflatten(0, (b, t))
 
 
-class SmokeDecoder(nn.Module):
+class FakeDinoBackbone(nn.Module):
+    """Stands in for the torch.hub DINOv2 model: same attributes and `forward_features`
+    contract, one (frozen-in-practice) parameter, no download."""
+
+    num_features = 384
+    patch_size = 14
+
+    def __init__(self):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(1))
+
+    def forward_features(self, x):
+        b, _, h, w = x.shape
+        n = (h // self.patch_size) * (w // self.patch_size)
+        tokens = torch.zeros(b, n, self.num_features) + self.weight
+        return {"x_norm_patchtokens": tokens, "x_norm_clstoken": tokens[:, 0]}
+
+
+def stub_dino_hub(monkeypatch):
+    """Route `torch.hub.load` to :class:`FakeDinoBackbone` for the duration of a test."""
+    monkeypatch.setattr(torch.hub, "load", lambda *args, **kwargs: FakeDinoBackbone())
+
+
+class SmokeVectorEncoder(Encoder):
+    """Identity over a state vector: one token whose width is the state dim.
+    Parameter-free, so it builds offline and the fused width is easy to assert."""
+
+    def __init__(self, emb_dim: int = 7, **kwargs):
+        super().__init__()
+        self.emb_dim = emb_dim
+        self.num_tokens = 1
+
+    def forward(self, x):
+        return x.unsqueeze(2)  # (b, t, d) -> (b, t, 1, d)
+
+
+class SmokeDecoder(Decoder):
     """Linear patch decoder matching SmokeEncoder's 2x2 grid."""
 
-    def __init__(self, emb_dim: int = 8, **kwargs):
-        super().__init__()
+    def __init__(self, emb_dim: int = 8, trainable: bool = True, **kwargs):
+        super().__init__(trainable=trainable)
         self.linear = nn.Linear(emb_dim, 3 * IMG * IMG // 4)
 
-    def forward(self, z_visual):
-        b, t = z_visual.shape[:2]
-        out = self.linear(z_visual)  # (b, t, 4, 3*h*w/4)
-        recon = out.reshape(b * t, 3, IMG, IMG)
-        return recon, torch.zeros((), device=z_visual.device)
+    def forward(self, z):
+        v = z[Modality.VISUAL]
+        b, t = v.shape[:2]
+        return self.linear(v).reshape(b, t, 3, IMG, IMG)
 
 
 class SyntheticTrajDataset(TrajDataset):
-    """In-memory trajectories with the (obs, act, state, env_info) contract and
+    """In-memory trajectories with the (obs, act, state, params) contract and
     the stats attributes planning/goal code reads."""
 
     def __init__(self, n_traj: int = 4, traj_len: int = 12, seed: int = 0):
@@ -88,3 +124,30 @@ def load_synthetic_dataset(
         "valid": TrajSlicerDataset(val, num_frames, frameskip),
     }
     return slicers, {"train": train, "valid": val}
+
+
+def smoke_train_cfg(*overrides):
+    """The `train` config on the smoke encoder/decoder, for factory- and trainer-level tests."""
+    from hydra import compose, initialize_config_module
+    from omegaconf import open_dict
+
+    base = [
+        "model.image_size=32",
+        "model.predictor.num_hist=2",
+        "model.predictor.num_pred=1",
+        "model.predictor.depth=1",
+        "model.predictor.heads=2",
+        "model.predictor.mlp_dim=16",
+        "model.action_emb_dim=4",
+        "model.proprio_emb_dim=3",
+    ]
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(config_name="train", overrides=[*base, *overrides])
+    with open_dict(cfg):
+        cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
+        if cfg.model.get("heads") and cfg.model.heads.get("decoder"):
+            cfg.model.heads.decoder = {
+                "_target_": "training_helpers.SmokeDecoder",
+                "trainable": bool(cfg.model.heads.decoder.get("trainable", True)),
+            }
+    return cfg

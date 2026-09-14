@@ -8,51 +8,44 @@ from typing import Any
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from einops import rearrange
 from torchvision.utils import save_image
 
 from jepa_agent.data.trajdict import sample_tensors, slice_trajdict_with_t
+from jepa_agent.models.base import Modality
 
 log = logging.getLogger(__name__)
 
+DECODER = "decoder"
+
 
 def err_eval_single(
-    model: Any,
-    z_pred: Mapping[str, torch.Tensor | None],
-    z_tgt: Mapping[str, torch.Tensor | None],
+    z_pred: Mapping[str, torch.Tensor], z_tgt: Mapping[str, torch.Tensor]
 ) -> dict[str, torch.Tensor]:
-    """Per-modality MSE between prediction and target dicts (None entries skipped)."""
-    logs = {}
-    for k in z_pred:
-        pred, tgt = z_pred[k], z_tgt[k]
-        if pred is None or tgt is None:
-            continue
-        logs[k] = model.emb_criterion(pred, tgt)
-    return logs
+    """Per-modality MSE between prediction and target split dicts."""
+    return {str(k): F.mse_loss(z_pred[k], z_tgt[k]) for k in z_pred if k in z_tgt}
 
 
 def err_eval(
-    model: Any,
-    z_out: dict[str, torch.Tensor | None],
-    z_tgt: dict[str, torch.Tensor | None],
+    z_out: Mapping[str, torch.Tensor], z_tgt: Mapping[str, torch.Tensor], *, num_pred: int
 ) -> dict[str, torch.Tensor]:
     """Prediction error over the full window, the predicted frames, and the next frame.
 
-    z_out/z_tgt: {"visual": (b, n_hist, p, d), "proprio": ...} without action dims.
+    z_out/z_tgt: ``encoder.split`` dicts, ``{visual: (b, n_hist, p, d), proprio: ...}``.
     """
-    # drop absent modalities (proprio ablation) before slicing
-    z_out_t: dict[str, torch.Tensor] = {k: v for k, v in z_out.items() if v is not None}
-    z_tgt_t: dict[str, torch.Tensor] = {k: v for k, v in z_tgt.items() if v is not None}
+    z_out_t = dict(z_out)
+    z_tgt_t = dict(z_tgt)
     logs = {}
-    slices = {
-        "full": (None, None),
-        "pred": (-model.num_pred, None),
-        "next1": (-model.num_pred, -model.num_pred + 1),
+    slices: dict[str, tuple[int, int | None]] = {
+        "full": (0, None),
+        "pred": (-num_pred, None),
+        "next1": (-num_pred, -num_pred + 1),
     }
     for name, (start_idx, end_idx) in slices.items():
         z_out_slice = slice_trajdict_with_t(z_out_t, start_idx=start_idx, end_idx=end_idx)
         z_tgt_slice = slice_trajdict_with_t(z_tgt_t, start_idx=start_idx, end_idx=end_idx)
-        z_err = err_eval_single(model, z_out_slice, z_tgt_slice)
+        z_err = err_eval_single(z_out_slice, z_tgt_slice)
         logs.update({f"z_{k}_err_{name}": v for k, v in z_err.items()})
     return logs
 
@@ -116,25 +109,26 @@ def openloop_rollout(
         act = rearrange(act, "(h f) d -> h (f d)", f=frameskip)
 
         obs_g = {k: v[-1].unsqueeze(0).unsqueeze(0).to(device) for k, v in obs.items()}
-        z_g = model.encode_obs(obs_g)
+        z_g = model.encoder.split(model.encode(obs_g))
         actions = act.unsqueeze(0)
 
         for n_past, postfix in num_past:
             obs_0 = {k: v[:n_past].unsqueeze(0).to(device) for k, v in obs.items()}
-            z_obses, _z = model.rollout(obs_0, actions)
-            z_obs_last = slice_trajdict_with_t(z_obses, start_idx=-1, end_idx=None)
-            div_loss = err_eval_single(model, z_obs_last, z_g)
+            z = model.rollout(obs_0, actions)
+            z_obses = model.encoder.split(z)
+            z_obs_last = slice_trajdict_with_t(dict(z_obses), start_idx=-1, end_idx=None)
+            div_loss = err_eval_single(z_obs_last, z_g)
 
             for k, value in div_loss.items():
                 logs.setdefault(f"z_{k}_err_rollout{postfix}", []).append(value)
 
-            if model.decoder is not None and plotting_dir is not None:
-                visuals = model.decode_obs(z_obses)[0]["visual"]
-                imgs = torch.cat([obs["visual"], visuals[0].cpu()], dim=0)
+            if DECODER in model.heads and plotting_dir is not None:
+                visuals = model.decode(z)  # (1, T, 3, H, W)
+                imgs = torch.cat([obs[Modality.VISUAL], visuals[0].cpu()], dim=0)
                 Path(plotting_dir).mkdir(parents=True, exist_ok=True)
                 plot_imgs(
                     imgs,
-                    num_columns=obs["visual"].shape[0],
+                    num_columns=obs[Modality.VISUAL].shape[0],
                     img_name=Path(plotting_dir) / f"{tag}_{idx}{postfix}.png",
                 )
 

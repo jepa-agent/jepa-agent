@@ -39,11 +39,13 @@ envs-maze = [
     "gymnasium>=1.0",
     "mujoco>=3.2",
 ]
-# Meta-World MT50 (v3, gymnasium + modern MuJoCo). Scripted-expert demos via metaworld.policies.
-envs-metaworld = [
+# ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering — GPU nodes only).
+# cv2 comes as opencv-python-headless: the GUI build mani_skill declares is
+# excluded below so `import cv2` never needs libGL (CI, login nodes).
+envs-maniskill = [
     "gymnasium>=1.0",
-    "mujoco>=3.2",
-    "metaworld>=3.1",
+    "mani_skill>=3.0.0b21",
+    "opencv-python-headless>=4.10",
 ]
 train = [
     "torch>=2.6",
@@ -62,7 +64,12 @@ eval = [
     "imageio[ffmpeg]>=2.34",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-metaworld,train,eval]"]
+# Reading raw mmbench2 collections (TensorDict pickles + PNG frame strips).
+data-mmbench2 = [
+    "tensordict>=0.6",
+    "pillow>=10",
+]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,data-mmbench2,train,eval]"]
 
 [dependency-groups]
 dev = [
@@ -71,6 +78,17 @@ dev = [
     "pytest>=8",
     "pre-commit>=4",
 ]
+
+[tool.uv]
+# The lockfile was resolved with pre-releases allowed (mani_skill ships as 3.0.0bN);
+# pinning the mode here keeps `uv sync`/`uv lock` from re-resolving under the default.
+# Caveat: this is global, so `uv lock --upgrade` may pull pre-releases of unrelated
+# packages too — review the lock diff when upgrading. Same for override-dependencies.
+prerelease = "allow"
+# mani_skill depends on GUI opencv-python, which shadows the headless build and
+# makes every `import cv2` require libGL. The impossible marker drops it from the
+# resolution; opencv-python-headless (envs-pusht / envs-maniskill) provides cv2.
+override-dependencies = ["opencv-python; sys_platform == 'never'"]
 
 [tool.hatch.version]
 path = "src/jepa_agent/__init__.py"

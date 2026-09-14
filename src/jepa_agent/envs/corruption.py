@@ -4,7 +4,7 @@ Corruption models a degraded camera, so it lives in a wrapper around any
 :class:`~jepa_agent.envs.core.AgentEnv` rather than inside individual envs or
 the evaluator: every consumer (planner, evaluator, test-time adaptation, data
 collection) sees the corrupted world uniformly. ``make_env`` installs it when
-``shift.visual.corruption`` is set.
+``corruption`` is set.
 """
 
 from collections.abc import Mapping
@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-from jepa_agent.envs.core import AgentEnv, EvalResult, Feedback, ObsDict
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
 
 
 def apply_salt_pepper(frame: np.ndarray, density: float, rng: np.random.RandomState) -> np.ndarray:
@@ -103,12 +103,14 @@ def corrupt_obs_dict(
     return out
 
 
-class CorruptionWrapper:
+class CorruptionWrapper(AgentEnv):
     """Wrap any :class:`AgentEnv` so every visual observation it emits is corrupted.
 
     Noise is drawn fresh on every call by default (``seed=None``), modeling a
     continuously noisy sensor; pass a seed for reproducible corruption (e.g.
-    when preparing goal images).
+    when preparing goal images). Each frame is rendered and corrupted exactly
+    once: the episode prepends its own copy of the acted-on frame, so no frame
+    is corrupted twice.
     """
 
     def __init__(
@@ -124,53 +126,31 @@ class CorruptionWrapper:
         self.corruption = corruption
         self.level = level
         self.seed = seed
-        self._last_frame: ObsDict | None = None
 
     def _corrupt(self, obs: Mapping[str, np.ndarray]) -> ObsDict:
         return corrupt_obs_dict(obs, self.corruption, self.level, self.seed)
 
-    def sample_random_init_goal_states(self, seed: int) -> tuple[np.ndarray, np.ndarray]:
-        return self.env.sample_random_init_goal_states(seed)
+    def reset(self, seed: int, state: np.ndarray, **params: Any) -> tuple[ObsDict, np.ndarray]:
+        obs, state_0 = self.env.reset(seed, state, **params)
+        return self._corrupt(obs), state_0
 
-    def prepare(
-        self, seed: int, init_state: np.ndarray, goal: Any = None
-    ) -> tuple[ObsDict, np.ndarray]:
-        obs, state = self.env.prepare(seed, init_state, goal)
-        corrupted = self._corrupt(obs)
-        self._last_frame = {key: np.asarray(value) for key, value in corrupted.items()}
-        return corrupted, state
-
-    def step(self, actions: np.ndarray) -> Feedback:
-        """Corrupt each frame exactly once: new frames get fresh noise, the
-        boundary (acted-on) frame is the cached one the agent already saw."""
-        if self._last_frame is None:
-            raise RuntimeError("CorruptionWrapper.step() called before prepare()")
-        inner = self.env.step(actions)
-        new_frames = self._corrupt({key: np.asarray(value)[1:] for key, value in inner.obs.items()})
-        obs = {
-            key: np.concatenate([self._last_frame[key][None], value], axis=0)
-            for key, value in new_frames.items()
-        }
-        self._last_frame = {key: value[-1] for key, value in obs.items()}
-        return Feedback(obs=obs, success=inner.success)
-
-    def step_multiple(
-        self, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray, np.ndarray, dict[str, Any]]:
-        obses, rewards, dones, infos = self.env.step_multiple(actions)
-        return self._corrupt(obses), rewards, dones, infos
-
-    def rollout(
-        self, seed: int, init_state: np.ndarray, actions: np.ndarray
-    ) -> tuple[ObsDict, np.ndarray]:
-        obses, states = self.env.rollout(seed, init_state, actions)
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        obses, states = self.env.step(actions)
         return self._corrupt(obses), states
 
-    def eval_state(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        return self.env.eval_state(goal_state, cur_state)
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        return self.env.evaluate(state, task)
 
-    def update_env(self, env_info: Mapping[str, Any]) -> None:
-        self.env.update_env(env_info)
+    def sample_random_start_state(self, seed: int, **knobs: Any) -> np.ndarray:
+        return self.env.sample_random_start_state(seed, **knobs)
+
+    def sample_random_goal_state(
+        self, seed: int, start_state: np.ndarray, **knobs: Any
+    ) -> np.ndarray:
+        return self.env.sample_random_goal_state(seed, start_state, **knobs)
+
+    def close(self) -> None:
+        self.env.close()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.env, name)

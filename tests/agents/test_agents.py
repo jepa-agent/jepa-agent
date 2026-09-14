@@ -8,23 +8,20 @@ pytest.importorskip("imageio")
 pytest.importorskip("tqdm")
 
 import numpy as np  # noqa: E402
+import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.action_space import ActionSpaceSpec  # noqa: E402
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E402
 from jepa_agent.agents.base import BaseAgent, Context, ObsGoal, TextGoal  # noqa: E402
-from jepa_agent.agents.episode import (  # noqa: E402
-    BatchEpisode,
-    EnvLike,
-    EpisodeLike,
-    EpisodeView,
-    run_episode,
-)
-from jepa_agent.agents.planning_agent import PlannerAgent, PlannerLike  # noqa: E402
+from jepa_agent.agents.episode import BatchEpisode, EpisodeView, run_episode  # noqa: E402
+from jepa_agent.agents.planning_agent import PlannerAgent  # noqa: E402
 from jepa_agent.envs.core import Feedback  # noqa: E402
+from jepa_agent.envs.vector import VectorAgentEnv  # noqa: E402
+from jepa_agent.planning.planners.base import BasePlanner  # noqa: E402
 
 SUCCESS_DIST = 0.1
 MAX_REPLANS = 8
-SPEC = ActionSpaceSpec(  # identity normalization at frameskip 1
+ACTION_SPEC = ActionSpaceSpec(  # identity normalization at frameskip 1
     frameskip=1,
     env_action_dim=2,
     action_mean=np.zeros(2, dtype=np.float32),
@@ -41,16 +38,43 @@ def make_obs(positions):
     }
 
 
-class PointEnv:
-    """Batched point mass satisfying ``EnvLike``: state += env action (+ drift);
-    success within SUCCESS_DIST of goal, INSTANTANEOUS — the episode owns
-    stickiness. Steps incrementally and caches its last frame."""
+class VectorStub(VectorAgentEnv):
+    """A ``VectorAgentEnv`` whose subclasses supply only what the episode calls:
+    ``step`` and ``evaluate``. Everything else is the eval layer's business."""
+
+    @property
+    def num_envs(self) -> int:
+        return 1
+
+    def reset(self, seeds, states, params=None):
+        raise NotImplementedError
+
+    def sample_random_start_state(self, seeds, params=None):
+        raise NotImplementedError
+
+    def sample_random_goal_state(self, seeds, start_states, params=None):
+        raise NotImplementedError
+
+    def sub_env(self, index):
+        raise NotImplementedError
+
+    def close(self) -> None:
+        pass
+
+
+class PointEnv(VectorStub):
+    """Batched point mass: state += env action (+ drift); success within
+    SUCCESS_DIST of the goal, INSTANTANEOUS — the episode owns stickiness and
+    prepends the acted-on frame itself."""
 
     def __init__(self, init_states, goal_states, drift=0.0):
         self.state = np.asarray(init_states, dtype=np.float32)
         self.goal = np.asarray(goal_states, dtype=np.float32)
         self.drift = np.asarray(drift, dtype=np.float32)
-        self._last = self._frame()
+
+    @property
+    def num_envs(self) -> int:
+        return len(self.state)
 
     def _frame(self):
         return {
@@ -58,16 +82,21 @@ class PointEnv:
             "proprio": self.state[:, None, :].copy(),
         }
 
-    def step(self, env_actions: np.ndarray) -> Feedback:
-        frames = [self._last]
-        success = []
+    def step(self, env_actions):
+        frames, states = [], []
         for t in range(env_actions.shape[1]):
             self.state = self.state + env_actions[:, t] + self.drift
             frames.append(self._frame())
-            success.append(np.linalg.norm(self.state - self.goal, axis=-1) < SUCCESS_DIST)
+            states.append(self.state.copy())
         obs = {key: np.concatenate([f[key] for f in frames], axis=1) for key in frames[0]}
-        self._last = {key: val[:, -1:] for key, val in obs.items()}
-        return Feedback(obs=obs, success=np.stack(success, axis=1))
+        return obs, np.stack(states, axis=1)  # (B, T, ...), (B, T, 2)
+
+    def evaluate(self, states, tasks):
+        states = np.asarray(states)
+        goal = np.asarray(tasks, dtype=np.float32).reshape(
+            len(tasks), *([1] * (states.ndim - 2)), -1
+        )
+        return {"success": np.linalg.norm(states - goal, axis=-1) < SUCCESS_DIST}
 
 
 class GreedyAgent(BaseAgent):
@@ -86,11 +115,11 @@ class GreedyAgent(BaseAgent):
     def act(self, episode):
         self.seen_obs.append(episode.last_obs)
         cur = torch.as_tensor(episode.last_obs["proprio"][:, -1])
-        goal = self._goal[torch.as_tensor(episode.rows)]  # row-indexed agent state
+        goal = self._goal[torch.as_tensor(episode.episode_idx)]  # per-episode agent state
         return torch.clamp(goal - cur, -0.6, 0.6).unsqueeze(1)
 
 
-class RecordingAdaptation:
+class RecordingAdaptation(Adaptation):
     def __init__(self):
         self.episodes = 0
         self.feedbacks = []
@@ -103,9 +132,8 @@ class RecordingAdaptation:
         return {"adapt_metric": float(len(self.feedbacks))}
 
 
-def rows_of(feedback):
-    assert feedback.rows is not None
-    return feedback.rows.tolist()
+def episodes_of(feedback):
+    return feedback.episode_idx.tolist()
 
 
 def executed_of(feedback):
@@ -125,7 +153,8 @@ def drive(agent, env, max_replans=MAX_REPLANS):
         env,
         make_obs(env.state),
         ObsGoal(make_obs(env.goal)),
-        SPEC,
+        ACTION_SPEC,
+        tasks=env.goal,
         max_replans=max_replans,
     )
 
@@ -196,9 +225,9 @@ def test_adaptation_events_and_logs():
     assert feedback0.executed.shape == (2, 1, 2)  # what actually ran, fs currency
     assert feedback0.obs["proprio"].shape[1] == 2  # n_taken_fs_actions * frameskip + 1 frames
     assert np.asarray(feedback0.success).ravel().tolist() == [True, False]  # per env step
-    assert rows_of(feedback0) == [0, 1]
+    assert episodes_of(feedback0) == [0, 1]
     # replan 1: sample 0 is done -> the transition covers the live row only
-    assert rows_of(feedback1) == [1]
+    assert episodes_of(feedback1) == [1]
     assert executed_of(feedback1).shape == (1, 1, 2)
     assert feedback1.obs["proprio"].shape[0] == 1
     assert all("adapt_metric" in entry for entry in episode.logs)
@@ -220,7 +249,7 @@ def test_max_replans_is_the_drivers_budget():
 
 
 def test_budget_in_env_steps_and_loud_validation():
-    spec = ActionSpaceSpec(  # 1 replan = n_taken_fs_actions(1) * frameskip(2) = 2 env steps
+    action_spec = ActionSpaceSpec(  # 1 replan = n_taken_fs_actions(1) * frameskip(2) = 2 env steps
         frameskip=2,
         env_action_dim=1,
         action_mean=np.zeros(1, dtype=np.float32),
@@ -229,40 +258,55 @@ def test_budget_in_env_steps_and_loud_validation():
 
     class StubAgent(BaseAgent):
         def act(self, episode):
-            return torch.zeros(1, self.n_taken_fs_actions, episode.spec.action_dim)
+            return torch.zeros(1, self.n_taken_fs_actions, episode.action_spec.action_dim)
 
-    class StubEnv:
+    class StubEnv(VectorStub):
         def step(self, env_actions):
             t_env = env_actions.shape[1]
-            proprio = np.arange(t_env + 1, dtype=np.float32).reshape(1, -1, 1)
-            return Feedback(obs={"proprio": proprio}, success=np.zeros((1, t_env), dtype=bool))
+            proprio = np.arange(1, t_env + 1, dtype=np.float32).reshape(1, -1, 1)
+            return {"proprio": proprio}, np.zeros((1, t_env, 1))
+
+        def evaluate(self, states, tasks):
+            return {"success": np.zeros(np.asarray(states).shape[:-1], dtype=bool)}
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
     goal = ObsGoal({"proprio": np.ones((1, 1, 1), dtype=np.float32)})
-    args = (StubAgent(n_taken_fs_actions=1), StubEnv(), obs_0, goal, spec)
+    args = (StubAgent(n_taken_fs_actions=1), StubEnv(), obs_0, goal, action_spec)
 
     with pytest.raises(ValueError, match="max_replans or max_env_steps"):
-        run_episode(*args)  # no budget at all
+        run_episode(*args, tasks=[None])  # no budget at all
     with pytest.raises(ValueError, match="whole number of replans"):
-        run_episode(*args, max_env_steps=3)
+        run_episode(*args, tasks=[None], max_env_steps=3)
     with pytest.raises(ValueError, match="disagree"):
-        run_episode(*args, max_replans=2, max_env_steps=2)  # 2 env steps = 1 replan
+        run_episode(*args, tasks=[None], max_replans=2, max_env_steps=2)  # 2 env steps = 1 replan
 
-    episode = run_episode(*args, max_replans=1, max_env_steps=2)  # consistent pair
+    episode = run_episode(*args, tasks=[None], max_replans=1, max_env_steps=2)  # consistent pair
     assert episode.num_replans == 1
     # env-stride feedback (3 frames at frameskip 2) subsampled to fs stride
     assert episode.observed["proprio"].shape == (1, 2, 1)
     assert episode.last_obs["proprio"][0, 0, 0] == 2.0  # frame index 2 of the segment
 
-    episode = run_episode(*args, max_env_steps=4)
+    episode = run_episode(*args, tasks=[None], max_env_steps=4)
     assert episode.num_replans == 2
+
+    # each side of the seam may be given nothing: no goal for the agent, no task for the env
+    episode = run_episode(
+        StubAgent(n_taken_fs_actions=1),
+        StubEnv(),
+        obs_0,
+        None,
+        action_spec,
+        tasks=[None],
+        max_replans=1,
+    )
+    assert episode.num_replans == 1
 
 
 def test_mid_block_success_attribution():
     """Success at the 1st env step of a 2-env-step fs action: the block still
     executes in full and the block-end metric matches legacy, while the exact
     reach step is recorded at env-step grain (plots stop there)."""
-    spec = ActionSpaceSpec(
+    action_spec = ActionSpaceSpec(
         frameskip=2,
         env_action_dim=1,
         action_mean=np.zeros(1, dtype=np.float32),
@@ -271,22 +315,24 @@ def test_mid_block_success_attribution():
 
     class ForwardAgent(BaseAgent):
         def act(self, episode):
-            return torch.ones(1, self.n_taken_fs_actions, episode.spec.action_dim)
+            return torch.ones(1, self.n_taken_fs_actions, episode.action_spec.action_dim)
 
-    class LineEnv:
+    class LineEnv(VectorStub):
         """state += 1 per env step; success once state >= 3."""
 
         def __init__(self):
             self.state = 0.0
 
         def step(self, env_actions):
-            frames, success = [self.state], []
+            frames = []
             for t in range(env_actions.shape[1]):
                 self.state += float(env_actions[0, t, 0])
                 frames.append(self.state)
-                success.append(self.state >= 3.0)
-            proprio = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
-            return Feedback(obs={"proprio": proprio}, success=np.asarray(success).reshape(1, -1))
+            arr = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
+            return {"proprio": arr}, arr.astype(np.float64)
+
+        def evaluate(self, states, tasks):
+            return {"success": np.asarray(states)[..., 0] >= 3.0}
 
     obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
     episode = run_episode(
@@ -294,7 +340,8 @@ def test_mid_block_success_attribution():
         LineEnv(),
         obs_0,
         ObsGoal({"proprio": np.full((1, 1, 1), 3.0, dtype=np.float32)}),
-        spec,
+        action_spec,
+        tasks=[None],
         max_replans=4,
     )
     # reach at env step 3 = the 1st env step of fs action 2 (block 2 of 2-step blocks)
@@ -334,11 +381,14 @@ def test_history_conditioned_agent_sees_executed_ground_truth():
     assert torch.equal(agent.seen_history[1], episode.executed[1:, :1])
 
 
-class ScriptedContextPlanner:
-    """PlannerLike stub: straight at the goal in the first planned action,
-    at most ``max_step`` per axis. Records every call."""
+class ScriptedContextPlanner(BasePlanner):
+    """Scripted planner: straight at the goal in the first planned action, at
+    most ``max_step`` per axis. Records every call."""
 
-    def __init__(self, horizon_fs_actions, max_step=10.0):
+    def __init__(self, horizon_fs_actions, max_step=10.0, objective_fn=None):
+        super().__init__(
+            ph.LinearWorldModel(), objective_fn, ph.make_preprocessor(), ph.make_action_spec()
+        )
         self.horizon_fs_actions = horizon_fs_actions
         self.max_step = max_step
         self.calls: list = []
@@ -363,30 +413,45 @@ class ScriptedContextPlanner:
         return acts, np.full(cur.shape[0], np.inf)
 
 
-def test_protocol_conformance():
-    assert isinstance(PointEnv([[0.0, 0.0]], [[1.0, 0.0]]), EnvLike)
-    assert isinstance(ScriptedContextPlanner(horizon_fs_actions=3), PlannerLike)
+def test_types_conform():
+    assert isinstance(PointEnv([[0.0, 0.0]], [[1.0, 0.0]]), VectorAgentEnv)
+    assert isinstance(ScriptedContextPlanner(horizon_fs_actions=3), BasePlanner)
     env = PointEnv([[0.0, 0.0]], [[1.0, 0.0]])
-    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=1, n_taken_fs_actions=1)
-    assert isinstance(episode, EpisodeLike) and isinstance(episode.active, EpisodeLike)
+    episode = BatchEpisode(
+        env,
+        make_obs(env.state),
+        ACTION_SPEC,
+        tasks=env.goal,
+        budget_replans=1,
+        n_taken_fs_actions=1,
+    )
+    assert isinstance(episode.active, EpisodeView) and isinstance(episode.view, EpisodeView)
+    assert episode.view.episode_idx.tolist() == [0]
 
 
 def test_active_view_shrinks_and_step_scatters_noop():
     env = PointEnv([[0.7, 0.0], [0.0, 0.0], [0.9, 0.0]], [[1.0, 0.0], [1.2, 0.0], [1.0, 0.0]])
-    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=3, n_taken_fs_actions=1)
-    assert episode.active.rows.tolist() == [0, 1, 2] and episode.batch_size == 3
+    episode = BatchEpisode(
+        env,
+        make_obs(env.state),
+        ACTION_SPEC,
+        tasks=env.goal,
+        budget_replans=3,
+        n_taken_fs_actions=1,
+    )
+    assert episode.active.episode_idx.tolist() == [0, 1, 2] and episode.batch_size == 3
     # rows 0 and 2 reach the goal in one step; row 1 does not
     feedback = episode.step(torch.tensor([[[0.3, 0.0]], [[0.6, 0.0]], [[0.1, 0.0]]]))
     assert episode.done.tolist() == [True, False, True]
-    assert rows_of(feedback) == [0, 1, 2]
+    assert episodes_of(feedback) == [0, 1, 2]
     view = episode.active
-    assert isinstance(view, EpisodeView) and view.rows.tolist() == [1]
+    assert isinstance(view, EpisodeView) and view.episode_idx.tolist() == [1]
     assert view.last_obs["proprio"].shape == (1, 1, 2)
     assert view.executed.shape == (1, 1, 2) and view.num_fs_actions == 1
     # planning only the live row: the block still covers the full batch, done
     # rows holding the env no-op, and the env steps all rows in lockstep
-    feedback = episode.step(torch.tensor([[[0.6, 0.0]]]))  # (1, n, d) for rows=[1]
-    assert rows_of(feedback) == [1] and executed_of(feedback).shape == (1, 1, 2)
+    feedback = episode.step(torch.tensor([[[0.6, 0.0]]]))  # (1, n, d) for episode_idx=[1]
+    assert episodes_of(feedback) == [1] and executed_of(feedback).shape == (1, 1, 2)
     assert torch.all(episode.executed[0, 1] == 0) and torch.all(episode.executed[2, 1] == 0)
     assert torch.allclose(episode.executed[1, 1], torch.tensor([0.6, 0.0]))
     assert episode.observed["proprio"].shape == (3, 3, 2)  # every row recorded every block
@@ -396,13 +461,20 @@ def test_step_over_all_rows_masks_done_rows():
     """Addressing the full batch (legacy full-batch planning) still never
     executes a planned action on a finished row."""
     env = PointEnv([[0.9, 0.0], [0.0, 0.0]], [[1.0, 0.0], [5.0, 0.0]])
-    episode = BatchEpisode(env, make_obs(env.state), SPEC, budget_replans=2, n_taken_fs_actions=1)
+    episode = BatchEpisode(
+        env,
+        make_obs(env.state),
+        ACTION_SPEC,
+        tasks=env.goal,
+        budget_replans=2,
+        n_taken_fs_actions=1,
+    )
     episode.step(torch.tensor([[[0.1, 0.0]], [[0.5, 0.0]]]))
     assert episode.done.tolist() == [True, False]
-    with pytest.raises(ValueError, match="rows were addressed"):
-        episode.step(torch.ones(2, 1, 2))  # 2 rows given, 1 live row implied
-    feedback = episode.step(torch.ones(2, 1, 2), rows=episode.rows)
-    assert rows_of(feedback) == [1]  # the done row fell back to the no-op
+    with pytest.raises(ValueError, match="were addressed"):
+        episode.step(torch.ones(2, 1, 2))  # 2 episodes given, 1 live one implied
+    feedback = episode.step(torch.ones(2, 1, 2), episode_idx=episode.episode_idx)
+    assert episodes_of(feedback) == [1]  # the done row fell back to the no-op
     assert torch.all(episode.executed[0, 1] == 0) and torch.all(episode.executed[1, 1] == 1)
 
 
@@ -440,10 +512,20 @@ def test_planner_agent_warm_start_and_goals():
     # default n_context_fs_actions=0: single-frame contexts throughout
     assert [c["context_frames"] for c in sub.calls] == [1, 1]
 
+    # a planner-backed agent needs a target: no goal is a TypeError like any other format
+    with pytest.raises(TypeError, match="got no goal"):
+        agent.reset(None)
     # reset clears the memo and counter
     agent.reset(ObsGoal(make_obs(env.goal)))
-    fresh = BatchEpisode(env, make_obs([[0.0, 0.0]]), SPEC, budget_replans=1, n_taken_fs_actions=1)
-    agent.act(fresh)
+    fresh = BatchEpisode(
+        env,
+        make_obs([[0.0, 0.0]]),
+        ACTION_SPEC,
+        tasks=env.goal,
+        budget_replans=1,
+        n_taken_fs_actions=1,
+    )
+    agent.act(fresh.view)
     assert sub.calls[2]["warm_start"] is None and sub.calls[2]["step"] == 0
 
 
@@ -458,7 +540,7 @@ def test_planner_agent_n_taken_fs_actions_must_fit_horizon():
         PlannerAgent(sub, n_taken_fs_actions=4)
 
 
-def test_context_from_episode_history_and_truncation():
+def test_context_from_view_history_and_truncation():
     sub = ScriptedContextPlanner(horizon_fs_actions=3, max_step=0.6)
     agent = PlannerAgent(sub, n_taken_fs_actions=1, n_context_fs_actions=2)
     env = PointEnv([[0.0, 0.0]], [[1.5, 0.0]])
@@ -469,9 +551,9 @@ def test_context_from_episode_history_and_truncation():
     assert [c["context_actions"] for c in sub.calls] == [0, 1, 2]
 
     # the builder returns the observed/executed tails
-    context = Context.from_episode(episode, 2)
+    context = Context.from_view(episode.view, 2)
     assert np.array_equal(context.obs["proprio"], episode.observed["proprio"][:, -3:])
     assert torch.equal(context.actions, episode.executed[:, -2:])
-    single = Context.from_episode(episode, 0)
+    single = Context.from_view(episode.view, 0)
     assert np.array_equal(single.obs["proprio"], episode.last_obs["proprio"])
     assert single.actions.shape == (1, 0, 2)

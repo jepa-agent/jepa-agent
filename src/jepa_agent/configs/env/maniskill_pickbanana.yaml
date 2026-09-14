@@ -1,0 +1,6 @@
+# ManiSkill3 PickSingleYCB-v1 (011_banana) behind ManiSkillAgentEnv (SAPIEN sim, lazy-constructed).
+name: maniskill_pickbanana
+kwargs:
+  image_size: 224
+# SAPIEN has no gymnasium vector surface here -> in-process vectorization only.
+sync_only: true

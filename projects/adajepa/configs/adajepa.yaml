@@ -19,7 +19,7 @@ hydra:
     dir: outputs/adajepa/lr${agent.adapt.lr}_steps${agent.adapt.steps}_seed${seed}
     subdir: ${hydra.job.num}
 
-goal_source: segments
+task_source: segments
 segments_path: ??? # pre-sampled segment pickle for the eval split
 decode_for_viz: false
 

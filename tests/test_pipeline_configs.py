@@ -25,6 +25,32 @@ def test_train_root_composes():
     assert cfg.wandb.mode == "disabled"
 
 
+def test_optimizer_groups_compose_and_follow_the_lr_anchors():
+    """training.optimizers names every component by world-model path; the scalar
+    lr keys stay the CLI knobs and feed the groups through interpolation."""
+    cfg = make_cfg("train", ["training.encoder_lr=1e-6"])
+    groups = cfg.training.optimizers
+    assert set(groups) == {"encoder", "proprio_encoder", "action_encoder", "predictor", "decoder"}
+    assert list(groups.encoder.modules) == ["encoder.visual"]
+    assert list(groups.proprio_encoder.modules) == ["encoder.proprio"]
+    assert list(groups.decoder.modules) == ["heads.decoder"]
+    assert groups.encoder.lr == 1e-6 and groups.decoder.lr == 3e-4
+    assert {g.optimizer for g in groups.values()} <= {"Adam", "AdamW"}
+
+    # the pooled-curvature recipe brings the agg head's group along, at the encoder rate
+    pooled = make_cfg(
+        "train",
+        [
+            "+model/loss@model.objective.losses.curv=curv",
+            "+model/loss=curv_pooled",
+            "training.encoder_lr=1e-6",
+        ],
+    )
+    assert list(pooled.training.optimizers.agg.modules) == ["heads.agg"]
+    assert pooled.training.optimizers.agg.lr == 1e-6
+    assert "head_lr" not in pooled.training and "objective_lr" not in pooled.training
+
+
 def test_train_dataset_transform_follows_model_image_size():
     cfg = make_cfg("train", ["model.image_size=448"])
     assert cfg.dataset.transform.img_size == 448
@@ -40,7 +66,8 @@ def test_plan_root_composes_without_model_node():
     assert cfg.max_replans == 20
     assert cfg.objective.mode == "last"
     assert cfg.seed == 100
-    assert cfg.shift.shape is None and cfg.shift.visual is None
+    assert cfg.corruption is None
+    assert cfg.env.kwargs.shape == "T"
 
 
 @pytest.mark.parametrize(
@@ -106,10 +133,7 @@ def test_env_group_point_maze(option, maze):
     assert cfg.dataset.data_path.endswith(option)
 
 
-def test_shift_override():
-    cfg = make_cfg(
-        "plan",
-        ["ckpt_path=/tmp/x.pt", "shift.visual={corruption: blur}", "shift.shape={shape: L}"],
-    )
-    assert cfg.shift.visual.corruption == "blur"
-    assert cfg.shift.shape.shape == "L"
+def test_shift_overrides_are_plain_env_kwargs():
+    cfg = make_cfg("plan", ["ckpt_path=/tmp/x.pt", "corruption=blur", "env.kwargs.shape=L"])
+    assert cfg.corruption == "blur"
+    assert cfg.env.kwargs.shape == "L"

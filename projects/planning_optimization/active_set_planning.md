@@ -2,8 +2,8 @@
 
 **Change.** The agent loop plans only for the episodes that are still running.
 `run_episode` hands `agent.act` the episode's live rows (`episode.active`, an
-`EpisodeView` with the episode's read surface restricted to `rows =
-where(~done)`), and `episode.step(actions, rows)` scatters those rows'
+`EpisodeView` with the episode's read surface restricted to `episode_idx =
+where(~done)`), and `episode.step(actions, episode_idx)` scatters those episodes'
 actions into the lockstep block with the env no-op everywhere else. A
 finished episode is never planned for, so per-replan planning cost tracks the
 number of unfinished episodes instead of `max_replans × B`. Design:
@@ -16,14 +16,14 @@ of the GD budget went to episodes that had already succeeded.
 ## What moved
 
 - `BatchEpisode.active` / `EpisodeView` — the live rows, same attributes as
-  the episode (`last_obs`, `observed`, `executed`, `num_fs_actions`, `spec`)
-  plus `rows` and `batch_size`.
-- `BatchEpisode.step(actions, rows=None)` — scatter, convert, step the env
-  (all rows, lockstep), record; returns the live rows' `Feedback` (with
-  `feedback.rows`). `ActionSpaceSpec.mask_done` is retired: the scatter is
+  the episode (`last_obs`, `observed`, `executed`, `num_fs_actions`, `action_spec`)
+  plus `episode_idx` and `batch_size`.
+- `BatchEpisode.step(actions, episode_idx=None)` — scatter, convert, step the env
+  (all rows, lockstep), record; returns the live episodes' `Feedback` (with
+  `feedback.episode_idx`). `ActionSpaceSpec.mask_done` is retired: the scatter is
   the mask.
 - `PlannerAgent` keeps its warm-start memo for the full batch and indexes it
-  by the rows in view; the goal it plans toward is `Goal.select(rows)`
+  by the episodes in view; the goal it plans toward is `Goal.select(episode_idx)`
   (`ObsGoal` indexes its obs, batch-free goals return themselves).
 - Adaptation sees live-row transitions only — it no longer trains on parked
   rows' no-op steps (the batch-1 paper protocol is unaffected).

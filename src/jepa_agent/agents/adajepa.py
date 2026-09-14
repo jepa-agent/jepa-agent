@@ -5,7 +5,7 @@ Two layers on purpose (docs/design/agents.md, "Adaptation"):
 - :class:`AdaJEPATrainer` — the weight-update mechanics: the adapted parameter
   subsets (passed in, resolved from :func:`select_params` modes),
   snapshot/restore, and the same 1-step latent prediction loss as training
-  (:func:`jepa_agent.training.losses.prediction.prediction_loss`) in a sliding window.
+  (:func:`jepa_agent.models.objectives.prediction_mse`) in a sliding window.
   Defaults follow the paper: one adaptation step on the predictor's last
   transformer block and the encoder's head.
 - :class:`AdaJEPAAdaptation` — the episode-scoped protocol behind the agent's
@@ -33,11 +33,11 @@ import numpy as np
 import torch
 from torch import nn
 
+from jepa_agent.agents.adaptation import Adaptation
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.core import Feedback
-from jepa_agent.training.losses.prediction import prediction_loss
-from jepa_agent.training.losses.targets import OnlineTarget
+from jepa_agent.models.objectives import PredMSE, TargetMode, prediction_mse
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +97,22 @@ def _resolve_params(
     return params
 
 
+def _visual_backbone(wm: Any) -> nn.Module:
+    """The encoder the paper adapts: the visual backbone inside the fused
+    observation encoder (``encoder.visual``), or the encoder itself when it has
+    no such child."""
+    return getattr(wm.encoder, "visual", wm.encoder)
+
+
+def _target_mode(wm: Any) -> TargetMode:
+    """The training objective's prediction-target mode (stop-grad unless a
+    ``PredMSE`` term says otherwise), mirrored by test-time adaptation."""
+    for term in getattr(wm.objective, "losses", {}).values():
+        if isinstance(term, PredMSE):
+            return term.target
+    return TargetMode.SG
+
+
 class AdaJEPATrainer:
     """Adapts the predictor (and optionally the encoder) between replans.
 
@@ -107,7 +123,7 @@ class AdaJEPATrainer:
 
     def __init__(
         self,
-        wm: Any,  # a JEPAWorldModel (encode/predict/conditioner/target)
+        wm: Any,  # a JEPAWorldModel (encode/predict/objective)
         lr: float,
         steps: int = 1,
         optimizer_name: str = "adam",
@@ -125,7 +141,9 @@ class AdaJEPATrainer:
         self.device = next(wm.parameters()).device
         self._ada_predictor_params = _resolve_params(wm.predictor, predictor_params, "predictor")
         self._ada_encoder_params = (
-            _resolve_params(wm.encoder, encoder_params, "encoder") if finetune_encoder else []
+            _resolve_params(_visual_backbone(wm), encoder_params, "encoder")
+            if finetune_encoder
+            else []
         )
         self._snapshot = self._take_snapshot()
 
@@ -160,14 +178,14 @@ class AdaJEPATrainer:
         if not self.finetune_encoder:
             # Encoder frozen: embeddings can be precomputed once.
             with torch.no_grad():
-                all_z = [self.wm.encode(o, a).detach() for o, a in segments]
+                all_z = [self.wm.encode(o).detach() for o, _a in segments]
 
         self._set_requires_grad(self.wm.predictor, self._ada_predictor_params, True)
         self.wm.predictor.train()
         if self.finetune_encoder:
             self._set_requires_grad(self.wm.encoder, self._ada_encoder_params, True)
             self.wm.encoder.train()
-            base_model = getattr(self.wm.encoder, "base_model", None)
+            base_model = getattr(_visual_backbone(self.wm), "base_model", None)
             if base_model is not None:
                 base_model.eval()  # keep the frozen backbone in eval mode
 
@@ -176,18 +194,18 @@ class AdaJEPATrainer:
         # Mirror the training-time target decision: only an online target lets
         # gradients flow into the target branch.
         detach_tgt = (
-            True if not self.finetune_encoder else not isinstance(self.wm.target, OnlineTarget)
+            True if not self.finetune_encoder else _target_mode(self.wm) is not TargetMode.ONLINE
         )
         step_losses = []
         for step in range(self.steps):
             optimizer.zero_grad()
             if self.finetune_encoder:
                 # Re-encode each step so gradients reach the encoder.
-                all_z = [self.wm.encode(o, a) for o, a in segments]
+                all_z = [self.wm.encode(o) for o, _a in segments]
             loss = torch.stack(
                 [
-                    self._prediction_loss(z, detach_src=detach_src, detach_tgt=detach_tgt)
-                    for z in all_z
+                    self._prediction_loss(z, a, detach_src=detach_src, detach_tgt=detach_tgt)
+                    for z, (_o, a) in zip(all_z, segments, strict=True)
                 ]
             ).mean()
             loss.backward()
@@ -205,10 +223,11 @@ class AdaJEPATrainer:
     @torch.no_grad()
     def score_segments(self, obs_seqs: list, act_seqs: list) -> list:
         """Prediction loss per segment under the current weights (higher = harder)."""
-        return [
-            float(self._prediction_loss(self.wm.encode(*self._prepare_segment(o, a))))
-            for o, a in zip(obs_seqs, act_seqs, strict=True)
-        ]
+        scores = []
+        for o, a in zip(obs_seqs, act_seqs, strict=True):
+            obs, act = self._prepare_segment(o, a)
+            scores.append(float(self._prediction_loss(self.wm.encode(obs), act)))
+        return scores
 
     @staticmethod
     def _set_requires_grad(module, ada_params, enabled: bool):
@@ -236,14 +255,11 @@ class AdaJEPATrainer:
         return optimizers[self.optimizer_name](param_groups)
 
     def _prepare_segment(self, obs, act):
-        """Move one (obs, act) segment to device and pad a dummy action for the
-        last frame so encode() sees T+1 (frame, action) pairs. The dummy action
-        never enters the prediction loss: action dims are excluded from the loss
-        and the last frame never appears in a source window."""
+        """Move one (obs, act) segment to device: T+1 frames and the T actions
+        taken at frames 0..T-1 (the last frame never appears in a source window,
+        so it needs no action)."""
         obs = move_to_device({k: v.clone() for k, v in obs.items()}, self.device)
-        act = act.to(self.device)
-        act = torch.cat([act, torch.zeros_like(act[:, :1])], dim=1)
-        return obs, act
+        return obs, act.to(self.device)
 
     @staticmethod
     def _merge_segments(obs_seqs, act_seqs):
@@ -260,13 +276,15 @@ class AdaJEPATrainer:
     def _prediction_loss(
         self,
         z: torch.Tensor,
+        act: torch.Tensor,
         detach_src: bool = True,
         detach_tgt: bool = True,
     ) -> torch.Tensor:
-        """Sliding-window 1-step MSE on obs dims (visual+proprio, no action) —
-        the same objective as training, via :func:`prediction_loss`.
+        """Sliding-window 1-step latent MSE — the same term as training's
+        ``pred_mse``, via :func:`prediction_mse`.
 
-        z: (b, T+1, p, d) embeddings of T+1 frames.
+        z: (b, T+1, p, d) embeddings of T+1 frames; act: (b, T, action_dim)
+        actions taken at frames 0..T-1.
         """
         T = z.shape[1] - 1
         if T < 1:
@@ -275,13 +293,14 @@ class AdaJEPATrainer:
         losses = []
         for t in range(T - window + 1):
             z_src = z[:, t : t + window]
+            a_src = act[:, t : t + window]
             z_tgt = z[:, t + 1 : t + 1 + window]
             if detach_src:
                 z_src = z_src.detach()
             if detach_tgt:
                 z_tgt = z_tgt.detach()
-            z_pred = self.wm.predict(z_src)
-            losses.append(prediction_loss(z_pred, z_tgt, self.wm.conditioner).total)
+            z_pred = self.wm.predict(z_src, a_src)
+            losses.append(prediction_mse(z_pred, z_tgt))
         return torch.stack(losses).mean()
 
 
@@ -303,7 +322,7 @@ def _cuda_sync() -> None:
         torch.cuda.synchronize()
 
 
-class AdaJEPAAdaptation:
+class AdaJEPAAdaptation(Adaptation):
     """Finetune the world model on executed segments between replans.
 
     ``on_feedback`` turns each executed block into a training segment (the
@@ -316,7 +335,7 @@ class AdaJEPAAdaptation:
 
     def __init__(
         self,
-        wm: Any,  # a JEPAWorldModel (encode/predict/conditioner/target)
+        wm: Any,  # a JEPAWorldModel (encode/predict/objective)
         preprocessor: Preprocessor,
         frameskip: int,
         *,
@@ -348,8 +367,8 @@ class AdaJEPAAdaptation:
         )
         self._obs_buffer: list[dict[str, torch.Tensor]] = []
         self._act_buffer: list[torch.Tensor] = []
-        self._rows_buffer: list[np.ndarray | None] = []
-        """Which episode rows each buffered segment covers (None = all of its rows)."""
+        self._episode_idx_buffer: list[np.ndarray] = []
+        """Which episodes of the batch each buffered segment covers."""
         self._segment_scores: list[float] = []
         self._num_replans = 0
 
@@ -358,7 +377,7 @@ class AdaJEPAAdaptation:
         replay buffer and cadence counter (independent adaptation)."""
         self.trainer.reset()
         self._obs_buffer, self._act_buffer, self._segment_scores = [], [], []
-        self._rows_buffer = []
+        self._episode_idx_buffer = []
         self._num_replans = 0
 
     def restore(self) -> None:
@@ -371,7 +390,7 @@ class AdaJEPAAdaptation:
         obs_seq, act_seq = self._extract_segment(feedback)
         self._obs_buffer.append(obs_seq)
         self._act_buffer.append(act_seq)
-        self._rows_buffer.append(None if feedback.rows is None else np.asarray(feedback.rows))
+        self._episode_idx_buffer.append(np.asarray(feedback.episode_idx))
         self._trim_buffer()
         self._num_replans += 1
         if self._num_replans % self.finetune_every:
@@ -383,10 +402,10 @@ class AdaJEPAAdaptation:
         obs_seqs, act_seqs = self._obs_buffer, self._act_buffer
         if merge:
             # Contiguous segments concatenate along time, which needs the same
-            # rows in every segment: under active-set planning a later segment
-            # covers only the rows still live, so earlier ones are cut down to
-            # those rows (done is sticky -> rows only ever shrink).
-            obs_seqs, act_seqs = self._align_rows(obs_seqs, act_seqs, self._rows_buffer)
+            # episodes in every segment: under active-set planning a later
+            # segment covers only the episodes still live, so earlier ones are
+            # cut down to those (done is sticky -> the set only ever shrinks).
+            obs_seqs, act_seqs = self._align_episodes(obs_seqs, act_seqs, self._episode_idx_buffer)
         step_losses = self.trainer.finetune(obs_seqs, act_seqs, merge=merge)
         if self.replay_mode == "hard":
             self._segment_scores = self.trainer.score_segments(self._obs_buffer, self._act_buffer)
@@ -418,25 +437,22 @@ class AdaJEPAAdaptation:
         return self.preprocessor.transform_obs(obs_chunk), executed.detach().cpu()
 
     @staticmethod
-    def _align_rows(
+    def _align_episodes(
         obs_seqs: list[dict[str, torch.Tensor]],
         act_seqs: list[torch.Tensor],
-        rows_list: list[np.ndarray | None],
+        idx_list: list[np.ndarray],
     ) -> tuple[list[dict[str, torch.Tensor]], list[torch.Tensor]]:
-        """Restrict every segment to the rows they all share (row indices are
+        """Restrict every segment to the episodes they all share (indices are
         sorted, as ``BatchEpisode.step`` emits them). No-op when the segments
         already agree."""
-        rows = [
-            np.arange(a.shape[0]) if r is None else np.asarray(r)
-            for a, r in zip(act_seqs, rows_list, strict=True)
-        ]
-        if all(np.array_equal(r, rows[0]) for r in rows[1:]):
+        idxs = [np.asarray(r) for r in idx_list]
+        if all(np.array_equal(r, idxs[0]) for r in idxs[1:]):
             return obs_seqs, act_seqs
-        common = rows[0]
-        for r in rows[1:]:
+        common = idxs[0]
+        for r in idxs[1:]:
             common = np.intersect1d(common, r)
         obs_out, act_out = [], []
-        for obs, act, r in zip(obs_seqs, act_seqs, rows, strict=True):
+        for obs, act, r in zip(obs_seqs, act_seqs, idxs, strict=True):
             pos = torch.as_tensor(np.searchsorted(r, common))
             obs_out.append({k: v[pos] for k, v in obs.items()})
             act_out.append(act[pos])
@@ -445,14 +461,15 @@ class AdaJEPAAdaptation:
     def _trim_buffer(self) -> None:
         """Prune the replay buffer in place, mirroring the trim the paper's
         planning loop applied before each finetune."""
-        obs_buffer, act_buffer, rows_buffer = self._obs_buffer, self._act_buffer, self._rows_buffer
+        obs_buffer, act_buffer = self._obs_buffer, self._act_buffer
+        idx_buffer = self._episode_idx_buffer
         scores = self._segment_scores
         if not self.replay_mode or len(obs_buffer) <= self.replay_size:
             return
         if self.replay_mode == "recent" or not scores:
             del obs_buffer[: -self.replay_size]
             del act_buffer[: -self.replay_size]
-            del rows_buffer[: -self.replay_size]
+            del idx_buffer[: -self.replay_size]
             self._segment_scores = scores[-self.replay_size :]
             return
         # hard: keep top-N by previous scores; newest (unscored) segments always kept.
@@ -462,5 +479,5 @@ class AdaJEPAAdaptation:
         )
         obs_buffer[:] = [obs_buffer[i] for i in top_idx]
         act_buffer[:] = [act_buffer[i] for i in top_idx]
-        rows_buffer[:] = [rows_buffer[i] for i in top_idx]
+        idx_buffer[:] = [idx_buffer[i] for i in top_idx]
         self._segment_scores = [scores[i] for i in top_idx]

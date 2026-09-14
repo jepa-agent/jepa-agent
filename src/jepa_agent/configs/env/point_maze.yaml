@@ -1,9 +1,11 @@
-# Point-mass U-maze on mujoco. Layout shift swaps the maze spec; dynamics shift
-# scales density/damping at MJCF build time.
+# Point-mass U-maze on mujoco. `maze` is a preset name or a raw maze spec (the
+# layout knob); density_scale/damping_scale scale the MJCF at build time (dynamics).
 name: point_maze
 kwargs:
   maze: u_maze
   reward_type: sparse
   reset_target: false
+  density_scale: 1.0
+  damping_scale: 1.0
 # No gymnasium surface -> in-process vectorization only.
 sync_only: true

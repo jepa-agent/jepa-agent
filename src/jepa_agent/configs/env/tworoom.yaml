@@ -1,6 +1,8 @@
-# Two-room dot env (the DINO-WM "wall" task); layout shift moves wall/door.
+# Two-room dot env (the DINO-WM "wall" task); wall/door locations are the layout knobs.
 name: tworoom
 kwargs:
   render_size: 224
+  wall_location: 32
+  door_location: 30
 # No gymnasium surface -> in-process vectorization only.
 sync_only: true

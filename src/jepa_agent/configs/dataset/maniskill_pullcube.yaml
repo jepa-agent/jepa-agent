@@ -1,0 +1,15 @@
+_target_: jepa_agent.data.envs.maniskill.load_maniskill_slice_train_val
+env_name: maniskill_pullcube
+n_rollout: null
+normalize_action: true
+# A collection converted by jepa_agent.data.envs.maniskill_convert (five training
+# regimes plus their val-<regime> held-out episodes); pass its path explicitly.
+data_path: ???
+# Train on every regime (TrajSlicerDataset interleaves their windows); validate on
+# the held-out tree. Null both to fall back to an episode-level random split.
+train_splits: [expert, holdout, mixed-a, mixed-b, zeros]
+val_splits: [val-expert, val-holdout, val-mixed-a, val-mixed-b, val-zeros]
+split_ratio: 0.9
+transform:
+  _target_: jepa_agent.data.transforms.default_transform
+  img_size: ${oc.select:model.image_size,224}

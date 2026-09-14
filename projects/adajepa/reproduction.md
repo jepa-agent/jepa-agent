@@ -17,13 +17,13 @@ wrap any command with `scripts/torch/container_run.sbatch`
 Configs: [`configs/pushobj_gem.yaml`](configs/pushobj_gem.yaml) (no
 straightening, λ = 0) and
 [`configs/pushobj_gem_straighten.yaml`](configs/pushobj_gem_straighten.yaml)
-(adds the curvature regularizer, `mode=cos`; λ set from the CLI). Both encode
+(adds the `curv` term on the global token; λ set from the CLI). Both encode
 the original run configuration exactly:
 
 - encoder `SmallResNetGeM` (dim 384, `gem_p` 3.0, single global token),
   trainable; predictor ViT (depth 6, heads 16, mlp 2048, dropout 0.1);
   decoder VQVAE (channel 384, `n_embed` 2048, 4 res blocks)
-- `FeatureConcat` conditioning (`concat_dim=1`), proprio + action emb dim 10,
+- broadcast fusion (`concat_dim=1`), proprio + action emb dim 10,
   `num_hist` 3, `num_pred` 1, frameskip 5, image size 224, normalized actions
 - stop-grad targets, no VICReg; anti-collapse = stop-grad (+ curvature when
   λ > 0)
@@ -36,7 +36,7 @@ the original run configuration exactly:
 python projects/adajepa/train.py --config-name=pushobj_gem wandb.name=pushobj_str0
 # λ ∈ {1e-3, 1e-2, 1e-1}
 python projects/adajepa/train.py --config-name=pushobj_gem_straighten \
-    model.regularizers.curvature.weight=1e-2 wandb.name=pushobj_str1e-2
+    model.objective.losses.curv.weight=1e-2 wandb.name=pushobj_str1e-2
 ```
 
 Checkpoints land in `outputs/train/<wandb.name>/checkpoints/model_latest.pt`

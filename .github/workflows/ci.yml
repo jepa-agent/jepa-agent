@@ -3,8 +3,7 @@
 name: ci
 
 on:
-  pull_request:
-    branches: [main]
+  pull_request:  # every PR, whatever its base: a stacked PR gets the same gate
   push:
     branches: [main]
 

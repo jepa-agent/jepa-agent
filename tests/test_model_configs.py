@@ -12,7 +12,6 @@ ENCODERS = [
     "small_resnet",
     "resnet_spatial",
     "small_resnet_gem",
-    "dummy",
 ]
 
 
@@ -24,11 +23,18 @@ def compose_model(overrides: list[str]):
 def test_default_model_group():
     cfg = compose_model([])
     assert cfg.model.encoder._target_.endswith("DinoV2Encoder")
+    assert cfg.model.encoder.image_size == 224
     assert cfg.model.predictor._target_.endswith("ViTPredictor")
-    assert cfg.model.decoder._target_.endswith("VQVAE")
-    assert cfg.model.conditioning._target_.endswith("FeatureConcat")
-    assert cfg.model.target._target_.endswith("StopGradTarget")
-    assert cfg.model.regularizers == {}
+    assert cfg.model.predictor.num_hist == 3 and cfg.model.predictor.num_pred == 1
+    assert cfg.model.fusion == "broadcast" and cfg.model.predictor.fusion == "broadcast"
+    assert list(cfg.model.heads) == ["decoder"]
+    assert cfg.model.heads.decoder._target_.endswith("VQVAEDecoder")
+    assert cfg.model.heads.decoder.trainable is True
+    # stop-grad-only anticollapse by default: pred_mse(stop-grad) + detached reconstruction
+    losses = cfg.model.objective.losses
+    assert list(losses) == ["pred_mse", "recon_mse", "pred_recon_mse"]
+    assert losses.pred_mse.target == "stop-grad" and losses.pred_mse.weight == 1.0
+    assert losses.recon_mse.detach is True and losses.pred_recon_mse.weight == 0.0
     assert cfg.model.image_size == 224
 
 
@@ -36,18 +42,20 @@ def test_default_model_group():
 def test_every_encoder_option_composes(encoder):
     cfg = compose_model([f"model/encoder={encoder}"])
     assert cfg.model.encoder._target_.startswith("jepa_agent.models.encoders.")
+    assert not any(key.startswith("agg") for key in cfg.model.encoder)
 
 
 def test_projector_interpolations_resolve():
     cfg = compose_model(["model/encoder=dino_channel"])
-    assert cfg.model.encoder.projector_config.out_dim == 8
-    assert cfg.model.encoder.projector_config.conv_layers[0].out_dim == 192
+    assert cfg.model.encoder._target_.endswith("ProjectedDinoV2Encoder")
+    assert cfg.model.encoder.projector.out_dim == 8
+    assert cfg.model.encoder.projector.conv_layers[0].out_dim == 192
 
 
-def test_predictor_and_decoder_none():
-    cfg = compose_model(["model/predictor=none", "model/decoder=none"])
-    assert cfg.model.predictor is None
-    assert cfg.model.decoder is None
+def test_no_decoder_recipe():
+    cfg = compose_model(["model/head@model.heads.decoder=none", "model/objective=latent"])
+    assert not cfg.model.heads.decoder  # empty node, skipped by the factory
+    assert list(cfg.model.objective.losses) == ["pred_mse"]
 
 
 def test_proprio_ablation():
@@ -55,20 +63,50 @@ def test_proprio_ablation():
     assert cfg.model.proprio_encoder is None
 
 
-def test_conditioning_and_target_swaps():
-    cfg = compose_model(["model/conditioning=token_concat", "model/target=online"])
-    assert cfg.model.conditioning._target_.endswith("TokenConcat")
-    assert cfg.model.target._target_.endswith("OnlineTarget")
+def test_fusion_knob_reaches_the_predictor():
+    cfg = compose_model(["model.fusion=token"])
+    assert cfg.model.predictor.fusion == "token"
 
 
-def test_regularizer_dict_composition():
+def test_online_target_is_one_key():
+    cfg = compose_model(["model.objective.losses.pred_mse.target=online"])
+    assert cfg.model.objective.losses.pred_mse.target == "online"
+
+
+def test_loss_and_head_composition():
     cfg = compose_model(
         [
-            "+model/regularizer@model.regularizers.vicreg=vicreg",
-            "+model/regularizer@model.regularizers.curvature=curvature",
-            "model.regularizers.vicreg.std_coeff=5.0",
+            "+model/loss@model.objective.losses.var=var",
+            "+model/loss@model.objective.losses.covar=covar",
+            "+model/loss@model.objective.losses.curv=curv",
+            "+model/head@model.heads.agg=mlp_pool",
+            "model.objective.losses.var.weight=5.0",
+            "model.objective.losses.curv.head=agg",
         ]
     )
-    assert set(cfg.model.regularizers) == {"vicreg", "curvature"}
-    assert cfg.model.regularizers.vicreg.std_coeff == 5.0
-    assert cfg.model.regularizers.curvature.mode == "cos"
+    losses = cfg.model.objective.losses
+    assert set(losses) == {"pred_mse", "recon_mse", "pred_recon_mse", "var", "covar", "curv"}
+    assert losses.var.weight == 5.0 and losses.covar.weight == 1.0
+    assert losses.curv.head == "agg" and losses.curv.weight == 0.01
+    assert set(cfg.model.heads) == {"decoder", "agg"}
+    assert cfg.model.heads.agg._target_.endswith("MLPPoolHead")
+    assert cfg.model.heads.agg.num_tokens == 196 and cfg.model.heads.agg.in_dim == 384
+
+
+@pytest.mark.parametrize(
+    "head", ["vqvae", "transposed_conv", "avg_pool", "flatten_pool", "mlp_pool"]
+)
+def test_every_head_option_composes(head):
+    cfg = compose_model([f"+model/head@model.heads.extra={head}"])
+    assert cfg.model.heads.extra._target_.startswith("jepa_agent.models.")
+    assert cfg.model.heads.extra.trainable is True
+
+
+def test_curv_pooled_recipe_names_the_head_once():
+    """The pooled-curvature recipe registers the head and names it in the term
+    from one file, so the two cannot drift apart."""
+    cfg = compose_model(["+model/loss=curv_pooled", "model/encoder=dino_channel"])
+    curv = cfg.model.objective.losses.curv
+    assert curv.head in cfg.model.heads
+    assert cfg.model.heads[curv.head]._target_.endswith("MLPPoolHead")
+    assert cfg.model.heads[curv.head].in_dim == 8  # follows the encoder's token width
