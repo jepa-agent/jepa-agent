@@ -127,8 +127,9 @@ What the contract assumes, and nothing more:
 
 - **A flat state vector** that, with the episode's params, determines the frame.
   Every env here has one.
-- **The criterion is a function of one state and one task.** Envs whose sim
-  computes the verdict carry it in the state vector and ignore the task.
+- **The criterion is a function of one state and one task**, judged against
+  the bound task — never against a goal the env carries in its own state, so
+  the verdict cannot disagree with the goal the agent was shown.
 - **Actions are `(T, A)` arrays applied incrementally** to a live sim.
 - **Observations are a dict of arrays** with env-defined keys.
 
