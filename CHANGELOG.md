@@ -8,6 +8,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- One loader and one writer for every converted collection: `data/collection.py`
+  (`CollectionDataset`, `CollectionWriter`, the layout's contract) and
+  `data/mmbench2.py` (the raw mmbench2 regime format), bound per env by
+  `data/envs/maniskill.py` / `ogbench.py` and their converters — the OGBench
+  loader was a copy of the ManiSkill one importing its private helpers. The
+  layout's `proprio.pth` now carries the task's real proprio width
+  (`proprio_dims_real` in the manifest; older manifests load unchanged), sliced
+  and normalized on load like the other loaders do, so envs with
+  proprioception (OGBench cube) train on it.
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
