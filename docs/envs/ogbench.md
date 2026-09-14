@@ -39,17 +39,22 @@ bitwise-close (qpos error ~1e-5 over 30 steps).
 ## Success criteria
 
 ```
-point mazes:  ‖xy − goal‖ ≤ 1.0 raw maze units      (the state's own dist × 20; OGBench's goal tolerance)
+point mazes:  ‖xy(cur) − xy(goal)‖ ≤ 1.0 raw maze units   (agent position of the current vs the goal state; OGBench's goal tolerance)
 cube:         ‖block(cur) − block(goal)‖ ≤ 0.04 m   (qpos[14:17] of the current and the goal state; OGBench's tolerance)
 ```
 
-- The maze verdict reads the goal carried *in the state* — the env's own task —
-  and ignores the `task` argument, as the design allows for envs whose sim
-  computes the verdict. Under `task_source: dset` (a `goal_H`-ahead sub-goal)
-  success therefore means reaching the maze goal while `metrics["state_dist"]`
-  is measured to the sub-goal frame; `task_source: dset_final` (the episode's
-  last frame as the goal) makes the two coincide, and expert episodes end in
-  success (final-state success 0.99–1.00, initial 0.00 on all five collections).
+- The maze verdict is judged against the *bound goal state's* agent position,
+  so it follows whatever goal the planner was shown: the `goal_H`-ahead
+  sub-goal under `task_source: dset`, the episode's last frame under
+  `dset_final`. OGBench's native criterion — distance to the maze's own marker,
+  the state's `dist` entry — coincides with it whenever the goal state sits on
+  the marker, which holds for the evaluations run here (expert `dset_final`,
+  `random_state`); under `dset`, or `dset_final` on non-expert splits, the two
+  can disagree and the bound goal wins. The marker in the rendered goal frame
+  stays wherever the episode placed it — visual only, the planner works in
+  latent space. Expert episodes end on the marker: graded against the marker as
+  the goal (`goal_from_init`), final-state success is 0.99–1.00 and initial-state
+  success 0.00 on all five collections.
 - The cube is judged against the goal state's block pose, so the goal must
   come from data: use `task_source: dset_final`, whose goal is the episode's
   own end state (the block has to move; under `dset` the block is often still

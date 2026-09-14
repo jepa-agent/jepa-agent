@@ -102,7 +102,9 @@ def test_expert_final_states_succeed(task):
         for e in _range(manifest, split):
             idx = 0 if pos == "init" else int(lengths[e]) - 1
             s = states[e, idx, : spec.state_dim].double().numpy()
-            hits.append(spec.eval(s, s).success)
+            # the episode's marker as the goal: the state graded against itself
+            # would be a trivial success under the bound-goal criterion
+            hits.append(spec.eval(spec.goal_from_init(s), s).success)
         return float(np.mean(hits))
 
     final, init = rate("expert", "final"), rate("expert", "init")

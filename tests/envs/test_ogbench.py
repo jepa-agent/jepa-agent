@@ -33,16 +33,27 @@ class TestSuccessCriterion:
 
     def test_goal_tol_boundary(self):
         t = og.TASKS[TASK]
+        goal = make_state([0.0, 0.0], [0.0, 0.0])  # goal-frame agent at the origin
         near = make_state([0.9, 0.0], [0.0, 0.0])  # dist 0.9 <= goal_tol 1.0
-        assert t.eval(near, near).success
+        assert t.eval(goal, near).success
         far = make_state([1.1, 0.0], [0.0, 0.0])
-        assert not t.eval(far, far).success
+        assert not t.eval(goal, far).success
+
+    def test_verdict_follows_bound_goal_not_marker(self):
+        """A sub-goal away from the maze marker is judged as the goal; the marker is not."""
+        t = og.TASKS[TASK]
+        marker = [0.0, 0.0]
+        goal = make_state([5.0, 5.0], marker)  # bound goal: agent at (5, 5), marker at the origin
+        near_goal = make_state([5.4, 5.0], marker)  # 0.4 from the goal, 7.4 from the marker
+        on_marker = make_state([0.5, 0.0], marker)  # on the marker, far from the goal
+        assert t.eval(goal, near_goal).success
+        assert not t.eval(goal, on_marker).success
 
     def test_goal_from_init_is_successful(self):
         t = og.TASKS[TASK]
         init = make_state([5.0, 3.0], [1.0, 1.0])
-        assert not t.eval(init, init).success  # scattered start is not a success
         goal = t.goal_from_init(init)
+        assert not t.eval(goal, init).success  # scattered start is not a success
         assert t.eval(goal, goal).success
         np.testing.assert_allclose(goal[t.layout["xy"]], init[t.layout["goal"]])
 

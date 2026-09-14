@@ -156,11 +156,13 @@ class PointMazeTask(OGBenchTask):
         base.set_state(self._xy(raw, "xy"), np.zeros(base.model.nv))
 
     def eval(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        """OGBench maze success: agent within ``goal_tol`` (raw units) of the goal."""
-        dist_raw = float(cur_state[self.layout["dist"]][0]) * OBS_SCALE
-        success = dist_raw <= POINT_GOAL_TOL
+        """Success: the agent within ``POINT_GOAL_TOL`` (raw units) of the goal
+        state's agent position — OGBench's tolerance applied to the bound goal
+        rather than to the maze's own marker (the state's ``dist`` entry), so the
+        verdict follows whatever goal the planner was shown."""
         state_dist = float(np.linalg.norm(self._xy(cur_state, "xy") - self._xy(goal_state, "xy")))
-        return EvalResult(success=success, metrics={"state_dist": state_dist * OBS_SCALE})
+        state_dist *= OBS_SCALE
+        return EvalResult(success=state_dist <= POINT_GOAL_TOL, metrics={"state_dist": state_dist})
 
     def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
         """Success state: the agent sitting on the goal, at rest."""

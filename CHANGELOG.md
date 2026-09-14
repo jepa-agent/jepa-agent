@@ -195,8 +195,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   env-type branching); docs/envs/ogbench.md:
   - `PointMazeTask` — the five mmbench2 point mazes
     `ogbench_point_{arena,maze,bottleneck,circle,spiral}`, with the 9-dim
-    `[xy, vel, goal, xy-goal, dist]/20` state, goal-tolerance success, and
-    action-repeat 4 transcribed from mmbench2. `bottleneck`/`circle`/`spiral`
+    `[xy, vel, goal, xy-goal, dist]/20` state and action-repeat 4 transcribed
+    from mmbench2; success = agent within OGBench's 1.0 goal tolerance of the
+    *bound goal state's* agent position (not the maze's own marker, so `dset`
+    sub-goals are judged as shown; identical to the native criterion for expert
+    `dset_final` and `random_state`). `bottleneck`/`circle`/`spiral`
     are a subclass of OGBench's `MazeEnv` over map and task tables in
     `envs/ogbench/tasks.py` (maps from mmbench2, MIT; arena/medium are OGBench's
     own). Loader (`data.envs.ogbench`) + converter (`data.envs.ogbench_convert`)
