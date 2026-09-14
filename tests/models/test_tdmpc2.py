@@ -131,6 +131,7 @@ def test_soft_update_moves_targets():
 def test_world_model_consumer_surface():
     torch.manual_seed(0)
     model = make_model().eval()
+    model.encoder.trunk.aug.pad = 0  # deterministic encodes for the equality checks below
     assert issubclass(TDMPC2, WorldModel)
     obs = make_obs(b=2, t=2)
     z = model.encode(obs)
@@ -184,17 +185,28 @@ def test_predictor_is_a_one_step_mlp():
         assert torch.allclose(z_next[:, t, 0], model.next(flat[:, t], act[:, t]))
 
 
-def test_shift_aug_only_in_train_mode():
+def test_shift_aug_stays_on_in_eval_mode():
+    """As in the original, the random shift is part of the encoder when acting
+    too: two eval-mode encodings of one frame differ; ``pad=0`` is the identity."""
     torch.manual_seed(0)
-    model = make_model()
+    model = make_model().eval()
     obs = make_obs(b=1, t=1)
-    model.eval()
-    z_eval1 = model.encode(obs)
-    z_eval2 = model.encode(obs)
-    assert torch.equal(z_eval1, z_eval2)  # deterministic in eval
-    model.train()
-    z_train = model.encode(obs)
-    assert not torch.equal(z_train, z_eval1)  # random shifts active
+    assert not torch.equal(model.encode(obs), model.encode(obs))
+    model.encoder.trunk.aug.pad = 0
+    assert torch.equal(model.encode(obs), model.encode(obs))
+
+
+def test_conv_trunk_sees_the_original_pixel_range():
+    """Frames arrive in the shared transform's [-1, 1]; the convs get the
+    original's [-0.5, 0.5] (``x / 255 - 0.5`` on uint8 frames)."""
+    trunk = ConvTrunk(image_size=IMG, num_channels=8, shift_pad=0)
+    seen = []
+    handle = trunk.conv.register_forward_pre_hook(lambda _m, args: seen.append(args[0]))
+    trunk(torch.full((1, 1, 3, IMG, IMG), -1.0))
+    trunk(torch.full((1, 1, 3, IMG, IMG), 1.0))
+    handle.remove()
+    assert torch.equal(seen[0], torch.full_like(seen[0], -0.5))
+    assert torch.equal(seen[1], torch.full_like(seen[1], 0.5))
 
 
 def test_build_from_config():

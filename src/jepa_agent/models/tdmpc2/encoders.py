@@ -42,15 +42,16 @@ class SimNorm(nn.Module):
 
 
 class RandomShiftsAug(nn.Module):
-    """Random-shift image augmentation (bilinear resample of a padded frame);
-    identity in eval mode."""
+    """Random-shift image augmentation (bilinear resample of a replicate-padded
+    frame). Always on, as in the original: TD-MPC2 encodes shifted frames when
+    acting as well as when training; ``pad=0`` disables it."""
 
     def __init__(self, pad: int = 3) -> None:
         super().__init__()
         self.pad = pad
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        if not self.training or self.pad == 0:
+        if self.pad == 0:
             return x
         b, _, h, w = x.shape
         padding = (self.pad,) * 4
@@ -73,8 +74,8 @@ class RandomShiftsAug(nn.Module):
 
 
 class ConvTrunk(Encoder):
-    """The original TD-MPC2 pixel trunk: random-shift augmentation (train mode
-    only), ``x - 0.5``, a shallow conv stack, flattened into one token per frame."""
+    """The original TD-MPC2 pixel trunk: random-shift augmentation, the original's
+    pixel range, a shallow conv stack, flattened into one token per frame."""
 
     def __init__(self, image_size: int, num_channels: int = 32, shift_pad: int = 3) -> None:
         super().__init__()
@@ -96,9 +97,11 @@ class ConvTrunk(Encoder):
         self.num_tokens = 1
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """frames ``(b, t, 3, H, W)`` in [0, 1] -> ``(b, t, 1, emb_dim)``."""
+        """frames ``(b, t, 3, H, W)`` in [-1, 1] (the shared transform) ->
+        ``(b, t, 1, emb_dim)``. The convs see [-0.5, 0.5], the original's
+        ``x / 255 - 0.5`` on uint8 frames."""
         b, t = x.shape[:2]
-        features = self.conv(self.aug(x.flatten(0, 1)) - 0.5)
+        features = self.conv(self.aug(x.flatten(0, 1)) * 0.5)
         return features.view(b, t, 1, -1)
 
 
@@ -128,6 +131,6 @@ class TDMPC2Encoder(Encoder):
         self.num_tokens = 1
 
     def forward(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """obs dict (visual ``(b, t, 3, H, W)`` in [0, 1]) -> ``(b, t, 1, latent_dim)``."""
+        """obs dict (visual ``(b, t, 3, H, W)`` in [-1, 1]) -> ``(b, t, 1, latent_dim)``."""
         tokens = self.trunk(obs[Modality.VISUAL])  # (b, t, p, d)
         return self.project(tokens.flatten(2)).unsqueeze(2)

@@ -286,7 +286,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   action-dim-scaled entropy bonus and per-batch Q-spread scale update, and
   its Adam uses eps=1e-5; `NormedLinear` applies dropout before LayerNorm;
   imagined returns are NaN-guarded. `TDMPC2.pi` now returns
-  `(action, info)` with `mean`/`log_prob`/`scaled_entropy`.
+  `(action, info)` with `mean`/`log_prob`/`scaled_entropy`. The conv trunk
+  consumes the shared [-1, 1] frames as the original's [-0.5, 0.5] (it
+  subtracted 0.5 as if they were [0, 1]) and keeps its random-shift
+  augmentation on at eval time, as the original does.
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
   all seven dims (saturating at ±1), so the loader had been slicing three real

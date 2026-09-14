@@ -150,9 +150,10 @@ family-agnostic.
 TD-MPC2 trains no decoder. To visualize what the model imagines, the shared
 decoder probe fits a single-token pixel decoder head (`model/head@decoder=
 transposed_conv`, the project default) *afterwards* on a trained checkpoint:
-encoder latents are detached and
-the encoder stays in eval mode (no shift augmentation), so the probe cannot
-change the representation or the planner — a decoder checkpoint plans exactly
+encoder latents are detached (the
+random-shift augmentation stays on, as in the original, so probe latents come
+from shifted frames exactly like the planner's), so the probe cannot change
+the representation or the planner — a decoder checkpoint plans exactly
 like the checkpoint it was fitted on. The output is a `kind="tdmpc2"`
 checkpoint with a `heads` component and the `heads.decoder` node added to its
 model config; `load_model` rebuilds it with the decoder attached and
