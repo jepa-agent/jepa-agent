@@ -215,17 +215,19 @@ class MetaworldTask:
         u._freeze_rand_vec = True
         u._last_rand_vec = np.asarray(rand_vec, dtype=np.float64)
         u.reset()
-        # 2. recorded arm + object pose
+        # 2. recorded arm + object pose (set_state forwards kinematics)
         u.set_env_state((np.asarray(qpos), np.asarray(qvel)))
         # 3. recorded arm weld target (actions are increments to data.mocap_pos)
         mid = _mocap_id(u)
         d.mocap_pos[mid] = np.asarray(mocap, dtype=np.float64)
         d.mocap_quat[mid] = np.array([1.0, 0.0, 1.0, 0.0])
-        # 4. recorded goal -> _target_pos + the visible goal site, then recompute derived qty
+        # 4. recorded goal, then re-place the visible goal site LAST — exactly as step() does
+        #    (``do_simulation`` then ``_set_pos_site``). mj_forward recomputes site xpos from
+        #    the kinematics, so the override must come *after* the forward or it is clobbered.
         u._target_pos = np.asarray(state[GOAL], dtype=np.float64)
+        mujoco.mj_forward(m, d)
         for name, pos in u._target_site_config:
             d.site(name).xpos = np.asarray(pos, dtype=np.float64)[:3]
-        mujoco.mj_forward(m, d)
 
 
 #: registry name -> task instance, for all 50 MT50 tasks.
