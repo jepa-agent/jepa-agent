@@ -12,55 +12,71 @@ subprocess is fragile, so this env is `SyncVectorAgentEnv` only.
 
 Observation: `{"visual": (H, W, 3) uint8 corner render, "proprio": (4,) hand state}`.
 
-State vector — chosen so `evaluate` is pure-numpy and sim-free regardless of a task's
-`qpos`/`qvel` widths:
+State vector — chosen so `evaluate` is pure-numpy and sim-free, and so `restore`
+reproduces the *recorded scene* (not merely the arm/object pose):
 
 ```
-[ mw_obs (39) | native_success (1) | qpos (nq) | qvel (nv) ]
+[ mw_obs (39) | native_success (1) | mocap_pos (3) | qpos (nq) | qvel (nv) | rand_vec (nr) ]
 ```
 
-Meta-World's 39-D obs is uniform across tasks: end-effector at `obs[0:3]`, the first
-object at `obs[4:7]`, and the task goal at `obs[36:39]`. The eval-relevant head (obs +
-the native success flag) is at fixed positions; the trailing `qpos`/`qvel` are read back
-by `restore` (widths from the live sim, never needed sim-free). `restore` rewrites the
-task goal onto `_target_pos` from `obs[36:39]`, because MuJoCo `set_env_state` restores
-only `qpos`/`qvel` — without the rewrite a restored state would keep the reset's random
-goal draw.
+Ranges are recorded per collection in the manifest's `state_layout`. Meta-World's 39-D
+obs is uniform across tasks: end-effector at `obs[0:3]`, the first object at `obs[4:7]`,
+the task goal at `obs[36:39]`. The eval-relevant head (obs + the native success flag) is
+at fixed positions; everything after it is what `restore` needs:
+
+- **`mocap_pos`** — `data.mocap_pos` of the `mocap` body, the arm's weld target. Actions
+  are *increments* to it, so without restoring it the first action after a restore yanks
+  the arm back toward `hand_init_pos`.
+- **`qpos`/`qvel`** — the recorded pose, restored via `set_env_state` (widths from the
+  live sim, never needed sim-free).
+- **`rand_vec`** — the task-variation's frozen randomization vector. Each MT1 variation
+  positions the *scene bodies* (drawer base, coffee machine, …) and the goal inside
+  `reset_model` from this vector, and `set_env_state` does not touch them. Carrying it
+  lets `restore` re-run the task's own `reset_model` for the exact recorded variation.
+
+`restore` therefore: (1) injects the recorded `rand_vec` and `reset()`s (the per-task
+`reset_model` places the scene bodies + `_target_pos`); (2) `set_env_state((qpos, qvel))`;
+(3) restores `data.mocap_pos`; (4) rewrites `_target_pos` + the visible `goal` site and
+`mj_forward`s so the observation and rendered goal marker are consistent.
 
 ## Success criterion (science constant)
 
-Meta-World's native per-task success is `<object-to-target distance> ≤ threshold`
-(`metaworld/envs/sawyer_*_v3.py`, the `"success": float(<dist> <= X)` line). `eval`
-**transcribes** this as a pure-numpy check on the state:
+The verdict is **Meta-World's own `info["success"]` flag**, carried in the state and read
+back by `eval` as `cur[SUCCESS_IDX] > 0.5` — for all 50 tasks:
 
 ```
-success = ‖obs[4:7] − obs[36:39]‖ ≤ SUCCESS_THRESH[task]
+success = state[39] > 0.5   # the task's own info["success"], carried in the state
 ```
 
-Thresholds are transcribed in `state.py::SUCCESS_THRESH` (e.g. drawer-open 0.03,
-button-press 0.02, pick-place 0.07, reach 0.05). `metrics` reports `obj_to_goal` (that
-distance) and `state_dist` (‖obs − goal_obs‖).
+The flag is written by the collector from the live `info` at each step, and recomputed by
+the wrapper via `evaluate_state` after a `restore` (a restored success state must not read
+back as a failure). `metrics` reports `obj_to_goal` (‖obs[4:7] − obs[36:39]‖) and
+`state_dist` (‖obs − goal_obs‖) as diagnostics only, never as the verdict.
 
-**Bespoke tasks (native-flag fallback).** A handful of tasks judge success by something
-other than that object-to-goal distance — a joint angle (`lever-pull`), a 1-D projection
-(`door-open`), a `TARGET_RADIUS` offset (`drawer-close`), or a composite reward flag
-(`assembly`, `box-close`, `hammer`, `disassemble`; also `basketball`, `dial-turn`,
-`handle-press[-side]`, `handle-pull`, `push`, `stick-pull/push`, `window-open/close`).
-These are absent from `SUCCESS_THRESH`, and `eval` falls back to Meta-World's own
-`info["success"]` flag carried in the state (`obs`-adjacent column) — exact and still
-sim-free. A wrong or missing `SUCCESS_THRESH` key is therefore safe: it degrades to the
-exact native flag, never to a wrong verdict.
+**Why not transcribe distance thresholds.** An earlier version recomputed success as
+`‖obs[4:7] − obs[36:39]‖ ≤ threshold` from a transcribed per-task table. That mis-measures
+~15 of the 50 tasks: `reach`/`reach-wall` judge the hand (`tcp_center`), the button-press
+family / `coffee-button` / `door-lock` / `door-unlock` measure a single axis, `soccer` /
+`coffee-pull` / `coffee-push` / `peg-insert-side` weight the axes (peg-insert also uses
+`pegHead`, not `pegGrasp`), `faucet-open` offsets the object, and `sweep-into` ignores z.
+The native flag is exact for every task and already in the state, so the table was dropped.
 
-`goal_from_init(init)` synthesizes a success state (object placed at the goal, flag set,
-velocities zeroed); `eval(goal_from_init(s), goal_from_init(s)).success` holds for both
-criterion kinds. See `tests/envs/test_metaworld.py::TestSuccessCriterion`.
+Because the verdict is the task's own, the valid plan-time goal sources are **`dset_final`**
+(goal = a demo's final, successful frame) and **`random_state`** (a sampled real state).
+`goal_from_init(init)` synthesizes a target (object placed at the goal, flag set) used as a
+planner target image/latent; the verdict is always read off the *current* state.
+
+Acceptance tests (`tests/envs/test_metaworld.py`, `env`-tier): `restore` an expert
+episode's first state and replay its actions → recorded states and frames track; and for
+every MT50 task, at every step of a scripted rollout, our verdict equals `info["success"]`,
+live and after a restore.
 
 ## Deviations
 
 - **One goal camera** (`corner`), rendered upright (Meta-World's raw camera is
   vertically flipped). Multi-camera / depth belong to the collector, not the env.
-- **Success is transcribed where it is a clean object-to-goal distance; native-flag
-  otherwise** (above). This differs from a full per-task transcription of all 50 bespoke
-  criteria, which several tasks do not reduce to a single distance.
-- `goal_from_init`'s `qpos` is the init's (only the obs head is consistent), matching the
-  ManiSkill convention for goal states.
+- **Success is the native flag**, not a re-derived pure function of `(goal, cur)` positions
+  (above); this matches the ManiSkill convention of carrying the task's own verdict in the
+  state.
+- `goal_from_init`'s tail (mocap/qpos/qvel/rand_vec) is the init's — only the obs head is
+  meaningful for a synthetic goal (it is a target, never restored), matching ManiSkill.

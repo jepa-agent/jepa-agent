@@ -106,18 +106,21 @@ class MetaworldAgentEnv(AgentEnv):
         self.env.set_task(self._tasks[rng.randint(len(self._tasks))])
         self.env.reset()
         mw_obs = self._mw_obs()
-        return self._task.build_state(self.env, mw_obs, 0.0)
+        return self._task.build_state(self.env, mw_obs, self._task.native_success(self.env, mw_obs))
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """A success state of the start's world (object at the task goal)."""
         return self._task.goal_from_init(np.asarray(start_state))
 
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        self.env.set_task(self._tasks[int(seed) % len(self._tasks)])
-        self.env.reset()
+        # ``restore`` reproduces the recorded scene (task variation, goal, mocap) from the
+        # state itself, so ``seed`` is unused here (kept for the AgentEnv contract). Success
+        # is recomputed via the task's native criterion (a restored success state must not
+        # read back as a failure).
         self._task.restore(self.env, np.asarray(state))
         mw_obs = self._mw_obs()
-        return self._obs_dict(mw_obs), self._task.build_state(self.env, mw_obs, 0.0)
+        success = self._task.native_success(self.env, mw_obs)
+        return self._obs_dict(mw_obs), self._task.build_state(self.env, mw_obs, success)
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         actions = np.asarray(actions, dtype=np.float32)

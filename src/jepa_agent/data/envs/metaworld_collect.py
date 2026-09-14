@@ -72,7 +72,7 @@ def collect(
             sim.reset()
             mw_obs = env._mw_obs()
             frames = [env._frame()]
-            states = [env._task.build_state(sim, mw_obs, 0.0)]
+            states = [env._task.build_state(sim, mw_obs, env._task.native_success(sim, mw_obs))]
             proprios = [np.asarray(mw_obs[:4], dtype=np.float32)]
             actions: list[np.ndarray] = []
             succeeded = False
@@ -120,9 +120,9 @@ def collect(
             return torch.from_numpy(arr)
 
         state_dim = states_l[0].shape[1]
-        nq = int(
-            sim.unwrapped.model.nq
-        )  # exact qpos width from the sim (qvel = state_dim-STATE_HEAD-nq)
+        # exact qpos/qvel widths from the sim; rand_vec is the remaining tail
+        nq = int(sim.unwrapped.model.nq)
+        nv = int(sim.unwrapped.model.nv)
         torch.save(pad(states_l, state_dim), out / "states.pth")
         torch.save(pad(proprios_l, 4), out / "proprios.pth")
         torch.save(pad(actions_l, env.action_dim), out / "actions.pth")
@@ -146,8 +146,10 @@ def collect(
             "state_layout": {
                 "obs": [0, OBS_DIM],
                 "success": [SUCCESS_IDX, SUCCESS_IDX + 1],
+                "mocap": [SUCCESS_IDX + 1, STATE_HEAD],
                 "qpos": [STATE_HEAD, STATE_HEAD + nq],
-                "qvel": [STATE_HEAD + nq, state_dim],
+                "qvel": [STATE_HEAD + nq, STATE_HEAD + nq + nv],
+                "rand_vec": [STATE_HEAD + nq + nv, state_dim],
             },
             "frame": {
                 "height": image_size,

@@ -10,8 +10,9 @@ recording the conventions (mirrors ``data/envs/maniskill.py``)::
     seq_lengths.pth    (E,) int, real per-episode lengths
     obses/episode_XXX.pth  (T, H, W, 3) uint8
 
-State layout is the env's (``obs(39) | native_success(1) | qpos | qvel``); ``S`` is fixed
-within a task's collection. Actions/proprios are normalized (stats over unpadded frames);
+State layout is the env's (``obs(39) | native_success(1) | mocap(3) | qpos | qvel |
+rand_vec``, ranges recorded in the manifest's ``state_layout``); ``S`` is fixed within a
+task's collection. Actions/proprios are normalized (stats over unpadded frames);
 states stay raw (the planner compares raw states). Windows are sliced lazily per episode so
 the GPU is not starved decoding whole trajectories (``TrajSlicerDataset`` contract).
 """

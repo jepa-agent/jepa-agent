@@ -8,23 +8,38 @@ all of them — no per-task subclasses. It carries the four task operations the
 pure numpy), ``build_state``/``restore`` (touch the MuJoCo sim), and ``goal_from_init``
 (a success state). :data:`TASKS` maps each registry name to an instance.
 
-State vector (chosen so ``eval`` is pure-numpy and sim-free, independent of a task's
-per-task ``qpos``/``qvel`` widths)::
+State vector — chosen so ``eval`` is pure-numpy and sim-free, and so ``restore``
+reproduces the *recorded* scene exactly (not merely the arm/object pose)::
 
-    [ mw_obs (39) | native_success (1) | qpos (nq) | qvel (nv) ]
+    [ mw_obs (39) | native_success (1) | mocap_pos (3) | qpos (nq) | qvel (nv) | rand_vec (nr) ]
 
-The eval-relevant head (obs + success flag) is at fixed positions; the trailing
-``qpos``/``qvel`` are read back by ``restore`` (their widths come from the live sim, so
-they are never needed sim-free). ``mw_obs`` carries the task goal (``obs[36:39]``), which
-``restore`` rewrites onto ``_target_pos`` (``set_env_state`` restores only qpos/qvel).
+Why each block:
 
-Success (a science constant, see ``docs/envs/metaworld.md``). Meta-World's per-task
-criterion is ``<object-to-target distance> <= threshold``; the thresholds transcribed in
-:data:`SUCCESS_THRESH` (from ``metaworld/envs/sawyer_*_v3.py``) let ``eval`` recompute
-success as ``||obs[4:7] - obs[36:39]|| <= threshold``, pure numpy. A handful of tasks use
-a bespoke criterion not reducible to that object-to-goal distance (angular error, a
-1-D projection, a composite flag); those are omitted from the table and ``eval`` falls
-back to the native ``info["success"]`` flag carried in the state — exact, still sim-free.
+* ``mw_obs`` — the 39-dim observation, including the task goal (``obs[36:39]``). ``eval``
+  reads this head and nothing else, so success/metrics run in dataloader workers with no
+  simulator.
+* ``native_success`` — Meta-World's own per-task ``info["success"]`` flag (0/1). ``eval``'s
+  verdict *is* this flag for all 50 tasks (see below).
+* ``mocap_pos`` — ``data.mocap_pos`` for the ``mocap`` body: the arm's weld target. Actions
+  are increments to it, so without restoring it the first action after a restore yanks the
+  arm back toward ``hand_init_pos``.
+* ``qpos``/``qvel`` — the recorded pose, restored via ``set_env_state`` (which touches only
+  qpos/qvel). Widths come from the live sim, so they are never needed sim-free.
+* ``rand_vec`` — the task-variation's frozen randomization vector. Each of MT1's 50
+  variations positions the *scene bodies* (drawer base, coffee machine, ...) and the goal
+  in ``reset_model`` from this vector; ``set_env_state`` does not touch them. Carrying it
+  lets ``restore`` re-run the task's own ``reset_model`` for the exact recorded variation.
+
+Success (a science constant, see ``docs/envs/metaworld.md``): the verdict is Meta-World's
+own ``info["success"]``, carried in the state and read back by ``eval`` as
+``cur[SUCCESS_IDX] > 0.5`` — exact for all 50 tasks and sim-free. (An earlier version
+transcribed per-task object-to-goal distance thresholds; that mis-measured ~15 tasks that
+judge the hand, a single axis, a weighted distance, or an offset object, so the transcribed
+table was dropped in favor of the native flag, which every task computes itself.) The flag
+is written by the collector from the live ``info`` at each step, and recomputed by the
+wrapper via ``evaluate_state`` after a restore; because the verdict is the task's own,
+``dset_final`` (goal = a demo's final, successful frame) and ``random_state`` are the valid
+plan-time goal sources.
 """
 
 from typing import Any
@@ -33,56 +48,14 @@ import numpy as np
 
 from jepa_agent.envs.core import EvalResult
 
-# -- state layout (fixed head; qpos/qvel widths are per-task, read via the sim) --------
+# -- state layout (fixed head; qpos/qvel/rand_vec widths are per-task, read via the sim) --
 OBS_DIM = 39
 SUCCESS_IDX = OBS_DIM  # native success flag sits right after the obs block
-STATE_HEAD = OBS_DIM + 1  # qpos begins here
+MOCAP = slice(OBS_DIM + 1, OBS_DIM + 4)  # data.mocap_pos (arm weld target), xyz
+STATE_HEAD = OBS_DIM + 4  # qpos begins here (after obs | success | mocap)
 HAND = slice(0, 3)  # end-effector xyz
 OBJ = slice(4, 7)  # first object xyz (Meta-World's uniform obs layout)
 GOAL = slice(36, 39)  # task goal / _target_pos
-
-# -- transcribed per-task success thresholds (object-to-goal distance <= X) ------------
-# Harvested from metaworld/envs/sawyer_*_v3.py ``"success": float(<dist> <= X)``. Tasks
-# whose native success is NOT a plain object-to-goal distance (assembly, basketball,
-# box-close, dial-turn, disassemble, door-open, drawer-close, hammer, handle-press[-side],
-# handle-pull, lever-pull, push, stick-pull/push, window-open/close) are intentionally
-# absent: ``eval`` uses the carried native flag for them. A wrong/missing key here is safe
-# — it degrades to the exact native flag, never to a wrong verdict.
-SUCCESS_THRESH: dict[str, float] = {
-    "bin-picking-v3": 0.05,
-    "button-press-topdown-v3": 0.024,
-    "button-press-topdown-wall-v3": 0.024,
-    "button-press-v3": 0.02,
-    "button-press-wall-v3": 0.03,
-    "coffee-button-v3": 0.02,
-    "coffee-pull-v3": 0.07,
-    "coffee-push-v3": 0.07,
-    "door-close-v3": 0.08,
-    "door-lock-v3": 0.02,
-    "door-unlock-v3": 0.02,
-    "drawer-open-v3": 0.03,
-    "faucet-close-v3": 0.07,
-    "faucet-open-v3": 0.07,
-    "hand-insert-v3": 0.05,
-    "handle-pull-side-v3": 0.08,
-    "peg-insert-side-v3": 0.02,
-    "peg-unplug-side-v3": 0.07,
-    "pick-out-of-hole-v3": 0.07,
-    "pick-place-v3": 0.07,
-    "pick-place-wall-v3": 0.07,
-    "plate-slide-back-side-v3": 0.07,
-    "plate-slide-back-v3": 0.07,
-    "plate-slide-side-v3": 0.07,
-    "plate-slide-v3": 0.07,
-    "push-back-v3": 0.07,
-    "push-wall-v3": 0.07,
-    "reach-v3": 0.05,
-    "reach-wall-v3": 0.05,
-    "shelf-place-v3": 0.07,
-    "soccer-v3": 0.07,
-    "sweep-into-v3": 0.05,
-    "sweep-v3": 0.05,
-}
 
 # All 50 v3 tasks (metaworld.env_dict ALL_V3_ENVIRONMENTS keys).
 MT50_TASKS: tuple[str, ...] = (
@@ -144,72 +117,115 @@ def slug(task_name: str) -> str:
     return "metaworld_" + task_name.removesuffix("-v3").replace("-", "_")
 
 
+def _mocap_id(unwrapped: Any) -> int:
+    """Index of the ``mocap`` body in ``data.mocap_pos`` (Sawyer has exactly one)."""
+    return int(unwrapped.model.body_mocapid[unwrapped.data.body("mocap").id])
+
+
 class MetaworldTask:
     """One Meta-World MT50 task: success criterion + state I/O over the uniform obs.
 
     ``eval``/``goal_from_init`` are pure numpy (run in dataloader workers, no sim);
-    ``build_state``/``restore`` touch the MuJoCo sim passed in as ``base``.
+    ``build_state``/``restore``/``native_success`` touch the MuJoCo sim passed in as
+    ``base`` (the Meta-World Sawyer env).
     """
 
     def __init__(self, task_name: str) -> None:
         if task_name not in MT50_TASKS:
             raise ValueError(f"Unknown Meta-World task '{task_name}'. Known: {MT50_TASKS}")
         self.task_name = task_name
-        #: transcribed object-to-goal threshold, or ``None`` -> use the native flag.
-        self.success_thresh: float | None = SUCCESS_THRESH.get(task_name)
 
     # -- success (pure numpy, sim-free) ------------------------------------------------
 
     def eval(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
-        """Judge ``cur_state`` against ``goal_state`` (both full state vectors)."""
+        """Judge ``cur_state`` against ``goal_state``. The verdict is Meta-World's own
+        native ``info["success"]`` flag, carried in ``cur_state`` (exact for all 50 tasks);
+        ``obj_to_goal``/``state_dist`` are reported as diagnostics only, not the verdict."""
         cur = np.asarray(cur_state, dtype=np.float64)
         goal = np.asarray(goal_state, dtype=np.float64)
+        success = bool(cur[SUCCESS_IDX] > 0.5)
         obj_to_goal = float(np.linalg.norm(cur[OBJ] - cur[GOAL]))
-        if self.success_thresh is not None:
-            success = obj_to_goal <= self.success_thresh
-        else:  # bespoke criterion: read Meta-World's own carried success flag
-            success = bool(cur[SUCCESS_IDX] > 0.5)
         state_dist = float(np.linalg.norm(cur[:OBS_DIM] - goal[:OBS_DIM]))
         return EvalResult(
             success=success, metrics={"obj_to_goal": obj_to_goal, "state_dist": state_dist}
         )
 
     def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
-        """A success state derived from ``init_state``: the object placed at the task
-        goal, the native success flag set, velocities zeroed. Consistent only in the
-        obs-head blocks ``eval`` reads (qpos is left as the init's)."""
+        """A success state derived from ``init_state``: the object placed at the task goal
+        and the native success flag set. Only the obs head is meaningful (``eval`` reads it +
+        the flag; a synthetic goal is a target image/latent, never restored), so the
+        ``mocap``/``qpos``/``qvel``/``rand_vec`` tail is carried over from ``init_state``."""
         goal = np.asarray(init_state, dtype=np.float64).copy()
         goal[OBJ] = goal[GOAL]  # object at its target
-        goal[SUCCESS_IDX] = 1.0  # native-flag tasks: mark success
-        goal[STATE_HEAD:] = 0.0  # zero qpos/qvel tail is wrong for qpos, but only the
-        # obs head is read by eval; restore of a synthetic goal is not used at plan time.
+        goal[SUCCESS_IDX] = 1.0  # mark success (the verdict is read off the *cur* state)
         return goal
 
     # -- state I/O (touch the sim; ``base`` is the Meta-World Sawyer env) ---------------
 
+    def native_success(self, base: Any, mw_obs: np.ndarray) -> float:
+        """Meta-World's own ``info["success"]`` for the live sim state (action-independent:
+        success is a function of positions, so a zero action reproduces the step's flag)."""
+        u = base.unwrapped
+        zero = np.zeros(int(u.action_space.shape[0]), dtype=np.float32)
+        _, info = u.evaluate_state(np.asarray(mw_obs, dtype=np.float64), zero)
+        return float(info.get("success", 0.0))
+
     def build_state(self, base: Any, mw_obs: np.ndarray, success: float) -> np.ndarray:
-        """Assemble the state vector from the live sim: obs | success | qpos | qvel."""
-        d = base.unwrapped.data
+        """Assemble the state vector from the live sim:
+        obs | success | mocap_pos | qpos | qvel | rand_vec."""
+        u = base.unwrapped
+        d = u.data
+        rand_vec = np.asarray(u._last_rand_vec, dtype=np.float64).ravel()
         return np.concatenate(
             [
                 np.asarray(mw_obs, dtype=np.float64).ravel(),
                 np.asarray([success], dtype=np.float64),
+                np.asarray(d.mocap_pos[_mocap_id(u)], dtype=np.float64).ravel(),
                 np.asarray(d.qpos, dtype=np.float64).ravel(),
                 np.asarray(d.qvel, dtype=np.float64).ravel(),
+                rand_vec,
             ]
         )
 
     def restore(self, base: Any, state: np.ndarray) -> None:
-        """Write a state vector back: qpos/qvel via ``set_env_state``, then rewrite the
-        task goal (``_target_pos``) from the carried obs goal slice (``set_env_state``
-        restores only qpos/qvel, so the goal would otherwise keep this reset's draw)."""
+        """Reproduce the recorded *scene*, not just the arm/object pose. Re-run the task's
+        own ``reset_model`` for the recorded variation (positions scene bodies + the goal),
+        then restore the pose, the arm's mocap target, and the goal site.
+
+        1. inject the recorded ``rand_vec`` and freeze it, then ``reset()`` — the per-task
+           ``reset_model`` places the scene bodies and ``_target_pos`` from that vector;
+        2. ``set_env_state((qpos, qvel))`` — the recorded arm + object pose;
+        3. restore ``data.mocap_pos`` — else the first action increments from ``hand_init_pos``
+           and yanks the arm home;
+        4. rewrite ``_target_pos`` + the ``goal`` site from the recorded goal, then
+           ``mj_forward`` so the observation and the rendered goal marker are consistent.
+        """
+        import mujoco
+
         state = np.asarray(state, dtype=np.float64)
-        m = base.unwrapped.model
+        u = base.unwrapped
+        m, d = u.model, u.data
         nq, nv = int(m.nq), int(m.nv)
+        mocap = state[MOCAP]
         qpos = state[STATE_HEAD : STATE_HEAD + nq]
         qvel = state[STATE_HEAD + nq : STATE_HEAD + nq + nv]
-        base.unwrapped.set_env_state((np.asarray(qpos), np.asarray(qvel)))
-        base.unwrapped._target_pos = np.asarray(state[GOAL], dtype=np.float64)
+        rand_vec = state[STATE_HEAD + nq + nv :]
+
+        # 1. recorded task variation -> scene bodies + _target_pos via the task's reset_model
+        u._freeze_rand_vec = True
+        u._last_rand_vec = np.asarray(rand_vec, dtype=np.float64)
+        u.reset()
+        # 2. recorded arm + object pose
+        u.set_env_state((np.asarray(qpos), np.asarray(qvel)))
+        # 3. recorded arm weld target (actions are increments to data.mocap_pos)
+        mid = _mocap_id(u)
+        d.mocap_pos[mid] = np.asarray(mocap, dtype=np.float64)
+        d.mocap_quat[mid] = np.array([1.0, 0.0, 1.0, 0.0])
+        # 4. recorded goal -> _target_pos + the visible goal site, then recompute derived qty
+        u._target_pos = np.asarray(state[GOAL], dtype=np.float64)
+        for name, pos in u._target_site_config:
+            d.site(name).xpos = np.asarray(pos, dtype=np.float64)[:3]
+        mujoco.mj_forward(m, d)
 
 
 #: registry name -> task instance, for all 50 MT50 tasks.

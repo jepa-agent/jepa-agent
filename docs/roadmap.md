@@ -28,10 +28,12 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       3.0.1 / mmbench2 and verified by a bitwise expert-replay test;
       docs/envs/maniskill.md]
 - [x] Port Meta-World MT50 (all 50 v3 tasks) as evaluation envs on the `AgentEnv`
-      contract; one `MetaworldTask` over the uniform obs, success transcribed
-      (object-to-goal distance ≤ threshold) with a native-flag fallback for bespoke
-      tasks; `[envs-metaworld]` extra; docs/envs/metaworld.md. Data collector +
-      dataset loader (toward the shared collection layout) is the follow-up.
+      contract; one `MetaworldTask` over the uniform obs, success = the task's own
+      native `info["success"]` flag carried in the state; `[envs-metaworld]` extra;
+      docs/envs/metaworld.md. Data collector (`data/envs/metaworld_collect.py`,
+      sim-backed scripted-oracle) and sim-free loader (`data/envs/metaworld.py`) are
+      included, split like ManiSkill; migrating them onto the shared collection layout
+      (`data/collection.py`, #35) is the follow-up.
 - [x] Replace the vendored tianshou vector env (~1k LOC) with
       `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
