@@ -779,11 +779,32 @@ class RopeScene:
             np.array([end_xy[0], end_xy[1], hover_z]),
         ]
 
-        step_len = max(cfg.eef_speed * cfg.frame_dt, 1e-6)
+        # Where the rope is right now. Sampled once: it is exact until the tool
+        # first touches the rope, and afterwards the tool pushes the rope *ahead*
+        # of itself, so these stale positions sit at or behind the tool and the
+        # gate below only ever errs towards the slow speed.
+        cloud = rope_state_mod.positions(self.rope_state())
+
+        near_step = max(cfg.eef_speed * cfg.frame_dt, 1e-6)
+        far_step = max(cfg.travel_speed * cfg.frame_dt, near_step)
         for begin, finish in itertools.pairwise(waypoints):
-            steps = max(1, math.ceil(float(np.linalg.norm(finish - begin)) / step_len))
-            for i in range(1, steps + 1):
-                self._set_target(begin + (finish - begin) * (i / steps), orientation)
+            span = finish - begin
+            length = float(np.linalg.norm(span))
+            if length < 1e-9:
+                continue
+            direction = span / length
+            travelled = 0.0
+            while travelled < length - 1e-12:
+                # Contact physics only cares about tool speed where there IS
+                # contact; everywhere else the frames are spent moving an arm
+                # through empty air at 4 mm a frame. Step by the tool's distance
+                # to the rope, so the sweep is resolved exactly as before and the
+                # travel, descent and lift are not.
+                gap = float(np.linalg.norm(cloud - (begin + direction * travelled), axis=1).min())
+                travelled = min(
+                    travelled + (near_step if gap <= cfg.contact_gate else far_step), length
+                )
+                self._set_target(begin + direction * travelled, orientation)
                 self._step_frame()
                 if on_frame is not None:
                     on_frame()

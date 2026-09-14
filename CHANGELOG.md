@@ -31,6 +31,21 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
   This lifts the roadmap's descoping of the deformable env, which was blocked on
   an unmaintained custom native build.
+
+  **A push costs ~1.9 s** (`xpbd_chain`, RTX 5090), down from ~10.3 s: the
+  default solver budget is now `substeps=8`, `admm_iterations=2`,
+  `xpbd_iterations=8`. ADMM dominates the frame — the rope solver runs inside the
+  coupling loop, so those three numbers multiply — while the arm's MuJoCo
+  iteration counts and the 224² render measure as ~0%. The budget was chosen by
+  scoring configs against the previous default over 5 seeds × 4 pushes from
+  identical starts with identical actions: the new default lands 16 mm away in
+  Chamfer, where a config with 2.4× *more* work than the old default still lands
+  9 mm away, so ~1 cm is this simulation's own resolution and `SUCCESS_CHAMFER_M`
+  is only twice it (`docs/envs/rope.md`, "Cost"). `RopeScene.push` also gained a
+  distance gate (`travel_speed`, `contact_gate`) that can move the tool faster
+  where it is clear of the rope; it is off by default, because the arm's PD
+  tracking cannot follow a faster target and the resulting late contact drove the
+  sim non-finite.
 - `scripts/render_rope_rollout.py`: renders a rollout of random push actions to
   mp4 (with `--rope-model`) as three labelled panels — a wide scene view, the
   env's own 224² observation, and the goal (the env rendered at `state_g`, the

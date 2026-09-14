@@ -219,6 +219,21 @@ class TestConstruction:
         with pytest.raises(TypeError):
             RopeAgentEnv(no_such_knob=1.0)
 
+    def test_travel_speed_is_off_by_default(self):
+        """Equal speeds mean the distance gate changes nothing: the shipped env
+        still resolves every frame of a push at ``eef_speed``."""
+        cfg = RopeSceneConfig()
+        assert cfg.travel_speed == cfg.eef_speed
+
+    def test_contact_gate_must_absorb_a_whole_fast_step(self):
+        """A gate the tool can clear in one fast step lets it jump straight into
+        contact without any frame resolved at ``eef_speed`` — which is how a fast
+        travel drove the sim non-finite."""
+        cfg = RopeSceneConfig()
+        one_step = 2.0 * cfg.frame_dt
+        with pytest.raises(ValueError, match="contact_gate"):
+            RopeAgentEnv(travel_speed=2.0, contact_gate=one_step)
+
     def test_action_bounds_match_the_workspace(self):
         env = RopeAgentEnv()
         np.testing.assert_allclose(

@@ -40,7 +40,7 @@ share one state layout, metric and action space; sim tests run against both.
 | rope DOF | **14** = 3 (root x, y, yaw) + 11 hinges | 44 |
 | motion | strictly planar — no lift, flip or twist | full 3-D |
 | bending | `chain_bend_stiffness`, `chain_joint_friction`, hard `chain_bend_limit` | `cable_bend_stiffness` |
-| cost | ~11.8 s/push | ~11.6 s/push |
+| cost | ~1.9 s/push | ~2.8 s/push |
 
 The chain is the default because the task is planar: out-of-plane freedom
 represents nothing it can express, and revolute joints expose real bending
@@ -127,7 +127,50 @@ bent goals come from the task sources that replay recorded trajectories.
   frames — so a world model sees some dynamics no action explains.
 - `step` raises on a non-finite state rather than returning NaNs.
 - `substeps` must stay even (CUDA graph capture swaps the state buffer per
-  substep). Halving it to 8 roughly halves cost with comparable results.
+  substep).
+- **The sim is not bit-reproducible.** XPBD and ADMM accumulate contact with
+  atomics, so two identical runs differ — by 0.6 mm of Chamfer after one push.
+  Small, but it means a marginally-stable setting fails *stochastically*: a
+  configuration that survives one 20-push run can go non-finite on the next.
+
+## Cost
+
+One push costs **~1.9 s** (`xpbd_chain`, RTX 5090, ~213 frames at ~9 ms). Where
+it goes, and what is worth touching:
+
+| | |
+|---|---|
+| **`admm_iterations`** | the dominant cost. The rope solver runs *inside* the coupling loop, so frame ≈ `substeps × admm_iterations × (xpbd_iterations × 19µs + 0.25ms)` — all three multiply |
+| `substeps` | exactly linear |
+| CUDA graph capture | already a **12.5×** win; `use_cuda_graph=False` costs 595 ms/frame instead of 48 |
+| rendering | **free** — 0.65 ms per 224×224 frame, 0.03% of a push. Do not bother disabling it |
+| the arm | **free** — `mujoco_iterations` 12→4 and `mujoco_ls_iterations` 50→5 both measure as 0% |
+| `ik_iterations` | 1.6%, not worth touching |
+
+Cost is also **flat in `rope_segments`** — 12, 24, 48 and 96 bodies all cost the
+same per frame. The GPU is idle; this is kernel *dispatch* cost on 12-element
+arrays. The consequence is that batching environments into one Newton model
+(`ModelBuilder.replicate`, `IKSolver(n_problems=N)`) should cost close to nothing
+per extra environment, and is the right way to scale this env up.
+
+See `admm_iterations` in `config.py` for the measured speed/fidelity table. The
+short version: a config with **2.4× more** solver work than the default still
+lands 9 mm away, so ~1 cm is this sim's own resolution and `SUCCESS_CHAMFER_M` is
+only twice it. Those numbers size the trade-off; they do not certify the dynamics
+*distribution*, so re-check across many more seeds before collecting a dataset at
+a cheaper budget.
+
+### Tool speed, and why it is not a free win
+
+`travel_speed` / `contact_gate` exist to skip the empty air: ~83% of a push's
+frames have the tool nowhere near the rope, moving at 4.2 mm/frame, and raising
+the speed only there cuts frames 2.3×. It is **off by default** (`travel_speed ==
+eef_speed`), because the arm cannot track a faster target — its PD lag is
+~0.18 s × speed, so at 1 m/s the tool trails by 17 cm, then catches up and
+strikes the rope at several times the intended contact speed. That went
+non-finite on 2 of 3 identical runs. Making this usable needs the tool re-synced
+to its commanded target before the gate is crossed (`tool_tip()` costs 0.06 ms,
+so a per-frame check is affordable), not merely a lower number.
 
 ## Rendering a rollout
 

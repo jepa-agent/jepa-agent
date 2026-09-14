@@ -178,9 +178,40 @@ class RopeSceneConfig:
 
     # -- control ------------------------------------------------------------
     fps: int = 60
-    substeps: int = 16
+    substeps: int = 8
+    """Solver substeps per rendered frame; must stay even, because CUDA graph
+    capture swaps the state double-buffer once per substep.
+
+    Frame cost is exactly linear in this. See :attr:`admm_iterations` for the
+    measured trade that set it and the two solver-iteration counts.
+    """
     eef_speed: float = 0.25
-    """Tool-tip speed [m/s] along the push waypoints."""
+    """Tool-tip speed [m/s] while the tool is within :attr:`contact_gate` of the rope."""
+    travel_speed: float = 0.25
+    """Tool-tip speed [m/s] while the tool is further than :attr:`contact_gate`
+    from the rope. Defaults to :attr:`eef_speed`, i.e. off.
+
+    A push spends ~83% of its frames moving the arm through empty air — across the
+    table to the start point, down, and back up — where no contact exists and tool
+    speed therefore cannot affect the rope. At ``eef_speed`` that is 4.2 mm of
+    travel per simulated frame, so covering the clear stretches faster is worth
+    2.3x the frames of a push (measured: 224 -> 98).
+
+    It is off by default because the arm cannot cash the cheque. Its PD tracking
+    lags a commanded target by ~0.18 s x speed, so at 1.0 m/s the tool trails by
+    up to 17 cm; the target then crosses the gate and slows while the real tool,
+    still far behind and carrying speed, catches up and strikes the rope at
+    several times the intended contact speed. That drove the sim non-finite
+    reproducibly. Raising this needs the tool re-synced to the target before the
+    gate is crossed, not just a smaller number (docs/envs/rope.md).
+    """
+    contact_gate: float = 0.06
+    """Tool-to-rope distance [m] below which the tool moves at :attr:`eef_speed`.
+
+    Contact begins at ``tool_radius + rope_radius`` (16 mm); the gate must clear
+    that by more than one fast step, so the tool can never jump from 'clear'
+    straight into contact — :meth:`__post_init__` enforces it.
+    """
     hover_height: float = 0.12
     """Tip height [m] above the table when travelling between pushes."""
     push_height: float = 0.005
@@ -192,10 +223,43 @@ class RopeSceneConfig:
 
     # -- solvers ------------------------------------------------------------
     vbd_iterations: int = 8
-    xpbd_iterations: int = 16
+    xpbd_iterations: int = 8
     xpbd_joint_linear_relaxation: float = 0.9
     xpbd_joint_angular_relaxation: float = 0.5
-    admm_iterations: int = 5
+    admm_iterations: int = 2
+    """ADMM coupling iterations per substep — **the dominant cost in this env**.
+
+    A frame costs about ``substeps * admm_iterations * (xpbd_iterations * 19us +
+    0.25ms)``: the rope solver runs *inside* the coupling loop, so these three
+    numbers multiply. The arm is absent from that formula because it is free —
+    :attr:`mujoco_iterations` and :attr:`mujoco_ls_iterations` measure as 0% of a
+    frame. Rendering is free too, at 0.65 ms per 224x224 frame.
+
+    Measured over 5 seeds x 4 pushes from identical starts with identical
+    actions, scored as median Chamfer after one push against the old
+    16/5/16 default (substeps/admm/xpbd):
+
+    | substeps/admm/xpbd | s/push | divergence |
+    |---|---|---|
+    | 32/8/16 (2.4x MORE work) | 32.4 | 0.0091 |
+    | 16/5/16 (the old default) | 10.26 | reference |
+    | **8/2/8 (default)** | **1.91** | 0.0161 |
+    | 8/1/8 | 1.21 | 0.0180 |
+
+    Read the first row first: spending 2.4x more than the old default still moves
+    the rope 9 mm, so ~1 cm is this simulation's own resolution and
+    ``SUCCESS_CHAMFER_M`` is only twice it. Every cheaper setting then lands on a
+    10-18 mm plateau — leaving the old trajectory costs ~1.5 cm and going further
+    costs almost nothing more, because the differences concentrate in pushes
+    whose contact is a bifurcation under any perturbation. Run-to-run noise is
+    0.6 mm: the solvers accumulate with atomics, so reruns are not bit-identical.
+
+    8/1/8 is 1.6x faster again at no measured cost. It is not the default only
+    because one ADMM pass leaves no convergence margin for contact states that
+    20 pushes never visited. And these numbers size the speed/fidelity trade —
+    they do not certify the dynamics *distribution*, so re-check across many more
+    seeds before collecting a dataset at a cheaper budget (docs/envs/rope.md).
+    """
     admm_rho: float = 200.0
     """ADMM penalty parameter."""
     admm_gamma: float = 0.001
@@ -240,6 +304,17 @@ class RopeSceneConfig:
         if self.rope_model not in ROPE_MODELS:
             raise ValueError(
                 f"unknown rope_model {self.rope_model!r}; expected one of {ROPE_MODELS}"
+            )
+        # The gate has to absorb a whole fast step and still leave the tool clear
+        # of the rope, or a push could cross from 'clear' into contact in one
+        # 17 mm jump — which is exactly the physics the gate exists to protect.
+        contact_at = self.tool_radius + self.rope_radius
+        reach = self.travel_speed * self.frame_dt + contact_at
+        if self.contact_gate <= reach:
+            raise ValueError(
+                f"contact_gate={self.contact_gate} must exceed travel_speed * frame_dt + "
+                f"tool_radius + rope_radius = {reach:.4f}, or the tool can enter contact "
+                "in a single fast step"
             )
 
     @property
