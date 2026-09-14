@@ -401,5 +401,41 @@ def test_v1_tdmpc2_checkpoint_upgrades_on_load(tmp_path):
     assert ckpt.config.heads.decoder._target_ == TDMPC2_DECODER["_target_"]
     assert "decoder" not in ckpt.config
     assert "heads" in ckpt.state_dicts and "decoder" not in ckpt.state_dicts
-    for p, q in zip(model.parameters(), loaded.parameters(), strict=True):
-        assert torch.equal(p, q)
+    # every weight survives the key remap; the first conv is folded for the v3 pixel range
+    folded = {"encoder.trunk.conv.0.weight", "encoder.trunk.conv.0.bias"}
+    for (name, p), (_, q) in zip(model.named_parameters(), loaded.named_parameters(), strict=True):
+        assert (name in folded) or torch.equal(p, q), name
+
+
+def test_v2_tdmpc2_checkpoint_folds_the_pixel_range_change(tmp_path):
+    """A v2 tdmpc2 trunk was trained on ``x - 0.5`` of the [-1, 1] frames; v3
+    trunks compute ``0.5 * x``. The upgrade folds the difference into the first
+    conv, so the loaded trunk reproduces the old features exactly, and drops the
+    encoder's optimizer moments (they belong to the old parametrization)."""
+    from jepa_agent.models.tdmpc2 import TDMPC2, ConvTrunk, build_tdmpc2
+
+    torch.manual_seed(0)
+    cfg = OmegaConf.create(TDMPC2_CONFIG)
+    model = build_tdmpc2(cfg, action_dim=4, proprio_dim=2)
+    optimizers = {
+        "encoder": torch.optim.Adam(model.encoder.parameters()),
+        "predictor": torch.optim.Adam(model.predictor.parameters()),
+    }
+    path = tmp_path / "tdmpc2_v2.pt"
+    save_checkpoint(
+        path, model, config=cfg, action_dim=4, proprio_dim=2, optimizers=optimizers, kind="tdmpc2"
+    )
+    payload = torch.load(path, weights_only=True)
+    payload["format_version"] = 2
+    torch.save(payload, path)
+
+    loaded, ckpt = load_model(path)
+    assert isinstance(loaded, TDMPC2)
+    old_trunk, new_trunk = model.encoder.trunk, loaded.encoder.trunk
+    assert isinstance(old_trunk, ConvTrunk) and isinstance(new_trunk, ConvTrunk)
+    frames = torch.rand(2, 3, 64, 64) * 2 - 1  # the shared transform's range
+    old_features = old_trunk.conv(frames - 0.5)
+    new_features = new_trunk.conv(frames * 0.5)
+    assert torch.allclose(old_features, new_features, atol=1e-5)
+    assert ckpt.optim_state_dicts is not None
+    assert set(ckpt.optim_state_dicts) == {"predictor"}

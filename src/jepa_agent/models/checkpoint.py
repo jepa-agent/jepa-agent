@@ -15,6 +15,9 @@ a top-level ``decoder``, ``conditioning``/``target``/``regularizers`` config
 nodes) are upgraded on load: weights are shape-identical, so the upgrade is a
 key remap plus a config rewrite (:func:`upgrade_v1`); a v1 ``tdmpc2``
 checkpoint moves its decoder probe under ``heads`` (:func:`upgrade_v1_tdmpc2`).
+A v2 ``tdmpc2`` checkpoint folds the conv trunk's input-range change into its
+first conv (:func:`upgrade_v2`, an exact identity), so trained models plan as
+before.
 """
 
 import logging
@@ -34,7 +37,7 @@ from jepa_agent.models.tdmpc2 import build_tdmpc2
 
 log = logging.getLogger(__name__)
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 
 #: The run directory's resume point: the trainers write it next to every epoch checkpoint.
 LATEST_CKPT = "checkpoints/model_latest.pt"
@@ -102,7 +105,7 @@ def save_checkpoint(
     meta: dict[str, Any] | None = None,
     kind: str = "world_model",
 ) -> None:
-    """Write a v2 checkpoint.
+    """Write a checkpoint in the current format.
 
     Args:
         config: the resolved ``model`` config node used to build ``model``.
@@ -136,7 +139,12 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
     if version == 1:
         log.info("Upgrading format v1 checkpoint %s", path)
         payload = upgrade_v1(payload)
-    elif version != FORMAT_VERSION:
+        version = 2
+    if version == 2:
+        log.info("Upgrading format v2 checkpoint %s", path)
+        payload = upgrade_v2(payload)
+        version = 3
+    if version != FORMAT_VERSION:
         raise ValueError(
             f"Unsupported checkpoint format_version={version!r} (expected {FORMAT_VERSION})"
         )
@@ -420,7 +428,7 @@ def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
         }
     return {
         **payload,
-        "format_version": FORMAT_VERSION,
+        "format_version": 2,
         "config_yaml": OmegaConf.to_yaml(OmegaConf.create(new_cfg)),
         "state_dicts": new_state,
         "optim_state_dicts": optim,
@@ -503,7 +511,42 @@ def upgrade_v1_tdmpc2(payload: dict[str, Any]) -> dict[str, Any]:
         state["heads"] = {"decoder." + k: v for k, v in state.pop("decoder").items()}
     return {
         **payload,
-        "format_version": FORMAT_VERSION,
+        "format_version": 2,
         "config_yaml": OmegaConf.to_yaml(OmegaConf.create(cfg)),
         "state_dicts": state,
+    }
+
+
+# -- format v2 upgrade --------------------------------------------------------
+
+_CONV1_WEIGHT, _CONV1_BIAS = "trunk.conv.0.weight", "trunk.conv.0.bias"
+
+
+def upgrade_v2(payload: dict[str, Any]) -> dict[str, Any]:
+    """A v2 payload -> the equivalent v3 payload.
+
+    v3 changes one thing: the TD-MPC2 conv trunk feeds its convs the original's
+    [-0.5, 0.5] (``0.5 * x`` on the shared [-1, 1] frames) instead of ``x - 0.5``.
+    For a trained trunk that is an affine change of the first conv's input,
+    ``v = 2u - 0.5``, so ``W * v + b == (2W) * u + (b - 0.5 * sum(W))``: the
+    weights fold exactly (that conv has no padding, and the shift window never
+    leaves the replicate-padded frame). The encoder's optimizer state is
+    dropped: its moments belong to the old parametrization. Other kinds and
+    non-conv trunks are unchanged.
+    """
+    state = payload["state_dicts"]
+    optim = payload.get("optim_state_dicts")
+    if payload.get("kind") == "tdmpc2" and _CONV1_WEIGHT in state["encoder"]:
+        enc = dict(state["encoder"])
+        weight, bias = enc[_CONV1_WEIGHT], enc[_CONV1_BIAS]
+        enc[_CONV1_WEIGHT] = 2.0 * weight
+        enc[_CONV1_BIAS] = bias - 0.5 * weight.sum(dim=(1, 2, 3))
+        state = {**state, "encoder": enc}
+        if optim is not None:
+            optim = {name: opt for name, opt in optim.items() if name != "encoder"}
+    return {
+        **payload,
+        "format_version": FORMAT_VERSION,
+        "state_dicts": state,
+        "optim_state_dicts": optim,
     }
