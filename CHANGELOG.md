@@ -20,12 +20,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   raytraced headlessly by Warp (`SensorTiledCamera`), so no GL context is needed
   — they work over SSH and on cluster nodes.
 
-  The rope itself has **two interchangeable models behind a `rope_model` knob**,
+  The rope itself has **three models behind a `rope_model` knob**,
   as Newton's own `example_mujoco_franka_vbd_cable_admm_solver` does:
   `xpbd_chain` (default) is rigid capsule links on hinges off a planar root,
   solved by `SolverXPBD` — **14 rope DOF** (3 root + 11 hinges), strictly
-  in-plane; `vbd_cable` is a Cosserat rod (`newton.Rod`) solved by `SolverVBD`,
-  fully 3-D at 44 DOF. Both discretize the rope into `rope_segments` capsule
+  in-plane; `mujoco_chain` is the same articulation handed to the solver already
+  running the arm, so there is no coupling at all (2.3x faster, 0.83 s/push and
+  0.112 s/env-push batched); `vbd_cable` is a Cosserat rod (`newton.Rod`) solved
+  by `SolverVBD`, fully 3-D at 44 DOF. States share a layout but are **not**
+  interchangeable across models — the orientation half means different things. Both discretize the rope into `rope_segments` capsule
   bodies, so they share one state layout, one metric and one action space, and
   every sim-backed test runs against both.
 

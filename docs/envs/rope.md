@@ -28,24 +28,48 @@ model. `SolverCoupledADMM` resolves
 robot–rope contact from the model's collision pairs, so one coupling path serves
 both rope models (the `CollisionPipeline` is therefore unfiltered).
 
-## Two rope models
+## Rope models
 
-`rope_model` selects the backend. Both are `rope_segments` capsule bodies, so they
-share one state layout, metric and action space; sim tests run against both.
+`rope_model` selects the backend. All three discretize the rope into
+`rope_segments` capsule bodies and share one state *layout*, metric and action
+space — but see the interchange warning below.
 
-| | `xpbd_chain` (default) | `vbd_cable` |
-|---|---|---|
-| structure | rigid links on hinges off a planar root | Cosserat rod (`newton.Rod`) |
-| solver | `SolverXPBD` | `SolverVBD` |
-| rope DOF | **14** = 3 (root x, y, yaw) + 11 hinges | 44 |
-| motion | strictly planar — no lift, flip or twist | full 3-D |
-| bending | `chain_bend_stiffness`, `chain_joint_friction`, hard `chain_bend_limit` | `cable_bend_stiffness` |
-| cost | ~1.9 s/push | ~2.8 s/push |
+| | `mujoco_chain` | `xpbd_chain` (default) | `vbd_cable` |
+|---|---|---|---|
+| structure | rigid links on hinges off a planar root | *(same articulation)* | Cosserat rod (`newton.Rod`) |
+| solver | `SolverMuJoCo`, the same one running the arm | `SolverXPBD` + ADMM coupling | `SolverVBD` + ADMM coupling |
+| rope DOF | 14 = 3 (root x, y, yaw) + 11 hinges | 14 | 44 |
+| motion | strictly planar | strictly planar | full 3-D |
+| s/push | **0.83** | 1.90 | ~1.9 |
+| s/env-push, 16 worlds | **0.112** | 0.243 | — |
 
-The chain is the default because the task is planar: out-of-plane freedom
-represents nothing it can express, and revolute joints expose real bending
-stiffness and a bend-angle cap that a ball joint does not. Reach for the cable
-when bend or twist must be physical, or for a task that lifts the rope.
+`mujoco_chain` hands the rope's articulation to the solver already running the
+arm, so there is **no second solver and no coupling at all**. Profiling put
+almost the entire frame in the ADMM loop with the arm's own MuJoCo solve at 0%
+("Cost" below), so deleting the loop is the whole 2.3x — and it holds batched.
+It is not the default only because it is a different trajectory distribution
+from the `xpbd_chain` the current baselines were measured against: 28 mm median
+divergence after one push from an identical start and action, against a 0.5 mm
+nondeterminism floor. Both are stable over 8-push rollouts and stay exactly
+planar.
+
+The chains are the sensible default over the cable because the task is planar:
+out-of-plane freedom represents nothing it can express, and revolute joints
+expose real bending stiffness and a bend-angle cap that a ball joint does not.
+Reach for the cable when bend or twist must be physical, or for a task that
+lifts the rope.
+
+### States are not interchangeable between models
+
+The layout matches, and the metric reads only positions, but **the orientation
+half means different things**: the rod orients the *body* along the rope
+(`[-0.10, 0.70, 0.10, 0.70]` for a segment), while a chain keeps the body
+axis-aligned and rotates only the *capsule shape* (`[0, 0, 0.13, 0.99]`).
+Restoring a chain-produced state into the cable puts every rod segment ~90° off
+its rest frame, and it leaves the table — measured 4.6 m. The two chains share an
+articulation, so states do transfer between those.
+
+Collect and replay a dataset under one `rope_model`.
 
 ## Units
 

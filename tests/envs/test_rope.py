@@ -198,7 +198,7 @@ class TestConstruction:
 
     def test_default_rope_model_is_the_xpbd_chain(self):
         assert RopeSceneConfig().rope_model == "xpbd_chain"
-        assert set(ROPE_MODELS) == {"xpbd_chain", "vbd_cable"}
+        assert set(ROPE_MODELS) == {"mujoco_chain", "xpbd_chain", "vbd_cable"}
 
     def test_unknown_rope_model_is_rejected(self):
         """Must raise, not fall back: a typo silently giving the other model's
@@ -322,7 +322,8 @@ def test_chain_is_planar_and_low_dof(rope_env):
     dofs = sum(int(dof_start[j + 1] - dof_start[j]) for j in scene.rope_joints)
     kinds = {int(scene.model.joint_type.numpy()[j]) for j in scene.rope_joints}
 
-    if rope_env.scene_config.rope_model == "xpbd_chain":
+    if rope_env.scene_config.rope_model.endswith("_chain"):
+        # Both chains are the same articulation; only the solver differs.
         assert dofs == 14, f"chain should be 3 (planar root) + 11 hinges, got {dofs}"
         assert kinds == {int(newton.JointType.D6), int(newton.JointType.REVOLUTE)}
     else:

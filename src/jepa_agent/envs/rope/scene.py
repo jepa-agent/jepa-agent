@@ -364,8 +364,12 @@ class RopeScene:
         rope_body_start = builder.body_count
         rope_joint_start = builder.joint_count
         rope_shape_start = builder.shape_count
-        emit = {"vbd_cable": self._emit_vbd_cable, "xpbd_chain": self._emit_xpbd_chain}
-        emit[cfg.rope_model](builder)
+        if cfg.rope_model == "vbd_cable":
+            self._emit_vbd_cable(builder)
+        else:
+            # mujoco_chain and xpbd_chain are the same articulated rope; they
+            # differ only in which solver advances it.
+            self._emit_chain(builder)
         self.rope_bodies = list(range(rope_body_start, builder.body_count))
         self.rope_joints = list(range(rope_joint_start, builder.joint_count))
         self.rope_shapes = list(range(rope_shape_start, builder.shape_count))
@@ -426,7 +430,7 @@ class RopeScene:
             label="vbd_cable",
         )
 
-    def _emit_xpbd_chain(self, builder: Any) -> None:
+    def _emit_chain(self, builder: Any) -> None:
         """The rope as rigid capsule links, constrained to the table plane.
 
         14 DOF: a planar root (x, y, yaw) plus one hinge per interior joint. The
@@ -546,7 +550,12 @@ class RopeScene:
         )
 
     def _build_solvers(self) -> None:
-        """MuJoCo for the arm, XPBD or VBD for the rope, ADMM between them.
+        """One solver for everything (``mujoco_chain``), or two and a coupling.
+
+        ``mujoco_chain`` hands the rope's articulation to the same MuJoCo solver
+        that already runs the arm, so there is no second solver and no coupling
+        at all. Profiling put almost the entire frame in the ADMM loop, with the
+        arm's own MuJoCo solve at 0%, so deleting the loop is the lever.
 
         ADMM rather than proxy coupling: it resolves robot-rope contact as real
         rigid contact drawn from the model's own collision pairs, so one coupling
@@ -555,25 +564,18 @@ class RopeScene:
         solver is a deformable one.
         """
         cfg = self.cfg
+        if cfg.rope_model == "mujoco_chain":
+            self.solver: Any = self._mujoco_solver(self.model)
+            self._prepare_contacts()
+            return
+
         rope_entry = "vbd" if cfg.rope_model == "vbd_cable" else "xpbd"
-        self.solver: Any = SolverCoupledADMM(
+        self.solver = SolverCoupledADMM(
             model=self.model,
             entries=[
                 SolverCoupled.Entry(
                     name="mjc",
-                    solver=lambda model: SolverMuJoCo(
-                        model=model,
-                        solver="newton",
-                        integrator="implicitfast",
-                        iterations=cfg.mujoco_iterations,
-                        ls_iterations=cfg.mujoco_ls_iterations,
-                        use_mujoco_contacts=False,
-                        # Constraint and contact budgets are per-model, not
-                        # per-world, so they have to grow with the batch or the
-                        # extra worlds silently run out of rows.
-                        njmax=max(256, 64 * self.world_count),
-                        nconmax=max(64, 16 * self.world_count),
-                    ),
+                    solver=self._mujoco_solver,
                     bodies=self.franka_bodies,
                     joints=self.franka_joints,
                 ),
@@ -595,12 +597,36 @@ class RopeScene:
                 ],
             ),
         )
-        # Unfiltered, unlike the proxy arrangement: ADMM's contact pair reads the
-        # robot-rope pairs out of this pipeline, so filtering it to ground contacts
-        # would leave the rope untouchable.
+        self._prepare_contacts()
+
+    def _mujoco_solver(self, model: Any) -> Any:
+        cfg = self.cfg
+        # Constraint and contact budgets are per-model, not per-world, so they
+        # have to grow with the batch or the extra worlds silently run out of
+        # rows. mujoco_chain puts the rope in this model too, so it needs more.
+        per_world = 64 if cfg.rope_model == "mujoco_chain" else 16
+        return SolverMuJoCo(
+            model=model,
+            solver="newton",
+            integrator="implicitfast",
+            iterations=cfg.mujoco_iterations,
+            ls_iterations=cfg.mujoco_ls_iterations,
+            use_mujoco_contacts=False,
+            njmax=max(1024, 4 * per_world * self.world_count),
+            nconmax=max(256, per_world * self.world_count),
+        )
+
+    def _prepare_contacts(self) -> None:
+        """Build the contact pipeline; only a coupled solver pre-binds it."""
+        # Unfiltered: contact between the tool and the rope has to reach whichever
+        # solver owns the rope, so filtering this to ground contacts would leave
+        # the rope untouchable.
         self.collision_pipeline: Any = newton.CollisionPipeline(self.model)
         self.contacts: Any = self.collision_pipeline.contacts()
-        self.solver.prepare_contacts(self.contacts)
+        if isinstance(self.solver, SolverCoupled):
+            # A plain solver takes contacts at step(); only the coupled one has to
+            # hand them down to its entries up front.
+            self.solver.prepare_contacts(self.contacts)
 
     def _build_ik(self) -> None:
         """IK runs on a Franka-only model so the solver never sees the rope's bodies."""

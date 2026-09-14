@@ -44,8 +44,8 @@ rigid contact from the model's collision pairs rather than through a lagged
 deformable proxy.
 """
 
-ROPE_MODELS = ("xpbd_chain", "vbd_cable")
-"""The two ways this env can model the rope; see :attr:`RopeSceneConfig.rope_model`."""
+ROPE_MODELS = ("mujoco_chain", "xpbd_chain", "vbd_cable")
+"""The ways this env can model the rope; see :attr:`RopeSceneConfig.rope_model`."""
 
 
 @dataclass(frozen=True)
