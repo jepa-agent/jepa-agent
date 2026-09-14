@@ -1,9 +1,10 @@
 """Environment registry: name -> AgentEnv factory, plus gymnasium registration.
 
 ``make_env`` is the single entry point for constructing an evaluation env from a
-name and the env's constructor kwargs. Third-party suites
-(ogbench, metaworld, libero, ...) plug in later as thin adapter wrappers with
-their own factory entries — never vendored code.
+name and the env's constructor kwargs. Third-party suites (ManiSkill, OGBench;
+metaworld, libero, ... to come) plug in as thin adapter wrappers with their own
+factory entries; a variant the upstream suite does not ship is a subclass of its
+env (``maniskill/tasks.py``, ``ogbench/tasks.py``), never a copy of the suite.
 """
 
 from collections.abc import Callable

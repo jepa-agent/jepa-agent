@@ -1,8 +1,9 @@
-"""OGBench point-maze env: pure state-layer tests plus sim-backed env-tier checks.
+"""OGBench envs: pure state-layer tests plus sim-backed env-tier checks.
 
-The 9-dim state layout and success criterion are simulator-free (numpy only), so
-those run everywhere. Sim-backed tests need the ``envs-ogbench`` extra AND an
-EGL-capable node; they skip when either is missing.
+The state layouts and success criteria are simulator-free (numpy only), so those
+run everywhere. Sim-backed tests need the ``envs-ogbench`` extra and a GL backend
+(``MUJOCO_GL=osmesa`` headless, ``egl`` on GPU nodes); they skip when either is
+missing, like the point-maze tests.
 """
 
 import numpy as np
@@ -27,6 +28,8 @@ def make_state(xy, goal):
 
 
 class TestSuccessCriterion:
+    """Science constants — see docs/envs/ogbench.md; change only together with it."""
+
     def test_goal_tol_boundary(self):
         t = og.TASKS[TASK]
         near = make_state([0.9, 0.0], [0.0, 0.0])  # dist 0.9 <= goal_tol 1.0
@@ -47,6 +50,19 @@ class TestSuccessCriterion:
         cur = make_state([3.0, 4.0], [0.0, 0.0])
         goal = make_state([0.0, 0.0], [0.0, 0.0])  # goal-frame agent sits at origin
         assert t.eval(goal, cur).metrics["state_dist"] == pytest.approx(5.0)
+
+    def test_cube_block_distance_boundary(self):
+        t = og.TASKS["ogbench_cube_single"]
+        goal = np.zeros(t.state_dim)
+        goal[og.CUBE_BLOCK_SLICE] = [0.4, 0.0, 0.02]
+        near, far = goal.copy(), goal.copy()
+        near[og.CUBE_BLOCK_SLICE] = [0.4 + 0.039, 0.0, 0.02]
+        far[og.CUBE_BLOCK_SLICE] = [0.4 + 0.041, 0.0, 0.02]
+        assert t.eval(goal, near).success
+        assert not t.eval(goal, far).success
+        assert t.eval(goal, far).metrics["block_dist"] == pytest.approx(0.041)
+        with pytest.raises(NotImplementedError):
+            t.goal_from_init(goal)
 
 
 def test_layout_and_dims():
@@ -74,27 +90,39 @@ def test_all_tasks_registered():
 
 
 # ---------------------------------------------------------------------------
-# Sim-backed tests: env tier, need ogbench + an EGL-capable node.
+# Sim-backed tests: env tier, need ogbench + a GL backend.
 # ---------------------------------------------------------------------------
 
-pytest.importorskip("torch")
+
+def gl_available() -> bool:
+    try:
+        import ogbench  # noqa: F401
+
+        from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
+
+        env = OGBenchAgentEnv(task=TASK, image_size=16)
+        env.sample_random_start_state(0)
+        env.close()
+        return True
+    except Exception:  # anything from a missing extra to no GL context
+        return False
+
+
+needs_gl = pytest.mark.skipif(
+    not gl_available(), reason="ogbench extra or GL backend missing (set MUJOCO_GL=osmesa/egl)"
+)
 
 
 @pytest.fixture(scope="module")
 def maze_env():
-    pytest.importorskip("ogbench", exc_type=ImportError)
     from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
 
     env = OGBenchAgentEnv(task=TASK, image_size=64)
-    try:
-        env.sample_random_start_state(0)
-    except Exception as exc:  # no EGL/GL on this node
-        pytest.skip(f"OGBench renderer unavailable: {exc}")
     yield env
     env.close()
 
 
-@pytest.mark.gpu
+@needs_gl
 @pytest.mark.env
 def test_satisfies_protocol(maze_env):
     from jepa_agent.envs.core import AgentEnv
@@ -102,7 +130,7 @@ def test_satisfies_protocol(maze_env):
     assert isinstance(maze_env, AgentEnv)
 
 
-@pytest.mark.gpu
+@needs_gl
 @pytest.mark.env
 def test_reset_and_step_shapes(maze_env):
     env = maze_env
@@ -121,3 +149,33 @@ def test_reset_and_step_shapes(maze_env):
     obses, states = env.step(actions)
     assert obses["visual"].shape == (4, 64, 64, 3)
     assert states.shape == (4, 9)
+
+
+@needs_gl
+@pytest.mark.env
+def test_restore_is_deterministic(maze_env):
+    env = maze_env
+    init = env.sample_random_start_state(7)
+    actions = np.full((3, env.action_dim), 0.5, dtype=np.float32)
+    env.reset(7, init)
+    _, first = env.step(actions)
+    env.reset(7, init)
+    _, second = env.step(actions)
+    np.testing.assert_allclose(first, second)
+
+
+@needs_gl
+@pytest.mark.env
+def test_make_env_and_sync_vectorization():
+    from jepa_agent.envs.registration import make_env
+    from jepa_agent.envs.vector import SyncVectorAgentEnv
+
+    venv = SyncVectorAgentEnv([lambda: make_env(TASK, image_size=32) for _ in range(2)])
+    starts = venv.sample_random_start_state([1, 2])
+    goals = venv.sample_random_goal_state([1, 2], starts)
+    obs, states = venv.reset([1, 2], starts)
+    assert obs["visual"].shape == (2, 32, 32, 3) and states.shape == (2, 9)
+    _obses, states = venv.step(np.zeros((2, 4, 2), dtype=np.float32))
+    verdict = venv.evaluate(states, goals)
+    assert verdict["success"].shape == (2, 4)
+    venv.close()

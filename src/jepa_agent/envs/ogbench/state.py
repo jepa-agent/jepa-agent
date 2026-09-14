@@ -77,6 +77,10 @@ class OGBenchTask(ABC):
         """Proprioception for the current frame; default: a zero placeholder."""
         return np.zeros(self.proprio_dim, dtype=np.float32)
 
+    def render(self, base: Any) -> np.ndarray:
+        """The current frame as (H, W, 3) uint8 from the env's default camera."""
+        return np.asarray(base.render(), dtype=np.uint8)
+
 
 # -- point maze (locomaze) --------------------------------------------------
 
@@ -189,15 +193,26 @@ _CUBE_PROPRIO_KEYS = (
 )
 
 
+#: OGBench's pixel-task look, which the LeWM ``cube_single_expert`` collection was
+#: rendered with: the ``front_pixels`` camera and the gripper materials recoloured to
+#: OGBench's purple. Applied to the compiled model (OGBench compiles once, in
+#: ``__init__``), so it survives resets; frames then match the collection to a mean
+#: absolute pixel difference below 1 (renderer edge differences only).
+CUBE_CAMERA = "front_pixels"
+_CUBE_GRIPPER_MATERIALS = ("ur5e/robotiq/black", "ur5e/robotiq/pad_gray")
+
+
 class CubeTask(OGBenchTask):
     """OGBench ``cube-single-v0`` (manipspace) as an evaluation env.
 
     State is the raw sim ``qpos``(21) + ``qvel``(20); restore is
-    ``set_state(qpos, qvel)`` (OGBench's own; no stable_worldmodel layer). Success
-    is the block-to-goal distance under OGBench's native 0.04 m tolerance, measured
-    against the goal state's block pose (goals come from dataset segments, not from
-    a derived init->goal). Each stored frame is exactly one env step (action_repeat
-    1); the arm reports 19-dim proprioception.
+    ``set_state(qpos, qvel)`` (OGBench's own). Success is the block-to-goal
+    distance under OGBench's native 0.04 m tolerance, measured against the goal
+    state's block pose (goals come from dataset episodes: ``task_source:
+    dset_final``; a derived init->goal is undefined for manipulation). Each stored
+    frame is exactly one env step (action_repeat 1); the arm reports 19-dim
+    proprioception. Frames use :data:`CUBE_CAMERA` and the recoloured gripper so
+    they match the LeWM collection the models train on.
     """
 
     env_id = "cube-single-v0"
@@ -212,7 +227,7 @@ class CubeTask(OGBenchTask):
 
         # visualize_info=False: no success recolouring / target markers, so the
         # rendered frames match the collected dataset pixels.
-        return gymnasium.make(
+        env = gymnasium.make(
             self.env_id,
             render_mode="rgb_array",
             width=image_size,
@@ -220,6 +235,13 @@ class CubeTask(OGBenchTask):
             visualize_info=False,
             max_episode_steps=max_episode_steps,
         )
+        base: Any = env.unwrapped
+        for material in _CUBE_GRIPPER_MATERIALS:
+            base.model.mat_rgba[base.model.mat(material).id] = base._colors["purple"]
+        return env
+
+    def render(self, base: Any) -> np.ndarray:
+        return np.asarray(base.render(camera=CUBE_CAMERA), dtype=np.uint8)
 
     def build_state(self, base: Any, ctx: Any = None) -> np.ndarray:
         qpos = np.asarray(base.data.qpos, dtype=np.float64).ravel()

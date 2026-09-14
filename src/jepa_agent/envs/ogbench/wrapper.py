@@ -13,11 +13,12 @@ the task's ``pre_substep`` captures whatever it needs across the repeat (the poi
 maze's velocity is the last env step's displacement). Restore writes the recorded
 state back into the sim; mid-episode states replay from that state.
 
-Proprioception comes from the task (a zero placeholder for point mazes, the arm's
-19-dim vector for cube); the world models ablate it when absent.
+Proprioception and the frame come from the task (a zero placeholder and the
+default camera for point mazes; the arm's 19-dim vector and the collection's camera
+for cube); the world models ablate proprio when absent. Headless MuJoCo rendering
+is configured by the environment (``MUJOCO_GL``; docs/design/envs.md), not here.
 """
 
-import os
 from typing import Any
 
 import numpy as np
@@ -57,9 +58,6 @@ class OGBenchAgentEnv(AgentEnv):
     @property
     def env(self) -> Any:
         if self._env is None:
-            # osmesa: software render; a safe default on headless nodes without a
-            # working EGL. setdefault leaves an explicit MUJOCO_GL (e.g. egl) alone.
-            os.environ.setdefault("MUJOCO_GL", "osmesa")
             self._env = self._task.make_env(self.image_size, self.max_episode_steps)
         return self._env
 
@@ -75,14 +73,11 @@ class OGBenchAgentEnv(AgentEnv):
     # -- observations -----------------------------------------------------------
 
     def _frame(self) -> np.ndarray:
-        frame = np.asarray(self._base.render()).astype(np.uint8)
-        if frame.shape[:2] != (self.image_size, self.image_size):
-            from PIL import Image
-
-            frame = np.asarray(
-                Image.fromarray(frame).resize(
-                    (self.image_size, self.image_size), Image.Resampling.BILINEAR
-                )
+        frame = self._task.render(self._base)
+        if frame.shape != (self.image_size, self.image_size, 3):
+            raise RuntimeError(
+                f"{self.task} rendered {frame.shape}, expected "
+                f"({self.image_size}, {self.image_size}, 3)"
             )
         return frame
 
