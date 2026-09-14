@@ -30,7 +30,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   different trajectory distribution; `vbd_cable` is a Cosserat rod
   (`newton.Rod`) on `SolverVBD`, fully 3-D at 44 DOF. States share a layout but
   are **not** interchangeable across models — the orientation half means
-  different things. Both discretize the rope into `rope_segments` capsule
+  different things. `chain_bend_stiffness` defaults per model: MuJoCo needs ~3x
+  XPBD's hinge spring or the rope folds onto itself. Both discretize the rope into `rope_segments` capsule
   bodies, so they share one state layout, one metric and one action space, and
   every sim-backed test runs against both.
 

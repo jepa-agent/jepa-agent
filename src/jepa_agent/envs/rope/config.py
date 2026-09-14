@@ -47,6 +47,13 @@ deformable proxy.
 ROPE_MODELS = ("mujoco_chain", "xpbd_chain", "vbd_cable")
 """The ways this env can model the rope; see :attr:`RopeSceneConfig.rope_model`."""
 
+CHAIN_BEND_STIFFNESS = {"mujoco_chain": 3.0e-3, "xpbd_chain": 1.0e-3, "vbd_cable": 1.0e-3}
+"""Per-model default for :attr:`RopeSceneConfig.chain_bend_stiffness` [N.m/rad].
+
+MuJoCo and XPBD apply the hinge spring differently enough that one constant will
+not do: at XPBD's 1e-3 the MuJoCo chain folds onto itself in 4 of 5 rollouts.
+"""
+
 
 @dataclass(frozen=True)
 class RopeSceneConfig:
@@ -115,33 +122,36 @@ class RopeSceneConfig:
     chain_density: float = 900.0
     chain_joint_friction: float = 0.02
     """Coulomb friction on each hinge, resisting in-plane bending."""
-    chain_bend_stiffness: float = 1.0e-3
+    chain_bend_stiffness: float | None = None
     """Hinge spring toward straight [N.m/rad] — the chain's real bending stiffness.
 
-    A revolute joint exposes this (and :attr:`chain_bend_limit`); the ball joint
-    it replaced exposed neither, which left joint friction as the only bending
-    knob and friction resists unfolding as much as folding.
+    ``None`` resolves to :data:`CHAIN_BEND_STIFFNESS` for the model in use, which
+    is the only constant the two chain solvers genuinely disagree on: MuJoCo needs
+    ~3x XPBD's to resist folding. A revolute joint exposes this (and
+    :attr:`chain_bend_limit`); the ball joint it replaced exposed neither, which
+    left joint friction as the only bending knob, and friction resists unfolding
+    as much as folding.
 
-    Note the hinges are vertical, so gravity exerts no torque about them: on a
-    flat table this stiffness and the hinge friction are the *only* things
-    resisting the pusher — which makes this value the single most important knob
-    for how rope-like the chain behaves, and it spans its whole useful range in
-    under two orders of magnitude. Measured over 3 seeds x 4 pushes, as median
-    end-to-end distance over rope length (0.917 = perfectly straight):
+    The hinges are vertical, so gravity exerts no torque about them: on a flat
+    table this stiffness and the hinge friction are the *only* things resisting
+    the pusher, which makes it the single most important knob for how rope-like
+    the chain behaves — and its whole useful range spans well under two orders of
+    magnitude. Measured over 5 seeds x 8 pushes as median end-to-end distance over
+    rope length (0.9167 = perfectly straight), with the count of rollouts that
+    folded onto themselves:
 
-    | stiffness | end-to-end | |
+    | stiffness | mujoco_chain | xpbd_chain |
     |---|---|---|
-    | 0      | 0.758 | bends freely, one seed near folding (0.38) |
-    | 1e-4   | 0.774 | |
-    | 1e-3   | 0.855 | **default** — clearly deformable, no folds |
-    | 3e-3   | 0.883 | |
-    | 1e-2   | ~0.91 | effectively rigid, and one seed went non-finite |
-    | 5e-2   | 0.9167 | exactly the straight-rope value: a rigid stick |
+    | 1e-3 | 0.257, folded 4/5 | 0.855, folded 0/5 (**xpbd default**) |
+    | 3e-3 | 0.672, folded 0/5 (**mujoco default**) | 0.883, folded 0/5 |
+    | 1e-2 | 0.912, rigid | ~0.91, rigid, one seed non-finite |
+    | 5e-2 | 0.917, a rigid stick | 0.917, a rigid stick |
 
-    Above ~3e-3 the rope stops being a rope. Do not raise this without re-checking
-    both numbers — a value that merely looks stiffer is easy to confuse with one
-    that has stopped deforming at all.
+    Above ~3e-3 the rope stops being a rope. Do not raise this without rechecking
+    both numbers against the straight-rope reference — a value that merely looks
+    stiffer is easy to confuse with one that has stopped deforming at all.
     """
+
     chain_bend_damping: float = 1.0e-3
     chain_bend_limit: float = 0.7
     """Hard cap on each hinge angle [rad]. A real rope has a minimum bend radius;
@@ -322,6 +332,8 @@ class RopeSceneConfig:
             raise ValueError(
                 f"unknown rope_model {self.rope_model!r}; expected one of {ROPE_MODELS}"
             )
+        if self.chain_bend_stiffness is None:
+            object.__setattr__(self, "chain_bend_stiffness", CHAIN_BEND_STIFFNESS[self.rope_model])
         # The gate has to absorb a whole fast step and still leave the tool clear
         # of the rope, or a push could cross from 'clear' into contact in one
         # 17 mm jump — which is exactly the physics the gate exists to protect.

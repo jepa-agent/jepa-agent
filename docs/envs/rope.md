@@ -144,9 +144,11 @@ bent goals come from the task sources that replay recorded trajectories.
   nondeterminism amplified by chaos. Compare statistically. *State restore is*
   exact, including for synthetic states (pinned by tests).
 - **`chain_bend_stiffness` spans its whole useful range in under two orders of
-  magnitude** — see its docstring for the measured table. At 1e-2 the rope is
-  effectively rigid *and* can go non-finite; at 5e-2 it is a rigid stick. Check
-  against the straight-rope end-to-end reference (0.9167), not by eye.
+  magnitude, and the two chain solvers disagree on it** — MuJoCo needs ~3x
+  XPBD's, or the rope folds onto itself in 4 of 5 rollouts. It therefore
+  defaults per model (`CHAIN_BEND_STIFFNESS`); see its docstring for the measured
+  table. At 1e-2 the rope is effectively rigid either way. Check against the
+  straight-rope end-to-end reference (0.9167), not by eye.
 - **Single rollouts are noise.** End-to-end values span 0.18–0.91 across seeds at
   fixed settings. Tune on medians across seeds or not at all.
 - **The rope creeps.** It never fully rests — 0.1–10 mm of Chamfer over 20 parked

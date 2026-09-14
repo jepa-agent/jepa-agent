@@ -603,8 +603,10 @@ class RopeScene:
         cfg = self.cfg
         # Constraint and contact budgets are per-model, not per-world, so they
         # have to grow with the batch or the extra worlds silently run out of
-        # rows. mujoco_chain puts the rope in this model too, so it needs more.
-        per_world = 64 if cfg.rope_model == "mujoco_chain" else 16
+        # rows. mujoco_chain puts the rope in this model too, so its budget also
+        # has to track rope_segments: at 48 segments a fixed 256 overflowed
+        # ("Number of Newton contacts exceeded MJWarp limit").
+        per_world = 16 if cfg.rope_model != "mujoco_chain" else 32 + 4 * cfg.rope_segments
         return SolverMuJoCo(
             model=model,
             solver="newton",
