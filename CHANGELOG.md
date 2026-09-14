@@ -21,6 +21,14 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `docs/envs/metaworld.md`. Env configs `configs/env/metaworld_<slug>.yaml`;
   `tests/envs/test_metaworld.py` (pure-numpy `TestSuccessCriterion` + a sim-backed
   `env`-tier smoke).
+- Meta-World data pipeline, with collection and loading split (mirrors ManiSkill):
+  `data/envs/metaworld_collect.py` drives the sim (scripted `ENV_POLICY_MAP` oracle)
+  to write the on-disk layout (`manifest.json` + `states/actions/proprios/seq_lengths.pth`
+  + `obses/episode_XXX.pth`, outgoing actions), while `data/envs/metaworld.py`
+  (`MetaworldDataset` / `load_metaworld_slice_train_val`) is a sim-free loader
+  (random `split_ratio` or named `episode_split`). Dataset configs
+  `configs/dataset/metaworld_<slug>.yaml` (×50); `tests/data/test_metaworld_dataset.py`
+  is sim-free (synthetic collection).
 
 ### Changed
 
