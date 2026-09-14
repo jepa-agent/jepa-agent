@@ -22,13 +22,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
   The rope itself has **three models behind a `rope_model` knob**,
   as Newton's own `example_mujoco_franka_vbd_cable_admm_solver` does:
-  `xpbd_chain` (default) is rigid capsule links on hinges off a planar root,
-  solved by `SolverXPBD` — **14 rope DOF** (3 root + 11 hinges), strictly
-  in-plane; `mujoco_chain` is the same articulation handed to the solver already
-  running the arm, so there is no coupling at all (2.3x faster, 0.83 s/push and
-  0.112 s/env-push batched); `vbd_cable` is a Cosserat rod (`newton.Rod`) solved
-  by `SolverVBD`, fully 3-D at 44 DOF. States share a layout but are **not**
-  interchangeable across models — the orientation half means different things. Both discretize the rope into `rope_segments` capsule
+  `mujoco_chain` (default) is rigid capsule links on hinges off a planar root —
+  **14 rope DOF** (3 root + 11 hinges), strictly in-plane — handed to the same
+  solver that runs the arm, so there is no second solver and no coupling at all
+  (0.83 s/push, 0.112 s/env-push batched over 16 worlds). `xpbd_chain` is the
+  same articulation on `SolverXPBD` with ADMM coupling, 2.3x slower and a
+  different trajectory distribution; `vbd_cable` is a Cosserat rod
+  (`newton.Rod`) on `SolverVBD`, fully 3-D at 44 DOF. States share a layout but
+  are **not** interchangeable across models — the orientation half means
+  different things. Both discretize the rope into `rope_segments` capsule
   bodies, so they share one state layout, one metric and one action space, and
   every sim-backed test runs against both.
 

@@ -196,8 +196,8 @@ class TestConstruction:
         assert WORKSPACE_X[1] - WORKSPACE_X[0] > needed
         assert WORKSPACE_Y[1] - WORKSPACE_Y[0] > needed
 
-    def test_default_rope_model_is_the_xpbd_chain(self):
-        assert RopeSceneConfig().rope_model == "xpbd_chain"
+    def test_default_rope_model_is_the_mujoco_chain(self):
+        assert RopeSceneConfig().rope_model == "mujoco_chain"
         assert set(ROPE_MODELS) == {"mujoco_chain", "xpbd_chain", "vbd_cable"}
 
     def test_unknown_rope_model_is_rejected(self):

@@ -57,24 +57,31 @@ class RopeSceneConfig:
     """
 
     # -- rope ---------------------------------------------------------------
-    rope_model: str = "xpbd_chain"
-    """Which rope model to simulate — ``"xpbd_chain"`` or ``"vbd_cable"``.
+    rope_model: str = "mujoco_chain"
+    """Which rope model to simulate; one of :data:`ROPE_MODELS`.
 
-    Both discretize the rope into :attr:`rope_segments` capsule bodies and so
-    share one state layout, one metric and one action space; they differ in what
-    holds the capsules together and which solver advances them.
+    All three discretize the rope into :attr:`rope_segments` capsule bodies and
+    share one state *layout*, one metric and one action space. They differ in
+    what holds the capsules together and which solver advances them.
 
-    - ``"xpbd_chain"`` (default): rigid links joined by ball joints, solved by
-      :class:`newton.solvers.SolverXPBD`. Inextensible and robust — a rope that
-      cannot stretch is the right idealisation for planar pushing, and XPBD
-      handles the rigid-rigid contact ADMM hands it directly.
+    - ``"mujoco_chain"`` (default): rigid links on hinges off a planar root,
+      handed to the same :class:`newton.solvers.SolverMuJoCo` that runs the arm.
+      There is no second solver and no coupling, which is 2.3x faster per push
+      than the alternatives and holds batched (docs/envs/rope.md).
+    - ``"xpbd_chain"``: the same articulation, advanced by
+      :class:`newton.solvers.SolverXPBD` and coupled to the arm through ADMM.
     - ``"vbd_cable"``: a Cosserat rod (:class:`newton.Rod`) solved by
-      :class:`newton.solvers.SolverVBD`, with real stretch/bend/twist stiffness.
-      Richer and physically closer to a real cable, at more cost and more
-      parameters to get wrong.
+      :class:`newton.solvers.SolverVBD`, also ADMM-coupled, with real
+      stretch/bend/twist stiffness. Richer and physically closer to a real cable,
+      at more cost and more parameters to get wrong.
 
-    Newton's own Franka-payload example makes the same call — XPBD chain by
-    default, VBD cable kept "as an alternate mode for A/B testing".
+    The chains are the sensible default over the cable because the task is
+    planar: out-of-plane freedom represents nothing it can express, and revolute
+    joints expose real bending stiffness and a bend-angle cap that a ball joint
+    does not.
+
+    **States do not transfer between models** even though the layout matches —
+    the orientation half means different things. See docs/envs/rope.md.
     """
 
     rope_length: float = 0.26

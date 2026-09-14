@@ -34,7 +34,7 @@ both rope models (the `CollisionPipeline` is therefore unfiltered).
 `rope_segments` capsule bodies and share one state *layout*, metric and action
 space — but see the interchange warning below.
 
-| | `mujoco_chain` | `xpbd_chain` (default) | `vbd_cable` |
+| | `mujoco_chain` (default) | `xpbd_chain` | `vbd_cable` |
 |---|---|---|---|
 | structure | rigid links on hinges off a planar root | *(same articulation)* | Cosserat rod (`newton.Rod`) |
 | solver | `SolverMuJoCo`, the same one running the arm | `SolverXPBD` + ADMM coupling | `SolverVBD` + ADMM coupling |
@@ -47,11 +47,13 @@ space — but see the interchange warning below.
 arm, so there is **no second solver and no coupling at all**. Profiling put
 almost the entire frame in the ADMM loop with the arm's own MuJoCo solve at 0%
 ("Cost" below), so deleting the loop is the whole 2.3x — and it holds batched.
-It is not the default only because it is a different trajectory distribution
-from the `xpbd_chain` the current baselines were measured against: 28 mm median
-divergence after one push from an identical start and action, against a 0.5 mm
-nondeterminism floor. Both are stable over 8-push rollouts and stay exactly
-planar.
+
+`xpbd_chain` is the same articulation on a different solver, kept because it is
+what the env was first characterised on. It is a genuinely different trajectory
+distribution, not a reimplementation: 28 mm median divergence after one push from
+an identical start and action, against a 0.5 mm nondeterminism floor. Both are
+stable over 8-push rollouts and stay exactly planar, so pin `rope_model`
+explicitly when a result has to stay comparable.
 
 The chains are the sensible default over the cable because the task is planar:
 out-of-plane freedom represents nothing it can express, and revolute joints

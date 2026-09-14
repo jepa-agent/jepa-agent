@@ -16,6 +16,11 @@ uv run --extra envs-rope --extra rl python -m jepa_agent.agents.rl_agents.train 
 tensorboard --logdir outputs/rope_rl
 ```
 
+`--rope-model` pins the rope model; without it the env default (`mujoco_chain`)
+applies. It is 2.3x faster per push than the `xpbd_chain` these runs were first
+set up on, and a different trajectory distribution, so quote it alongside any
+number you compare across runs (docs/envs/rope.md).
+
 | | |
 |---|---|
 | algorithms | **rsl_rl**'s PPO (`OnPolicyRunner`) and **FlashSAC** (`OffPolicyRunner`) |
