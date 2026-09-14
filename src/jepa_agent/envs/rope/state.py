@@ -17,6 +17,7 @@ import numpy as np
 
 from jepa_agent.envs.rope.config import (
     PUSH_OVERSHOOT,
+    ROPE_PLACEMENT_MARGIN,
     START_CLEARANCE,
     WORKSPACE_X,
     WORKSPACE_Y,
@@ -68,6 +69,38 @@ def chamfer_distance(a: np.ndarray, b: np.ndarray) -> float:
         raise ValueError("chamfer_distance needs two non-empty point clouds")
     dist = np.linalg.norm(a[:, None, :] - b[None, :, :], axis=-1)
     return float(dist.min(axis=1).mean() + dist.min(axis=0).mean())
+
+
+def placement_bounds(half_extent: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Centre bounds keeping a rope of the given half-extent inside the action box
+    with ``ROPE_PLACEMENT_MARGIN`` of approach room on every side.
+
+    Collapses to the box's midpoint on an axis too short to hold the rope, rather
+    than emitting an inverted range — ``rng.uniform(lo, hi)`` with ``lo > hi``
+    returns values outside both bounds instead of failing.
+    """
+    box_low = np.array([WORKSPACE_X[0], WORKSPACE_Y[0]]) + ROPE_PLACEMENT_MARGIN
+    box_high = np.array([WORKSPACE_X[1], WORKSPACE_Y[1]]) - ROPE_PLACEMENT_MARGIN
+    low, high = box_low + half_extent, box_high - half_extent
+    mid = 0.5 * (box_low + box_high)
+    too_short = low > high
+    return np.where(too_short, mid, low), np.where(too_short, mid, high)
+
+
+def random_start_placement(seed: int, base_state: np.ndarray, rope_length: float) -> np.ndarray:
+    """Place the build-pose rope at a random in-plane pose inside the workspace.
+
+    Pure: the caller simulates the result to settle it. A yaw in ``[0, pi)`` — a
+    rope is symmetric end-for-end, so the other half-turn adds nothing — and a
+    centre far enough inside the workspace that the whole rope fits.
+    """
+    rng = np.random.default_rng(int(seed))
+    yaw = float(rng.uniform(0.0, np.pi))
+    half = 0.5 * rope_length * np.array([abs(np.cos(yaw)), abs(np.sin(yaw))])
+    low, high = placement_bounds(half)
+    centre = rng.uniform(low, high)
+    current = positions(base_state)[:, :2].mean(axis=0)
+    return transform_state(base_state, yaw, tuple(centre - current))
 
 
 def _quat_mul(q1: np.ndarray, q2: np.ndarray) -> np.ndarray:

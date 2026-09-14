@@ -164,6 +164,22 @@ class RopeScene:
     def __init__(self, cfg: RopeSceneConfig | None = None, device: str | None = None) -> None:
         self.cfg = cfg or RopeSceneConfig()
         self._device = device
+        #: independent environments in this model; every per-world quantity
+        #: (rope state, tool pose, IK target) carries a leading axis of this size
+        self.world_count = int(self.cfg.world_count)
+        if self.world_count < 1:
+            raise ValueError(f"world_count must be >= 1, got {self.world_count}")
+        # Declared here rather than inferred: `_emit_world` fills these with the
+        # template's indices and `_expand_world_indices` then rewrites them to
+        # span every world, which is a cycle mypy cannot resolve on its own.
+        self.franka_bodies: list[int]
+        self.franka_joints: list[int]
+        self.franka_shapes: list[int]
+        self.rope_bodies: list[int]
+        self.rope_joints: list[int]
+        self.rope_shapes: list[int]
+        self.gripper_bodies: list[int]
+        self.hand_body: int
         self._build_model()
         self._build_solvers()
         self._build_ik()
@@ -191,16 +207,103 @@ class RopeScene:
         builder.joint_target_q[: len(FRANKA_HOME)] = list(FRANKA_HOME)
 
     def _build_model(self) -> None:
+        """One world per environment, all in one Newton model.
+
+        The whole scene is emitted once into a template and replicated: frame cost
+        is dominated by kernel *dispatch* rather than by the work inside each
+        kernel (measured flat from 4 to 96 rope bodies), so N worlds ride in the
+        same launches as one. The ground plane is added once to the outer builder,
+        after replication — it is shared, and replicating an infinite plane per
+        world would only stack coincident planes. This follows Newton's own
+        ``example_franka_cable_ik_pick_place``, which is multi-world by design.
+        """
+        cfg = self.cfg
+        template: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
+        template.rigid_gap = RIGID_GAP
+        SolverMuJoCo.register_custom_attributes(template)
+        if cfg.rope_model == "vbd_cable":
+            SolverVBD.register_custom_attributes(template)
+        self._emit_world(template)
+
+        bodies_per_world = template.body_count
+        joints_per_world = template.joint_count
+        shapes_per_world = template.shape_count
+
+        builder: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
+        builder.rigid_gap = RIGID_GAP
+        builder.replicate(template, world_count=self.world_count)
+        self._expand_world_indices(bodies_per_world, joints_per_world, shapes_per_world)
+
+        # Contact material on the gripper side, applied after replication so it
+        # reaches every world's copy. Only the hand/finger shapes: the rest of the
+        # Franka comes from URDF and has no business in the rope's contact.
+        gripper = set(self.gripper_bodies)
+        for shape, body in enumerate(builder.shape_body):
+            if body in gripper:
+                builder.shape_material_ke[shape] = CONTACT_KE
+                builder.shape_material_kd[shape] = CONTACT_KD
+                builder.shape_material_mu[shape] = CONTACT_MU
+
+        self.ground_shapes = [
+            builder.add_ground_plane(
+                height=cfg.table_height,
+                cfg=newton.ModelBuilder.ShapeConfig(
+                    ke=CONTACT_KE,
+                    kd=CONTACT_KD,
+                    mu=CONTACT_MU,
+                    margin=CONTACT_MARGIN,
+                    gap=CONTACT_GAP,
+                ),
+                # Newton's default ground is near-black (0.125, 0.125, 0.15), which
+                # renders the rope as a bright line floating in a void. A light,
+                # matte tabletop puts the blue rope and the white arm against a
+                # plain background.
+                color=(0.62, 0.59, 0.54),
+                label="table",
+            )
+        ]
+
+        builder.color()
+        self.model: Any = builder.finalize(device=self._device)
+        self.device = self.model.device
+        self.control: Any = self.model.control()
+        self.state_0: Any = self.model.state()
+        self.state_1: Any = self.model.state()
+
+    def _expand_world_indices(self, bodies: int, joints: int, shapes: int) -> None:
+        """Lift the template's index lists to every replicated world.
+
+        ``replicate`` lays worlds out contiguously, so world ``w``'s copy of
+        template entity ``i`` is at ``w * per_world_stride + i``.
+        """
+
+        def expand(ids: list[int], stride: int) -> list[int]:
+            return [world * stride + i for world in range(self.world_count) for i in ids]
+
+        self.franka_bodies = expand(self.franka_bodies, bodies)
+        self.franka_joints = expand(self.franka_joints, joints)
+        self.franka_shapes = expand(self.franka_shapes, shapes)
+        self.rope_bodies = expand(self.rope_bodies, bodies)
+        self.rope_joints = expand(self.rope_joints, joints)
+        self.rope_shapes = expand(self.rope_shapes, shapes)
+        self.gripper_bodies = expand(self.gripper_bodies, bodies)
+        #: (world_count,) the hand body carrying the tool, one per world
+        self.hand_bodies = expand([self.hand_body], bodies)
+        #: (world_count, rope_segments) rope bodies grouped by world, for the
+        #: per-world state views — `expand` emits them world-major
+        self._rope_bodies_by_world = np.asarray(self.rope_bodies).reshape(self.world_count, -1)
+
+    def _emit_world(self, builder: Any) -> None:
+        """Emit one environment — arm, welded tool, rope — into ``builder``.
+
+        No ground plane and no ``finalize``: this is the template that
+        :meth:`_build_model` replicates.
+        """
         cfg = self.cfg
         # Newton's public API types many Model/State arrays as optional and
         # resolves several helper namespaces dynamically, so its handles are
         # annotated Any at this boundary — the same convention the ManiSkill
         # wrapper uses for its sim handle.
-        builder: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
-        builder.rigid_gap = RIGID_GAP
-        SolverMuJoCo.register_custom_attributes(builder)
-        if cfg.rope_model == "vbd_cable":
-            SolverVBD.register_custom_attributes(builder)
 
         # --- arm (added first, so its joint coords line up with the IK model's) ---
         self._add_franka(builder)
@@ -256,12 +359,6 @@ class RopeScene:
         ]
         if not self.gripper_bodies:
             raise RuntimeError("could not locate the Franka hand/finger bodies")
-        gripper = set(self.gripper_bodies)
-        for shape, body in enumerate(builder.shape_body):
-            if body in gripper:
-                builder.shape_material_ke[shape] = CONTACT_KE
-                builder.shape_material_kd[shape] = CONTACT_KD
-                builder.shape_material_mu[shape] = CONTACT_MU
 
         # --- rope (either model; both yield rope_segments capsule bodies) ---
         rope_body_start = builder.body_count
@@ -272,33 +369,6 @@ class RopeScene:
         self.rope_bodies = list(range(rope_body_start, builder.body_count))
         self.rope_joints = list(range(rope_joint_start, builder.joint_count))
         self.rope_shapes = list(range(rope_shape_start, builder.shape_count))
-
-        # --- table ---
-        self.ground_shapes = [
-            builder.add_ground_plane(
-                height=cfg.table_height,
-                cfg=newton.ModelBuilder.ShapeConfig(
-                    ke=CONTACT_KE,
-                    kd=CONTACT_KD,
-                    mu=CONTACT_MU,
-                    margin=CONTACT_MARGIN,
-                    gap=CONTACT_GAP,
-                ),
-                # Newton's default ground is near-black (0.125, 0.125, 0.15), which
-                # renders the rope as a bright line floating in a void. A light,
-                # matte tabletop puts the blue rope and the white arm against a
-                # plain background.
-                color=(0.62, 0.59, 0.54),
-                label="table",
-            )
-        ]
-
-        builder.color()
-        self.model: Any = builder.finalize(device=self._device)
-        self.device = self.model.device
-        self.control: Any = self.model.control()
-        self.state_0: Any = self.model.state()
-        self.state_1: Any = self.model.state()
 
     def _rope_shape_cfg(self, density: float) -> Any:
         return newton.ModelBuilder.ShapeConfig(
@@ -498,8 +568,11 @@ class RopeScene:
                         iterations=cfg.mujoco_iterations,
                         ls_iterations=cfg.mujoco_ls_iterations,
                         use_mujoco_contacts=False,
-                        njmax=256,
-                        nconmax=64,
+                        # Constraint and contact budgets are per-model, not
+                        # per-world, so they have to grow with the batch or the
+                        # extra worlds silently run out of rows.
+                        njmax=max(256, 64 * self.world_count),
+                        nconmax=max(64, 16 * self.world_count),
                     ),
                     bodies=self.franka_bodies,
                     joints=self.franka_joints,
@@ -536,18 +609,23 @@ class RopeScene:
         self.ik_model: Any = ik_builder.finalize(device=self.device)
         self.n_coords = self.ik_model.joint_coord_count
 
-        self.ik_joint_q: Any = wp.clone(self.model.joint_q.reshape((1, -1))[:, : self.n_coords])
+        # The arm's coords come first within each world, so a (world, coord)
+        # view of the batched model's joint_q slices straight to the arm.
+        worlds = self.world_count
+        self.ik_joint_q: Any = wp.clone(
+            self.model.joint_q.reshape((worlds, -1))[:, : self.n_coords]
+        )
         self._home_ik_q = self.ik_joint_q.numpy().copy()
-        self._control_target_q: Any = self.control.joint_target_q.reshape((1, -1))
+        self._control_target_q: Any = self.control.joint_target_q.reshape((worlds, -1))
         self._home_target_q = self._control_target_q.numpy().copy()
         self._finger_idx = (self.n_coords - 2, self.n_coords - 1)
 
         hand = _label_index(self.ik_model.body_label, "fr3_hand")
         self._ik_target_pos: Any = wp.array(
-            [wp.vec3(0.0, 0.0, 0.0)], dtype=wp.vec3, device=self.device
+            [wp.vec3(0.0, 0.0, 0.0)] * worlds, dtype=wp.vec3, device=self.device
         )
         self._ik_target_rot: Any = wp.array(
-            [wp.vec4(0.0, 0.0, 0.0, 1.0)], dtype=wp.vec4, device=self.device
+            [wp.vec4(0.0, 0.0, 0.0, 1.0)] * worlds, dtype=wp.vec4, device=self.device
         )
         objectives: list[Any] = [
             ik.IKObjectivePosition(
@@ -563,17 +641,17 @@ class RopeScene:
             ),
             ik.IKObjectiveJointLimit(
                 joint_limit_lower=wp.clone(
-                    self.model.joint_limit_lower.reshape((1, -1))[:, : self.n_coords]
+                    self.model.joint_limit_lower.reshape((worlds, -1))[:, : self.n_coords]
                 ).flatten(),
                 joint_limit_upper=wp.clone(
-                    self.model.joint_limit_upper.reshape((1, -1))[:, : self.n_coords]
+                    self.model.joint_limit_upper.reshape((worlds, -1))[:, : self.n_coords]
                 ).flatten(),
                 weight=10.0,
             ),
         ]
         self.ik_solver: Any = ik.IKSolver(
             model=self.ik_model,
-            n_problems=1,
+            n_problems=worlds,
             objectives=objectives,
             lambda_initial=0.05,
             jacobian_mode=ik.IKJacobianType.ANALYTIC,
@@ -595,9 +673,16 @@ class RopeScene:
                 "rays": self._sensor.utils.compute_camera_rays_pinhole(
                     size, size, camera_fovs=math.radians(fov)
                 ),
+                # (world_count, camera_count, h, w) — sized from the model itself.
                 "image": self._sensor.utils.create_color_image_output(size, size, 1),
+                # (camera_count, world_count). Worlds are replicated without
+                # spacing, so they share coordinates and every world sees the
+                # same camera pose; the raytracer renders each world separately.
                 "xform": wp.array(
-                    [[wp.transformf(wp.vec3f(*eye), wp.quatf(*_look_at(eye, target).tolist()))]],
+                    [
+                        [wp.transformf(wp.vec3f(*eye), wp.quatf(*_look_at(eye, target).tolist()))]
+                        * self.world_count
+                    ],
                     dtype=wp.transformf,
                     device=self.device,
                 ),
@@ -616,39 +701,47 @@ class RopeScene:
     # -- state ------------------------------------------------------------------
 
     def rope_state(self) -> np.ndarray:
-        """The rope's restorable state: every segment pose, flattened."""
-        return rope_state_mod.pack(self.state_0.body_q.numpy()[self.rope_bodies])
+        """Every world's rope state: ``(world_count, rope_segments * 7)``."""
+        poses = self.state_0.body_q.numpy()[self._rope_bodies_by_world]
+        return np.stack([rope_state_mod.pack(world) for world in poses])
 
     def tool_tip(self) -> np.ndarray:
-        """World position of the tool tip [m]."""
-        pose = self.state_0.body_q.numpy()[self.hand_body]
-        return np.asarray(pose[:3], dtype=np.float64) + _quat_rotate(
-            np.asarray(pose[3:], dtype=np.float64),
-            np.array([0.0, 0.0, self.tool_tip_offset]),
-        )
+        """World position of each world's tool tip [m], ``(world_count, 3)``."""
+        poses = self.state_0.body_q.numpy()[self.hand_bodies].astype(np.float64)
+        offset = np.array([0.0, 0.0, self.tool_tip_offset])
+        return poses[:, :3] + np.stack([_quat_rotate(pose[3:], offset) for pose in poses])
 
     def tool_orientation(self) -> np.ndarray:
-        """World orientation of the hand (and so of the tool) as ``(x, y, z, w)``."""
-        return np.asarray(self.state_0.body_q.numpy()[self.hand_body][3:], dtype=np.float64)
+        """Each world's hand (and so tool) orientation, ``(world_count, 4)`` xyzw."""
+        return self.state_0.body_q.numpy()[self.hand_bodies][:, 3:].astype(np.float64)
 
     def reset(self, rope_state: np.ndarray | None = None) -> None:
-        """Park the arm at home and put the rope at ``rope_state`` (its build pose if None).
+        """Park every arm at home and put each world's rope at its given state.
 
-        The arm is re-homed on every reset and at the start of every push, so the
-        episode state is the rope alone.
+        ``rope_state`` is ``(world_count, rope_segments * 7)``, or ``None`` to
+        leave every rope at its build pose. The arm is re-homed on every reset and
+        at the start of every push, so the episode state is the rope alone.
         """
         poses = None
         if rope_state is not None:
-            poses = rope_state_mod.unpack(rope_state)
-            if len(poses) != len(self.rope_bodies):
+            states = np.asarray(rope_state, dtype=np.float32)
+            if states.ndim == 1:
+                states = states[None]
+            if len(states) != self.world_count:
                 raise ValueError(
-                    f"rope state has {len(poses)} segments, scene has {len(self.rope_bodies)}"
+                    f"rope state has {len(states)} worlds, scene has {self.world_count}"
+                )
+            poses = np.stack([rope_state_mod.unpack(world) for world in states])
+            if poses.shape[1] != self._rope_bodies_by_world.shape[1]:
+                raise ValueError(
+                    f"rope state has {poses.shape[1]} segments, scene has "
+                    f"{self._rope_bodies_by_world.shape[1]}"
                 )
 
         self._home_arm()
         if poses is not None:
             body_q = self.state_0.body_q.numpy().copy()
-            body_q[self.rope_bodies] = poses
+            body_q[self._rope_bodies_by_world] = poses
             self.state_0.body_q.assign(body_q)
             self.state_0.body_qd.zero_()
             # Joint coords are the solvers' currency; resync them from the poses.
@@ -699,7 +792,7 @@ class RopeScene:
         self.ik_solver.step(self.ik_joint_q, self.ik_joint_q, iterations=cfg.ik_iterations)
         wp.launch(
             _hold_fingers,
-            dim=1,
+            dim=self.world_count,
             inputs=[self.ik_joint_q, self._finger_idx[0], self._finger_idx[1], 0.0],
             device=self.device,
         )
@@ -739,8 +832,10 @@ class RopeScene:
             self._simulate()
 
     def _set_target(self, position: np.ndarray, orientation: np.ndarray) -> None:
-        self._ik_target_pos.assign(np.asarray(position, dtype=np.float32).reshape(1, 3))
-        self._ik_target_rot.assign(np.asarray(orientation, dtype=np.float32).reshape(1, 4))
+        """Write every world's IK target; ``(world_count, 3)`` and ``(world_count, 4)``."""
+        worlds = self.world_count
+        self._ik_target_pos.assign(np.asarray(position, dtype=np.float32).reshape(worlds, 3))
+        self._ik_target_rot.assign(np.asarray(orientation, dtype=np.float32).reshape(worlds, 4))
 
     def settle(self, frames: int, on_frame: Any = None) -> None:
         """Advance ``frames`` with the arm holding its current IK target.
@@ -753,40 +848,36 @@ class RopeScene:
             if on_frame is not None:
                 on_frame()
 
-    def push(self, action: np.ndarray, on_frame: Any = None) -> None:
-        """Execute one planar push primitive ``[x_start, y_start, x_end, y_end]`` [m].
+    def _push_targets(self, action: np.ndarray, tip: np.ndarray, cloud: np.ndarray) -> np.ndarray:
+        """One world's per-frame tool-tip targets for a push, ``(frames, 3)``.
 
-        Expands the action into tool waypoints tracked by Newton's GPU IK solver:
-        travel to above the start, descend, sweep to the end, lift, then settle.
-        ``on_frame`` is called once per rendered frame (used by the video script);
-        the env itself passes nothing and only observes the final state.
+        The push is travel to above the start, descend, sweep to the end, lift.
+        Step length comes from the tool's distance to the rope: contact physics
+        only cares about tool speed where there IS contact, and everywhere else
+        the frames go on moving an arm through empty air at 4 mm a frame. The
+        sweep is therefore resolved exactly as it would be at ``eef_speed``
+        throughout, and the travel, descent and lift need not be.
+
+        ``cloud`` is the rope now. It is exact until the tool first touches the
+        rope, and afterwards the tool pushes the rope *ahead* of itself, so these
+        stale positions sit at or behind the tool and the gate only ever errs
+        towards the slow speed.
         """
         cfg = self.cfg
-        action = np.asarray(action, dtype=np.float64).reshape(4)
         start_xy, end_xy = action[:2], action[2:]
-        # Yaw the wrist along the push so the arm trails the sweep.
-        delta = end_xy - start_xy
-        yaw = math.atan2(delta[1], delta[0]) if np.linalg.norm(delta) > 1e-9 else 0.0
-        orientation = tool_down_quat(yaw)
-
         hover_z = cfg.table_height + cfg.hover_height
         push_z = cfg.table_height + cfg.push_height
         waypoints = [
-            self._tip,
+            tip,
             np.array([start_xy[0], start_xy[1], hover_z]),
             np.array([start_xy[0], start_xy[1], push_z]),
             np.array([end_xy[0], end_xy[1], push_z]),
             np.array([end_xy[0], end_xy[1], hover_z]),
         ]
 
-        # Where the rope is right now. Sampled once: it is exact until the tool
-        # first touches the rope, and afterwards the tool pushes the rope *ahead*
-        # of itself, so these stale positions sit at or behind the tool and the
-        # gate below only ever errs towards the slow speed.
-        cloud = rope_state_mod.positions(self.rope_state())
-
         near_step = max(cfg.eef_speed * cfg.frame_dt, 1e-6)
         far_step = max(cfg.travel_speed * cfg.frame_dt, near_step)
+        targets: list[np.ndarray] = []
         for begin, finish in itertools.pairwise(waypoints):
             span = finish - begin
             length = float(np.linalg.norm(span))
@@ -795,31 +886,65 @@ class RopeScene:
             direction = span / length
             travelled = 0.0
             while travelled < length - 1e-12:
-                # Contact physics only cares about tool speed where there IS
-                # contact; everywhere else the frames are spent moving an arm
-                # through empty air at 4 mm a frame. Step by the tool's distance
-                # to the rope, so the sweep is resolved exactly as before and the
-                # travel, descent and lift are not.
                 gap = float(np.linalg.norm(cloud - (begin + direction * travelled), axis=1).min())
                 travelled = min(
                     travelled + (near_step if gap <= cfg.contact_gate else far_step), length
                 )
-                self._set_target(begin + direction * travelled, orientation)
-                self._step_frame()
-                if on_frame is not None:
-                    on_frame()
+                targets.append(begin + direction * travelled)
+        return np.stack(targets) if targets else np.stack([waypoints[-1]])
+
+    def push(self, actions: np.ndarray, on_frame: Any = None) -> None:
+        """Execute one planar push primitive per world.
+
+        ``actions`` is ``(world_count, 4)`` — ``[x_start, y_start, x_end, y_end]``
+        in metres. Every world's path is expanded to per-frame tool-tip targets
+        up front and the batch is stepped together; worlds whose own push needs
+        fewer frames hold their final target while the longest one finishes, so
+        the arm simply waits with the rope untouched. ``on_frame`` is called once
+        per simulated frame (the video script); the env passes nothing and only
+        observes the final state.
+        """
+        cfg = self.cfg
+        actions = np.asarray(actions, dtype=np.float64).reshape(self.world_count, 4)
+
+        # Yaw each wrist along its own push, so the arm trails the sweep.
+        deltas = actions[:, 2:] - actions[:, :2]
+        orientation = np.stack(
+            [
+                tool_down_quat(math.atan2(d[1], d[0]) if float(np.linalg.norm(d)) > 1e-9 else 0.0)
+                for d in deltas
+            ]
+        )
+
+        clouds = [rope_state_mod.positions(state) for state in self.rope_state()]
+        paths = [
+            self._push_targets(action, tip, cloud)
+            for action, tip, cloud in zip(actions, self._tip, clouds, strict=True)
+        ]
+        frames = max(len(path) for path in paths)
+        # Pad by repeating each world's last target: a world that is done holds
+        # its retracted pose, which is exactly what the settle below does anyway.
+        targets = np.stack(
+            [np.concatenate([p, np.repeat(p[-1:], frames - len(p), axis=0)]) for p in paths]
+        )
+
+        for frame in range(frames):
+            self._set_target(targets[:, frame], orientation)
+            self._step_frame()
+            if on_frame is not None:
+                on_frame()
 
         # Hold the retracted pose so the rope stops ringing before it is observed.
         for _ in range(cfg.settle_frames):
             self._step_frame()
             if on_frame is not None:
                 on_frame()
-        self._tip = waypoints[-1]
+        self._tip = targets[:, -1]
 
     # -- rendering --------------------------------------------------------------
 
     def render(self, view: str = "obs") -> np.ndarray:
-        """Raytrace one ``(size, size, 3)`` uint8 RGB frame from the named camera.
+        """Raytrace every world from the named camera: ``(world_count, size, size, 3)`` uint8 RGB.
 
         Headless by construction: :class:`newton.sensors.SensorTiledCamera` is a
         Warp raytracer, so this needs no OpenGL/EGL/X11 context and runs over SSH
@@ -838,5 +963,5 @@ class RopeScene:
             clear_data=SensorTiledCamera.GRAY_CLEAR_DATA,
         )
         size = camera["size"]
-        packed = camera["image"].numpy().reshape(size, size)
-        return packed.view(np.uint8).reshape(size, size, 4)[..., :3].copy()
+        packed = camera["image"].numpy().reshape(self.world_count, size, size)
+        return packed.view(np.uint8).reshape(self.world_count, size, size, 4)[..., :3].copy()

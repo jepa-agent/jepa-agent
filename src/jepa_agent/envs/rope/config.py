@@ -176,6 +176,16 @@ class RopeSceneConfig:
     tool_length: float = 0.12
     tool_radius: float = 0.008
 
+    # -- batching -----------------------------------------------------------
+    world_count: int = 1
+    """Independent environments simulated in one Newton model.
+
+    Worth doing because frame cost is **kernel-dispatch bound**, not work bound:
+    it is flat from 4 to 96 rope bodies, so the kernels are running on a handful
+    of elements when they could run on N times as many for the same launches.
+    Every world gets its own arm, tool and rope and shares the ground plane.
+    """
+
     # -- control ------------------------------------------------------------
     fps: int = 60
     substeps: int = 8

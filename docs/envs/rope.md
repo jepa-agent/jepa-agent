@@ -147,11 +147,38 @@ it goes, and what is worth touching:
 | the arm | **free** — `mujoco_iterations` 12→4 and `mujoco_ls_iterations` 50→5 both measure as 0% |
 | `ik_iterations` | 1.6%, not worth touching |
 
-Cost is also **flat in `rope_segments`** — 12, 24, 48 and 96 bodies all cost the
-same per frame. The GPU is idle; this is kernel *dispatch* cost on 12-element
-arrays. The consequence is that batching environments into one Newton model
-(`ModelBuilder.replicate`, `IKSolver(n_problems=N)`) should cost close to nothing
-per extra environment, and is the right way to scale this env up.
+Cost is also **flat in `rope_segments`** — 4, 6, 8, 12, 16, 24, 48 and 96 bodies
+all cost the same per frame, so cutting the rope's DOF buys nothing and the DOF
+budget is free to spend on fidelity. The GPU is idle; this is kernel *dispatch*
+cost on 12-element arrays.
+
+### Batching is the way to scale this env
+
+That flatness is why `RopeVectorAgentEnv` (`envs/rope/vector.py`) puts N
+environments in **one** Newton model as N worlds, rather than in N processes:
+
+| worlds | 1 | 8 | 16 | 32 | 64 |
+|---|---|---|---|---|---|
+| ms/frame | 8.38 | 8.94 | 9.09 | 9.88 | 12.24 |
+| s/push **per env** | 1.890 | 0.368 | 0.190 | 0.106 | **0.067** |
+| speedup | 1.0x | 5.1x | 9.9x | 17.9x | **28.1x** |
+
+64 worlds cost 1.46x one world's frame time while doing 64x the work. Contact
+pairs stay exactly linear (309 per world), because Newton generates them within
+worlds — which is what makes the unfiltered `CollisionPipeline` that the ADMM
+coupling needs safe at scale.
+
+Worlds are replicated **without spatial offset**: they share coordinates, Newton
+keeps them in separate collision groups, and the raytracer renders each
+separately, so one camera pose serves all. That independence is the property
+most likely to break silently, so it is asserted directly
+(`tests/envs/test_rope_vector.py`): identical actions must give identical worlds,
+and a world's outcome must not shift when its neighbours act differently. Both
+hold to within 0.7 mm — the sim's own run-to-run noise.
+
+A batched push runs to the *longest* world's frame count while finished worlds
+hold their pose, which wastes ~40% at large N. Giving every world the same frame
+budget and scaling its clear-of-rope speed to fit would recover most of it.
 
 See `admm_iterations` in `config.py` for the measured speed/fidelity table. The
 short version: a config with **2.4× more** solver work than the default still

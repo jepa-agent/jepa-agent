@@ -18,7 +18,6 @@ import numpy as np
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
 from jepa_agent.envs.rope import state as rope_state
 from jepa_agent.envs.rope.config import (
-    ROPE_PLACEMENT_MARGIN,
     WORKSPACE_X,
     WORKSPACE_Y,
     RopeSceneConfig,
@@ -88,7 +87,7 @@ class RopeAgentEnv(AgentEnv):
         # zero placeholder. The tool returns to the same home pose between
         # primitives, so nothing about the arm informs the next action.
         return {
-            "visual": self.scene.render("obs"),
+            "visual": self.scene.render("obs")[0],
             "proprio": np.zeros(1, dtype=np.float32),
         }
 
@@ -102,21 +101,12 @@ class RopeAgentEnv(AgentEnv):
         symmetric end-for-end, so the other half-turn adds nothing) and a centre
         far enough inside the workspace that the whole rope fits.
         """
-        rng = np.random.default_rng(int(seed))
         self.scene.reset(None)
-        base = self.scene.rope_state()
-
-        yaw = float(rng.uniform(0.0, np.pi))
-        length = self.scene_config.rope_length
-        half = 0.5 * length * np.array([abs(np.cos(yaw)), abs(np.sin(yaw))])
-        low, high = self._placement_bounds(half)
-        centre = rng.uniform(low, high)
-        current = rope_state.positions(base)[:, :2].mean(axis=0)
-        placed = rope_state.transform_state(base, yaw, tuple(centre - current))
-
-        self.scene.reset(placed)
+        base = self.scene.rope_state()[0]
+        placed = rope_state.random_start_placement(seed, base, self.scene_config.rope_length)
+        self.scene.reset(placed[None])
         self.scene.settle(self.start_settle_frames)
-        return self.scene.rope_state()
+        return self.scene.rope_state()[0]
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """A goal rope: the start rope yawed and shifted.
@@ -135,27 +125,12 @@ class RopeAgentEnv(AgentEnv):
         # rather than the centroid keeps the whole rope inside, whatever its yaw.
         cloud = rope_state.positions(goal)[:, :2]
         extent = 0.5 * (cloud.max(axis=0) - cloud.min(axis=0))
-        low, high = self._placement_bounds(extent)
+        low, high = rope_state.placement_bounds(extent)
         centre = 0.5 * (cloud.max(axis=0) + cloud.min(axis=0))
         shift = np.clip(centre, low, high) - centre
         if np.any(shift):
             goal = rope_state.transform_state(goal, 0.0, (float(shift[0]), float(shift[1])))
         return goal
-
-    def _placement_bounds(self, half_extent: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Centre bounds keeping a rope of the given half-extent inside the action
-        box with ``ROPE_PLACEMENT_MARGIN`` of approach room on every side.
-
-        Collapses to the box's midpoint on an axis too short to hold the rope,
-        rather than emitting an inverted range — ``rng.uniform(lo, hi)`` with
-        ``lo > hi`` returns values outside both bounds instead of failing.
-        """
-        box_low = np.array([WORKSPACE_X[0], WORKSPACE_Y[0]]) + ROPE_PLACEMENT_MARGIN
-        box_high = np.array([WORKSPACE_X[1], WORKSPACE_Y[1]]) - ROPE_PLACEMENT_MARGIN
-        low, high = box_low + half_extent, box_high - half_extent
-        mid = 0.5 * (box_low + box_high)
-        too_short = low > high
-        return np.where(too_short, mid, low), np.where(too_short, mid, high)
 
     def sample_random_action(self, seed: int, state: np.ndarray) -> np.ndarray:
         """One random push aimed through the rope described by ``state``.
@@ -167,9 +142,9 @@ class RopeAgentEnv(AgentEnv):
         return rope_state.sample_push_action(np.random.default_rng(int(seed)), state)
 
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        self.scene.reset(np.asarray(state, dtype=np.float32))
+        self.scene.reset(np.asarray(state, dtype=np.float32)[None])
         self.scene.settle(self.settle_frames_on_reset)
-        return self._obs(), self.scene.rope_state()
+        return self._obs(), self.scene.rope_state()[0]
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         actions = np.asarray(actions, dtype=np.float32)
@@ -179,8 +154,8 @@ class RopeAgentEnv(AgentEnv):
         for action in actions:
             # Out-of-reach endpoints would leave IK saturated against the joint
             # limits and the tool somewhere other than commanded; clamp instead.
-            self.scene.push(np.clip(action, self.action_low, self.action_high))
-            rope = self.scene.rope_state()
+            self.scene.push(np.clip(action, self.action_low, self.action_high)[None])
+            rope = self.scene.rope_state()[0]
             if not np.isfinite(rope).all():
                 # Loud, not silent: a diverged solver otherwise returns NaN states
                 # that flow into a dataset or a planner and are hard to trace back.
@@ -188,7 +163,7 @@ class RopeAgentEnv(AgentEnv):
                     f"rope sim diverged during a push (model={self.scene_config.rope_model}, "
                     f"action={np.asarray(action).tolist()}); the state is not finite"
                 )
-            frames.append(self.scene.render("obs"))
+            frames.append(self.scene.render("obs")[0])
             proprios.append(np.zeros(1, dtype=np.float32))
             states.append(rope)
         obs: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}

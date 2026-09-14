@@ -46,6 +46,21 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   where it is clear of the rope; it is off by default, because the arm's PD
   tracking cannot follow a faster target and the resulting late contact drove the
   sim non-finite.
+- **Batched rope env** (`jepa_agent.envs.rope.vector.RopeVectorAgentEnv`): N
+  environments as N worlds inside **one** Newton model, not N processes, because
+  the env is kernel-dispatch bound — frame cost is flat from 4 to 96 rope bodies.
+  64 worlds cost 1.46x one world's frame time while doing 64x the work: **0.067 s
+  per push per env, 28x** the single-world path (and ~153x the env as first
+  written). Contact pairs stay linear in the world count, which is what keeps the
+  unfiltered `CollisionPipeline` that ADMM coupling needs viable at scale.
+  Implements the existing `VectorAgentEnv` contract, except `sub_env`, which
+  raises: the members are worlds in one model, not separable envs.
+
+  Worlds are replicated without spatial offset — they share coordinates, Newton
+  keeps them in separate collision groups, and the tiled camera renders each
+  separately. That independence is asserted directly, since it would otherwise
+  fail silently: identical actions give identical worlds, and a world's outcome
+  does not shift when its neighbours act differently, both to within 0.7 mm.
 - `scripts/render_rope_rollout.py`: renders a rollout of random push actions to
   mp4 (with `--rope-model`) as three labelled panels — a wide scene view, the
   env's own 224² observation, and the goal (the env rendered at `state_g`, the
