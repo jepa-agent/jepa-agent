@@ -83,6 +83,7 @@ class RopeGoalTask:
         self._goals: np.ndarray = np.zeros((self.num_envs, self.segments * 7), dtype=np.float32)
         self._states: np.ndarray = np.zeros_like(self._goals)
         self._chamfer = np.zeros(self.num_envs)
+        self._start_chamfer = np.zeros(self.num_envs)
         self._reached = np.zeros(self.num_envs, dtype=bool)
         #: episodes abandoned because the solver went non-finite
         self.diverged = 0
@@ -188,6 +189,10 @@ class RopeGoalTask:
         self._goals = self.env.sample_random_goal_state(goal_seeds, starts)
         _, self._states = self.env.reset(seeds, starts)
         self._chamfer = self._chamfer_to_goal(self._states)
+        #: where this episode started, so progress can be reported as distance
+        #: *closed* — the only figure comparable across runs, since absolute
+        #: Chamfer depends on which goals a seed happened to draw
+        self._start_chamfer = self._chamfer.copy()
         self._reached = np.zeros(self.num_envs, dtype=bool)
         self._step = 0
         self._episode += 1
@@ -221,6 +226,7 @@ class RopeGoalTask:
                 "success_rate": float("nan"),
                 "final": True,
                 "diverged": True,
+                "closed": np.zeros(self.num_envs),
             }
             zero = np.zeros(self.num_envs, dtype=np.float32)
             return obs, zero, np.ones(self.num_envs, dtype=bool), aborted
@@ -242,5 +248,9 @@ class RopeGoalTask:
             "success_rate": float(self._reached.mean()),
             "final": bool(done[0]),
             "diverged": False,
+            # Positive = the episode moved the rope towards its goal. Directly
+            # comparable to the random-action floor, which absolute Chamfer is
+            # not: different seeds draw different goals.
+            "closed": (self._start_chamfer - chamfer).copy(),
         }
         return self._observe(), reward.astype(np.float32), done, info

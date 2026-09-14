@@ -181,6 +181,8 @@ class PPOTrainer:
                 stats = {
                     "success_rate": info["success_rate"],
                     "final_chamfer": float(np.median(info["chamfer"])),
+                    # The comparable number: random actions score -0.034 m here.
+                    "median_closed": float(np.median(info["closed"])),
                 }
                 obs = task.reset()
         buf["last_value"] = self.policy.critic(self._tensor(obs)).squeeze(-1)
