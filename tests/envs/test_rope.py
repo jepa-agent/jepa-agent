@@ -275,11 +275,15 @@ def rope_env(request):
     guarantee below has to hold for either — otherwise the ``rope_model`` knob is
     not really a swappable backend.
     """
+    wp = pytest.importorskip("warp")
+    pytest.importorskip("newton")
+    if wp.get_cuda_device_count() == 0:
+        pytest.skip("Newton rope sim needs a CUDA device")
+    # Deliberately narrow: a blanket `except Exception: skip` turned every
+    # construction or API break into a skip, so a broken Newton reported 18 skips
+    # and 0 failures on a GPU node.
     env = RopeAgentEnv(rope_model=request.param)
-    try:
-        env.sample_random_start_state(0)
-    except Exception as exc:  # no Newton, no CUDA, or no asset cache on this node
-        pytest.skip(f"Newton rope sim unavailable ({request.param}): {exc}")
+    env.sample_random_start_state(0)
     yield env
     env.close()
 
@@ -358,6 +362,37 @@ def test_build_pose_honours_rope_center_and_yaw(rope_env, yaw_deg):
     assert np.degrees(np.arctan2(span[1], span[0])) == pytest.approx(yaw_deg, abs=1.0)
     spacing = np.linalg.norm(np.diff(cloud, axis=0), axis=1)
     np.testing.assert_allclose(spacing, cfg.rope_length / cfg.rope_segments, atol=1e-4)
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_build_pose_survives_a_push(rope_env):
+    """``reset(None)`` must restore the build pose, not whatever a push left.
+
+    ``eval_fk`` re-poses the chains from their joint coordinates but does not
+    touch ROD bodies -- Newton advances those directly in ``SolverVBD`` -- and the
+    ``flags=0`` reset deliberately skips the BODY_Q copy that would. So the cable
+    used to sit wherever the last push left it, and ``sample_random_start_state``
+    then rigidly transformed a bent rope as if it were the straight build pose.
+    Only a fresh env was ever checked, which is why nothing caught it.
+    """
+    scene = rope_env.scene
+    scene.reset(None)
+    build = scene.rope_state().copy()
+
+    start = rope_env.sample_random_start_state(3)
+    rope_env.reset(3, start)
+    rope_env.step(rs.sample_push_action(np.random.default_rng(7), start)[None])
+
+    scene.reset(None)
+    np.testing.assert_array_equal(scene.rope_state(), build)
+
+    # ... and the start sampled afterwards is straight again.
+    cloud = rs.positions(rope_env.sample_random_start_state(5))
+    span = np.linalg.norm(cloud[0] - cloud[-1]) / rope_env.scene_config.rope_length
+    cfg = rope_env.scene_config
+    straight = (cfg.rope_segments - 1) * (cfg.rope_length / cfg.rope_segments) / cfg.rope_length
+    assert span == pytest.approx(straight, abs=5e-3)
 
 
 @pytest.mark.gpu

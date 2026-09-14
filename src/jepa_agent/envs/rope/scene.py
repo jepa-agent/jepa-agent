@@ -10,9 +10,10 @@ goals, or observations dicts.
 
 Composition
 -----------
-- **Rope** — a Cosserat rod (:class:`newton.Rod`, ``ModelBuilder.add_rod``):
-  ``rope_segments`` capsule bodies joined by rod joints with separate stretch,
-  shear, bend and twist stiffness. Solved by :class:`newton.solvers.SolverVBD`.
+- **Rope** — ``rope_segments`` capsule bodies, either as rigid links on hinges off
+  a planar root (``mujoco_chain`` / ``xpbd_chain``) or as a Cosserat rod
+  (:class:`newton.Rod`, ``add_rod``) with stretch, shear, bend and twist
+  stiffness (``vbd_cable``). See :attr:`RopeSceneConfig.rope_model`.
 - **Arm** — the stock Franka FR3 (``fr3_franka_hand.urdf``, fetched by
   ``newton.utils.download_asset``), fixed base, solved by
   :class:`newton.solvers.SolverMuJoCo` from PD position targets with full gravity
@@ -20,13 +21,14 @@ Composition
 - **Tool** — a slender capsule welded to the hand body, reaching past the closed
   fingers. The task pushes and never grasps, so the fingers are commanded shut
   and stay out of the contact.
-- **Coupling** — ``SolverCoupledProxy`` exposes the hand and finger bodies (which
-  carry the tool shape) to VBD as virtual proxies, so the rope feels the tool.
+- **Solvers** — ``mujoco_chain`` puts the rope in the arm's own MuJoCo model, so
+  there is one solver and no coupling at all. The other two run a second solver
+  (XPBD or VBD) and bridge it to the arm with ``SolverCoupledADMM``, which draws
+  robot-rope contact from the model's own collision pairs.
 
 Provenance: the solver/IK/coupling arrangement and its tuned constants follow
-Newton's ``examples/multiphysics/example_franka_cable_ik_pick_place.py``
-(Apache-2.0, The Newton Developers), whose cable settings in turn mirror
-IsaacLab's ``franka_cable_env_cfg``.
+Newton's Franka cable examples (Apache-2.0, The Newton Developers), whose cable
+settings in turn mirror IsaacLab's ``franka_cable_env_cfg``.
 
 Units are SI and the frame is z-up, so the workspace is the Franka's real one.
 """
@@ -184,6 +186,13 @@ class RopeScene:
         self._build_solvers()
         self._build_ik()
         self._build_cameras()
+        # The build pose, snapshotted once nothing has stepped yet. It has to come
+        # *after* a home: eval_fk is what poses the chains from their joint
+        # coordinates, while the cable's ROD bodies already carry theirs. reset(None)
+        # then restores from this rather than trusting eval_fk, which does not move
+        # ROD bodies at all (see reset).
+        self._home_arm()
+        self._build_poses = self.state_0.body_q.numpy()[self._rope_bodies_by_world].copy()
         # reset() steps the sim, so the graph handle must exist (empty) first;
         # capture then runs against an already-homed scene.
         self._graph: Any = None
@@ -747,8 +756,9 @@ class RopeScene:
         """Park every arm at home and put each world's rope at its given state.
 
         ``rope_state`` is ``(world_count, rope_segments * 7)``, or ``None`` to
-        leave every rope at its build pose. The arm is re-homed on every reset and
-        at the start of every push, so the episode state is the rope alone.
+        restore every rope to its build pose. The arm is re-homed here, but *not*
+        between pushes, so the episode state is the rope alone while the rendered
+        frame is not (docs/envs/rope.md).
         """
         poses = None
         if rope_state is not None:
@@ -767,13 +777,21 @@ class RopeScene:
                 )
 
         self._home_arm()
-        if poses is not None:
-            body_q = self.state_0.body_q.numpy().copy()
-            body_q[self._rope_bodies_by_world] = poses
-            self.state_0.body_q.assign(body_q)
-            self.state_0.body_qd.zero_()
-            # Joint coords are the solvers' currency; resync them from the poses.
-            newton.eval_ik(self.model, self.state_0, self.state_0.joint_q, self.state_0.joint_qd)
+        # Always take the body_q path, even for the build pose. _home_arm's eval_fk
+        # re-poses the chains from their joint coordinates, but it does NOT touch
+        # ROD bodies -- Newton advances those directly in SolverVBD -- and
+        # ``flags=0`` below deliberately skips the BODY_Q copy that would. So for
+        # vbd_cable a reset(None) used to leave the cable exactly where the last
+        # push left it, which then fed a bent rope to sample_random_start_state as
+        # if it were the straight build pose.
+        if poses is None:
+            poses = self._build_poses
+        body_q = self.state_0.body_q.numpy().copy()
+        body_q[self._rope_bodies_by_world] = poses
+        self.state_0.body_q.assign(body_q)
+        self.state_0.body_qd.zero_()
+        # Joint coords are the solvers' currency; resync them from the poses.
+        newton.eval_ik(self.model, self.state_0, self.state_0.joint_q, self.state_0.joint_qd)
 
         # A restore teleports both the arm (from wherever the last push left it)
         # and the rope. VBD is position-based and caches ``body_q_prev``, contact

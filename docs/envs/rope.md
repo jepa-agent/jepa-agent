@@ -103,8 +103,14 @@ One action becomes four tool-tip waypoints tracked at `eef_speed`, then a settle
 ```
 
 The wrist yaws to `atan2(Δy, Δx)` so the arm trails the sweep. Endpoints outside
-the workspace are clamped, not rejected. The arm re-homes every reset, so the
-episode state is the rope alone.
+the workspace are clamped, not rejected.
+
+The arm re-homes on **reset only**, not between pushes: it parks at the retract
+waypoint, ~0.18 m from home, and stays there. So the episode *state* is the rope
+alone, but the rendered *frame* is not — ~9% of the 224² pixels differ between
+the frame after a push and the frame from restoring the same rope with the arm
+homed. A world model therefore sees an arm pose it cannot predict from the state.
+Live with it, or home the arm at the end of `push` (and pay the settle).
 
 `sample_push_action` (pure, `state.py`) is deliberately **not** uniform over the
 box — a uniform sweep almost never touches the rope. It draws a start clear of the

@@ -84,8 +84,10 @@ class RopeAgentEnv(AgentEnv):
 
     def _obs(self) -> ObsDict:
         # Proprio mirrors the dataset convention shared with PushT/ManiSkill: a
-        # zero placeholder. The tool returns to the same home pose between
-        # primitives, so nothing about the arm informs the next action.
+        # zero placeholder. Note the arm is NOT re-homed between pushes -- it
+        # parks above the push endpoint, ~0.18 m from home -- so the frame is not
+        # a function of the rope state alone, and the arm's pose is observable in
+        # the pixels but not in proprio or the state vector (docs/envs/rope.md).
         return {
             "visual": self.scene.render("obs")[0],
             "proprio": np.zeros(1, dtype=np.float32),

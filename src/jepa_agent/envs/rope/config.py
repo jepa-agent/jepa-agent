@@ -121,7 +121,12 @@ class RopeSceneConfig:
     # -- xpbd_chain only ----------------------------------------------------
     chain_density: float = 900.0
     chain_joint_friction: float = 0.02
-    """Coulomb friction on each hinge, resisting in-plane bending."""
+    """Coulomb friction on each hinge, resisting in-plane bending.
+
+    **Honoured only by** ``mujoco_chain`` — see :attr:`chain_slide_friction`. An
+    earlier 5-seed comparison here (0.02 vs 1.0) reported a difference under
+    ``xpbd_chain``; that was seed noise, since the knob does nothing there.
+    """
     chain_bend_stiffness: float | None = None
     """Hinge spring toward straight [N.m/rad] — the chain's real bending stiffness.
 
@@ -159,19 +164,36 @@ class RopeSceneConfig:
     (40 deg) per hinge the rope can still coil right around, it just cannot kink."""
 
     chain_slide_friction: float = 0.4
-    chain_slide_damping: float = 1.0
-    """Friction [N] and viscous damping on the planar root's two linear axes.
+    """Coulomb friction [N] on the planar root's two linear axes.
 
-    These stand in for table friction, which the planar root otherwise removes:
+    Stands in for table friction, which the planar root otherwise removes:
     holding the rope at a fixed height kinematically means it never presses into
-    the table, so there is no normal force and no Coulomb friction from it. With
-    the rope confined to 14 DOF (3 root + 11 hinge), damping the root's
-    translation and every hinge covers the whole configuration space, so nothing
-    glides on forever.
+    the table, so there is no normal force and no Coulomb friction from it. 0.4 N
+    is roughly the real thing — the rope weighs ~0.05 kg, so mu 0.9 against the
+    table would give ~0.47 N.
 
-    0.4 N is roughly the real thing: the rope weighs ~0.05 kg, so mu 0.9 against
-    the table would give ~0.47 N.
+    **Honoured only by** ``mujoco_chain``. Newton 1.6's joint-feature table lists
+    ``joint_friction`` as unsupported by XPBD, and the ADMM coupler reads it only
+    for joints bridging two entries, which no rope joint is. Measured over one
+    push from a fixed start, against a ~0.5 mm run-to-run floor: zeroing this and
+    :attr:`chain_joint_friction` moves the result 13.9 mm under ``mujoco_chain``
+    and 3.9 mm under ``xpbd_chain`` — i.e. nothing.
     """
+
+    chain_slide_damping: float = 1.0
+    """Viscous damping on the planar root's two linear axes.
+
+    Same story as :attr:`chain_slide_friction`: ``JointDofConfig.damping`` lands
+    in ``Model.joint_damping``, which XPBD never reads — it reads only
+    ``joint_target_ke/kd``. Live under ``mujoco_chain`` (7.3 mm at 100x), dead
+    under ``xpbd_chain`` (1.4 mm, at the noise floor).
+
+    With the rope confined to 14 DOF (3 root + 11 hinge), damping the root's
+    translation and every hinge covers the whole configuration space, so under
+    ``mujoco_chain`` nothing glides on forever. What arrests an ``xpbd_chain``
+    rope after a push is therefore *not* these knobs, and has not been identified.
+    """
+
     chain_capsule_overlap: float = 0.5
     """How far each link's capsule extends past its segment, in radii.
 
