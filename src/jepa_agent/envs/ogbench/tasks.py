@@ -12,6 +12,7 @@ step, success, rendering). Importing this module registers the ids; the wrapper
 imports it lazily because it pulls in MuJoCo.
 """
 
+import os
 import tempfile
 import xml.etree.ElementTree as ET
 from typing import Any
@@ -154,11 +155,17 @@ def _custom_maze_class(loco_env_type: str) -> type:
 
             tree = ET.parse(self.xml_file)
             self.update_tree(tree)
-            _, maze_xml_file = tempfile.mkstemp(text=True, suffix=".xml")
-            tree.write(maze_xml_file)
-            # The locomotion env's __init__, as OGBench's own __init__ calls it; the
-            # class is only known at runtime, hence the ignore.
-            loco_env_class.__init__(self, xml_file=maze_xml_file, **kwargs)  # type: ignore[misc]
+            # MuJoCo compiles the model from the file at construction; the file is
+            # not needed afterwards, so it does not outlive this call.
+            fd, maze_xml_file = tempfile.mkstemp(text=True, suffix=".xml")
+            os.close(fd)
+            try:
+                tree.write(maze_xml_file)
+                # The locomotion env's __init__, as OGBench's own __init__ calls it;
+                # the class is only known at runtime, hence the ignore.
+                loco_env_class.__init__(self, xml_file=maze_xml_file, **kwargs)  # type: ignore[misc]
+            finally:
+                os.unlink(maze_xml_file)
 
             if self.camera_id is None and self.camera_name is None:
                 camera = mujoco.MjvCamera()

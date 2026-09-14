@@ -84,6 +84,7 @@ def test_cube_layout_and_dims():
 
 
 def test_all_tasks_registered():
+    pytest.importorskip("gymnasium")  # the registry module registers the PushT ids
     from jepa_agent.envs import registration
 
     for name in og.TASKS:
