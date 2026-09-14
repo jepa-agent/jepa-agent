@@ -411,15 +411,15 @@ def test_v2_tdmpc2_checkpoint_folds_the_pixel_range_change(tmp_path):
     """A v2 tdmpc2 trunk was trained on ``x - 0.5`` of the [-1, 1] frames; v3
     trunks compute ``0.5 * x``. The upgrade folds the difference into the first
     conv, so the loaded trunk reproduces the old features exactly, and drops the
-    encoder's optimizer moments (they belong to the old parametrization)."""
+    optimizer moments (they belong to the old parametrization)."""
     from jepa_agent.models.tdmpc2 import TDMPC2, ConvTrunk, build_tdmpc2
 
     torch.manual_seed(0)
     cfg = OmegaConf.create(TDMPC2_CONFIG)
     model = build_tdmpc2(cfg, action_dim=4, proprio_dim=2)
     optimizers = {
-        "encoder": torch.optim.Adam(model.encoder.parameters()),
-        "predictor": torch.optim.Adam(model.predictor.parameters()),
+        "model": torch.optim.Adam(model.encoder.parameters()),
+        "policy": torch.optim.Adam(model.policy.parameters()),
     }
     path = tmp_path / "tdmpc2_v2.pt"
     save_checkpoint(
@@ -437,5 +437,4 @@ def test_v2_tdmpc2_checkpoint_folds_the_pixel_range_change(tmp_path):
     old_features = old_trunk.conv(frames - 0.5)
     new_features = new_trunk.conv(frames * 0.5)
     assert torch.allclose(old_features, new_features, atol=1e-5)
-    assert ckpt.optim_state_dicts is not None
-    assert set(ckpt.optim_state_dicts) == {"predictor"}
+    assert ckpt.optim_state_dicts is None

@@ -530,9 +530,9 @@ def upgrade_v2(payload: dict[str, Any]) -> dict[str, Any]:
     For a trained trunk that is an affine change of the first conv's input,
     ``v = 2u - 0.5``, so ``W * v + b == (2W) * u + (b - 0.5 * sum(W))``: the
     weights fold exactly (that conv has no padding, and the shift window never
-    leaves the replicate-padded frame). The encoder's optimizer state is
-    dropped: its moments belong to the old parametrization. Other kinds and
-    non-conv trunks are unchanged.
+    leaves the replicate-padded frame). Optimizer state is dropped: the
+    trainer's ``model`` optimizer covers the encoder, and its moments belong to
+    the old parametrization. Other kinds and non-conv trunks are unchanged.
     """
     state = payload["state_dicts"]
     optim = payload.get("optim_state_dicts")
@@ -542,8 +542,7 @@ def upgrade_v2(payload: dict[str, Any]) -> dict[str, Any]:
         enc[_CONV1_WEIGHT] = 2.0 * weight
         enc[_CONV1_BIAS] = bias - 0.5 * weight.sum(dim=(1, 2, 3))
         state = {**state, "encoder": enc}
-        if optim is not None:
-            optim = {name: opt for name, opt in optim.items() if name != "encoder"}
+        optim = None
     return {
         **payload,
         "format_version": FORMAT_VERSION,

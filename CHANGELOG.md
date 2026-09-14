@@ -294,7 +294,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   so the clamp zeroed the dark half of every decoded frame. Checkpoint format
   v3: v2 `tdmpc2` files fold the trunk's input change into their first conv
   on load (an exact affine identity), so trained models plan as before;
-  their encoder optimizer state is dropped.
+  their optimizer state is dropped.
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
   all seven dims (saturating at ±1), so the loader had been slicing three real
