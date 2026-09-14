@@ -60,18 +60,6 @@ envs-rope = [
     "gitpython>=3.1.58",
     "imageio[ffmpeg]>=2.34",
 ]
-# RL baselines (agents/rl_agents). rsl_rl brings PPO, FlashSAC, the runners and
-# the TensorBoard/W&B logging stack, plus torch and tensordict; imageio writes
-# the rollout videos.
-#
-# Pinned to a FORK BRANCH, not a release: FlashSAC lives in leggedrobotics/rsl_rl
-# PR #227 (psurchit:feature/flashsac-integration), which is still open. uv.lock
-# records the exact commit, so builds are reproducible even though the branch can
-# move. Switch this to the upstream release once the PR merges.
-rl = [
-    "rsl-rl-lib>=5.4",
-    "imageio[ffmpeg]>=2.34",
-]
 train = [
     "torch>=2.6",
     "torchvision>=0.21",
@@ -94,7 +82,7 @@ data-mmbench2 = [
     "tensordict>=0.6",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-rope,data-mmbench2,rl,train,eval]"]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-rope,data-mmbench2,train,eval]"]
 
 [dependency-groups]
 dev = [
@@ -103,15 +91,6 @@ dev = [
     "pytest>=8",
     "pre-commit>=4",
 ]
-
-[tool.uv.sources]
-# FlashSAC is not in an rsl_rl release yet — it lives in leggedrobotics/rsl_rl
-# PR #227. A `tool.uv.sources` override keeps the *published* dependency plain
-# ("rsl-rl-lib>=5.4") while this checkout resolves it to the PR branch, and
-# uv.lock pins the exact commit. A wheel installed from an index therefore gets
-# upstream rsl_rl and PPO only; FlashSAC needs this repo's lockfile. Delete this
-# block when the PR merges.
-rsl-rl-lib = { git = "https://github.com/psurchit/rsl_rl", branch = "feature/flashsac-integration" }
 
 [tool.uv]
 # The lockfile was resolved with pre-releases allowed (mani_skill ships as 3.0.0bN);
