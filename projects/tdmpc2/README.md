@@ -171,8 +171,9 @@ trained on predictions hides prediction error.
 
 Contract: the repo's `Decoder` head over `encoder.split(z)`, the one-token view
 `{visual: (B, T, 1, latent_dim)}` -> `(B, T, 3, H, W)`; the shared head factory
-sizes it from the encoder's `emb_dim` (= `latent_dim`). `decode` clamps pixels to
-the obs range `[0, 1]`.
+sizes it from the encoder's `emb_dim` (= `latent_dim`). `decode` returns the
+head's frames in the shared transform's `[-1, 1]` range, unclamped like the JEPA
+decoder heads; the video writer clips when it renders.
 
 ## Consumers
 

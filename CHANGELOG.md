@@ -289,7 +289,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `(action, info)` with `mean`/`log_prob`/`scaled_entropy`. The conv trunk
   consumes the shared [-1, 1] frames as the original's [-0.5, 0.5] (it
   subtracted 0.5 as if they were [0, 1]) and keeps its random-shift
-  augmentation on at eval time, as the original does.
+  augmentation on at eval time, as the original does. `TDMPC2.decode` no
+  longer clamps to [0, 1]: decoder heads train against the [-1, 1] frames,
+  so the clamp zeroed the dark half of every decoded frame.
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
   all seven dims (saturating at ±1), so the loader had been slicing three real

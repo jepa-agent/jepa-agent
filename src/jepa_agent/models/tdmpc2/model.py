@@ -204,11 +204,11 @@ class TDMPC2(WorldModel):
 
     def decode(self, z: torch.Tensor) -> torch.Tensor:
         """Latents (B, T, 1, latent_dim) -> frames (B, T, 3, H, W) through the
-        ``decoder`` head, clamped to the obs range [0, 1] so consumers (rollout
-        videos, image metrics) never see out-of-range values."""
+        ``decoder`` head, in the shared transform's [-1, 1] range like every
+        decoder head (consumers clip when they render)."""
         if "decoder" not in self.heads:
             raise RuntimeError("This TD-MPC2 model has no decoder; fit one with train_decoder.")
-        return super().decode(z).clamp(0.0, 1.0)
+        return super().decode(z)
 
 
 def build_tdmpc2(config: DictConfig | dict[str, Any], action_dim: int, proprio_dim: int) -> TDMPC2:

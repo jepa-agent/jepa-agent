@@ -153,8 +153,8 @@ def test_world_model_consumer_surface():
 
 
 def test_decode_with_single_token_decoder():
-    """An attached decoder head turns latents (B, T, L) into frames (B, T, 3, H, W)
-    in the obs range; the decoder never enters the planning path."""
+    """An attached decoder head turns latents (B, T, L) into frames (B, T, 3, H, W),
+    unclamped like every decoder head; the decoder never enters the planning path."""
     from jepa_agent.models import TransposedConvDecoder
 
     torch.manual_seed(0)
@@ -163,7 +163,8 @@ def test_decode_with_single_token_decoder():
     obs = make_obs(b=2, t=2)
     decoded = model.decode(model.rollout(obs, torch.randn(2, 3, ACT)))
     assert decoded.shape == (2, 4, 3, IMG, IMG)
-    assert decoded.min() >= 0 and decoded.max() <= 1
+    z = model.rollout(obs, torch.zeros(2, 3, ACT))
+    assert torch.equal(model.decode(z), model.heads["decoder"](model.encoder.split(z)))
 
 
 def test_predictor_is_a_one_step_mlp():
