@@ -59,7 +59,9 @@ PushTAgentEnv(with_velocity, with_target, render_size, shape, color, agent_color
 PointMazeAgentEnv(maze, reward_type, reset_target, with_target, render_size, density_scale, damping_scale)   —
 TwoRoomAgentEnv(render_size, img_size, wall_location, door_location, device)                    wall_location, door_location
 ManiSkillAgentEnv(task, image_size, action_repeat, max_episode_steps)                           —
-# all four judge success against the bound goal; ManiSkill keeps its task objects (make_env, build_state, restore, eval, goal_from_init)
+OGBenchAgentEnv(task, image_size, action_repeat, max_episode_steps)                             —
+# all five judge success against the bound goal; ManiSkill and OGBench keep their task objects
+# (make_env, build_state, restore, eval, goal_from_init; OGBench also read_proprio, render)
 ```
 
 ```python
@@ -110,6 +112,7 @@ data:      dset[i] -> (obs, act, state, params)                            # the
 task sources (TASK_SOURCES; a new suite = one new entry)
   replay (dset, random_action, segments):  env.reset(seeds, state_0, params); obses, states = env.step(actions); state_g = the last state, goal = ObsGoal(the last frame)
   random_state:  state_0 = env.sample_random_start_state(seeds, params); state_g = env.sample_random_goal_state(seeds, state_0, params); goal = ObsGoal(env.reset(...))
+  dset_final:    state_0 = an episode's first state; state_g = its last real state (get_seq_length); goal = ObsGoal(env.reset(seeds, state_g, params)) — the env's own end state is the goal
   file:          TaskSpec.load(task_spec_path, env_name)
 session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g)   # tasks = [None] * B if state_g is None
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
@@ -179,7 +182,7 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   identical arguments to every worker, so the shim slices the batched seeds,
   states, params, and actions down to its own row — without it every worker
   would run env 0's episode (guarded by the Async == Sync equivalence test).
-  Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill) set
+  Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill, OGBench) set
   `env.sync_only` and vectorize in process.
 - Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`; runtime MJCF
   generation uses `mujoco.MjSpec` (the dynamics knobs live there).

@@ -8,6 +8,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- The cluster launch template (`scripts/torch/env.example.sh`) and
+  `docs/cluster.md` now default MuJoCo rendering to `MUJOCO_GL=egl` on GPU
+  nodes, with `osmesa` documented as the CPU-only fallback. osmesa is ~200x
+  slower per frame (1183 vs 5.6 ms per step+render on the ogbench maze) and
+  turned a 50-episode MPPI eval into a 3h timeout; the same eval takes 7
+  minutes under EGL. No MuJoCo env sets a `MUJOCO_GL` default in code; the
+  environment configures rendering (docs/design/envs.md).
 - One loader and one writer for every converted collection: `data/collection.py`
   (`CollectionDataset`, `CollectionWriter`, the layout's contract) and
   `data/mmbench2.py` (the raw mmbench2 regime format), bound per env by
@@ -184,8 +191,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   masters above training resolution, and Hugging Face Hub publishing), with
   the migration order.
 - OGBench evaluation envs behind `OGBenchAgentEnv`, one `OGBenchTask` per family
-  (the wrapper delegates state/restore/eval/proprio to the task, no env-type
-  branching):
+  (the wrapper delegates state/restore/eval/proprio/render to the task, no
+  env-type branching); docs/envs/ogbench.md:
   - `PointMazeTask` — the five mmbench2 point mazes
     `ogbench_point_{arena,maze,bottleneck,circle,spiral}`, with the 9-dim
     `[xy, vel, goal, xy-goal, dist]/20` state, goal-tolerance success, and
@@ -236,21 +243,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `save_latents` plan config (default true): gates the per-eval
   latent-trajectory `.npz` dump, so large planning sweeps can skip its extra
   encoder passes over the executed rollout.
-- `task_source: dset_final` (then `goal_source`) for planning evals: init is a sampled episode's
+- `task_source: dset_final` for planning evals: init is a sampled episode's
   first frame and the goal its last real frame (per-episode `get_seq_length`,
   never padding), so the planner's target and the env's native success
   criterion refer to the same end-of-episode state. `from_dset` keeps its
   fixed `goal_H`-ahead sub-goal.
-
-### Changed
-
-- The cluster launch template (`scripts/torch/env.example.sh`) and
-  `docs/cluster.md` now default MuJoCo rendering to `MUJOCO_GL=egl` (GPU) on
-  GPU nodes, with `osmesa` documented as the CPU-only fallback. osmesa is
-  ~200x slower per frame (1183 vs 5.6 ms per step+render on ogbench maze)
-  and turned a 50-episode MPPI eval into a 3h timeout; the same eval takes
-  7 minutes under EGL. The ogbench wrapper already honored an explicit
-  `MUJOCO_GL`, so no code changed.
 
 ### Fixed
 

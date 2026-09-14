@@ -27,6 +27,11 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       [state layouts, restore and success criteria transcribed from ManiSkill
       3.0.1 / mmbench2 and verified by a bitwise expert-replay test;
       docs/envs/maniskill.md]
+- [x] OGBench evaluation envs: the five mmbench2 point mazes (arena, medium,
+      bottleneck, circle, spiral) and cube-single, with the mmbench2 and LeWM
+      collection converters; `[envs-ogbench]` extra
+      [maze variants as a subclass over OGBench's MazeEnv; cube frames match
+      LeWM's collection; docs/envs/ogbench.md]
 - [x] Replace the vendored tianshou vector env (~1k LOC) with
       `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
