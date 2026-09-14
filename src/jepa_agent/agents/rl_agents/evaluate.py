@@ -112,6 +112,10 @@ def main() -> int:
         # The honest headline when success rates are all near zero: how much
         # Chamfer the episode actually closed, start to finish.
         "median_closed": float(np.median(start - final)) if final.size else float("nan"),
+        # Both, because they differ systematically: Chamfer changes are
+        # heavy-tailed (a few episodes degrade badly), so the mean sits below the
+        # median. Comparing one run's mean to another's median invents a gap.
+        "mean_closed": float(np.mean(start - final)) if final.size else float("nan"),
         "success_threshold": rope_state.SUCCESS_CHAMFER_M,
         "diverged_episodes": diverged,
     }
