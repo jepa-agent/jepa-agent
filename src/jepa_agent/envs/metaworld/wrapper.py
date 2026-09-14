@@ -43,7 +43,6 @@ class MetaworldAgentEnv(AgentEnv):
         self._seed = int(seed)
         self._env: Any = None
         self._tasks: list[Any] = []
-        self._mjr: Any = None
         self.action_dim = 4  # Meta-World Sawyer action space is 4-D for all tasks
 
     # -- sim construction (lazy) -------------------------------------------------------
@@ -68,25 +67,19 @@ class MetaworldAgentEnv(AgentEnv):
         return self._env
 
     def close(self) -> None:
-        if self._mjr is not None:
-            self._mjr.close()
-            self._mjr = None
         if self._env is not None:
-            self._env.close()
+            self._env.close()  # also closes the env's MujocoRenderer / EGL context
             self._env = None
 
     # -- rendering / observations ------------------------------------------------------
 
     def _frame(self) -> np.ndarray:
-        import mujoco
-
-        if self._mjr is None:
-            self._mjr = mujoco.Renderer(
-                self.env.unwrapped.model, height=self.image_size, width=self.image_size
-            )
-        # Meta-World's camera renders come out vertically flipped; flip rows upright.
-        self._mjr.update_scene(self.env.unwrapped.data, camera=self.camera)
-        return np.asarray(self._mjr.render())[::-1].copy().astype(np.uint8)
+        # Render through the env's own MujocoRenderer (built at construction with the corner
+        # camera + image_size) rather than a second `mujoco.Renderer`: a separate renderer is
+        # a second EGL context per env, and stacking those across many envs in one process
+        # segfaults MuJoCo's EGL backend. Meta-World's camera comes out vertically flipped;
+        # flip rows upright.
+        return np.asarray(self.env.render())[::-1].copy().astype(np.uint8)
 
     def _obs_dict(self, mw_obs: np.ndarray) -> ObsDict:
         # proprio = the 4-D hand state (xyz + gripper); the visual stream carries the rest.
