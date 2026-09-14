@@ -38,7 +38,12 @@ from jepa_agent.envs.rope.vector import RopeVectorAgentEnv
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--policy", default="random", help="'random', 'zero', or a path to policy.pt"
+        "--policy",
+        default="random",
+        help=(
+            "'random' (uniform in the action box), 'null' (a degenerate "
+            "zero-length sweep — the same machinery with no drag), or a path to policy.pt"
+        ),
     )
     parser.add_argument("--num-envs", type=int, default=32)
     parser.add_argument("--episodes", type=int, default=20, help="Episodes per env.")
@@ -56,7 +61,7 @@ def main() -> int:
 
     policy: ActorCritic | None = None
     device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
-    if args.policy not in ("random", "zero"):
+    if args.policy not in ("random", "null"):
         payload = torch.load(args.policy, map_location=device, weights_only=False)
         policy = ActorCritic(task.obs_dim, task.action_dim, PPOConfig()).to(device)
         policy.load_state_dict(payload["policy"])
@@ -69,6 +74,11 @@ def main() -> int:
         first = task._chamfer.copy()
         for _ in range(args.horizon):
             if policy is None:
+                # 'null' is a zero action, which maps to start == end at the
+                # workspace centre: the arm still descends, hovers and lifts, so
+                # it is a no-drag push rather than "do nothing". That makes it
+                # the right null for this task — it isolates what the *sweep*
+                # contributes from what merely visiting the rope does.
                 action = (
                     rng.uniform(-1.0, 1.0, size=(task.num_envs, task.action_dim))
                     if args.policy == "random"
@@ -99,7 +109,8 @@ def main() -> int:
         "success_rate": float(success.mean()) if success.size else float("nan"),
         "final_chamfer_median": float(np.median(final)) if final.size else float("nan"),
         "start_chamfer_median": float(np.median(start)) if start.size else float("nan"),
-        # The honest headline: did acting help at all, versus never moving?
+        # The honest headline when success rates are all near zero: how much
+        # Chamfer the episode actually closed, start to finish.
         "median_closed": float(np.median(start - final)) if final.size else float("nan"),
         "success_threshold": rope_state.SUCCESS_CHAMFER_M,
         "diverged_episodes": diverged,
