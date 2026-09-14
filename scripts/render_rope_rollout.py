@@ -103,21 +103,21 @@ def main() -> None:
         counter["n"] += 1
         if counter["n"] % args.render_every:
             return
-        obs = scene.render("obs")
+        obs = scene.render("obs")[0]
         obs_frames.append(obs)
         # Integer upscale, so the panel shows the observation's true resolution
         # rather than an interpolated flattery of it.
         panel = label(obs.repeat(scale, axis=0).repeat(scale, axis=1), "OBSERVATION  (224x224)")
-        scene_panel = label(scene.render("scene"), f"SCENE  ({args.rope_model})")
+        scene_panel = label(scene.render("scene")[0], f"SCENE  ({args.rope_model})")
         wide_frames.append(np.concatenate([scene_panel, panel, goal_panel], axis=1))
 
     capture()
     rng = np.random.default_rng(args.seed)
     started = time.time()
     for index in range(args.pushes):
-        action = rope_state.sample_push_action(rng, scene.rope_state())
-        scene.push(np.clip(action, env.action_low, env.action_high), on_frame=capture)
-        result = env.evaluate(scene.rope_state(), goal)
+        action = rope_state.sample_push_action(rng, scene.rope_state()[0])
+        scene.push(np.clip(action, env.action_low, env.action_high)[None], on_frame=capture)
+        result = env.evaluate(scene.rope_state()[0], goal)
         print(
             f"push {index + 1}/{args.pushes} "
             f"({action[0]:+.3f},{action[1]:+.3f}) -> ({action[2]:+.3f},{action[3]:+.3f})  "
