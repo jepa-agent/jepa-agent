@@ -98,10 +98,6 @@ and cloth FleX scenes remain unported.]
       as the `AdaJEPAAdaptation` strategy, not welded to a planner]
 - [x] `planning/report.py`: success and metrics from the episode ledger,
       simulator-vs-decoder comparison videos; `[eval]` extra
-- [x] RL baseline (PPO) on the rope env [`agents/rl_agents`, docs/rl-baseline.md;
-      oracle-state, scored through the env's own Chamfer criterion. Made
-      affordable by batching the rope env into N Newton worlds: 0.067 s per push
-      per env at 64 worlds, against 1.89 s single-world]
 - [ ] Planning logging and eval reporting (#31): clean up the sinks (log once
       through `RunLogger`, per-replan reporting into `report.py`), then log
       artifacts to the run, one per-episode eval table joined to
