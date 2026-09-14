@@ -93,9 +93,8 @@ class PointMazeTask(OGBenchTask):
 
     All point mazes share the 9-dim ``[xy, vel, goal, xy - goal, ||xy - goal||]
     / OBS_SCALE`` observation and the same success rule, so instances differ only
-    in which maze they load. ``needs_register`` is True for the mazes this repo
-    registers itself (arena via OGBench's factory, bottleneck/circle/spiral via
-    the vendored one); ``medium`` is registered by importing ``ogbench.locomaze``.
+    in which maze they load (``maze_type``; ids OGBench does not register itself
+    are registered by :mod:`jepa_agent.envs.ogbench.tasks`).
     The velocity block is the last env step's displacement, so the wrapper tracks
     the agent xy across the repeat (``pre_substep``).
     """
@@ -105,10 +104,9 @@ class PointMazeTask(OGBenchTask):
     proprio_dim = 1  # OGBench mazes have no proprioception
     layout = POINT_MAZE_LAYOUT
 
-    def __init__(self, env_id: str, maze_type: str, needs_register: bool = True) -> None:
+    def __init__(self, env_id: str, maze_type: str) -> None:
         self.env_id = env_id
         self.maze_type = maze_type
-        self.needs_register = needs_register
 
     def make_env(self, image_size: int, max_episode_steps: int) -> Any:
         import gymnasium
@@ -265,11 +263,11 @@ class CubeTask(OGBenchTask):
 
 # -- registry ---------------------------------------------------------------
 
-#: Keyed by registry env name. ``ogbench_point_maze`` uses OGBench's own
-#: ``pointmaze-medium-v0``; the other mazes this repo registers (see tasks.py).
+#: Keyed by registry env name. ``ogbench_point_maze`` is OGBench's own
+#: ``pointmaze-medium-v0``; the other ids are registered by tasks.py.
 TASKS: dict[str, OGBenchTask] = {
     "ogbench_point_arena": PointMazeTask("pointmaze-arena-v0", "arena"),
-    "ogbench_point_maze": PointMazeTask("pointmaze-medium-v0", "medium", needs_register=False),
+    "ogbench_point_maze": PointMazeTask("pointmaze-medium-v0", "medium"),
     "ogbench_point_bottleneck": PointMazeTask("pointmaze-bottleneck-v0", "bottleneck"),
     "ogbench_point_circle": PointMazeTask("pointmaze-circle-v0", "circle"),
     "ogbench_point_spiral": PointMazeTask("pointmaze-spiral-v0", "spiral"),

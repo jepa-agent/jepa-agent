@@ -181,8 +181,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     `ogbench_point_{arena,maze,bottleneck,circle,spiral}`, with the 9-dim
     `[xy, vel, goal, xy-goal, dist]/20` state, goal-tolerance success, and
     action-repeat 4 transcribed from mmbench2. `bottleneck`/`circle`/`spiral`
-    mazes vendored under MIT in `envs/ogbench/maze_tasks.py` (arena/medium from
-    OGBench). Loader (`data.envs.ogbench`) + converter (`data.envs.ogbench_convert`)
+    are a subclass of OGBench's `MazeEnv` over map and task tables in
+    `envs/ogbench/tasks.py` (maps from mmbench2, MIT; arena/medium are OGBench's
+    own). Loader (`data.envs.ogbench`) + converter (`data.envs.ogbench_convert`)
     reuse the ManiSkill collection layout; dataset/env configs for all five
     (`data_path` is passed explicitly, as for ManiSkill; the collection tests
     find collections through the manifest `env_name`).
