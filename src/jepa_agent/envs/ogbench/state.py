@@ -181,8 +181,9 @@ CUBE_BLOCK_SLICE = slice(14, 17)
 CUBE_SUCCESS_DIST = 0.04
 #: state = qpos(21) + qvel(20); restore feeds it straight back via set_state.
 CUBE_LAYOUT = _layout(qpos=21, qvel=20)  # 41 dims
-#: the 19 proprioception fields, sorted by key, as the dataset stores them.
-_CUBE_PROPRIO_KEYS = (
+#: the 19 proprioception fields of OGBench's ``compute_ob_info``, sorted by key —
+#: the order the LeWM collection stores them in (``proprio_<key>`` groups).
+CUBE_PROPRIO_KEYS = (
     "proprio/effector_pos",  # 3
     "proprio/effector_yaw",  # 1
     "proprio/gripper_contact",  # 1
@@ -261,7 +262,7 @@ class CubeTask(OGBenchTask):
 
     def read_proprio(self, base: Any) -> np.ndarray:
         info = base.compute_ob_info()
-        parts = [np.asarray(info[k], dtype=np.float32).ravel() for k in _CUBE_PROPRIO_KEYS]
+        parts = [np.asarray(info[k], dtype=np.float32).ravel() for k in CUBE_PROPRIO_KEYS]
         proprio = np.concatenate(parts)
         assert proprio.shape == (self.proprio_dim,), proprio.shape
         return proprio

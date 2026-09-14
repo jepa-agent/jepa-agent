@@ -8,6 +8,7 @@ missing, like the point-maze tests.
 
 import numpy as np
 import pytest
+from ogbench_helpers import needs_gl
 
 from jepa_agent.envs.ogbench import state as og
 
@@ -90,27 +91,8 @@ def test_all_tasks_registered():
 
 
 # ---------------------------------------------------------------------------
-# Sim-backed tests: env tier, need ogbench + a GL backend.
+# Sim-backed tests: env tier, need ogbench + a GL backend (ogbench_helpers.needs_gl).
 # ---------------------------------------------------------------------------
-
-
-def gl_available() -> bool:
-    try:
-        import ogbench  # noqa: F401
-
-        from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
-
-        env = OGBenchAgentEnv(task=TASK, image_size=16)
-        env.sample_random_start_state(0)
-        env.close()
-        return True
-    except Exception:  # anything from a missing extra to no GL context
-        return False
-
-
-needs_gl = pytest.mark.skipif(
-    not gl_available(), reason="ogbench extra or GL backend missing (set MUJOCO_GL=osmesa/egl)"
-)
 
 
 @pytest.fixture(scope="module")

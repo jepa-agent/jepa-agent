@@ -76,7 +76,12 @@ data-mmbench2 = [
     "tensordict>=0.6",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-ogbench,data-mmbench2,train,eval]"]
+# LeWM's OGBench cube collection (cube_single_expert.h5: blosc-compressed frames).
+data-lewm = [
+    "h5py>=3.10",
+    "hdf5plugin>=4",
+]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-ogbench,data-mmbench2,data-lewm,train,eval]"]
 
 [dependency-groups]
 dev = [

@@ -198,8 +198,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
     find collections through the manifest `env_name`).
   - `CubeTask` — `ogbench_cube_single` (manipspace `cube-single-v0`): 41-dim
     `qpos(21)+qvel(20)` state, `set_state` restore, 19-dim arm proprioception,
-    5-dim action, action-repeat 1, native 0.04 m block-distance success.
-  - the `envs-ogbench` extra (`ogbench`).
+    5-dim action, action-repeat 1, native 0.04 m block-distance success (agrees
+    with LeWM's own success flag on 99.95% of rows); frames from OGBench's
+    `front_pixels` camera with the pixel-task purple gripper, which is how LeWM's
+    `cube_single_expert` collection was rendered (mean abs pixel diff < 1).
+    `data.envs.ogbench_cube_convert` converts that HDF5 file into the collection
+    layout with the real 19-dim proprio (`expert` + `val-expert` splits); env and
+    dataset configs. Evaluate with `task_source: dset_final` — an episode's own end
+    state is the goal, so the block has to move.
+  - the `envs-ogbench` extra (`ogbench`) and the `data-lewm` extra (`h5py`,
+    `hdf5plugin`, for the cube file's blosc-compressed frames).
 - The five remaining mmbench2 ManiSkill tasks as evaluation envs —
   `maniskill_pickbanana` (PickSingleYCB-v1 pinned to `011_banana`),
   `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach` (mmbench2's
