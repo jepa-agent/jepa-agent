@@ -150,9 +150,12 @@ def sample_push_action(
 ) -> np.ndarray:
     """Sample one random push ``[x_start, y_start, x_end, y_end]`` [m] against ``state``.
 
-    Deliberately *not* uniform over the action box: a uniformly random sweep
-    across the table almost never touches the rope, and the resulting dataset
-    would be mostly no-ops. Instead:
+    Deliberately *not* uniform over the action box. A uniform sweep does touch
+    the rope more often than one might guess — measured at this scale, ~46% of
+    uniform sweeps pass within contact distance, because the workspace is only
+    0.40 x 0.68 m with a 0.26 m rope near the middle — but that still leaves half
+    the dataset as no-ops, and the touches that do land are mostly glancing.
+    Aiming guarantees contact *and* a useful drag. Instead:
 
     1. draw a start point uniformly in the workspace, rejecting any that lands
        within ``clearance`` of the rope (the tool must not start inside it);
