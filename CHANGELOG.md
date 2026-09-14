@@ -8,6 +8,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- `TrajSubset` no longer forwards per-episode storage (`states`, `actions`,
+  `proprios`, `load_visual_frames`, `get_frames`): by attribute a split would
+  read the parent's episode numbering. Slicers read episodes through the new
+  `read_episode_window`, which maps split indices and picks the dataset's
+  fastest path; the TD-MPC2 hindsight slicer shares it (it used to carry its
+  own copy of the fast path, without the mapping).
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,

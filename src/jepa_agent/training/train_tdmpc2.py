@@ -30,9 +30,9 @@ from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import Dataset
 from tqdm import tqdm
 
+from jepa_agent.data.traj_dataset import read_episode_window
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
-from jepa_agent.models.base import Modality
 from jepa_agent.models.checkpoint import LATEST_CKPT, load_checkpoint, save_checkpoint
 from jepa_agent.models.tdmpc2 import TDMPC2, build_tdmpc2, soft_ce
 
@@ -130,20 +130,14 @@ class HindsightSlicerDataset(Dataset):
         i, start, goal_idx = self.slices[idx]
         end = start + self.horizon * self.frameskip
         frame_idx = list(range(start, end + 1, self.frameskip))
-        ds: Any = self.dataset
-        if hasattr(ds, "load_visual_frames"):
-            visual = ds.load_visual_frames(i, [*frame_idx, goal_idx])
-            obs = {Modality.VISUAL: visual[:-1], Modality.PROPRIO: ds.proprios[i, frame_idx]}
-            goal_obs = {Modality.VISUAL: visual[-1:], Modality.PROPRIO: ds.proprios[i, [goal_idx]]}
-            states = ds.states[i, frame_idx]
-            goal_state = ds.states[i, goal_idx]
-            act = ds.actions[i, start:end]
-        else:
-            obs_full, act_full, state_full, _ = ds[i]
-            obs = {k: v[frame_idx] for k, v in obs_full.items()}
-            goal_obs = {k: v[[goal_idx]] for k, v in obs_full.items()}
-            states, goal_state = state_full[frame_idx], state_full[goal_idx]
-            act = act_full[start:end]
+        # one read for the window plus the goal frame; the shared reader maps
+        # split indices and picks the dataset's fastest path
+        obs_all, act, states_all = read_episode_window(
+            self.dataset, i, [*frame_idx, goal_idx], (start, end)
+        )
+        obs = {k: v[:-1] for k, v in obs_all.items()}
+        goal_obs = {k: v[-1:] for k, v in obs_all.items()}
+        states, goal_state = states_all[:-1], states_all[-1]
         act = rearrange(act, "(h f) d -> h (f d)", h=self.horizon)
         reward = self.reward_fn(states[1:], goal_state)
         return obs, act, goal_obs, reward

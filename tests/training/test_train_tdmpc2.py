@@ -10,6 +10,7 @@ import numpy as np  # noqa: E402
 from omegaconf import OmegaConf  # noqa: E402
 from training_helpers import SyntheticTrajDataset64  # noqa: E402
 
+from jepa_agent.data.traj_dataset import split_traj_datasets  # noqa: E402
 from jepa_agent.envs.core import EvalResult  # noqa: E402
 from jepa_agent.training.train_tdmpc2 import (  # noqa: E402
     HindsightSlicerDataset,
@@ -51,6 +52,32 @@ def test_hindsight_slicer_shapes_and_goals():
     for _i, start, goal_idx in dset.slices:
         assert start + FRAMESKIP <= goal_idx <= 11
         assert goal_idx <= start + HORIZON * FRAMESKIP + 4
+
+
+class EpisodeCodedFastPathDataset(SyntheticTrajDataset64):
+    """Fast-path storage (``load_visual_frames`` + ``proprios``) whose frames
+    hold the episode id, so a window reveals which parent episode it read."""
+
+    def __init__(self, n_traj: int = 6, traj_len: int = 12):
+        super().__init__(n_traj=n_traj, traj_len=traj_len)
+        ids = torch.arange(n_traj, dtype=torch.float32)
+        self.obses = ids[:, None, None, None, None].expand(-1, traj_len, 3, 64, 64).clone()
+        self.proprios = self.states
+
+    def load_visual_frames(self, episode_idx, frame_indices):
+        return self.obses[episode_idx, list(frame_indices)]
+
+
+def test_hindsight_slicer_reads_its_own_split_episodes():
+    # Regression (#33 review): the fast path read parent episodes
+    # 0..len(subset)-1 through TrajSubset's attribute passthrough, so a split
+    # trained on the wrong episodes and val overlapped train.
+    np.random.seed(0)  # noqa: NPY002 -- slicer draws from the global RNG
+    train, val = split_traj_datasets(EpisodeCodedFastPathDataset(), 0.5, random_seed=42)
+    for subset in (train, val):
+        slicer = make_slicer(dataset=subset)
+        seen = {int(slicer[k][0]["visual"][0, 0, 0, 0].item()) for k in range(len(slicer))}
+        assert seen == {int(i) for i in subset.indices}
 
 
 def test_hindsight_reward_matches_states():
