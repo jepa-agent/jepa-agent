@@ -82,6 +82,10 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "pytest>=8",
+    # Runs @pytest.mark.forked tests each in their own process. Meta-World's env-tier
+    # rendering tests need it: MuJoCo's EGL context cannot be re-created in one process,
+    # so two rendering tests in the same process segfault.
+    "pytest-forked>=1.6",
     "pre-commit>=4",
 ]
 
@@ -129,4 +133,5 @@ markers = [
     "env: needs a simulator/env extra installed (headless rendering in CI)",
     "slow: long rollouts or dataset passes; nightly/manual only",
     "gpu: requires CUDA; cluster only, never CI",
+    "forked: run this test in its own subprocess (pytest-forked); needed where a GL/EGL context cannot be re-created in-process (Meta-World rendering)",
 ]

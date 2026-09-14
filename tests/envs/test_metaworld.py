@@ -3,6 +3,12 @@
 The success criterion and state layout are simulator-free (numpy only), so the
 success-criterion suite runs everywhere. The sim-backed tests need the
 ``envs-metaworld`` extra AND a GL-capable node; they skip when either is missing.
+
+Run them with process isolation: ``uv run pytest -m env --forked`` (or the pytest-free
+``scripts/accept_metaworld.py``). The two *rendering* tests are marked ``forked`` because
+MuJoCo's EGL context cannot be re-created within one process — a second rendering test in
+the same interpreter segfaults. The verdict test never renders, so it runs in-process.
+
 The two acceptance tests mirror the collection tests asked for in review:
 
 * ``test_metaworld_restore_replay_tracks`` — restore an expert episode's first state,
@@ -80,6 +86,7 @@ class TestSuccessCriterion:
 
 
 @pytest.mark.env
+@pytest.mark.forked  # renders -> its own EGL context, which cannot be re-created in-process
 def test_metaworld_sim_roundtrip():
     """Sim-backed: make_env -> reset -> step -> evaluate on the drawer task."""
     pytest.importorskip("metaworld")
@@ -106,6 +113,7 @@ def test_metaworld_sim_roundtrip():
 
 
 @pytest.mark.env
+@pytest.mark.forked  # renders -> its own EGL context, which cannot be re-created in-process
 def test_metaworld_restore_replay_tracks(tmp_path):
     """Restore an expert episode's first state, replay its recorded actions, and assert the
     recorded states and frames track — the reviewer's acceptance test for ``restore``."""
