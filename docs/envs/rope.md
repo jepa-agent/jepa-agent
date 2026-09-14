@@ -163,33 +163,48 @@ bent goals come from the task sources that replay recorded trajectories.
 
 ## Cost
 
-One push costs **~1.9 s** (`xpbd_chain`, RTX 5090, ~213 frames at ~9 ms). Where
-it goes, and what is worth touching:
+One push costs **~0.83 s** (`mujoco_chain`, the default, RTX 5090, ~213 frames)
+or **~1.9 s** (`xpbd_chain`). Where it goes, and what is worth touching:
 
 | | |
 |---|---|
-| **`admm_iterations`** | the dominant cost. The rope solver runs *inside* the coupling loop, so frame ≈ `substeps × admm_iterations × (xpbd_iterations × 19µs + 0.25ms)` — all three multiply |
+| **the coupling** | the dominant cost *of the ADMM-coupled models only*. The rope solver runs *inside* the loop, so frame ≈ `substeps × admm_iterations × (xpbd_iterations × 19µs + 0.25ms)` — all three multiply. `mujoco_chain` has no coupling at all, which is its whole 2.3x |
 | `substeps` | exactly linear |
 | CUDA graph capture | already a **12.5×** win; `use_cuda_graph=False` costs 595 ms/frame instead of 48 |
 | rendering | **free** — 0.65 ms per 224×224 frame, 0.03% of a push. Do not bother disabling it |
 | the arm | **free** — `mujoco_iterations` 12→4 and `mujoco_ls_iterations` 50→5 both measure as 0% |
 | `ik_iterations` | 1.6%, not worth touching |
 
-Cost is also **flat in `rope_segments`** — 4, 6, 8, 12, 16, 24, 48 and 96 bodies
-all cost the same per frame, so cutting the rope's DOF buys nothing and the DOF
-budget is free to spend on fidelity. The GPU is idle; this is kernel *dispatch*
-cost on 12-element arrays.
+**Rope DOF is not a useful lever.** The rope is `3 + (rope_segments - 1)` DOF —
+14 at the default 12 segments. Under the ADMM models cost was exactly flat in
+`rope_segments` (4 to 96 bodies identical per frame): the GPU is idle and this is
+kernel *dispatch* cost on 12-element arrays. Removing the coupling made segment
+count matter again, but only weakly:
+
+| segments | 4 | 6 | **12** | 24 | 48 |
+|---|---|---|---|---|---|
+| rope DOF | 6 | 8 | **14** | 26 | 50 |
+| s/push (`mujoco_chain`) | 0.72 | 0.74 | **0.83** | 0.95 | 1.32 |
+
+Dropping 14 DOF to 6 saves 13% and halves the Chamfer point cloud, so the DOF
+budget is still better spent on fidelity. What is left is ~213 frames per push
+times a fixed per-frame overhead, which is why the two real levers are batching
+(below) and frames per push ("Tool speed").
 
 ### Batching is the way to scale this env
 
-That flatness is why `RopeVectorAgentEnv` (`envs/rope/vector.py`) puts N
-environments in **one** Newton model as N worlds, rather than in N processes:
+Dispatch-bound cost is why `RopeVectorAgentEnv` (`envs/rope/vector.py`) puts N
+environments in **one** Newton model as N worlds, rather than in N processes.
+Measured on `xpbd_chain`:
 
 | worlds | 1 | 8 | 16 | 32 | 64 |
 |---|---|---|---|---|---|
 | ms/frame | 8.38 | 8.94 | 9.09 | 9.88 | 12.24 |
 | s/push **per env** | 1.890 | 0.368 | 0.190 | 0.106 | **0.067** |
 | speedup | 1.0x | 5.1x | 9.9x | 17.9x | **28.1x** |
+
+`mujoco_chain` batches too and stays ahead: 0.112 s/env-push at 16 worlds against
+`xpbd_chain`'s 0.243. The two speedups compose.
 
 64 worlds cost 1.46x one world's frame time while doing 64x the work. Contact
 pairs stay exactly linear (309 per world), because Newton generates them within
