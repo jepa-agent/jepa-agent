@@ -39,6 +39,12 @@ envs-maze = [
     "gymnasium>=1.0",
     "mujoco>=3.2",
 ]
+# Meta-World MT50 (v3, gymnasium + modern MuJoCo). Scripted-expert demos via metaworld.policies.
+envs-metaworld = [
+    "gymnasium>=1.0",
+    "mujoco>=3.2",
+    "metaworld>=3.1",
+]
 # ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering — GPU nodes only).
 # cv2 comes as opencv-python-headless: the GUI build mani_skill declares is
 # excluded below so `import cv2` never needs libGL (CI, login nodes).
@@ -81,6 +87,11 @@ data-lewm = [
     "h5py>=3.10",
     "hdf5plugin>=4",
 ]
+# envs-metaworld is kept out of the `all` convenience extra: metaworld 3.1.1 hard-pins
+# mujoco==3.3.0, so the shared lock resolves the whole MuJoCo stack (envs-maze,
+# envs-ogbench) to 3.3.0 rather than the newer 3.11.x. `pip install jepa-agent[all]`
+# therefore skips it; install it explicitly with `[envs-metaworld]`. (CI's
+# `uv sync --all-extras` still installs it, so metaworld is covered by the extras tests.)
 all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-ogbench,data-mmbench2,data-lewm,train,eval]"]
 
 [dependency-groups]

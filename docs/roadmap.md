@@ -27,6 +27,13 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       [state layouts, restore and success criteria transcribed from ManiSkill
       3.0.1 / mmbench2 and verified by a bitwise expert-replay test;
       docs/envs/maniskill.md]
+- [x] Port Meta-World MT50 (all 50 v3 tasks) as evaluation envs on the `AgentEnv`
+      contract; one `MetaworldTask` over the uniform obs, success = the task's own
+      native `info["success"]` flag carried in the state; `[envs-metaworld]` extra;
+      docs/envs/metaworld.md. Data collector (`data/envs/metaworld_collect.py`,
+      sim-backed scripted-oracle) and sim-free loader (`data/envs/metaworld.py`) are
+      included, split like ManiSkill; migrating them onto the shared collection layout
+      (`data/collection.py`, #35) is the follow-up.
 - [x] OGBench evaluation envs: the five mmbench2 point mazes (arena, medium,
       bottleneck, circle, spiral) and cube-single, with the mmbench2 and LeWM
       collection converters; `[envs-ogbench]` extra

@@ -6,8 +6,38 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Added
+
+- Meta-World MT50 environment (`envs/metaworld/`, `envs-metaworld` extra:
+  metaworld/gymnasium/mujoco≥3.2). All 50 v3 tasks are registered as
+  `metaworld_<slug>` behind a single `MetaworldAgentEnv` on the `AgentEnv` contract
+  (`reset`/`step`/`evaluate`/`sample_random_start_state`/`sample_random_goal_state`),
+  composing a lazy `metaworld.MT1` sim (`SyncVectorAgentEnv` only). One uniform
+  `MetaworldTask` (obs is task-uniform) carries the state layout
+  (`obs‖success‖mocap‖qpos‖qvel‖rand_vec`) and `restore` (reproduces the recorded scene —
+  the task variation's `rand_vec` re-runs `reset_model`, plus the mocap target and goal
+  site). Success is Meta-World's own native `info["success"]` flag,
+  carried in the state and read back by `eval` for all 50 tasks (exact; recomputed via
+  `evaluate_state` on restore) — the valid plan-time goal source is `dset_final`. Goals are
+  not synthesized: there is no `goal_from_init` and `sample_random_goal_state` is left to the
+  base `AgentEnv` default (raises), since a synthetic goal's `qpos` would keep the object's
+  start pose and mis-render the goal image; see
+  `docs/envs/metaworld.md`. Env configs `configs/env/metaworld_<slug>.yaml`;
+  `tests/envs/test_metaworld.py` (pure-numpy `TestSuccessCriterion` + a sim-backed
+  `env`-tier smoke).
+- Meta-World data pipeline, with collection and loading split (mirrors ManiSkill):
+  `data/envs/metaworld_collect.py` drives the sim (scripted `ENV_POLICY_MAP` oracle)
+  to write the on-disk layout (`manifest.json` + `states/actions/proprios/seq_lengths.pth`
+  + `obses/episode_XXX.pth`, outgoing actions), while `data/envs/metaworld.py`
+  (`MetaworldDataset` / `load_metaworld_slice_train_val`) is a sim-free loader
+  (random `split_ratio` or named `episode_split`). Dataset configs
+  `configs/dataset/metaworld_<slug>.yaml` (×50); `tests/data/test_metaworld_dataset.py`
+  is sim-free (synthetic collection).
+
 ### Changed
 
+- Adding `envs-metaworld` pins `mujoco` to 3.3.0 (metaworld's cap; still ≥3.2, in-spec
+  for `envs-maze`/`envs-maniskill`).
 - The cluster launch template (`scripts/torch/env.example.sh`) and
   `docs/cluster.md` now default MuJoCo rendering to `MUJOCO_GL=egl` on GPU
   nodes, with `osmesa` documented as the CPU-only fallback. osmesa is ~200x

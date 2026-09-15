@@ -1,0 +1,6 @@
+# Meta-World hammer-v3 behind MetaworldAgentEnv (MuJoCo sim, lazy-constructed).
+name: metaworld_hammer
+kwargs:
+  image_size: 224
+# MuJoCo + EGL in a subprocess is fragile -> in-process vectorization only.
+sync_only: true

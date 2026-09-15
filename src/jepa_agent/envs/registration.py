@@ -61,6 +61,15 @@ def _maniskill_factory(task: str) -> Callable[..., AgentEnv]:
     return factory
 
 
+def _metaworld_factory(task: str) -> Callable[..., AgentEnv]:
+    def factory(**kwargs: Any) -> AgentEnv:
+        from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
+
+        return MetaworldAgentEnv(task=task, **kwargs)
+
+    return factory
+
+
 def _ogbench_factory(task: str) -> Callable[..., AgentEnv]:
     def factory(**kwargs: Any) -> AgentEnv:
         from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
@@ -113,6 +122,15 @@ for _og_name in (
     "ogbench_cube_single",
 ):
     register_env(_og_name, _ogbench_factory(_og_name))
+
+# Meta-World MT50 tasks (MuJoCo + EGL rendering): SyncVectorAgentEnv only. One factory per
+# task, name baked in (env config carries no task kwarg). state.py is sim-free to import.
+from jepa_agent.envs.metaworld.state import MT50_TASKS as _MW_TASKS  # noqa: E402
+from jepa_agent.envs.metaworld.state import slug as _mw_slug  # noqa: E402
+
+for _mw_task in _MW_TASKS:
+    _mw_reg = _mw_slug(_mw_task)  # e.g. metaworld_drawer_open -- the TASKS key the wrapper expects
+    register_env(_mw_reg, _metaworld_factory(_mw_reg))
 
 # The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
 # is not itself a gymnasium.Env).
