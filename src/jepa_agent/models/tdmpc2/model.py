@@ -34,7 +34,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
 
-from jepa_agent.models.base import Modality, Predictor, WorldModel
+from jepa_agent.models.base import Head, Modality, Predictor, WorldModel
 from jepa_agent.models.build import build_head
 from jepa_agent.models.encoders import IdentityEmbedding
 from jepa_agent.models.layers import mlp, weight_init
@@ -69,7 +69,7 @@ class TDMPC2(WorldModel):
         predictor: Predictor,
         *,
         action_dim: int,
-        heads: Mapping[str, nn.Module] | None = None,
+        heads: Mapping[str, Head] | None = None,
         latent_dim: int = 512,
         mlp_dim: int = 512,
         num_bins: int = 101,
@@ -82,7 +82,8 @@ class TDMPC2(WorldModel):
         action_bound: float = 3.0,
         tau: float = 0.01,
     ) -> None:
-        super().__init__()
+        # named heads: the decoder probe is the only one, absent unless fitted afterwards
+        super().__init__(heads)
         self.action_dim = action_dim
         self.latent_dim = latent_dim
         self.num_bins = num_bins
@@ -115,9 +116,7 @@ class TDMPC2(WorldModel):
             nn.init.zeros_(last.weight)
         self.target_qs = copy.deepcopy(self.qs).requires_grad_(False)
 
-        #: world-model consumer surface: named heads (the decoder probe is the
-        #: only one, absent unless fitted afterwards) and single-frame conditioning
-        self.heads = nn.ModuleDict(dict(heads or {}))
+        #: world-model consumer surface: single-frame conditioning
         self.num_hist, self.num_pred = predictor.num_hist, predictor.num_pred
 
     # -- dynamics and heads ----------------------------------------------------
@@ -199,16 +198,6 @@ class TDMPC2(WorldModel):
         """EMA update of the target Q ensemble."""
         for param, target in zip(self.qs.parameters(), self.target_qs.parameters(), strict=True):
             target.lerp_(param, self.tau)
-
-    # -- world-model consumer surface: encode / predict / rollout are inherited --
-
-    def decode(self, z: torch.Tensor) -> torch.Tensor:
-        """Latents (B, T, 1, latent_dim) -> frames (B, T, 3, H, W) through the
-        ``decoder`` head, in the shared transform's [-1, 1] range like every
-        decoder head (consumers clip when they render)."""
-        if "decoder" not in self.heads:
-            raise RuntimeError("This TD-MPC2 model has no decoder; fit one with train_decoder.")
-        return super().decode(z)
 
 
 def build_tdmpc2(config: DictConfig | dict[str, Any], action_dim: int, proprio_dim: int) -> TDMPC2:

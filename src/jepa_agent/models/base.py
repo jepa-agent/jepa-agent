@@ -165,6 +165,15 @@ class WorldModel(nn.Module):
     num_hist: int
     num_pred: int
 
+    def __init__(self, heads: Mapping[str, Head] | None = None) -> None:
+        """Register the named heads; a head with ``trainable`` off is frozen
+        here, so the flag means the same for every family."""
+        super().__init__()
+        self.heads = nn.ModuleDict(dict(heads or {}))
+        for head in self.heads.values():
+            if not head.trainable:
+                freeze(head)
+
     def encode(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
         """obs dict of ``(b, t, ...)`` -> latents ``(b, t, p, d)``."""
         return self.encoder(obs)

@@ -12,9 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 import torch
-from torch import nn
 
-from jepa_agent.models.base import Encoder, Head, Modality, Predictor, WorldModel, freeze
+from jepa_agent.models.base import Encoder, Head, Modality, Predictor, WorldModel
 from jepa_agent.models.objectives.base import LossContext, Objective
 
 _CORE = ("encoder", "action_encoder", "predictor", "objective")
@@ -76,18 +75,14 @@ class JEPAWorldModel(WorldModel):
         objective: Objective,
         heads: Mapping[str, Head] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(heads)
         self.encoder = encoder
         self.action_encoder = action_encoder
         self.predictor = predictor
         self.objective = objective
-        self.heads = nn.ModuleDict(dict(heads or {}))
         self.num_hist: int = predictor.num_hist  # plain ints, readable through a DDP wrapper
         self.num_pred: int = predictor.num_pred
         _check_wiring(encoder, dict(heads or {}), objective)
-        for head in (heads or {}).values():
-            if not head.trainable:
-                freeze(head)
 
     # -- training step ----------------------------------------------------
 

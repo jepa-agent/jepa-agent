@@ -148,7 +148,7 @@ def test_world_model_consumer_surface():
     assert torch.equal(zs[:, :2], z)
     assert torch.allclose(zs[:, 2, 0], model.next(z[:, 1, 0], actions[:, 1]))
     assert "decoder" not in model.heads and model.num_hist == 1
-    with pytest.raises(RuntimeError, match="no decoder"):
+    with pytest.raises(KeyError, match="no head 'decoder'"):
         model.decode(zs)
 
 
