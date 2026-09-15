@@ -72,7 +72,7 @@ trainer, and MPPI consume it flattened: `encode(obs).flatten(2)` ->
 The trunk is the swappable part, any visual `Encoder`:
 
 - `conv` (default, `ConvTrunk`) — the original design: shallow conv stack with
-  random-shift augmentation (train mode only), one flat token per frame.
+  random-shift augmentation (always on, as in the original), one flat token per frame.
 - `dino` — the JEPA arms' `dino_channel` stack (frozen DINOv2-S/14 + trainable
   `ChannelProjector` on the 196px grid), so both families see identical visual
   features. No shift augmentation: a pixel shift under a frozen backbone
@@ -126,7 +126,7 @@ bootstrap.
 
 ## Planning (`planning/planners/mppi.py`)
 
-MPPI behind the `PlannerLike` seam: Gaussian samples around a running mean
+MPPI behind `BasePlanner`: Gaussian samples around a running mean
 plus `num_pi_trajs` policy-prior rollouts, scored by the imagined return
 (discounted predicted rewards + terminal Q under the prior), mean/std refit
 to softmax-weighted elites over `iterations`. The planner returns the

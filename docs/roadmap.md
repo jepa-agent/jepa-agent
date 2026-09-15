@@ -69,6 +69,11 @@ upstream and ported — `envs-tworoom` extra]
       from #16 is the starting point)
 - [x] Checkpoint policy: **state_dicts + config only — never pickled modules**
       [format v1 in `jepa_agent/models/checkpoint.py`]
+- [x] A second world-model family on the same contracts: TD-MPC2
+      (`models/tdmpc2`, `train_tdmpc2`, `planner=mppi`), checkpoint kinds, and
+      the decoder probe for any `WorldModel`
+      [`projects/tdmpc2/README.md`; the MPPI model surface becomes a Protocol
+      next to `WorldModel` when a second value-based family arrives]
 - [x] Replace vendored `transformations.py` with `scipy.spatial.transform` and
       vendored lpipsPyTorch with pip `lpips`; drop or isolate vendored R3M
       [`transformations.py` became moot (deformable env descoped) and R3M was
