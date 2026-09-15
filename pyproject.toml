@@ -47,6 +47,13 @@ envs-maniskill = [
     "mani_skill>=3.0.0b21",
     "opencv-python-headless>=4.10",
 ]
+# OGBench point-maze tasks on modern MuJoCo (goal-conditioned locomaze).
+# ogbench pulls mujoco / dm_control / gymnasium[mujoco]; render needs a
+# GL/EGL-capable node (like the maze/maniskill sims).
+envs-ogbench = [
+    "gymnasium>=1.0",
+    "ogbench>=1.2",
+]
 train = [
     "torch>=2.6",
     "torchvision>=0.21",
@@ -69,7 +76,12 @@ data-mmbench2 = [
     "tensordict>=0.6",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,data-mmbench2,train,eval]"]
+# LeWM's OGBench cube collection (cube_single_expert.h5: blosc-compressed frames).
+data-lewm = [
+    "h5py>=3.10",
+    "hdf5plugin>=4",
+]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-ogbench,data-mmbench2,data-lewm,train,eval]"]
 
 [dependency-groups]
 dev = [

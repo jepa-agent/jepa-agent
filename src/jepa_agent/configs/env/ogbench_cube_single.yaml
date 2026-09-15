@@ -1,0 +1,6 @@
+# OGBench cube-single (manipspace) behind OGBenchAgentEnv (MuJoCo/EGL, lazy-constructed).
+name: ogbench_cube_single
+kwargs:
+  image_size: 224
+# MuJoCo has no gymnasium vector surface here -> in-process vectorization only.
+sync_only: true
