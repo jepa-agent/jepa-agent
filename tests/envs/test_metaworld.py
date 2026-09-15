@@ -58,14 +58,13 @@ class TestSuccessCriterion:
         goal = make_state("x", obj=[0, 0, 0], goal=[0, 0, 0], success=0.0)
         assert task.eval(goal, cur).success  # cur's flag wins, goal's flag is irrelevant
 
-    def test_goal_from_init_is_a_success_state(self):
-        """The synthesized goal places the object at the goal and marks success."""
-        for key in ("metaworld_drawer_open", "metaworld_assembly", "metaworld_sweep"):
-            task = mw.TASKS[key]
-            init = make_state(key, obj=[0.5, 0.3, 0.1], goal=[0.9, 0.1, 0.2], success=0.0)
-            g = task.goal_from_init(init)
-            assert task.eval(g, g).success
-            np.testing.assert_allclose(g[mw.OBJ], g[mw.GOAL])  # object placed at the goal
+    def test_goal_from_init_is_unsupported(self):
+        """Goals come from dataset segments (task_source=dset / dset_final), not synthesized:
+        a synthetic goal's qpos would keep the object's start pose, so the rendered goal image
+        would be wrong. goal_from_init raises (like the OGBench cube)."""
+        init = make_state("metaworld_drawer_open", obj=[0.5, 0.3, 0.1], goal=[0.9, 0.1, 0.2])
+        with pytest.raises(NotImplementedError):
+            mw.TASKS["metaworld_drawer_open"].goal_from_init(init)
 
     def test_metrics(self):
         task = mw.TASKS["metaworld_drawer_open"]
@@ -90,7 +89,9 @@ def test_metaworld_sim_roundtrip():
     assert isinstance(env, MetaworldAgentEnv)  # narrow AgentEnv -> concrete (for action_dim)
     try:
         start = env.sample_random_start_state(seed=0)
-        goal = env.sample_random_goal_state(seed=0, start_state=start)
+        # goals come from dataset segments, not synthesized -> sample_random_goal_state raises
+        with pytest.raises(NotImplementedError):
+            env.sample_random_goal_state(seed=0, start_state=start)
         obs, state = env.reset(seed=0, state=start)
         assert obs["visual"].shape == (84, 84, 3)
         assert obs["visual"].dtype == np.uint8
@@ -98,7 +99,9 @@ def test_metaworld_sim_roundtrip():
         obses, states = env.step(np.zeros((3, env.action_dim), dtype=np.float32))
         assert obses["visual"].shape == (3, 84, 84, 3)
         assert states.shape[0] == 3
-        res = env.evaluate(states[-1], goal)
+        # evaluate reads the verdict off the current state; the goal (here the start) only
+        # supplies the metric target
+        res = env.evaluate(states[-1], start)
         assert isinstance(res.success, bool)
         assert "obj_to_goal" in res.metrics
     finally:

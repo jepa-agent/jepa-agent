@@ -151,14 +151,16 @@ class MetaworldTask:
         )
 
     def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
-        """A success state derived from ``init_state``: the object placed at the task goal
-        and the native success flag set. Only the obs head is meaningful (``eval`` reads it +
-        the flag; a synthetic goal is a target image/latent, never restored), so the
-        ``mocap``/``qpos``/``qvel``/``rand_vec`` tail is carried over from ``init_state``."""
-        goal = np.asarray(init_state, dtype=np.float64).copy()
-        goal[OBJ] = goal[GOAL]  # object at its target
-        goal[SUCCESS_IDX] = 1.0  # mark success (the verdict is read off the *cur* state)
-        return goal
+        """Not defined for Meta-World (goals come from dataset segments, ``task_source=dset``
+        / ``dset_final``). A synthesized goal would place the object at the target only in the
+        obs *head*, while ``qpos`` still holds its start pose — so restoring that state to
+        render the goal image shows the object where it started, not at the goal (per-task
+        ``qpos`` surgery would be needed to fix it). Like the OGBench cube, raise instead."""
+        raise NotImplementedError(
+            "Meta-World goals come from dataset segments (task_source=dset / dset_final); "
+            "deriving a random goal from a single init state is not defined (qpos would keep "
+            "the object's start pose, so the rendered goal image would be wrong)."
+        )
 
     # -- state I/O (touch the sim; ``base`` is the Meta-World Sawyer env) ---------------
 

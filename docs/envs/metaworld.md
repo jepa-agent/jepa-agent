@@ -61,10 +61,12 @@ family / `coffee-button` / `door-lock` / `door-unlock` measure a single axis, `s
 `pegHead`, not `pegGrasp`), `faucet-open` offsets the object, and `sweep-into` ignores z.
 The native flag is exact for every task and already in the state, so the table was dropped.
 
-Because the verdict is the task's own, the valid plan-time goal sources are **`dset_final`**
-(goal = a demo's final, successful frame) and **`random_state`** (a sampled real state).
-`goal_from_init(init)` synthesizes a target (object placed at the goal, flag set) used as a
-planner target image/latent; the verdict is always read off the *current* state.
+Because the verdict is the task's own, the valid plan-time goal source is **`dset_final`**
+(goal = a demo's final, successful frame — a real state whose `qpos` renders the object at
+the goal). Goals are **not synthesized**: `sample_random_goal_state` / `goal_from_init`
+raise (like the OGBench cube), because placing the object at the goal only in the obs head
+would leave `qpos` at its start pose, so the rendered goal image would show the object where
+it started. The verdict is always read off the *current* state, never the goal.
 
 Acceptance tests (`tests/envs/test_metaworld.py`, `env`-tier): `restore` an expert
 episode's first state and replay its actions → recorded states and frames track; and for

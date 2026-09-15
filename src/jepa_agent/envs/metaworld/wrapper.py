@@ -102,7 +102,10 @@ class MetaworldAgentEnv(AgentEnv):
         return self._task.build_state(self.env, mw_obs, self._task.native_success(self.env, mw_obs))
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
-        """A success state of the start's world (object at the task goal)."""
+        """Not supported: Meta-World goals come from dataset segments (``task_source=dset`` /
+        ``dset_final``), not synthesized from a start state — a synthetic goal's ``qpos`` would
+        still hold the object's start pose, so the rendered goal image would be wrong. Raises
+        (via the task), like the OGBench cube; use ``dset_final`` as the goal source."""
         return self._task.goal_from_init(np.asarray(start_state))
 
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
