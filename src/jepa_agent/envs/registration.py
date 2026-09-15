@@ -79,7 +79,6 @@ def _ogbench_factory(task: str) -> Callable[..., AgentEnv]:
     return factory
 
 
-
 def _point_maze_factory(maze: str = "u_maze", **kwargs: Any) -> AgentEnv:
     from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
 
