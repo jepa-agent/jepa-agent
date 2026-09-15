@@ -385,11 +385,3 @@ protocol is `agent=adajepa`. Planners condition on a single frame today
 - `PolicyAgent` + goal-conditioned BC — the first non-planner agent; with
   it, `session`/`tasks`/`report`/`runner` may become an `evaluation/`
   package, leaving `planning/` as pure optimizers.
-
-The **PPO baseline** (`agents/rl_agents`, docs/rl-baseline.md) is deliberately
-*not* an agent, and the reason is this seam. It acts on the privileged rope
-state, and `EpisodeView` exposes only frames, executed actions and verdicts — so
-it cannot enter `run_episode` without breaching exactly the rule this design
-exists to enforce. It is trained and scored on its own, and compared to a
-planner only through the env's own `evaluate`. It becomes expressible as a
-`BaseAgent` if it is ever retrained from pixels.
