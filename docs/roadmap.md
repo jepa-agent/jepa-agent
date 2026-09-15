@@ -73,7 +73,9 @@ upstream and ported — `envs-tworoom` extra]
       (`models/tdmpc2`, `train_tdmpc2`, `planner=mppi`), checkpoint kinds, and
       the decoder probe for any `WorldModel`
       [`projects/tdmpc2/README.md`; the MPPI model surface becomes a Protocol
-      next to `WorldModel` when a second value-based family arrives]
+      next to `WorldModel`, and `objective_fn` leaves `BasePlanner`, when a
+      second value-based family arrives — see "Two consumer contracts" in
+      [docs/design/world-model.md](design/world-model.md)]
 - [x] Replace vendored `transformations.py` with `scipy.spatial.transform` and
       vendored lpipsPyTorch with pip `lpips`; drop or isolate vendored R3M
       [`transformations.py` became moot (deformable env descoped) and R3M was

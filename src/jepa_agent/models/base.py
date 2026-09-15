@@ -145,7 +145,8 @@ class WorldModel(nn.Module):
     from seed frames, and ``head`` / ``decode`` read a latent out. Per-modality
     token views come from ``encoder.split(z)``, and ``heads`` hold :class:`Head`s
     only: a family's other readouts (TD-MPC2's value heads) are its own
-    attributes. Training is the family's business:
+    attributes (docs/design/world-model.md, "Two consumer contracts"). Training
+    is the family's business:
     :class:`~jepa_agent.models.jepa_wm.JEPAWorldModel` scores a weighted
     objective in ``forward``; TD-MPC2 updates in its trainer.
 

@@ -239,6 +239,27 @@ so no objective term has to read it), and fits it by `ReconMSE` on the encoder
 latents — optionally also on the model's own rollout predictions, off by
 default because a decoder trained on predictions hides prediction error.
 
+### Two consumer contracts, and what `heads` may hold
+
+`WorldModel` is the contract for planners that score rollouts with an
+external objective (GD, CEM): `encode` / `predict` / `rollout` / `head` and
+`encoder.split`. MPPI needs more from its model — a reward prediction, a Q
+estimate, a policy prior, and the action bound — and that is a **second**
+consumer contract. While TD-MPC2 is the only family that satisfies it, it
+lives as the `_MODEL_SURFACE` name tuple in `planning/planners/mppi.py`,
+checked structurally at construction. When a second value-based family
+arrives, it becomes a `Protocol` (or mixin) next to `WorldModel` in
+`models/base.py`, and `objective_fn` — which MPPI accepts and ignores — leaves
+`BasePlanner` for the planners that use it (tracked on the roadmap, Phase 2).
+
+TD-MPC2's reward, Q-ensemble and policy heads are **not** in `heads`, by
+design. `heads` are inference readouts: functions of `encoder.split(z)`
+alone, saved as one checkpoint component, and fittable after the fact by the
+decoder probe. The value heads take the action and the goal latent, the Q
+ensemble carries an EMA target copy, and they are training state of the
+TD objective — so they are the family's own attributes, where the probe can
+never reach them and `head(name, z)` keeps its signature.
+
 Planners and agents consume the model only through `encode` / `predict` /
 `rollout` / `head` and `encoder.split`. Test-time adaptation selects its
 parameter subsets adaptation-side (`select_params` modes in

@@ -20,7 +20,9 @@ import torch
 from jepa_agent.helpers import move_to_device
 from jepa_agent.planning.planners.base import BasePlanner
 
-#: the model surface this planner drives (duck-typed; TDMPC2 satisfies it)
+#: the model surface this planner drives (duck-typed; TDMPC2 satisfies it) — a
+#: second consumer contract beside WorldModel; becomes a Protocol once another
+#: value-based family exists (docs/design/world-model.md, "Two consumer contracts")
 _MODEL_SURFACE = ("encode", "next", "reward_value", "q_value", "pi", "action_bound")
 
 
