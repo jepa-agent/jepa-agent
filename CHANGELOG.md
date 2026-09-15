@@ -8,56 +8,61 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
-- **Rope manipulation env on Newton** (`jepa_agent.envs.rope`, registry name
-  `rope`, extra `envs-rope`, docs: `docs/envs/rope.md`): a Franka FR3 pushing a
-  deformable rope with a welded stick tool. A 4-D planar push primitive (one
-  action is a whole approach/sweep/retract, not a joint command), one frame per
-  primitive, dummy proprio, rigid-transform goals and a Chamfer metric, in SI
-  metres over the Franka's measured workspace. The arm is solved by MuJoCo from
-  PD targets with tool-tip waypoints
-  tracked by Newton's GPU IK solver, and `SolverCoupledADMM` resolves robot-rope
-  contact from the model's own collision pairs. Observations and videos are
-  raytraced headlessly by Warp (`SensorTiledCamera`), so no GL context is needed
-  — they work over SSH and on cluster nodes.
+- **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
+  a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
+  with the engine plumbing separate from the task. `NewtonScene` owns the model,
+  the worlds, the solvers, the GPU IK that drives the arm, the headless cameras
+  and the push primitive; `franka.py` owns the FR3, its gains and the welded
+  stick tool. A task adds only the object it manipulates, through four hooks
+  (`_emit_object`, `_object_solver`, `_register_object_attributes`,
+  `_mujoco_budget_per_world`). Observations and videos are raytraced by Warp
+  (`SensorTiledCamera`), so no GL context is needed — they work over SSH and on
+  cluster nodes.
 
-  The rope itself has **three models behind a `rope_model` knob**,
-  as Newton's own `example_mujoco_franka_vbd_cable_admm_solver` does:
-  `mujoco_chain` (default) is rigid capsule links on hinges off a planar root —
-  **14 rope DOF** (3 root + 11 hinges), strictly in-plane — handed to the same
-  solver that runs the arm, so there is no second solver and no coupling at all
-  (0.83 s/push, 0.112 s/env-push batched over 16 worlds). `xpbd_chain` is the
-  same articulation on `SolverXPBD` with ADMM coupling, 2.3x slower and a
-  different trajectory distribution; `vbd_cable` is a Cosserat rod
-  (`newton.Rod`) on `SolverVBD`, fully 3-D at 44 DOF. States share a layout but
-  are **not** interchangeable across models — the orientation half means
-  different things. `chain_bend_stiffness` defaults per model: MuJoCo needs ~3x
-  XPBD's hinge spring or the rope folds onto itself. Both discretize the rope into `rope_segments` capsule
-  bodies, so they share one state layout, one metric and one action space, and
-  every sim-backed test runs against both.
+- **Rope manipulation env** (`jepa_agent.envs.newton.rope`, registry name
+  `newton_rope`, config group `env=newton_rope`, docs: `docs/envs/rope.md`): the
+  Franka pushing a deformable rope. A 4-D planar push primitive — one action is a
+  whole approach/sweep/retract/return, not a joint command — one frame per
+  primitive, dummy proprio, rigid-transform goals and a symmetric Chamfer metric,
+  in SI metres over the Franka's measured workspace. `evaluate` is pure numpy, so
+  it scores stored states in a dataloader worker without Newton or a GPU.
 
-  This lifts the roadmap's descoping of the deformable env, which was blocked on
-  an unmaintained custom native build.
+  The rope has **three models behind a `rope_model` knob**. `mujoco_chain`
+  (default) is rigid capsule links on hinges off a planar root — **14 rope DOF**
+  (3 root + 11 hinges), strictly in-plane — handed to the same MuJoCo solver that
+  runs the arm, so there is no second solver and no coupling. `xpbd_chain` is the
+  same articulation on `SolverXPBD` coupled to the arm by `SolverCoupledADMM`,
+  2.3x slower per frame and a genuinely different trajectory distribution (28 mm
+  median divergence after one push against a 0.5 mm nondeterminism floor).
+  `vbd_cable` is a Cosserat rod (`newton.Rod`) on `SolverVBD`, fully 3-D at 44
+  DOF. All three discretize the rope into `rope_segments` capsule bodies and
+  share one state layout, one metric and one action space, and every sim-backed
+  test runs against all three — but states are **not** interchangeable across
+  them, because the orientation half means different things.
+  `chain_bend_stiffness` therefore defaults per model: MuJoCo needs ~3x XPBD's
+  hinge spring or the rope folds onto itself in 4 of 5 rollouts.
 
-  **A push costs ~1.9 s** (`xpbd_chain`, RTX 5090), down from ~10.3 s: the
-  default solver budget is now `substeps=8`, `admm_iterations=2`,
-  `xpbd_iterations=8`. ADMM dominates the frame — the rope solver runs inside the
-  coupling loop, so those three numbers multiply — while the arm's MuJoCo
-  iteration counts and the 224² render measure as ~0%. The budget was chosen by
-  scoring configs against the previous default over 5 seeds × 4 pushes from
-  identical starts with identical actions: the new default lands 16 mm away in
-  Chamfer, where a config with 2.4× *more* work than the old default still lands
-  9 mm away, so ~1 cm is this simulation's own resolution and `SUCCESS_CHAMFER_M`
-  is only twice it (`docs/envs/rope.md`, "Cost"). `RopeScene.push` also gained a
-  distance gate (`travel_speed`, `contact_gate`) that can move the tool faster
-  where it is clear of the rope; it is off by default, because the arm's PD
-  tracking cannot follow a faster target and the resulting late contact drove the
-  sim non-finite.
-- **Batched rope env** (`jepa_agent.envs.rope.vector.RopeVectorAgentEnv`): N
-  environments as N worlds inside **one** Newton model, not N processes, because
-  the env is kernel-dispatch bound — frame cost is flat from 4 to 96 rope bodies.
-  64 worlds cost 1.46x one world's frame time while doing 64x the work: **0.067 s
-  per push per env, 28x** the single-world path (and ~153x the env as first
-  written). Contact pairs stay linear in the world count, which is what keeps the
+  **The arm returns home at the end of every push**, before the observation is
+  taken, so the rendered frame is a function of the rope state alone: the action
+  is a push primitive and the arm is its mechanism, not part of the episode
+  state. `settle_frames` is sized by the controller's residual lag (0.3 mm of tip
+  error at 60 frames, 6.7 mm at 20 — about one observation pixel, pointing along
+  the push that just happened).
+
+  Solver budgets (`substeps=8`, `admm_iterations=2`, `xpbd_iterations=8`) were
+  chosen by scoring configs against a 2.4x-more-work reference over 5 seeds x 4
+  pushes from identical starts with identical actions: ~1 cm is this simulation's
+  own resolution and `SUCCESS_CHAMFER_M` is only twice it (`docs/envs/rope.md`,
+  "Cost"). `push` also has a distance gate (`travel_speed`, `contact_gate`) that
+  can move the tool faster where it is clear of the rope; it is off by default,
+  because the arm's PD tracking cannot follow a faster target and the resulting
+  late contact drove the sim non-finite.
+
+- **Batched rope env** (`jepa_agent.envs.newton.rope.vector.RopeVectorAgentEnv`):
+  N environments as N worlds inside **one** Newton model, not N processes,
+  because the env is kernel-dispatch bound — frame cost is flat from 4 to 96 rope
+  bodies. 64 worlds cost 1.46x one world's frame time while doing 64x the work,
+  and contact pairs stay linear in the world count, which is what keeps the
   unfiltered `CollisionPipeline` that ADMM coupling needs viable at scale.
   Implements the existing `VectorAgentEnv` contract, except `sub_env`, which
   raises: the members are worlds in one model, not separable envs.

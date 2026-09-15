@@ -16,12 +16,9 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
-from jepa_agent.envs.rope import state as rope_state
-from jepa_agent.envs.rope.config import (
-    WORKSPACE_X,
-    WORKSPACE_Y,
-    RopeSceneConfig,
-)
+from jepa_agent.envs.newton.config import WORKSPACE_X, WORKSPACE_Y
+from jepa_agent.envs.newton.rope import state as rope_state
+from jepa_agent.envs.newton.rope.config import RopeSceneConfig
 
 
 class RopeAgentEnv(AgentEnv):
@@ -52,7 +49,7 @@ class RopeAgentEnv(AgentEnv):
         # (0.8 cm of Chamfer) on the first frames. Without this every episode
         # would begin with a visible unphysical lurch that no action caused.
         # 60 frames converges the lurch; it does not stop the rope entirely, which
-        # creeps slowly forever (docs/envs/rope.md, "Settling and creep").
+        # creeps slowly forever (docs/envs/rope.md, "Gotchas").
         self.start_settle_frames = int(start_settle_frames)
         # Validated eagerly: an unknown knob should fail at construction, not
         # twenty minutes into a sweep when the sim is first touched.
@@ -72,7 +69,7 @@ class RopeAgentEnv(AgentEnv):
     @property
     def scene(self) -> Any:
         if self._scene is None:
-            from jepa_agent.envs.rope.scene import RopeScene
+            from jepa_agent.envs.newton.rope.scene import RopeScene
 
             self._scene = RopeScene(self.scene_config, device=self._device)
         return self._scene
@@ -84,10 +81,9 @@ class RopeAgentEnv(AgentEnv):
 
     def _obs(self) -> ObsDict:
         # Proprio mirrors the dataset convention shared with PushT/ManiSkill: a
-        # zero placeholder. Note the arm is NOT re-homed between pushes -- it
-        # parks above the push endpoint, ~0.18 m from home -- so the frame is not
-        # a function of the rope state alone, and the arm's pose is observable in
-        # the pixels but not in proprio or the state vector (docs/envs/rope.md).
+        # zero placeholder, and it stays one because the arm is homed at the end
+        # of every push: there is no arm pose to report that the rope state does
+        # not already imply (docs/envs/rope.md, "Re-homing").
         return {
             "visual": self.scene.render("obs")[0],
             "proprio": np.zeros(1, dtype=np.float32),

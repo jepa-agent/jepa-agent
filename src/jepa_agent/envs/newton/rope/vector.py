@@ -11,7 +11,7 @@ Worlds are replicated without spatial offset, so they share coordinates. Newton
 keeps them in separate collision groups, and the raytracer renders each world
 separately, so overlapping costs nothing and keeps one camera pose for all.
 
-The single-world :class:`~jepa_agent.envs.rope.wrapper.RopeAgentEnv` remains the
+The single-world :class:`~jepa_agent.envs.newton.rope.wrapper.RopeAgentEnv` remains the
 reference implementation of the task's semantics; this mirrors it with a leading
 env axis.
 """
@@ -22,9 +22,9 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, ObsDict
-from jepa_agent.envs.rope import state as rope_state
-from jepa_agent.envs.rope.config import RopeSceneConfig
-from jepa_agent.envs.rope.wrapper import RopeAgentEnv
+from jepa_agent.envs.newton.rope import state as rope_state
+from jepa_agent.envs.newton.rope.config import RopeSceneConfig
+from jepa_agent.envs.newton.rope.wrapper import RopeAgentEnv
 from jepa_agent.envs.vector import VectorAgentEnv, evaluate_states
 
 
@@ -72,7 +72,7 @@ class RopeVectorAgentEnv(VectorAgentEnv):
     @property
     def scene(self) -> Any:
         if self._scene is None:
-            from jepa_agent.envs.rope.scene import RopeScene
+            from jepa_agent.envs.newton.rope.scene import RopeScene
 
             self._scene = RopeScene(self.scene_config, device=self._device)
         return self._scene

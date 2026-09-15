@@ -29,9 +29,9 @@ import imageio.v3 as iio
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from jepa_agent.envs.rope import state as rope_state
-from jepa_agent.envs.rope.config import ROPE_MODELS, RopeSceneConfig
-from jepa_agent.envs.rope.wrapper import RopeAgentEnv
+from jepa_agent.envs.newton.rope import state as rope_state
+from jepa_agent.envs.newton.rope.config import ROPE_MODELS, RopeSceneConfig
+from jepa_agent.envs.newton.rope.wrapper import RopeAgentEnv
 
 
 def parse_args() -> argparse.Namespace:

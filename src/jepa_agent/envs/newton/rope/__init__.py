@@ -2,18 +2,17 @@
 
 Requires the ``envs-rope`` extra and a CUDA device. Only the pure pieces are
 re-exported here (state layout, metric, action sampling); the simulator lives in
-:mod:`jepa_agent.envs.rope.scene` and is imported lazily by the wrapper, so this
+:mod:`jepa_agent.envs.newton.rope.scene` and is imported lazily by the wrapper, so this
 package imports cleanly without Newton installed.
 """
 
-from jepa_agent.envs.rope.config import (
+from jepa_agent.envs.newton.config import WORKSPACE_X, WORKSPACE_Y
+from jepa_agent.envs.newton.rope.config import (
     PUSH_OVERSHOOT,
     START_CLEARANCE,
-    WORKSPACE_X,
-    WORKSPACE_Y,
     RopeSceneConfig,
 )
-from jepa_agent.envs.rope.state import (
+from jepa_agent.envs.newton.rope.state import (
     SUCCESS_CHAMFER_M,
     chamfer_distance,
     pack,

@@ -1,7 +1,7 @@
 # Rope manipulation (Newton, Franka FR3)
 
 A Franka FR3 pushing a deformable rope on a table, behind
-`jepa_agent.envs.rope.RopeAgentEnv`, simulated with
+`jepa_agent.envs.newton.rope.RopeAgentEnv`, simulated with
 [Newton](https://github.com/newton-physics/newton).
 
 The sim is built lazily, so the wrapper can be constructed — and its pure
@@ -10,7 +10,7 @@ and rendering need CUDA.
 
 | | |
 |---|---|
-| registry name | `rope` |
+| registry name | `newton_rope` (config group `env=newton_rope`) |
 | requires | `jepa-agent[envs-rope]` + CUDA (first run JIT-compiles Warp kernels and downloads the Franka URDF) |
 | state | `(rope_segments × 7,)` float32 — each segment's pose `(px, py, pz, qx, qy, qz, qw)`. Default 12 segments → 84 dims. Exactly Newton's `body_q` rows, so restore is an assignment |
 | action | `(4,)` `[x_start, y_start, x_end, y_end]` metres. **One action is a whole approach–sweep–retract primitive**, not a per-timestep command |
@@ -24,9 +24,18 @@ and rendering need CUDA.
 Stock Franka FR3 (`fr3_franka_hand.urdf`) on `SolverMuJoCo`, with a capsule
 **stick** welded to the hand past the closed fingers: the task pushes and never
 grasps. Tool-tip waypoints are tracked by `newton.ik.IKSolver` on a Franka-only
-model. `SolverCoupledADMM` resolves
-robot–rope contact from the model's collision pairs, so one coupling path serves
-both rope models (the `CollisionPipeline` is therefore unfiltered).
+model.
+
+The arm, the tool, the solvers, the IK, the cameras and the push primitive are
+`envs/newton/` — `NewtonScene` plus `franka.py` — and are not rope-specific. The
+rope is one object plugged into that through four hooks (`_emit_object`,
+`_object_solver`, `_register_object_attributes`, `_mujoco_budget_per_world`), so
+the next task on this arm reuses the plumbing instead of copying it.
+
+Under the default `mujoco_chain` there is **one solver and no coupling**. The
+other two rope models run a second solver, which `SolverCoupledADMM` bridges to
+the arm by resolving robot–rope contact from the model's own collision pairs
+(the `CollisionPipeline` is therefore unfiltered).
 
 ## Rope models
 
@@ -99,20 +108,36 @@ One action becomes four tool-tip waypoints tracked at `eef_speed`, then a settle
 (x_start, y_start, push_height)    descend
 (x_end,   y_end,   push_height)    sweep  <- the push
 (x_end,   y_end,   hover_height)   retract
-                                   + settle_frames, arm parked
+(home_x,  home_y,  home_z)         return home, wrist back to its home yaw
+                                   + settle_frames, arm at home
 ```
 
 The wrist yaws to `atan2(Δy, Δx)` so the arm trails the sweep. Endpoints outside
 the workspace are clamped, not rejected.
 
-The arm re-homes on **reset only**, not between pushes: it parks at the retract
-waypoint, ~0.18 m from home, and stays there. So the episode *state* is the rope
-alone, but the rendered *frame* is not — ~9% of the 224² pixels differ between
-the frame after a push and the frame from restoring the same rope with the arm
-homed. A world model therefore sees an arm pose it cannot predict from the state.
-Live with it, or home the arm at the end of `push` (and pay the settle).
+### Re-homing
 
-`sample_push_action` (pure, `state.py`) is deliberately **not** uniform over the
+**The arm returns home at the end of every push, before the frame is taken.**
+
+The action is a push primitive and the arm is its *mechanism*, not part of the
+episode state. The state vector is the rope alone, so if the arm were left
+wherever the sweep ended, the rendered frame would not be a function of the
+state: a world model would see an arm pose it cannot predict, and the frame would
+encode the previous action. It used to be left there — ~0.18 m from home, wrist
+yawed along the sweep, and ~9% of the 224² pixels differing from the same rope
+observed with the arm homed.
+
+The return is the fifth leg of the path, traced at the same gated speed, and the
+wrist goes back to its home yaw over it. `settle_frames` is then sized by the
+*arm*, not the rope: the IK target is home by the end of the path but the joint
+controller lags it, leaving 6.7 mm of tip error after 20 held frames, 1.3 mm
+after 40, 0.3 mm after 60. Six millimetres is about one observation pixel and it
+points along the push that just happened; 0.3 mm does not. Hence 60.
+
+It costs frames — the return is ~85 of them, plus the 40 extra settle frames —
+which is the price of the frame being a function of the state.
+
+`sample_push_action` (pure, `rope/state.py`) is deliberately **not** uniform over the
 box — a uniform sweep almost never touches the rope. It draws a start clear of the
 rope, aims at a random segment, and overshoots past it, so the tool travels
 *through* the rope.
@@ -157,8 +182,15 @@ bent goals come from the task sources that replay recorded trajectories.
   straight-rope end-to-end reference (0.9167), not by eye.
 - **Single rollouts are noise.** End-to-end values span 0.18–0.91 across seeds at
   fixed settings. Tune on medians across seeds or not at all.
-- **The rope creeps.** It never fully rests — 0.1–10 mm of Chamfer over 20 parked
-  frames — so a world model sees some dynamics no action explains.
+- **The rope creeps**, and it is the hinge springs un-bending it. `chain_bend_*`
+  pulls every hinge back towards straight, and on a flat table nothing arrests
+  that: measured over 120 parked frames, 1.48 mm at `chain_bend_stiffness=1e-3`,
+  4.34 mm at 1e-2, and 0.11 mm either at zero stiffness or under heavy bend
+  damping. So it scales with exactly the knob that makes the chain rope-like, and
+  the rope has shape memory by construction — it relaxes towards straight rather
+  than holding what it was pushed into. A world model therefore sees some
+  dynamics no action explains. Set `chain_bend_stiffness=0` for a rope with no
+  shape memory and no creep; you lose the bending resistance with it.
 - `step` raises on a non-finite state rather than returning NaNs.
 - `substeps` must stay even (CUDA graph capture swaps the state buffer per
   substep).
@@ -199,7 +231,7 @@ times a fixed per-frame overhead, which is why the two real levers are batching
 
 ### Batching is the way to scale this env
 
-Dispatch-bound cost is why `RopeVectorAgentEnv` (`envs/rope/vector.py`) puts N
+Dispatch-bound cost is why `RopeVectorAgentEnv` (`envs/newton/rope/vector.py`) puts N
 environments in **one** Newton model as N worlds, rather than in N processes.
 Measured on `xpbd_chain`:
 

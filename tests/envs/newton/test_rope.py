@@ -10,17 +10,15 @@ default) and skip when the simulator cannot be built.
 import numpy as np
 import pytest
 
-from jepa_agent.envs.rope import state as rs
-from jepa_agent.envs.rope.config import (
-    CONTACT_GAP,
+from jepa_agent.envs.newton.config import CONTACT_GAP, WORKSPACE_X, WORKSPACE_Y
+from jepa_agent.envs.newton.rope import state as rs
+from jepa_agent.envs.newton.rope.config import (
     ROPE_MODELS,
     ROPE_PLACEMENT_MARGIN,
     START_CLEARANCE,
-    WORKSPACE_X,
-    WORKSPACE_Y,
     RopeSceneConfig,
 )
-from jepa_agent.envs.rope.wrapper import RopeAgentEnv
+from jepa_agent.envs.newton.rope.wrapper import RopeAgentEnv
 
 
 def straight_rope(n=20, y=0.0, z=0.008, x0=0.40, x1=0.66):
@@ -261,27 +259,20 @@ class TestConstruction:
         pytest.importorskip("gymnasium")
         from jepa_agent.envs.registration import make_env
 
-        assert isinstance(make_env("rope"), RopeAgentEnv)
+        assert isinstance(make_env("newton_rope"), RopeAgentEnv)
 
 
 # --- sim-backed: needs the envs-rope extra and a CUDA device ----------------
 
 
 @pytest.fixture(scope="module", params=ROPE_MODELS)
-def rope_env(request):
+def rope_env(request, rope_sim):
     """Every sim-backed test runs against both rope models.
 
     They share a state layout, a metric and an action space, so every behavioural
     guarantee below has to hold for either — otherwise the ``rope_model`` knob is
     not really a swappable backend.
     """
-    wp = pytest.importorskip("warp")
-    pytest.importorskip("newton")
-    if wp.get_cuda_device_count() == 0:
-        pytest.skip("Newton rope sim needs a CUDA device")
-    # Deliberately narrow: a blanket `except Exception: skip` turned every
-    # construction or API break into a skip, so a broken Newton reported 18 skips
-    # and 0 failures on a GPU node.
     env = RopeAgentEnv(rope_model=request.param)
     env.sample_random_start_state(0)
     yield env
@@ -294,7 +285,7 @@ def test_start_state_is_a_resting_rope_in_the_workspace(rope_env):
     state = rope_env.sample_random_start_state(0)
     cloud = rs.positions(state)
     assert state.shape == (rope_env.scene_config.rope_segments * rs.STATE_STRIDE,)
-    assert len(rope_env.scene.rope_bodies) == rope_env.scene_config.rope_segments
+    assert len(rope_env.scene.object_bodies) == rope_env.scene_config.rope_segments
     assert np.isfinite(state).all()
     assert (cloud[:, 0] >= WORKSPACE_X[0] - 0.02).all() and (
         cloud[:, 0] <= WORKSPACE_X[1] + 0.02
@@ -323,8 +314,8 @@ def test_chain_is_planar_and_low_dof(rope_env):
 
     scene = rope_env.scene
     dof_start = scene.model.joint_qd_start.numpy()
-    dofs = sum(int(dof_start[j + 1] - dof_start[j]) for j in scene.rope_joints)
-    kinds = {int(scene.model.joint_type.numpy()[j]) for j in scene.rope_joints}
+    dofs = sum(int(dof_start[j + 1] - dof_start[j]) for j in scene.object_joints)
+    kinds = {int(scene.model.joint_type.numpy()[j]) for j in scene.object_joints}
 
     if rope_env.scene_config.rope_model.endswith("_chain"):
         # Both chains are the same articulation; only the solver differs.
@@ -352,8 +343,6 @@ def test_build_pose_honours_rope_center_and_yaw(rope_env, yaw_deg):
     try:
         env.scene.reset(None)
         cloud = rs.positions(env.scene.rope_state())
-    except Exception as exc:  # pragma: no cover - same guard as the fixture
-        pytest.skip(f"Newton rope sim unavailable: {exc}")
     finally:
         env.close()
 
@@ -508,3 +497,27 @@ def test_goal_state_stays_in_the_workspace(rope_env):
         assert (cloud[:, 0] <= WORKSPACE_X[1] + 1e-6).all()
         assert (cloud[:, 1] >= WORKSPACE_Y[0] - 1e-6).all()
         assert (cloud[:, 1] <= WORKSPACE_Y[1] + 1e-6).all()
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_arm_returns_home_after_every_push(rope_env):
+    """The observation frame must be a function of the rope state alone.
+
+    The action is a push primitive and the arm is its mechanism, not part of the
+    episode state -- so the arm cannot be left parked wherever the last push
+    ended. It used to be, ~0.18 m from home and pointing along the sweep, which
+    put the previous action into the pixels of every frame.
+
+    The tolerance is the controller's residual lag after ``settle_frames``, not a
+    guess: the tip converges to ~0.3 mm, well under the ~6.7 mm that one pixel of
+    the observation camera covers.
+    """
+    scene = rope_env.scene
+    state = rope_env.sample_random_start_state(7)
+    home_tip, home_quat = scene._home_tip.copy(), scene._home_quat.copy()
+    for seed in range(3):
+        _, states = rope_env.step(rope_env.sample_random_action(seed, state)[None])
+        state = states[-1]
+        assert np.abs(scene.tool_tip() - home_tip).max() < 1e-3
+        assert np.abs(scene.tool_orientation() - home_quat).max() < 1e-3

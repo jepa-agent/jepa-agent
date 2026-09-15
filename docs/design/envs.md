@@ -59,8 +59,10 @@ PushTAgentEnv(with_velocity, with_target, render_size, shape, color, agent_color
 PointMazeAgentEnv(maze, reward_type, reset_target, with_target, render_size, density_scale, damping_scale)   —
 TwoRoomAgentEnv(render_size, img_size, wall_location, door_location, device)                    wall_location, door_location
 ManiSkillAgentEnv(task, image_size, action_repeat, max_episode_steps)                           —
-RopeAgentEnv(image_size, device, rope_model, settle_frames_on_reset, start_settle_frames, ...)   rope_model (Newton; also RopeVectorAgentEnv, N worlds in one model)
-# all four judge success against the bound goal; ManiSkill keeps its task objects (make_env, build_state, restore, eval, goal_from_init)
+RopeAgentEnv(image_size, device, rope_model, settle_frames_on_reset, start_settle_frames, ...)   —
+# all five judge success against the bound goal; ManiSkill keeps its task objects (make_env, build_state, restore, eval, goal_from_init)
+# RopeAgentEnv is `newton_rope` (envs/newton/rope): no per-episode params -- rope_model is a
+# construction knob, not a reset one. RopeVectorAgentEnv puts N envs in one Newton model as N worlds.
 ```
 
 ```python

@@ -1,34 +1,25 @@
-# Rope scene on NVIDIA Newton, adapted from DINO-WM's env/deformable_env (MIT);
-# solver stack, ADMM coupling and IK from Newton's Franka cable examples
-# (The Newton Developers, Apache-2.0).
-"""Newton simulation of a Franka pushing a rope on a table.
+# Solver stack, ADMM coupling, IK and camera arrangement from Newton's Franka
+# cable examples (Apache-2.0, The Newton Developers).
+"""A Franka on a table in Newton: model, solvers, IK, cameras, the push primitive.
 
-The physics half of the rope env: it owns the Newton model, the solvers, the IK
-that drives the arm, and the headless cameras. The :class:`AgentEnv` surface
-lives in :mod:`jepa_agent.envs.rope.wrapper` — nothing here knows about episodes,
-goals, or observations dicts.
+Everything here is engine and arm plumbing, shared by every task in this package.
+A task subclasses :class:`NewtonScene` and adds exactly one thing — the object
+being manipulated — through four hooks:
 
-Composition
------------
-- **Rope** — ``rope_segments`` capsule bodies, either as rigid links on hinges off
-  a planar root (``mujoco_chain`` / ``xpbd_chain``) or as a Cosserat rod
-  (:class:`newton.Rod`, ``add_rod``) with stretch, shear, bend and twist
-  stiffness (``vbd_cable``). See :attr:`RopeSceneConfig.rope_model`.
-- **Arm** — the stock Franka FR3 (``fr3_franka_hand.urdf``, fetched by
-  ``newton.utils.download_asset``), fixed base, solved by
-  :class:`newton.solvers.SolverMuJoCo` from PD position targets with full gravity
-  compensation.
-- **Tool** — a slender capsule welded to the hand body, reaching past the closed
-  fingers. The task pushes and never grasps, so the fingers are commanded shut
-  and stay out of the contact.
-- **Solvers** — ``mujoco_chain`` puts the rope in the arm's own MuJoCo model, so
-  there is one solver and no coupling at all. The other two run a second solver
-  (XPBD or VBD) and bridge it to the arm with ``SolverCoupledADMM``, which draws
-  robot-rope contact from the model's own collision pairs.
+``_register_object_attributes``
+    Register the object solver's custom model attributes, before emission.
+``_emit_object``
+    Emit the object into the per-world template.
+``_object_solver``
+    ``None`` if the object rides the arm's own MuJoCo solver, else a factory for
+    the second solver that ADMM will couple to the arm.
+``_mujoco_budget_per_world``
+    Constraint/contact rows the object needs when it does ride MuJoCo.
 
-Provenance: the solver/IK/coupling arrangement and its tuned constants follow
-Newton's Franka cable examples (Apache-2.0, The Newton Developers), whose cable
-settings in turn mirror IsaacLab's ``franka_cable_env_cfg``.
+The base then owns the model, the replication into worlds, the solvers, the IK
+that drives the arm, the headless cameras, state restore, and the push primitive.
+No :class:`AgentEnv` surface: nothing here knows about episodes, goals or
+observation dicts.
 
 Units are SI and the frame is z-up, so the workspace is the Franka's real one.
 """
@@ -41,35 +32,29 @@ from typing import Any, cast
 
 import newton
 import newton.ik as ik
-import newton.utils
 import numpy as np
 import warp as wp
 from newton.sensors import SensorTiledCamera
-from newton.solvers import SolverMuJoCo, SolverVBD, SolverXPBD
+from newton.solvers import SolverMuJoCo
 from newton.solvers.experimental.coupled import SolverCoupled, SolverCoupledADMM
 
-from jepa_agent.envs.rope import state as rope_state_mod
-from jepa_agent.envs.rope.config import (
+from jepa_agent.envs.newton.config import (
     CONTACT_GAP,
     CONTACT_KD,
     CONTACT_KE,
     CONTACT_MARGIN,
     CONTACT_MU,
-    FRANKA_HOME,
-    HAND_TO_FINGERTIP,
     RIGID_GAP,
-    RopeSceneConfig,
+    NewtonSceneConfig,
 )
-
-ROPE_COLOR = (0.15, 0.35, 0.75)
-"""Rope colour; the tool is red so the two never read as one object."""
-
-
-def _label_index(labels: list[str], suffix: str) -> int:
-    for index, label in enumerate(labels):
-        if label.endswith(suffix):
-            return index
-    raise ValueError(f"no label ending in {suffix!r}; have {labels}")
+from jepa_agent.envs.newton.franka import (
+    add_franka,
+    emit_arm,
+    identity_quat,
+    label_index,
+    quat_rotate,
+    tool_down_quat,
+)
 
 
 def _look_at(eye: Any, target: Any, up: Any = (0.0, 0.0, 1.0)) -> np.ndarray:
@@ -115,18 +100,6 @@ def _look_at(eye: Any, target: Any, up: Any = (0.0, 0.0, 1.0)) -> np.ndarray:
     return quat / np.linalg.norm(quat)
 
 
-def tool_down_quat(yaw: float) -> np.ndarray:
-    """Tool-pointing-down orientation with the wrist yawed by ``yaw`` [rad].
-
-    ``Rz(yaw) * Rx(pi)``: the hand's local +Z (the tool axis) flips to world -Z.
-    A round stick does not care geometrically, but yawing keeps the wrist trailing
-    the sweep instead of folding the elbow into the table.
-    """
-    half = 0.5 * float(yaw)
-    # Rz(yaw) = (0, 0, sin, cos); Rx(pi) = (1, 0, 0, 0). Hamilton product of the two.
-    return np.array([math.cos(half), math.sin(half), 0.0, 0.0], dtype=np.float64)
-
-
 @wp.kernel
 def _hold_fingers(joint_q: wp.array2d[float], idx0: int, idx1: int, width: float):
     """Pin the two finger coords after the IK solve: the tool pushes, not the fingers."""
@@ -137,38 +110,20 @@ def _hold_fingers(joint_q: wp.array2d[float], idx0: int, idx1: int, width: float
     joint_q[world, idx1] = width  # type: ignore[index]
 
 
-def _identity_quat() -> Any:
-    """Identity rotation as a Warp float32 quaternion.
-
-    Both spellings Warp offers trip over their own stubs while working fine at
-    runtime: ``wp.quat_identity()`` is generic and its ``dtype`` type-var rejects
-    every concrete float type, and ``wp.quatf`` is declared as taking
-    ``wp.float32`` scalars rather than Python floats. Wrapping it once keeps that
-    workaround in a single place instead of at each of its call sites.
-    """
-    return wp.quatf(0.0, 0.0, 0.0, 1.0)  # type: ignore[call-overload]
-
-
-def _quat_rotate(quat: np.ndarray, vec: np.ndarray) -> np.ndarray:
-    """Rotate ``vec`` by the ``(x, y, z, w)`` quaternion ``quat``."""
-    axis, w = np.asarray(quat[:3], dtype=np.float64), float(quat[3])
-    return vec + 2.0 * w * np.cross(axis, vec) + 2.0 * np.cross(axis, np.cross(axis, vec))
-
-
-class RopeScene:
-    """One Newton world: table, Franka with a push tool, and a rope.
+class NewtonScene:
+    """One Newton model: table, Franka with a push tool, and one manipulated object.
 
     Construction is expensive (asset download on first use, then Warp kernel
-    compilation), so build it once per process and drive it with
-    :meth:`reset` / :meth:`push`.
+    compilation), so build it once per process and drive it with :meth:`reset` /
+    :meth:`push`.
     """
 
-    def __init__(self, cfg: RopeSceneConfig | None = None, device: str | None = None) -> None:
-        self.cfg = cfg or RopeSceneConfig()
+    def __init__(self, cfg: NewtonSceneConfig, device: str | None = None) -> None:
+        self.cfg = cfg
         self._device = device
         #: independent environments in this model; every per-world quantity
-        #: (rope state, tool pose, IK target) carries a leading axis of this size
-        self.world_count = int(self.cfg.world_count)
+        #: (object state, tool pose, IK target) carries a leading axis of this size
+        self.world_count = int(cfg.world_count)
         if self.world_count < 1:
             raise ValueError(f"world_count must be >= 1, got {self.world_count}")
         # Declared here rather than inferred: `_emit_world` fills these with the
@@ -177,9 +132,9 @@ class RopeScene:
         self.franka_bodies: list[int]
         self.franka_joints: list[int]
         self.franka_shapes: list[int]
-        self.rope_bodies: list[int]
-        self.rope_joints: list[int]
-        self.rope_shapes: list[int]
+        self.object_bodies: list[int]
+        self.object_joints: list[int]
+        self.object_shapes: list[int]
         self.gripper_bodies: list[int]
         self.hand_body: int
         self._build_model()
@@ -187,40 +142,55 @@ class RopeScene:
         self._build_ik()
         self._build_cameras()
         # The build pose, snapshotted once nothing has stepped yet. It has to come
-        # *after* a home: eval_fk is what poses the chains from their joint
-        # coordinates, while the cable's ROD bodies already carry theirs. reset(None)
+        # *after* a home: eval_fk is what poses articulated bodies from their joint
+        # coordinates, while a rod's bodies already carry theirs. restore(None)
         # then restores from this rather than trusting eval_fk, which does not move
-        # ROD bodies at all (see reset).
+        # ROD bodies at all (see restore).
         self._home_arm()
-        self._build_poses = self.state_0.body_q.numpy()[self._rope_bodies_by_world].copy()
-        # reset() steps the sim, so the graph handle must exist (empty) first;
+        #: the tool pose every push returns to, so the arm is never part of what
+        #: distinguishes one observation from another (see :meth:`push`)
+        self._home_tip = self._tip.copy()
+        self._home_quat = self.tool_orientation()
+        self._build_poses = self.state_0.body_q.numpy()[self._object_bodies_by_world].copy()
+        # restore() steps the sim, so the graph handle must exist (empty) first;
         # capture then runs against an already-homed scene.
         self._graph: Any = None
-        self.reset()
+        self.restore()
         self._capture_graph()
 
-    # -- construction -----------------------------------------------------------
+    # -- object hooks -----------------------------------------------------------
 
-    def _add_franka(self, builder: Any) -> None:
-        """Add the fixed-base FR3 at the table origin, seeded at the home pose."""
-        urdf = newton.utils.download_asset("franka_emika_panda") / "urdf/fr3_franka_hand.urdf"
-        builder.add_urdf(
-            str(urdf),
-            xform=wp.transform(wp.vec3(0.0, 0.0, self.cfg.table_height), _identity_quat()),
-            floating=False,
-            enable_self_collisions=False,
-            parse_visuals_as_colliders=False,
-            force_show_colliders=False,
-        )
-        builder.joint_q[: len(FRANKA_HOME)] = list(FRANKA_HOME)
-        builder.joint_target_q[: len(FRANKA_HOME)] = list(FRANKA_HOME)
+    def _register_object_attributes(self, builder: Any) -> None:
+        """Register the object solver's custom model attributes. Default: none."""
+
+    def _emit_object(self, builder: Any) -> None:
+        """Emit the manipulated object into the per-world template."""
+        raise NotImplementedError
+
+    def _object_solver(self) -> Any:
+        """Factory for the object's own solver, or ``None`` to ride the arm's.
+
+        Returning ``None`` is the fast path: the object's articulation goes into
+        the same MuJoCo model as the arm, so there is one solver and no coupling.
+        """
+        return None
+
+    def _mujoco_budget_per_world(self) -> int:
+        """Constraint/contact rows one world needs from the arm's MuJoCo solver.
+
+        Budgets are per-*model*, not per-world, so they have to grow with the
+        batch — and with the object, when it rides this solver.
+        """
+        return 16
+
+    # -- construction -----------------------------------------------------------
 
     def _build_model(self) -> None:
         """One world per environment, all in one Newton model.
 
         The whole scene is emitted once into a template and replicated: frame cost
         is dominated by kernel *dispatch* rather than by the work inside each
-        kernel (measured flat from 4 to 96 rope bodies), so N worlds ride in the
+        kernel (measured flat from 4 to 96 object bodies), so N worlds ride in the
         same launches as one. The ground plane is added once to the outer builder,
         after replication — it is shared, and replicating an infinite plane per
         world would only stack coincident planes. This follows Newton's own
@@ -230,8 +200,7 @@ class RopeScene:
         template: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
         template.rigid_gap = RIGID_GAP
         SolverMuJoCo.register_custom_attributes(template)
-        if cfg.rope_model == "vbd_cable":
-            SolverVBD.register_custom_attributes(template)
+        self._register_object_attributes(template)
         self._emit_world(template)
 
         bodies_per_world = template.body_count
@@ -245,7 +214,7 @@ class RopeScene:
 
         # Contact material on the gripper side, applied after replication so it
         # reaches every world's copy. Only the hand/finger shapes: the rest of the
-        # Franka comes from URDF and has no business in the rope's contact.
+        # Franka comes from URDF and has no business in the object's contact.
         gripper = set(self.gripper_bodies)
         for shape, body in enumerate(builder.shape_body):
             if body in gripper:
@@ -264,9 +233,9 @@ class RopeScene:
                     gap=CONTACT_GAP,
                 ),
                 # Newton's default ground is near-black (0.125, 0.125, 0.15), which
-                # renders the rope as a bright line floating in a void. A light,
-                # matte tabletop puts the blue rope and the white arm against a
-                # plain background.
+                # renders the object as a bright shape floating in a void. A light,
+                # matte tabletop puts it and the white arm against a plain
+                # background.
                 color=(0.62, 0.59, 0.54),
                 label="table",
             )
@@ -292,98 +261,46 @@ class RopeScene:
         self.franka_bodies = expand(self.franka_bodies, bodies)
         self.franka_joints = expand(self.franka_joints, joints)
         self.franka_shapes = expand(self.franka_shapes, shapes)
-        self.rope_bodies = expand(self.rope_bodies, bodies)
-        self.rope_joints = expand(self.rope_joints, joints)
-        self.rope_shapes = expand(self.rope_shapes, shapes)
+        self.object_bodies = expand(self.object_bodies, bodies)
+        self.object_joints = expand(self.object_joints, joints)
+        self.object_shapes = expand(self.object_shapes, shapes)
         self.gripper_bodies = expand(self.gripper_bodies, bodies)
         #: (world_count,) the hand body carrying the tool, one per world
         self.hand_bodies = expand([self.hand_body], bodies)
-        #: (world_count, rope_segments) rope bodies grouped by world, for the
+        #: (world_count, object_bodies) object bodies grouped by world, for the
         #: per-world state views — `expand` emits them world-major
-        self._rope_bodies_by_world = np.asarray(self.rope_bodies).reshape(self.world_count, -1)
+        self._object_bodies_by_world = np.asarray(self.object_bodies).reshape(self.world_count, -1)
 
     def _emit_world(self, builder: Any) -> None:
-        """Emit one environment — arm, welded tool, rope — into ``builder``.
+        """Emit one environment — arm, welded tool, object — into ``builder``.
 
         No ground plane and no ``finalize``: this is the template that
         :meth:`_build_model` replicates.
         """
-        cfg = self.cfg
         # Newton's public API types many Model/State arrays as optional and
         # resolves several helper namespaces dynamically, so its handles are
         # annotated Any at this boundary — the same convention the ManiSkill
         # wrapper uses for its sim handle.
+        arm = emit_arm(builder, self.cfg)
+        self.franka_bodies = arm.bodies
+        self.franka_joints = arm.joints
+        self.franka_shapes = arm.shapes
+        self.hand_body = arm.hand_body
+        self.gripper_bodies = arm.gripper_bodies
+        self.tool_tip_offset = arm.tool_tip_offset
 
-        # --- arm (added first, so its joint coords line up with the IK model's) ---
-        self._add_franka(builder)
-        self.franka_bodies = list(range(builder.body_count))
-        self.franka_joints = list(range(builder.joint_count))
+        body_start = builder.body_count
+        joint_start = builder.joint_count
+        shape_start = builder.shape_count
+        self._emit_object(builder)
+        self.object_bodies = list(range(body_start, builder.body_count))
+        self.object_joints = list(range(joint_start, builder.joint_count))
+        self.object_shapes = list(range(shape_start, builder.shape_count))
+        if not self.object_bodies:
+            raise RuntimeError(f"{type(self).__name__}._emit_object added no bodies")
 
-        # IsaacLab FRANKA_PANDA_HIGH_PD_CFG gains; stiff, low-effort fingers.
-        builder.joint_target_ke[:7] = [400.0] * 7
-        builder.joint_target_kd[:7] = [80.0] * 7
-        builder.joint_target_ke[7:9] = [1000.0, 1000.0]
-        builder.joint_target_kd[7:9] = [100.0, 100.0]
-        builder.joint_effort_limit[:4] = [87.0] * 4
-        builder.joint_effort_limit[4:7] = [12.0] * 3
-        builder.joint_effort_limit[7:9] = [1500.0, 1500.0]
-        builder.joint_armature[:7] = [1.0e-3] * 7
-        builder.joint_armature[7:9] = [0.0, 0.0]
-
-        # Full gravity compensation, so the position-controlled arm does not sag
-        # away from the IK solution while sweeping.
-        gravcomp = builder.custom_attributes["mujoco:gravcomp"]
-        if gravcomp.values is None:
-            gravcomp.values = {}
-        for body in self.franka_bodies:
-            gravcomp.values[body] = 1.0
-
-        # --- push tool, welded to the hand body past the closed fingers ---
-        self.hand_body = _label_index(builder.body_label, "fr3_hand")
-        half_tool = 0.5 * cfg.tool_length
-        builder.add_shape_capsule(
-            self.hand_body,
-            xform=wp.transform(wp.vec3(0.0, 0.0, HAND_TO_FINGERTIP + half_tool), _identity_quat()),
-            radius=cfg.tool_radius,
-            half_height=half_tool,
-            cfg=newton.ModelBuilder.ShapeConfig(
-                density=1000.0,
-                ke=CONTACT_KE,
-                kd=CONTACT_KD,
-                mu=CONTACT_MU,
-                margin=CONTACT_MARGIN,
-                gap=CONTACT_GAP,
-            ),
-            color=(0.85, 0.25, 0.2),
-            label="push_tool",
-        )
-        self.tool_tip_offset = HAND_TO_FINGERTIP + cfg.tool_length
-        self.franka_shapes = list(range(builder.shape_count))
-
-        # Hand and fingers carry the tool; they are what VBD must see.
-        self.gripper_bodies = [
-            body
-            for body in self.franka_bodies
-            if "hand" in builder.body_label[body] or "finger" in builder.body_label[body]
-        ]
-        if not self.gripper_bodies:
-            raise RuntimeError("could not locate the Franka hand/finger bodies")
-
-        # --- rope (either model; both yield rope_segments capsule bodies) ---
-        rope_body_start = builder.body_count
-        rope_joint_start = builder.joint_count
-        rope_shape_start = builder.shape_count
-        if cfg.rope_model == "vbd_cable":
-            self._emit_vbd_cable(builder)
-        else:
-            # mujoco_chain and xpbd_chain are the same articulated rope; they
-            # differ only in which solver advances it.
-            self._emit_chain(builder)
-        self.rope_bodies = list(range(rope_body_start, builder.body_count))
-        self.rope_joints = list(range(rope_joint_start, builder.joint_count))
-        self.rope_shapes = list(range(rope_shape_start, builder.shape_count))
-
-    def _rope_shape_cfg(self, density: float) -> Any:
+    def object_shape_cfg(self, density: float) -> Any:
+        """Shape config for the manipulated object: the shared contact material."""
         return newton.ModelBuilder.ShapeConfig(
             density=density,
             ke=CONTACT_KE,
@@ -393,192 +310,28 @@ class RopeScene:
             gap=CONTACT_GAP,
         )
 
-    def rest_height(self) -> float:
-        """Height [m] of a rope segment's frame when the rope lies at rest.
-
-        One radius clears the table, and contacts engage at ``CONTACT_GAP``, so a
-        resting rope floats that much higher. Building both models at this height
-        rather than at ``table + radius`` means the cable starts where it would
-        settle anyway, and the chain's planar root does not spend the episode
-        fighting the table's contact force (measured before: 2 mm of links being
-        pushed up against the joint constraint).
-        """
-        return self.cfg.table_height + self.cfg.rope_radius + CONTACT_GAP
-
-    def _rope_axis(self) -> tuple[np.ndarray, np.ndarray]:
-        """Start point and unit direction of the straight build rope."""
-        cfg = self.cfg
-        direction = np.array([math.cos(cfg.rope_yaw), math.sin(cfg.rope_yaw), 0.0])
-        centre = np.array([cfg.rope_center[0], cfg.rope_center[1], self.rest_height()])
-        return centre - 0.5 * cfg.rope_length * direction, direction
-
-    def _emit_vbd_cable(self, builder: Any) -> None:
-        """The rope as a Cosserat rod: real stretch, bend and twist stiffness."""
-        cfg = self.cfg
-        start, direction = self._rope_axis()
-        rod = newton.Rod.create_straight(
-            start=wp.vec3(*start.tolist()),
-            direction=wp.vec3(*direction.tolist()),
-            length=cfg.rope_length,
-            segment_count=cfg.rope_segments,
-            twist_total=0.0,
-            radius=cfg.rope_radius,
-        )
-        builder.add_rod(
-            rod=rod,
-            # "com", not the reference's "start": the chain's link frames sit at
-            # link centres, and both models must mean the same thing by a state
-            # entry for the A/B comparison (and one Chamfer metric) to be honest.
-            body_frame_origin="com",
-            cfg=self._rope_shape_cfg(cfg.cable_density),
-            stretch_stiffness=cfg.cable_stretch_stiffness,
-            stretch_damping=cfg.cable_stretch_damping,
-            bend_stiffness=cfg.cable_bend_stiffness,
-            bend_damping=cfg.cable_bend_damping_ratio * cfg.cable_bend_stiffness,
-            color=ROPE_COLOR,
-            label="vbd_cable",
-        )
-
-    def _emit_chain(self, builder: Any) -> None:
-        """The rope as rigid capsule links, constrained to the table plane.
-
-        14 DOF: a planar root (x, y, yaw) plus one hinge per interior joint. The
-        rope is strictly 2D — it cannot lift, flip, twist or buckle out of plane —
-        which is the task's actual dimensionality (planar pushing, Chamfer scored
-        on positions, near-overhead camera) and removes the fold-onto-itself
-        failure that out-of-plane freedom allowed. Inextensible by construction.
-
-        Replaces a free root plus ball joints, which cost 39 DOF and, worse, gave
-        no bending-stiffness or bend-limit knob: revolute joints have both.
-        """
-        cfg = self.cfg
-        start, direction = self._rope_axis()
-        segment_length = cfg.rope_length / cfg.rope_segments
-        half_segment = 0.5 * segment_length
-        # Capsules abut end-to-end at ``half_segment - radius``; extend them by
-        # ``chain_capsule_overlap`` radii so the rope reads as one tube rather
-        # than a string of beads. Guard the degenerate case, where a segment
-        # shorter than its own diameter would give a negative height.
-        half_height = max(
-            0.25 * cfg.rope_radius,
-            half_segment - (1.0 - cfg.chain_capsule_overlap) * cfg.rope_radius,
-        )
-        # Newton capsules run along local +Z; rotate so they lie along the chain.
-        capsule_rot = wp.quat_from_axis_angle(wp.vec3(0.0, 1.0, 0.0), 0.5 * math.pi)
-        shape_cfg = self._rope_shape_cfg(cfg.chain_density)
-        dof = newton.ModelBuilder.JointDofConfig
-
-        bodies: list[int] = []
-        joints: list[int] = []
-        for segment in range(cfg.rope_segments):
-            centre = start + direction * ((segment + 0.5) * segment_length)
-            # This xform is the intended pose, but it does not set one: an
-            # articulated body's pose comes from forward kinematics over the
-            # joint coordinates, which the root seeds below.
-            body = builder.add_link(
-                xform=wp.transform(wp.vec3(*centre.tolist()), _identity_quat()),
-                label=f"rope_link_{segment}",
-            )
-            builder.add_shape_capsule(
-                body,
-                xform=wp.transform(wp.vec3(0.0, 0.0, 0.0), capsule_rot),
-                radius=cfg.rope_radius,
-                half_height=half_height,
-                cfg=shape_cfg,
-                color=ROPE_COLOR,
-                label=f"rope_capsule_{segment}",
-            )
-            bodies.append(body)
-            if segment == 0:
-                # Planar root: slide in x/y and yaw about z, at the rope's rest
-                # height. Its linear axes carry the friction the table no longer
-                # supplies (see chain_slide_friction).
-                joints.append(
-                    builder.add_joint_d6(
-                        -1,
-                        body,
-                        parent_xform=wp.transform(
-                            wp.vec3(0.0, 0.0, float(start[2])), _identity_quat()
-                        ),
-                        linear_axes=[
-                            dof(
-                                axis=axis,
-                                friction=cfg.chain_slide_friction,
-                                damping=cfg.chain_slide_damping,
-                            )
-                            for axis in (newton.Axis.X, newton.Axis.Y)
-                        ],
-                        angular_axes=[dof(axis=newton.Axis.Z, friction=cfg.chain_joint_friction)],
-                        label="rope_root",
-                    )
-                )
-                # Seed the root's three coordinates (x, y, yaw). Without this they
-                # default to zero and forward kinematics builds the whole chain at
-                # the joint frame along world +X, silently ignoring both
-                # ``rope_center`` and ``rope_yaw`` — the link xforms above do not
-                # place an articulated body.
-                builder.joint_q[-3:] = [float(centre[0]), float(centre[1]), float(cfg.rope_yaw)]
-                continue
-            joints.append(
-                builder.add_joint_revolute(
-                    bodies[segment - 1],
-                    body,
-                    # World +Z while the rope stays planar, which the root enforces.
-                    axis=newton.Axis.Z,
-                    parent_xform=wp.transform(wp.vec3(half_segment, 0.0, 0.0), _identity_quat()),
-                    child_xform=wp.transform(wp.vec3(-half_segment, 0.0, 0.0), _identity_quat()),
-                    target_pos=0.0,
-                    target_ke=cfg.chain_bend_stiffness,
-                    target_kd=cfg.chain_bend_damping,
-                    limit_lower=-cfg.chain_bend_limit,
-                    limit_upper=cfg.chain_bend_limit,
-                    friction=cfg.chain_joint_friction,
-                    # Neighbours always overlap; without this they fight each other.
-                    collision_filter_parent=True,
-                    label=f"rope_joint_{segment - 1}_{segment}",
-                )
-            )
-        builder.add_articulation(joints, label="rope_chain")
-
-    def _rope_solver(self) -> Any:
-        """Factory for the solver that advances the rope, chosen by ``rope_model``."""
-        cfg = self.cfg
-        if cfg.rope_model == "vbd_cable":
-            return lambda model: SolverVBD(
-                model=model,
-                iterations=cfg.vbd_iterations,
-                rigid_compliant_alm=True,
-                rigid_contact_history=False,
-            )
-        return lambda model: SolverXPBD(
-            model=model,
-            iterations=cfg.xpbd_iterations,
-            joint_linear_relaxation=cfg.xpbd_joint_linear_relaxation,
-            joint_angular_relaxation=cfg.xpbd_joint_angular_relaxation,
-            angular_damping=0.02,
-        )
-
     def _build_solvers(self) -> None:
-        """One solver for everything (``mujoco_chain``), or two and a coupling.
+        """One solver for everything, or two and an ADMM coupling.
 
-        ``mujoco_chain`` hands the rope's articulation to the same MuJoCo solver
-        that already runs the arm, so there is no second solver and no coupling
-        at all. Profiling put almost the entire frame in the ADMM loop, with the
-        arm's own MuJoCo solve at 0%, so deleting the loop is the lever.
+        When :meth:`_object_solver` returns ``None`` the object's articulation is
+        already in the same MuJoCo model as the arm, so there is no second solver
+        and no coupling at all. Profiling put almost the entire frame in the ADMM
+        loop, with the arm's own MuJoCo solve at 0%, so deleting the loop is the
+        lever.
 
-        ADMM rather than proxy coupling: it resolves robot-rope contact as real
+        ADMM rather than proxy coupling: it resolves robot-object contact as real
         rigid contact drawn from the model's own collision pairs, so one coupling
-        path serves both rope models. Proxy coupling instead exposes the gripper
-        to the rope's solver as a virtual body, which only makes sense when that
+        path serves every object model. Proxy coupling instead exposes the gripper
+        to the object's solver as a virtual body, which only makes sense when that
         solver is a deformable one.
         """
         cfg = self.cfg
-        if cfg.rope_model == "mujoco_chain":
+        object_solver = self._object_solver()
+        if object_solver is None:
             self.solver: Any = self._mujoco_solver(self.model)
             self._prepare_contacts()
             return
 
-        rope_entry = "vbd" if cfg.rope_model == "vbd_cable" else "xpbd"
         self.solver = SolverCoupledADMM(
             model=self.model,
             entries=[
@@ -589,10 +342,10 @@ class RopeScene:
                     joints=self.franka_joints,
                 ),
                 SolverCoupled.Entry(
-                    name=rope_entry,
-                    solver=self._rope_solver(),
-                    bodies=self.rope_bodies,
-                    joints=self.rope_joints,
+                    name="object",
+                    solver=object_solver,
+                    bodies=self.object_bodies,
+                    joints=self.object_joints,
                 ),
             ],
             coupling=SolverCoupledADMM.Config(
@@ -602,7 +355,7 @@ class RopeScene:
                 baumgarte=cfg.admm_baumgarte,
                 rigid_contact_matching="latest",
                 contact_pairs=[
-                    SolverCoupledADMM.ContactPair(source="mjc", destination=rope_entry),
+                    SolverCoupledADMM.ContactPair(source="mjc", destination="object"),
                 ],
             ),
         )
@@ -610,12 +363,7 @@ class RopeScene:
 
     def _mujoco_solver(self, model: Any) -> Any:
         cfg = self.cfg
-        # Constraint and contact budgets are per-model, not per-world, so they
-        # have to grow with the batch or the extra worlds silently run out of
-        # rows. mujoco_chain puts the rope in this model too, so its budget also
-        # has to track rope_segments: at 48 segments a fixed 256 overflowed
-        # ("Number of Newton contacts exceeded MJWarp limit").
-        per_world = 16 if cfg.rope_model != "mujoco_chain" else 32 + 4 * cfg.rope_segments
+        per_world = self._mujoco_budget_per_world()
         return SolverMuJoCo(
             model=model,
             solver="newton",
@@ -629,9 +377,9 @@ class RopeScene:
 
     def _prepare_contacts(self) -> None:
         """Build the contact pipeline; only a coupled solver pre-binds it."""
-        # Unfiltered: contact between the tool and the rope has to reach whichever
-        # solver owns the rope, so filtering this to ground contacts would leave
-        # the rope untouchable.
+        # Unfiltered: contact between the tool and the object has to reach whichever
+        # solver owns the object, so filtering this to ground contacts would leave
+        # the object untouchable.
         self.collision_pipeline: Any = newton.CollisionPipeline(self.model)
         self.contacts: Any = self.collision_pipeline.contacts()
         if isinstance(self.solver, SolverCoupled):
@@ -640,9 +388,9 @@ class RopeScene:
             self.solver.prepare_contacts(self.contacts)
 
     def _build_ik(self) -> None:
-        """IK runs on a Franka-only model so the solver never sees the rope's bodies."""
+        """IK runs on a Franka-only model so the solver never sees the object's bodies."""
         ik_builder: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
-        self._add_franka(ik_builder)
+        add_franka(ik_builder, self.cfg.table_height)
         self.ik_model: Any = ik_builder.finalize(device=self.device)
         self.n_coords = self.ik_model.joint_coord_count
 
@@ -657,7 +405,7 @@ class RopeScene:
         self._home_target_q = self._control_target_q.numpy().copy()
         self._finger_idx = (self.n_coords - 2, self.n_coords - 1)
 
-        hand = _label_index(self.ik_model.body_label, "fr3_hand")
+        hand = label_index(self.ik_model.body_label, "fr3_hand")
         self._ik_target_pos: Any = wp.array(
             [wp.vec3(0.0, 0.0, 0.0)] * worlds, dtype=wp.vec3, device=self.device
         )
@@ -673,7 +421,7 @@ class RopeScene:
             ),
             ik.IKObjectiveRotation(
                 link_index=hand,
-                link_offset_rotation=_identity_quat(),
+                link_offset_rotation=identity_quat(),
                 target_rotations=self._ik_target_rot,
             ),
             ik.IKObjectiveJointLimit(
@@ -737,64 +485,57 @@ class RopeScene:
 
     # -- state ------------------------------------------------------------------
 
-    def rope_state(self) -> np.ndarray:
-        """Every world's rope state: ``(world_count, rope_segments * 7)``."""
-        poses = self.state_0.body_q.numpy()[self._rope_bodies_by_world]
-        return np.stack([rope_state_mod.pack(world) for world in poses])
+    def object_poses(self) -> np.ndarray:
+        """Every world's object body poses: ``(world_count, bodies, 7)``."""
+        return self.state_0.body_q.numpy()[self._object_bodies_by_world]
+
+    def object_cloud(self) -> np.ndarray:
+        """Object body origins, ``(world_count, bodies, 3)``: what gates tool speed."""
+        return self.object_poses()[..., :3].astype(np.float64)
 
     def tool_tip(self) -> np.ndarray:
         """World position of each world's tool tip [m], ``(world_count, 3)``."""
         poses = self.state_0.body_q.numpy()[self.hand_bodies].astype(np.float64)
         offset = np.array([0.0, 0.0, self.tool_tip_offset])
-        return poses[:, :3] + np.stack([_quat_rotate(pose[3:], offset) for pose in poses])
+        return poses[:, :3] + np.stack([quat_rotate(pose[3:], offset) for pose in poses])
 
     def tool_orientation(self) -> np.ndarray:
         """Each world's hand (and so tool) orientation, ``(world_count, 4)`` xyzw."""
         return self.state_0.body_q.numpy()[self.hand_bodies][:, 3:].astype(np.float64)
 
-    def reset(self, rope_state: np.ndarray | None = None) -> None:
-        """Park every arm at home and put each world's rope at its given state.
+    def restore(self, poses: np.ndarray | None = None) -> None:
+        """Park every arm at home and put each world's object at the given poses.
 
-        ``rope_state`` is ``(world_count, rope_segments * 7)``, or ``None`` to
-        restore every rope to its build pose. The arm is re-homed here, but *not*
-        between pushes, so the episode state is the rope alone while the rendered
-        frame is not (docs/envs/rope.md).
+        ``poses`` is ``(world_count, bodies, 7)``, or ``None`` for the build pose.
+        The arm is homed here and again at the end of every push, so the rendered
+        frame is a function of the object's state alone.
         """
-        poses = None
-        if rope_state is not None:
-            states = np.asarray(rope_state, dtype=np.float32)
-            if states.ndim == 1:
-                states = states[None]
-            if len(states) != self.world_count:
+        if poses is not None:
+            poses = np.asarray(poses)
+            if poses.shape != self._build_poses.shape:
                 raise ValueError(
-                    f"rope state has {len(states)} worlds, scene has {self.world_count}"
-                )
-            poses = np.stack([rope_state_mod.unpack(world) for world in states])
-            if poses.shape[1] != self._rope_bodies_by_world.shape[1]:
-                raise ValueError(
-                    f"rope state has {poses.shape[1]} segments, scene has "
-                    f"{self._rope_bodies_by_world.shape[1]}"
+                    f"object poses have shape {poses.shape}, scene wants {self._build_poses.shape}"
                 )
 
         self._home_arm()
         # Always take the body_q path, even for the build pose. _home_arm's eval_fk
-        # re-poses the chains from their joint coordinates, but it does NOT touch
-        # ROD bodies -- Newton advances those directly in SolverVBD -- and
-        # ``flags=0`` below deliberately skips the BODY_Q copy that would. So for
-        # vbd_cable a reset(None) used to leave the cable exactly where the last
-        # push left it, which then fed a bent rope to sample_random_start_state as
-        # if it were the straight build pose.
+        # re-poses articulated bodies from their joint coordinates, but it does NOT
+        # touch ROD bodies -- Newton advances those directly in SolverVBD -- and
+        # ``flags=0`` below deliberately skips the BODY_Q copy that would. So for a
+        # rod object a restore(None) used to leave it exactly where the last push
+        # left it, which then fed a deformed object to start-state sampling as if
+        # it were the build pose.
         if poses is None:
             poses = self._build_poses
         body_q = self.state_0.body_q.numpy().copy()
-        body_q[self._rope_bodies_by_world] = poses
+        body_q[self._object_bodies_by_world] = poses
         self.state_0.body_q.assign(body_q)
         self.state_0.body_qd.zero_()
         # Joint coords are the solvers' currency; resync them from the poses.
         newton.eval_ik(self.model, self.state_0, self.state_0.joint_q, self.state_0.joint_qd)
 
         # A restore teleports both the arm (from wherever the last push left it)
-        # and the rope. VBD is position-based and caches ``body_q_prev``, contact
+        # and the object. VBD is position-based and caches ``body_q_prev``, contact
         # multipliers and a coupling snapshot from the previous step, so without
         # clearing them the teleport reads as motion over one dt: measured 1.2 m
         # of rope launch on the very next frame, diverging to metres within ten.
@@ -803,8 +544,8 @@ class RopeScene:
         # state quantity, and BODY_Q resets mean "copy ``model.body_q``" — the
         # build pose — not "restore what was just authored", so a default reset
         # silently discards the poses written above and every episode starts from
-        # the straight build rope. With ``flags=0`` the solver clears its history
-        # only and rebaselines from the pose it is given at the next step.
+        # the build pose. With ``flags=0`` the solver clears its history only and
+        # rebaselines from the pose it is given at the next step.
         self.solver.reset(self.state_0, flags=0)
         # The pose moved discontinuously, so frame-to-frame contact correspondence
         # from before the restore is meaningless; the pipeline owns that history.
@@ -886,7 +627,7 @@ class RopeScene:
     def settle(self, frames: int, on_frame: Any = None) -> None:
         """Advance ``frames`` with the arm holding its current IK target.
 
-        Used after a state restore, so the rope resolves contact with the table
+        Used after a state restore, so the object resolves contact with the table
         before anything observes or scores it.
         """
         for _ in range(int(frames)):
@@ -894,33 +635,21 @@ class RopeScene:
             if on_frame is not None:
                 on_frame()
 
-    def _push_targets(self, action: np.ndarray, tip: np.ndarray, cloud: np.ndarray) -> np.ndarray:
-        """One world's per-frame tool-tip targets for a push, ``(frames, 3)``.
+    def _trace(self, waypoints: list[np.ndarray], cloud: np.ndarray) -> list[np.ndarray]:
+        """Per-frame tool-tip targets along a polyline, at the object-gated speed.
 
-        The push is travel to above the start, descend, sweep to the end, lift.
-        Step length comes from the tool's distance to the rope: contact physics
+        Step length comes from the tool's distance to the object: contact physics
         only cares about tool speed where there IS contact, and everywhere else
         the frames go on moving an arm through empty air at 4 mm a frame. The
         sweep is therefore resolved exactly as it would be at ``eef_speed``
-        throughout, and the travel, descent and lift need not be.
+        throughout, and the travel, descent, lift and return home need not be.
 
-        ``cloud`` is the rope now. It is exact until the tool first touches the
-        rope, and afterwards the tool pushes the rope *ahead* of itself, so these
+        ``cloud`` is the object now. It is exact until the tool first touches it,
+        and afterwards the tool pushes the object *ahead* of itself, so these
         stale positions sit at or behind the tool and the gate only ever errs
         towards the slow speed.
         """
         cfg = self.cfg
-        start_xy, end_xy = action[:2], action[2:]
-        hover_z = cfg.table_height + cfg.hover_height
-        push_z = cfg.table_height + cfg.push_height
-        waypoints = [
-            tip,
-            np.array([start_xy[0], start_xy[1], hover_z]),
-            np.array([start_xy[0], start_xy[1], push_z]),
-            np.array([end_xy[0], end_xy[1], push_z]),
-            np.array([end_xy[0], end_xy[1], hover_z]),
-        ]
-
         near_step = max(cfg.eef_speed * cfg.frame_dt, 1e-6)
         far_step = max(cfg.travel_speed * cfg.frame_dt, near_step)
         targets: list[np.ndarray] = []
@@ -937,7 +666,38 @@ class RopeScene:
                     travelled + (near_step if gap <= cfg.contact_gate else far_step), length
                 )
                 targets.append(begin + direction * travelled)
-        return np.stack(targets) if targets else np.stack([waypoints[-1]])
+        return targets
+
+    def _push_targets(
+        self, action: np.ndarray, tip: np.ndarray, home: np.ndarray, cloud: np.ndarray
+    ) -> tuple[np.ndarray, int]:
+        """One world's per-frame tool-tip targets, ``((frames, 3), push_frames)``.
+
+        The push is travel to above the start, descend, sweep to the end, lift —
+        then return to ``home``. ``push_frames`` is where the return begins, which
+        is where the wrist stops trailing the sweep and goes back to its home
+        orientation.
+        """
+        cfg = self.cfg
+        start_xy, end_xy = action[:2], action[2:]
+        hover_z = cfg.table_height + cfg.hover_height
+        push_z = cfg.table_height + cfg.push_height
+        retracted = np.array([end_xy[0], end_xy[1], hover_z])
+        targets = self._trace(
+            [
+                tip,
+                np.array([start_xy[0], start_xy[1], hover_z]),
+                np.array([start_xy[0], start_xy[1], push_z]),
+                np.array([end_xy[0], end_xy[1], push_z]),
+                retracted,
+            ],
+            cloud,
+        )
+        if not targets:
+            targets = [retracted]
+        push_frames = len(targets)
+        targets += self._trace([retracted, home], cloud)
+        return np.stack(targets), push_frames
 
     def push(self, actions: np.ndarray, on_frame: Any = None) -> None:
         """Execute one planar push primitive per world.
@@ -946,9 +706,15 @@ class RopeScene:
         in metres. Every world's path is expanded to per-frame tool-tip targets
         up front and the batch is stepped together; worlds whose own push needs
         fewer frames hold their final target while the longest one finishes, so
-        the arm simply waits with the rope untouched. ``on_frame`` is called once
-        per simulated frame (the video script); the env passes nothing and only
-        observes the final state.
+        the arm simply waits with the object untouched. ``on_frame`` is called
+        once per simulated frame (the video script); the env passes nothing and
+        only observes the final state.
+
+        The push ends by driving the tool back to its home pose and settling
+        there, so every observation is taken with the arm in the same place. The
+        action is a push primitive and the arm is its mechanism, not part of the
+        episode state — without the return the rendered frame would encode the
+        previous action as well as the object (docs/envs/rope.md, "Re-homing").
         """
         cfg = self.cfg
         actions = np.asarray(actions, dtype=np.float64).reshape(self.world_count, 4)
@@ -962,25 +728,41 @@ class RopeScene:
             ]
         )
 
-        clouds = [rope_state_mod.positions(state) for state in self.rope_state()]
-        paths = [
-            self._push_targets(action, tip, cloud)
-            for action, tip, cloud in zip(actions, self._tip, clouds, strict=True)
-        ]
+        paths, pushed = zip(
+            *[
+                self._push_targets(action, tip, home, cloud)
+                for action, tip, home, cloud in zip(
+                    actions, self._tip, self._home_tip, self.object_cloud(), strict=True
+                )
+            ],
+            strict=True,
+        )
         frames = max(len(path) for path in paths)
         # Pad by repeating each world's last target: a world that is done holds
-        # its retracted pose, which is exactly what the settle below does anyway.
+        # its home pose, which is exactly what the settle below does anyway.
         targets = np.stack(
             [np.concatenate([p, np.repeat(p[-1:], frames - len(p), axis=0)]) for p in paths]
         )
+        # The wrist trails the sweep until the retract, then goes back to its home
+        # yaw for the return. The jump is in the IK *target*, not the joints: the
+        # solver takes a bounded number of iterations per frame, so the wrist turns
+        # over the return leg rather than snapping.
+        quats = np.stack(
+            [
+                np.concatenate(
+                    [np.repeat(push[None], n, axis=0), np.repeat(rest[None], frames - n, axis=0)]
+                )
+                for push, rest, n in zip(orientation, self._home_quat, pushed, strict=True)
+            ]
+        )
 
         for frame in range(frames):
-            self._set_target(targets[:, frame], orientation)
+            self._set_target(targets[:, frame], quats[:, frame])
             self._step_frame()
             if on_frame is not None:
                 on_frame()
 
-        # Hold the retracted pose so the rope stops ringing before it is observed.
+        # Hold at home so the object stops ringing before it is observed.
         for _ in range(cfg.settle_frames):
             self._step_frame()
             if on_frame is not None:

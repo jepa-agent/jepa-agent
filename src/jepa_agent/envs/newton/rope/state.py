@@ -15,12 +15,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from jepa_agent.envs.rope.config import (
+from jepa_agent.envs.newton.config import WORKSPACE_X, WORKSPACE_Y
+from jepa_agent.envs.newton.rope.config import (
     PUSH_OVERSHOOT,
     ROPE_PLACEMENT_MARGIN,
     START_CLEARANCE,
-    WORKSPACE_X,
-    WORKSPACE_Y,
 )
 
 STATE_STRIDE = 7
