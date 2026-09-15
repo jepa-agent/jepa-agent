@@ -139,12 +139,12 @@ class NewtonSceneConfig:
     actions, scored as median Chamfer after one push against the old
     16/5/16 default (substeps/admm/xpbd):
 
-    | substeps/admm/xpbd | s/push | divergence |
+    | substeps/admm/xpbd | relative cost | divergence |
     |---|---|---|
-    | 32/8/16 (2.4x MORE work) | 32.4 | 0.0091 |
-    | 16/5/16 (the old default) | 10.26 | reference |
-    | **8/2/8 (default)** | **1.91** | 0.0161 |
-    | 8/1/8 | 1.21 | 0.0180 |
+    | 32/8/16 (2.4x MORE work) | 17.0 | 0.0091 |
+    | 16/5/16 (the old default) | 5.4 | reference |
+    | **8/2/8 (default)** | **1.0** | 0.0161 |
+    | 8/1/8 | 0.63 | 0.0180 |
 
     Read the first row first: spending 2.4x more than the old default still moves
     the answer by 9 mm, so ~1 cm is this sim's own resolution and the 2 cm success

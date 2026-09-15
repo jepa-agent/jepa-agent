@@ -49,13 +49,14 @@ space — but see the interchange warning below.
 | solver | `SolverMuJoCo`, the same one running the arm | `SolverXPBD` + ADMM coupling | `SolverVBD` + ADMM coupling |
 | rope DOF | 14 = 3 (root x, y, yaw) + 11 hinges | 14 | 44 |
 | motion | strictly planar | strictly planar | full 3-D |
-| s/push | **0.83** | 1.90 | ~1.9 |
-| s/env-push, 16 worlds | **0.112** | 0.243 | — |
+| relative cost/frame | **1.0** | 2.3 | ~2.3 |
+| relative cost/frame, 16 worlds | **1.0** | 2.2 | — |
 
 `mujoco_chain` hands the rope's articulation to the solver already running the
 arm, so there is **no second solver and no coupling at all**. Profiling put
 almost the entire frame in the ADMM loop with the arm's own MuJoCo solve at 0%
-("Cost" below), so deleting the loop is the whole 2.3x — and it holds batched.
+("Cost" below), so deleting the loop is the whole 2.3x — and it holds batched
+(2.2x at 16 worlds).
 
 `xpbd_chain` is the same articulation on a different solver, kept because it is
 what the env was first characterised on. It is a genuinely different trajectory
@@ -101,7 +102,7 @@ drives it further out until no valid action exists.
 
 ## Action semantics
 
-One action becomes four tool-tip waypoints tracked at `eef_speed`, then a settle:
+One action becomes five tool-tip waypoints tracked at `eef_speed`, then a settle:
 
 ```
 (x_start, y_start, hover_height)   travel in above the start
@@ -201,8 +202,25 @@ bent goals come from the task sources that replay recorded trajectories.
 
 ## Cost
 
-One push costs **~0.83 s** (`mujoco_chain`, the default, RTX 5090, ~213 frames)
-or **~1.9 s** (`xpbd_chain`). Where it goes, and what is worth touching:
+A push is **frames × per-frame cost**, and the two are worth keeping apart:
+frames per push is a property of the config and reproduces exactly, per-frame
+cost is a property of the machine and does not.
+
+| `mujoco_chain` (default) | `xpbd_chain` |
+|---|---|
+| ~338 frames/push | ~358 frames/push |
+
+Per-frame cost on one otherwise-idle RTX 5090 is ~4 ms (`mujoco_chain`) and
+~9 ms (`xpbd_chain`), so ~1.3 s and ~3.2 s per push. Do not treat those as
+guarantees — the same measurement with two other jobs on the GPU came out 2.3x
+higher for both, while every *ratio* below held to within 10%. **Compare ratios,
+re-measure absolutes.**
+
+Of those 338 frames, ~125 are the return home and the extra settle it needs
+("Re-homing"); the push itself is ~213. That is what the frame being a function
+of the rope state costs.
+
+Where the per-frame cost goes, and what is worth touching:
 
 | | |
 |---|---|
@@ -222,10 +240,10 @@ count matter again, but only weakly:
 | segments | 4 | 6 | **12** | 24 | 48 |
 |---|---|---|---|---|---|
 | rope DOF | 6 | 8 | **14** | 26 | 50 |
-| s/push (`mujoco_chain`) | 0.72 | 0.74 | **0.83** | 0.95 | 1.32 |
+| relative cost/frame (`mujoco_chain`) | 0.89 | 0.91 | **1.00** | 1.17 | 1.78 |
 
-Dropping 14 DOF to 6 saves 13% and halves the Chamfer point cloud, so the DOF
-budget is still better spent on fidelity. What is left is ~213 frames per push
+Dropping 14 DOF to 6 saves 11% and halves the Chamfer point cloud, so the DOF
+budget is still better spent on fidelity. What is left is ~338 frames per push
 times a fixed per-frame overhead, which is why the two real levers are batching
 (below) and frames per push ("Tool speed").
 
@@ -237,12 +255,13 @@ Measured on `xpbd_chain`:
 
 | worlds | 1 | 8 | 16 | 32 | 64 |
 |---|---|---|---|---|---|
-| ms/frame | 8.38 | 8.94 | 9.09 | 9.88 | 12.24 |
-| s/push **per env** | 1.890 | 0.368 | 0.190 | 0.106 | **0.067** |
+| relative cost/frame | 1.00 | 1.07 | 1.09 | 1.18 | 1.46 |
+| cost **per env-push** | 1.00 | 0.19 | 0.10 | 0.056 | **0.036** |
 | speedup | 1.0x | 5.1x | 9.9x | 17.9x | **28.1x** |
 
-`mujoco_chain` batches too and stays ahead: 0.112 s/env-push at 16 worlds against
-`xpbd_chain`'s 0.243. The two speedups compose.
+`mujoco_chain` batches too and stays ahead — 2.2x cheaper per frame than
+`xpbd_chain` at 16 worlds, the same margin it has at one. The two speedups
+compose.
 
 64 worlds cost 1.46x one world's frame time while doing 64x the work. Contact
 pairs stay exactly linear (309 per world), because Newton generates them within

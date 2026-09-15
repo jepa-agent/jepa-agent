@@ -45,7 +45,7 @@ class RopeSceneConfig(NewtonSceneConfig):
 
     - ``"mujoco_chain"`` (default): rigid links on hinges off a planar root,
       handed to the same :class:`newton.solvers.SolverMuJoCo` that runs the arm.
-      There is no second solver and no coupling, which is 2.3x faster per push
+      There is no second solver and no coupling, which is 2.3x cheaper per frame
       than the alternatives and holds batched (docs/envs/rope.md).
     - ``"xpbd_chain"``: the same articulation, advanced by
       :class:`newton.solvers.SolverXPBD` and coupled to the arm through ADMM.
