@@ -52,8 +52,7 @@ own layers (`SimNorm`, the shift augmentation; the `NormedLinear` / `mlp`
 blocks are shared in `models/layers.py`), and the composed model with `build_tdmpc2`; the predictor
 is the shared `MLPPredictor` (`models/predictors/mlp.py`).
 Every public name is re-exported from the package, so import paths and hydra
-`_target_`s are stable; checkpoints from earlier encoder layouts are rewritten
-on load (`upgrade_v1_tdmpc2`).
+`_target_`s are stable.
 
 ## The two component interfaces
 
@@ -139,8 +138,7 @@ the goal.
 
 Format v2 with `kind="tdmpc2"`: per-component state dicts under the stable
 attribute names (plus `heads` when a decoder probe was fitted), plus the
-resolved `model` config node. v1 checkpoints (a `decoder` component, the
-pre-refactor decoder module path) upgrade on load.
+resolved `model` config node.
 `models/checkpoint.py:MODEL_KINDS` maps kinds to builders and component
 lists; `load_model(path)` rebuilds any kind, so evaluation code is
 family-agnostic.

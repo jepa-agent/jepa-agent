@@ -13,11 +13,8 @@ model.
 Format v1 checkpoints (the pre-refactor layout: separate ``proprio_encoder``,
 a top-level ``decoder``, ``conditioning``/``target``/``regularizers`` config
 nodes) are upgraded on load: weights are shape-identical, so the upgrade is a
-key remap plus a config rewrite (:func:`upgrade_v1`); a v1 ``tdmpc2``
-checkpoint moves its decoder probe under ``heads`` (:func:`upgrade_v1_tdmpc2`).
-A v2 ``tdmpc2`` checkpoint folds the conv trunk's input-range change into its
-first conv (:func:`upgrade_v2`, an exact identity), so trained models plan as
-before.
+key remap plus a config rewrite (:func:`upgrade_v1`). Only world-model
+checkpoints have a v1 layout: the ``tdmpc2`` kind was born at v2.
 """
 
 import logging
@@ -37,7 +34,7 @@ from jepa_agent.models.tdmpc2 import build_tdmpc2
 
 log = logging.getLogger(__name__)
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 2
 
 #: The run directory's resume point: the trainers write it next to every epoch checkpoint.
 LATEST_CKPT = "checkpoints/model_latest.pt"
@@ -140,10 +137,6 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
         log.info("Upgrading format v1 checkpoint %s", path)
         payload = upgrade_v1(payload)
         version = 2
-    if version == 2:
-        log.info("Upgrading format v2 checkpoint %s", path)
-        payload = upgrade_v2(payload)
-        version = 3
     if version != FORMAT_VERSION:
         raise ValueError(
             f"Unsupported checkpoint format_version={version!r} (expected {FORMAT_VERSION})"
@@ -408,8 +401,6 @@ def upgrade_v1_state_dicts(
 def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
     """A v1 payload -> the equivalent v2 payload (config and state dicts)."""
     kind = payload.get("kind", "world_model")
-    if kind == "tdmpc2":
-        return upgrade_v1_tdmpc2(payload)
     if kind != "world_model":
         raise ValueError(f"Cannot upgrade v1 checkpoint of kind {kind!r}")
     old_cfg = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]), resolve=True)
@@ -431,121 +422,5 @@ def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
         "format_version": 2,
         "config_yaml": OmegaConf.to_yaml(OmegaConf.create(new_cfg)),
         "state_dicts": new_state,
-        "optim_state_dicts": optim,
-    }
-
-
-def upgrade_v1_tdmpc2(payload: dict[str, Any]) -> dict[str, Any]:
-    """A v1 ``tdmpc2`` payload -> v2, weights preserved.
-
-    The encoder becomes ``TDMPC2Encoder`` over a ``trunk``: the pre-trunk conv
-    encoder's stack moves under ``trunk`` as a ``ConvTrunk``, the DINO encoder's
-    ``backbone`` (its pre-split config normalized) becomes the trunk. The
-    ``dynamics`` node and component become the ``predictor``, an ``MLPPredictor``
-    with a SimNorm output. The fused
-    proprioception was the dataset loaders' zero placeholder (width 1), so its
-    dead input column is dropped from the projection. The decoder probe becomes
-    the ``heads.decoder`` node and the ``heads`` component (``decoder.*`` keys),
-    its target remapped from the removed ``models.decoders`` module.
-    """
-    raw = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]), resolve=True)
-    cfg = cast(dict[str, Any], raw)
-    state = dict(payload["state_dicts"])
-
-    enc = cfg["encoder"]
-    enc_name = _class_name(enc["_target_"])
-    if enc_name in (
-        "ConvEncoder",
-        "TDMPC2Encoder",
-    ):  # the pre-trunk conv encoder and its pre-split name
-        trunk: dict[str, Any] = {
-            "_target_": "jepa_agent.models.tdmpc2.ConvTrunk",
-            "image_size": int(cfg["image_size"]),
-            "num_channels": int(enc.get("num_channels", 32)),
-            "shift_pad": int(enc.get("shift_pad", 3)),
-        }
-        moved: tuple[str, ...] = ("conv.", "aug.")
-        strip = ""
-    elif enc_name in ("DinoEncoder", "TDMPC2DinoEncoder", "TokenEncoder"):
-        trunk = normalize_encoder_config(enc["backbone"])
-        moved = ("backbone.",)
-        strip = "backbone."
-    else:
-        raise ValueError(f"Cannot upgrade v1 tdmpc2 checkpoint: unknown encoder {enc_name!r}")
-    cfg["encoder"] = {
-        "_target_": "jepa_agent.models.tdmpc2.TDMPC2Encoder",
-        "enc_dim": int(enc.get("enc_dim", 256)),
-        "trunk": trunk,
-    }
-    enc_state = {
-        ("trunk." + k[len(strip) :] if k.startswith(moved) else k): v
-        for k, v in state["encoder"].items()
-    }
-    proprio_dim = int(payload["proprio_dim"])
-    if proprio_dim:
-        if proprio_dim != 1:
-            raise ValueError(
-                f"Cannot upgrade v1 tdmpc2 checkpoint: it fused {proprio_dim}-d proprioception, "
-                "and TD-MPC2 now sees pixels only"
-            )
-        weight = enc_state["project.0.weight"]
-        enc_state["project.0.weight"] = weight[:, :-proprio_dim].clone()
-    state["encoder"] = enc_state
-
-    dynamics = cfg.pop("dynamics")
-    cfg["predictor"] = {
-        "_target_": "jepa_agent.models.predictors.MLPPredictor",
-        "mlp_dim": int(dynamics.get("mlp_dim", 512)),
-        "out_act": {
-            "_target_": "jepa_agent.models.tdmpc2.SimNorm",
-            "dim": int(cfg.get("simnorm_dim", 8)),
-        },
-    }
-    state["predictor"] = state.pop("dynamics")
-
-    decoder = cfg.pop("decoder", None)
-    if decoder is not None:
-        decoder["_target_"] = _V1_DECODER_TARGETS.get(decoder["_target_"], decoder["_target_"])
-        cfg.setdefault("heads", {})["decoder"] = decoder
-    if "decoder" in state:
-        state["heads"] = {"decoder." + k: v for k, v in state.pop("decoder").items()}
-    return {
-        **payload,
-        "format_version": 2,
-        "config_yaml": OmegaConf.to_yaml(OmegaConf.create(cfg)),
-        "state_dicts": state,
-    }
-
-
-# -- format v2 upgrade --------------------------------------------------------
-
-_CONV1_WEIGHT, _CONV1_BIAS = "trunk.conv.0.weight", "trunk.conv.0.bias"
-
-
-def upgrade_v2(payload: dict[str, Any]) -> dict[str, Any]:
-    """A v2 payload -> the equivalent v3 payload.
-
-    v3 changes one thing: the TD-MPC2 conv trunk feeds its convs the original's
-    [-0.5, 0.5] (``0.5 * x`` on the shared [-1, 1] frames) instead of ``x - 0.5``.
-    For a trained trunk that is an affine change of the first conv's input,
-    ``v = 2u - 0.5``, so ``W * v + b == (2W) * u + (b - 0.5 * sum(W))``: the
-    weights fold exactly (that conv has no padding, and the shift window never
-    leaves the replicate-padded frame). Optimizer state is dropped: the
-    trainer's ``model`` optimizer covers the encoder, and its moments belong to
-    the old parametrization. Other kinds and non-conv trunks are unchanged.
-    """
-    state = payload["state_dicts"]
-    optim = payload.get("optim_state_dicts")
-    if payload.get("kind") == "tdmpc2" and _CONV1_WEIGHT in state["encoder"]:
-        enc = dict(state["encoder"])
-        weight, bias = enc[_CONV1_WEIGHT], enc[_CONV1_BIAS]
-        enc[_CONV1_WEIGHT] = 2.0 * weight
-        enc[_CONV1_BIAS] = bias - 0.5 * weight.sum(dim=(1, 2, 3))
-        state = {**state, "encoder": enc}
-        optim = None
-    return {
-        **payload,
-        "format_version": FORMAT_VERSION,
-        "state_dicts": state,
         "optim_state_dicts": optim,
     }

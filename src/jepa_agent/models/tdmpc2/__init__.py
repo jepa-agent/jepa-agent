@@ -23,9 +23,7 @@ Package layout (the repo's package-per-domain convention):
 
 The predictor is the shared :class:`~jepa_agent.models.predictors.MLPPredictor`.
 Every public name is re-exported here, so ``jepa_agent.models.tdmpc2.<name>``
-imports and hydra ``_target_`` paths stay stable across the package split;
-checkpoints from earlier layouts are rewritten on load
-(:func:`~jepa_agent.models.checkpoint.upgrade_v1_tdmpc2`).
+imports and hydra ``_target_`` paths stay stable across the package split.
 """
 
 from jepa_agent.models.tdmpc2.encoders import ConvTrunk, RandomShiftsAug, SimNorm, TDMPC2Encoder
