@@ -36,3 +36,9 @@ wandb_export_*.csv
 
 # personal cluster environment (from scripts/torch/env.example.sh)
 /env.sh
+
+# agent session notes (planning-with-files); scratch, not repo content
+/task_plan.md
+/findings.md
+/progress.md
+/.planning/
