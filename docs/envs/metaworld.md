@@ -63,10 +63,11 @@ The native flag is exact for every task and already in the state, so the table w
 
 Because the verdict is the task's own, the valid plan-time goal source is **`dset_final`**
 (goal = a demo's final, successful frame — a real state whose `qpos` renders the object at
-the goal). Goals are **not synthesized**: `sample_random_goal_state` / `goal_from_init`
-raise (like the OGBench cube), because placing the object at the goal only in the obs head
-would leave `qpos` at its start pose, so the rendered goal image would show the object where
-it started. The verdict is always read off the *current* state, never the goal.
+the goal). Goals are **not synthesized**: there is no `goal_from_init`, and the env keeps the
+base `AgentEnv` `sample_random_goal_state` (which raises), because placing the object at the
+goal only in the obs head would leave `qpos` at its start pose, so the rendered goal image
+would show the object where it started. The verdict is always read off the *current* state,
+never the goal.
 
 Acceptance tests (`tests/envs/test_metaworld.py`, `env`-tier): `restore` an expert
 episode's first state and replay its actions → recorded states and frames track; and for
@@ -80,5 +81,5 @@ live and after a restore.
 - **Success is the native flag**, not a re-derived pure function of `(goal, cur)` positions
   (above); this matches the ManiSkill convention of carrying the task's own verdict in the
   state.
-- `goal_from_init`'s tail (mocap/qpos/qvel/rand_vec) is the init's — only the obs head is
-  meaningful for a synthetic goal (it is a target, never restored), matching ManiSkill.
+- **No goal synthesis** (unlike ManiSkill/OGBench-maze): goals come from `dset_final`, so the
+  env has no `goal_from_init` and keeps the base `sample_random_goal_state` (which raises).

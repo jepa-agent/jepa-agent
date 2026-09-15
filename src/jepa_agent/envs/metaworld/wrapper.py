@@ -101,12 +101,11 @@ class MetaworldAgentEnv(AgentEnv):
         mw_obs = self._mw_obs()
         return self._task.build_state(self.env, mw_obs, self._task.native_success(self.env, mw_obs))
 
-    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
-        """Not supported: Meta-World goals come from dataset segments (``task_source=dset`` /
-        ``dset_final``), not synthesized from a start state — a synthetic goal's ``qpos`` would
-        still hold the object's start pose, so the rendered goal image would be wrong. Raises
-        (via the task), like the OGBench cube; use ``dset_final`` as the goal source."""
-        return self._task.goal_from_init(np.asarray(start_state))
+    # No sample_random_goal_state override: Meta-World goals come from dataset segments
+    # (task_source=dset / dset_final), not synthesized from a start state — a synthetic goal
+    # would place the object at the target only in the obs head while qpos kept its start
+    # pose, so the rendered goal image would be wrong. The base AgentEnv default raises;
+    # use dset_final as the goal source.
 
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         # ``restore`` reproduces the recorded scene (task variation, goal, mocap) from the

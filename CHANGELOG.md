@@ -14,13 +14,14 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   (`reset`/`step`/`evaluate`/`sample_random_start_state`/`sample_random_goal_state`),
   composing a lazy `metaworld.MT1` sim (`SyncVectorAgentEnv` only). One uniform
   `MetaworldTask` (obs is task-uniform) carries the state layout
-  (`obs‖success‖mocap‖qpos‖qvel‖rand_vec`), `restore` (reproduces the recorded scene —
+  (`obs‖success‖mocap‖qpos‖qvel‖rand_vec`) and `restore` (reproduces the recorded scene —
   the task variation's `rand_vec` re-runs `reset_model`, plus the mocap target and goal
-  site), and `goal_from_init`. Success is Meta-World's own native `info["success"]` flag,
+  site). Success is Meta-World's own native `info["success"]` flag,
   carried in the state and read back by `eval` for all 50 tasks (exact; recomputed via
-  `evaluate_state` on restore) — the valid plan-time goal source is `dset_final` (goals are
-  not synthesized: `sample_random_goal_state`/`goal_from_init` raise, since a synthetic goal's
-  `qpos` would keep the object's start pose and mis-render the goal image); see
+  `evaluate_state` on restore) — the valid plan-time goal source is `dset_final`. Goals are
+  not synthesized: there is no `goal_from_init` and `sample_random_goal_state` is left to the
+  base `AgentEnv` default (raises), since a synthetic goal's `qpos` would keep the object's
+  start pose and mis-render the goal image; see
   `docs/envs/metaworld.md`. Env configs `configs/env/metaworld_<slug>.yaml`;
   `tests/envs/test_metaworld.py` (pure-numpy `TestSuccessCriterion` + a sim-backed
   `env`-tier smoke).

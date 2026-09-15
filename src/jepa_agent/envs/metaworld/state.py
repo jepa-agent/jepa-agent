@@ -3,10 +3,11 @@
 Meta-World's 50 v3 tasks share ONE observation layout (a 39-dim vector with the
 end-effector at ``obs[0:3]``, the first object at ``obs[4:7]``, and the task goal at
 ``obs[36:39]``), so a single :class:`MetaworldTask` parametrized by ``task_name`` covers
-all of them — no per-task subclasses. It carries the four task operations the
+all of them — no per-task subclasses. It carries the task operations the
 :class:`~jepa_agent.envs.core.AgentEnv` wrapper composes: ``eval`` (success + metrics,
-pure numpy), ``build_state``/``restore`` (touch the MuJoCo sim), and ``goal_from_init``
-(a success state). :data:`TASKS` maps each registry name to an instance.
+pure numpy) and ``build_state``/``restore``/``native_success`` (touch the MuJoCo sim). There
+is no ``goal_from_init``: goals come from dataset segments (``task_source=dset`` /
+``dset_final``), not synthesized. :data:`TASKS` maps each registry name to an instance.
 
 State vector — chosen so ``eval`` is pure-numpy and sim-free, and so ``restore``
 reproduces the *recorded* scene exactly (not merely the arm/object pose)::
@@ -125,7 +126,7 @@ def _mocap_id(unwrapped: Any) -> int:
 class MetaworldTask:
     """One Meta-World MT50 task: success criterion + state I/O over the uniform obs.
 
-    ``eval``/``goal_from_init`` are pure numpy (run in dataloader workers, no sim);
+    ``eval`` is pure numpy (runs in dataloader workers, no sim);
     ``build_state``/``restore``/``native_success`` touch the MuJoCo sim passed in as
     ``base`` (the Meta-World Sawyer env).
     """
@@ -150,17 +151,11 @@ class MetaworldTask:
             success=success, metrics={"obj_to_goal": obj_to_goal, "state_dist": state_dist}
         )
 
-    def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
-        """Not defined for Meta-World (goals come from dataset segments, ``task_source=dset``
-        / ``dset_final``). A synthesized goal would place the object at the target only in the
-        obs *head*, while ``qpos`` still holds its start pose — so restoring that state to
-        render the goal image shows the object where it started, not at the goal (per-task
-        ``qpos`` surgery would be needed to fix it). Like the OGBench cube, raise instead."""
-        raise NotImplementedError(
-            "Meta-World goals come from dataset segments (task_source=dset / dset_final); "
-            "deriving a random goal from a single init state is not defined (qpos would keep "
-            "the object's start pose, so the rendered goal image would be wrong)."
-        )
+    # No goal_from_init: Meta-World goals come from dataset segments (task_source=dset /
+    # dset_final), not synthesized. Placing the object at the target only in the obs head
+    # would leave qpos at its start pose, so restoring that state to render the goal image
+    # would show the object where it started. The wrapper omits sample_random_goal_state, so
+    # the base AgentEnv default raises.
 
     # -- state I/O (touch the sim; ``base`` is the Meta-World Sawyer env) ---------------
 

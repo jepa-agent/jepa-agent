@@ -58,13 +58,12 @@ class TestSuccessCriterion:
         goal = make_state("x", obj=[0, 0, 0], goal=[0, 0, 0], success=0.0)
         assert task.eval(goal, cur).success  # cur's flag wins, goal's flag is irrelevant
 
-    def test_goal_from_init_is_unsupported(self):
-        """Goals come from dataset segments (task_source=dset / dset_final), not synthesized:
-        a synthetic goal's qpos would keep the object's start pose, so the rendered goal image
-        would be wrong. goal_from_init raises (like the OGBench cube)."""
-        init = make_state("metaworld_drawer_open", obj=[0.5, 0.3, 0.1], goal=[0.9, 0.1, 0.2])
-        with pytest.raises(NotImplementedError):
-            mw.TASKS["metaworld_drawer_open"].goal_from_init(init)
+    def test_no_goal_synthesis(self):
+        """Goals come from dataset segments (task_source=dset / dset_final), not synthesized,
+        so the task exposes no goal_from_init (a synthetic goal's qpos would keep the object's
+        start pose and mis-render the goal image). sample_random_goal_state is left to the base
+        AgentEnv default, which raises (asserted sim-side in test_metaworld_sim_roundtrip)."""
+        assert not hasattr(mw.TASKS["metaworld_drawer_open"], "goal_from_init")
 
     def test_metrics(self):
         task = mw.TASKS["metaworld_drawer_open"]
@@ -99,9 +98,9 @@ def test_metaworld_sim_roundtrip():
         obses, states = env.step(np.zeros((3, env.action_dim), dtype=np.float32))
         assert obses["visual"].shape == (3, 84, 84, 3)
         assert states.shape[0] == 3
-        # evaluate reads the verdict off the current state; the goal (here the start) only
-        # supplies the metric target
-        res = env.evaluate(states[-1], start)
+        # evaluate reads the verdict off the current state; the goal is a real (stepped)
+        # state — Meta-World goals come from dataset segments, never a synthesized one
+        res = env.evaluate(states[-1], states[0])
         assert isinstance(res.success, bool)
         assert "obj_to_goal" in res.metrics
     finally:
