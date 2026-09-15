@@ -1,0 +1,34 @@
+# OGBench point-maze mmbench2 arms: DINO-WM baseline. Frozen DINOv2-S/14 +
+# ChannelProjector-8 head (dino_channel), ViT predictor, no decoder, no proprio,
+# frameskip 1, 60 epochs at batch 8 — matching the ManiSkill arm spec. Pick the
+# task from the CLI:
+#   env=ogbench_point_bottleneck dataset=ogbench_point_bottleneck
+defaults:
+  - base/train
+  - override /env: ogbench_point_maze
+  - override /dataset: ogbench_point_maze
+  - override /model/encoder: dino_channel
+  - override /model/head@model.heads.decoder: none
+  - override /model/objective: latent
+  - override /model/proprio_encoder: none
+  - _self_
+
+frameskip: 1
+
+training:
+  epochs: 60
+  batch_size: 8
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train/${env.name}_vanilla/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/train/${env.name}_vanilla
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening

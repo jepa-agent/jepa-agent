@@ -34,6 +34,11 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       sim-backed scripted-oracle) and sim-free loader (`data/envs/metaworld.py`) are
       included, split like ManiSkill; migrating them onto the shared collection layout
       (`data/collection.py`, #35) is the follow-up.
+- [x] OGBench evaluation envs: the five mmbench2 point mazes (arena, medium,
+      bottleneck, circle, spiral) and cube-single, with the mmbench2 and LeWM
+      collection converters; `[envs-ogbench]` extra
+      [maze variants as a subclass over OGBench's MazeEnv; cube frames match
+      LeWM's collection; docs/envs/ogbench.md]
 - [x] Replace the vendored tianshou vector env (~1k LOC) with
       `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample

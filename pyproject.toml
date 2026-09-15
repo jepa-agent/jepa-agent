@@ -53,6 +53,13 @@ envs-maniskill = [
     "mani_skill>=3.0.0b21",
     "opencv-python-headless>=4.10",
 ]
+# OGBench point-maze tasks on modern MuJoCo (goal-conditioned locomaze).
+# ogbench pulls mujoco / dm_control / gymnasium[mujoco]; render needs a
+# GL/EGL-capable node (like the maze/maniskill sims).
+envs-ogbench = [
+    "gymnasium>=1.0",
+    "ogbench>=1.2",
+]
 train = [
     "torch>=2.6",
     "torchvision>=0.21",
@@ -75,7 +82,15 @@ data-mmbench2 = [
     "tensordict>=0.6",
     "pillow>=10",
 ]
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-metaworld,data-mmbench2,train,eval]"]
+# LeWM's OGBench cube collection (cube_single_expert.h5: blosc-compressed frames).
+data-lewm = [
+    "h5py>=3.10",
+    "hdf5plugin>=4",
+]
+# envs-metaworld is intentionally NOT in `all`: metaworld 3.1.1 hard-pins mujoco==3.3.0,
+# which would drag the shared MuJoCo stack (envs-maze, envs-ogbench) down from 3.11.0.
+# Install it on its own: `uv sync --extra envs-metaworld` (or pip install jepa-agent[envs-metaworld]).
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-ogbench,data-mmbench2,data-lewm,train,eval]"]
 
 [dependency-groups]
 dev = [
@@ -95,6 +110,16 @@ prerelease = "allow"
 # makes every `import cv2` require libGL. The impossible marker drops it from the
 # resolution; opencv-python-headless (envs-pusht / envs-maniskill) provides cv2.
 override-dependencies = ["opencv-python; sys_platform == 'never'"]
+# metaworld 3.1.1 hard-pins mujoco==3.3.0; OGBench (via dm-control) floats mujoco to
+# 3.11.0. Declaring the two extras as conflicting forks the lock so each keeps its own
+# MuJoCo (metaworld -> 3.3.0, ogbench -> 3.11.0). Cost: they cannot be installed into
+# the same environment (install envs-metaworld on its own).
+conflicts = [
+    [
+        { extra = "envs-metaworld" },
+        { extra = "envs-ogbench" },
+    ],
+]
 
 [tool.hatch.version]
 path = "src/jepa_agent/__init__.py"
