@@ -100,12 +100,13 @@ AsyncVectorAgentEnv(env_fns)     # gymnasium AsyncVectorEnv; the worker shim sli
 # agents/episode.py — the seam and the record (docs/design/agents.md)
 class BatchEpisode:
     def __init__(self, env: VectorAgentEnv, obs_0, action_spec, *, tasks, budget_replans, n_taken_fs_actions,
-                 keep_env_stride_frames=False)              # tasks: one per episode, held here, never shown to the agent
+                 keep_env_stride_frames=False, success_check=SuccessCheck.BLOCK_END)   # tasks: one per episode, held here, never shown to the agent
     def step(self, actions: (n, k, A_fs), episode_idx=None) -> Feedback:
         full = scatter into (B, k, A_fs); finished episodes get the no-op
         obses, states = self.env.step(self.action_spec.to_env(full))
         verdicts = self.env.evaluate(states, self.tasks)                 # the one place a task and a live state meet
-        record actions, frames (fs stride; env stride if kept), metrics, sticky done, reach step
+        record actions, frames (fs stride; env stride if kept), metrics, sticky done (success counted where
+                                                                 success_check says: the block end, or any env step), reach step
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
 
 # planning (planning/tasks.py)
