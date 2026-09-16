@@ -11,7 +11,7 @@ and rendering need CUDA.
 | | |
 |---|---|
 | registry name | `newton_rope` (config group `env=newton_rope`) |
-| requires | `jepa-agent[envs-rope]` + CUDA (first run JIT-compiles Warp kernels and downloads the Franka URDF) |
+| requires | `jepa-agent[envs-rope]` + CUDA (first run JIT-compiles Warp kernels and downloads the Franka URDF). **Cannot be installed alongside `envs-metaworld`** — metaworld pins `mujoco==3.3.0`, `newton[sim]` needs `>=3.12`; declared in `[tool.uv] conflicts`, so `uv sync --all-extras` must drop one |
 | state | `(rope_segments × 7,)` float32 — each segment's pose `(px, py, pz, qx, qy, qz, qw)`. Default 12 segments → 84 dims. Exactly Newton's `body_q` rows, so restore is an assignment |
 | action | `(4,)` `[x_start, y_start, x_end, y_end]` metres. **One action is a whole approach–sweep–retract primitive**, not a per-timestep command |
 | observation | `visual` uint8 HWC at `image_size` (224²), raytraced headlessly by Warp (`SensorTiledCamera` — no GL context, works over SSH); `proprio` = `zeros(1)` placeholder |

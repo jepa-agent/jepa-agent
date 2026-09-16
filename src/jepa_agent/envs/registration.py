@@ -1,9 +1,10 @@
 """Environment registry: name -> AgentEnv factory, plus gymnasium registration.
 
 ``make_env`` is the single entry point for constructing an evaluation env from a
-name and the env's constructor kwargs. Third-party suites
-(ogbench, metaworld, libero, ...) plug in later as thin adapter wrappers with
-their own factory entries — never vendored code.
+name and the env's constructor kwargs. Third-party suites (ManiSkill, OGBench;
+metaworld, libero, ... to come) plug in as thin adapter wrappers with their own
+factory entries; a variant the upstream suite does not ship is a subclass of its
+env (``maniskill/tasks.py``, ``ogbench/tasks.py``), never a copy of the suite.
 """
 
 from collections.abc import Callable
@@ -66,6 +67,24 @@ def _newton_rope_factory(**kwargs: Any) -> AgentEnv:
     return RopeAgentEnv(**kwargs)
 
 
+def _metaworld_factory(task: str) -> Callable[..., AgentEnv]:
+    def factory(**kwargs: Any) -> AgentEnv:
+        from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
+
+        return MetaworldAgentEnv(task=task, **kwargs)
+
+    return factory
+
+
+def _ogbench_factory(task: str) -> Callable[..., AgentEnv]:
+    def factory(**kwargs: Any) -> AgentEnv:
+        from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
+
+        return OGBenchAgentEnv(task=task, **kwargs)
+
+    return factory
+
+
 def _point_maze_factory(maze: str = "u_maze", **kwargs: Any) -> AgentEnv:
     from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
 
@@ -102,6 +121,26 @@ for _ms_name in (
     "maniskill_stackcube",
 ):
     register_env(_ms_name, _maniskill_factory(_ms_name))
+# OGBench tasks (point-maze locomaze + cube manipspace; MuJoCo rendering):
+# SyncVectorAgentEnv only.
+for _og_name in (
+    "ogbench_point_arena",
+    "ogbench_point_maze",
+    "ogbench_point_bottleneck",
+    "ogbench_point_circle",
+    "ogbench_point_spiral",
+    "ogbench_cube_single",
+):
+    register_env(_og_name, _ogbench_factory(_og_name))
+
+# Meta-World MT50 tasks (MuJoCo + EGL rendering): SyncVectorAgentEnv only. One factory per
+# task, name baked in (env config carries no task kwarg). state.py is sim-free to import.
+from jepa_agent.envs.metaworld.state import MT50_TASKS as _MW_TASKS  # noqa: E402
+from jepa_agent.envs.metaworld.state import slug as _mw_slug  # noqa: E402
+
+for _mw_task in _MW_TASKS:
+    _mw_reg = _mw_slug(_mw_task)  # e.g. metaworld_drawer_open -- the TASKS key the wrapper expects
+    register_env(_mw_reg, _metaworld_factory(_mw_reg))
 
 # The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
 # is not itself a gymnasium.Env).

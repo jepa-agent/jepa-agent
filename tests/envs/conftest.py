@@ -1,6 +1,12 @@
-"""Shared guards for the sim-backed env suites."""
+"""Shared fixtures and path setup for the env suites."""
+
+import sys
+from pathlib import Path
 
 import pytest
+
+# Make ogbench_helpers importable by name from the OGBench test modules.
+sys.path.insert(0, str(Path(__file__).parent))
 
 
 @pytest.fixture(scope="session")

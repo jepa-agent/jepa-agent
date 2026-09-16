@@ -127,6 +127,8 @@ class ManiSkillTask(ABC):
     layout: Mapping[str, slice]
     #: YCB model pinned into ``all_model_ids`` (PickSingleYCB-v1), else None.
     model_id: str | None = None
+    #: mmbench2 carries no proprioception; the collections store a zeros(1) placeholder.
+    proprio_dim: int = 1
 
     @property
     def state_dim(self) -> int:
