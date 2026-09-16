@@ -61,6 +61,12 @@ def _maniskill_factory(task: str) -> Callable[..., AgentEnv]:
     return factory
 
 
+def _newton_rope_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.newton.rope.wrapper import RopeAgentEnv
+
+    return RopeAgentEnv(**kwargs)
+
+
 def _metaworld_factory(task: str) -> Callable[..., AgentEnv]:
     def factory(**kwargs: Any) -> AgentEnv:
         from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
@@ -99,6 +105,10 @@ register_env("pushobj", _pusht_factory)
 register_env("tworoom", _tworoom_factory)
 register_env("point_maze", _point_maze_factory)
 register_env("point_maze_medium", _point_maze_medium_factory)
+# Newton tasks (Warp/CUDA): SyncVectorAgentEnv only, GPU nodes only. Named for
+# the engine, as the ManiSkill tasks are, so the granular arm-control version of
+# this task can sit beside it rather than rename it.
+register_env("newton_rope", _newton_rope_factory)
 # ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering): SyncVectorAgentEnv only.
 for _ms_name in (
     "maniskill_pickcube",

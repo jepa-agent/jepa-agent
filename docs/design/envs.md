@@ -60,8 +60,11 @@ PointMazeAgentEnv(maze, reward_type, reset_target, with_target, render_size, den
 TwoRoomAgentEnv(render_size, img_size, wall_location, door_location, device)                    wall_location, door_location
 ManiSkillAgentEnv(task, image_size, action_repeat, max_episode_steps)                           —
 OGBenchAgentEnv(task, image_size, action_repeat, max_episode_steps)                             —
-# all five judge success against the bound goal; ManiSkill and OGBench keep their task objects
+RopeAgentEnv(image_size, device, rope_model, settle_frames_on_reset, start_settle_frames, ...)   —
+# all six judge success against the bound goal; ManiSkill and OGBench keep their task objects
 # (make_env, build_state, restore, eval, goal_from_init; OGBench also read_proprio, render)
+# RopeAgentEnv is `newton_rope` (envs/newton/rope): no per-episode params -- rope_model is a
+# construction knob, not a reset one. RopeVectorAgentEnv puts N envs in one Newton model as N worlds.
 ```
 
 ```python

@@ -22,7 +22,9 @@ image rebuild.
 export UV_CACHE_DIR=/scratch/$USER/.cache/uv
 export UV_PYTHON_INSTALL_DIR=/scratch/$USER/.cache/uv-python
 export UV_PYTHON_PREFERENCE=only-managed
-uv sync --all-extras
+#    envs-metaworld and envs-rope cannot share a resolution (mujoco==3.3.0 vs
+#    >=3.12); drop whichever the job does not need.
+uv sync --all-extras --no-extra envs-rope
 
 # 2. Container image: any CUDA devel image matching the torch build in uv.lock
 #    (currently cuda12.2 / Ubuntu 22.04). The NYU cluster provides one at

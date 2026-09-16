@@ -1,0 +1,11 @@
+# Env group: name resolves through jepa_agent.envs.registration.make_env; kwargs
+# are the env's constructor arguments. Any RopeSceneConfig field is one of them,
+# so `env.kwargs.rope_model=xpbd_chain` swaps the rope backend.
+#
+# sync_only: the env has no gymnasium surface (Newton worlds are batched inside
+# one model), so only SyncVectorAgentEnv can drive it.
+name: newton_rope
+sync_only: true
+kwargs:
+  image_size: 224
+  rope_model: mujoco_chain
