@@ -121,6 +121,56 @@ def test_maniskill_arms_compose():
     assert cfg.model.heads.agg.in_dim == 8 and not cfg.model.heads.decoder
 
 
+def test_dmc_reacher_arms_compose():
+    cfg = make_cfg("dmc_reacher")
+    assert cfg.env.name == "dmc_reacher_hard"
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.dmc.load_dmc_slice_train_val"
+    assert cfg.frameskip == 5
+    assert cfg.training.epochs == 20 and cfg.training.batch_size == 32
+    assert cfg.training.encoder_lr == 1e-6
+    assert cfg.model.encoder._target_.endswith("ProjectedDinoV2Encoder")
+    assert cfg.model.encoder.projector._target_.endswith("ChannelProjector")
+    assert cfg.model.proprio_encoder is not None
+    assert "curv" not in cfg.model.objective.losses
+
+    cfg = make_cfg("dmc_reacher_straighten")
+    assert cfg.training.encoder_lr == 1e-5
+    assert list(cfg.training.optimizers.agg.modules) == ["heads.agg"]
+    assert cfg.training.optimizers.agg.lr == cfg.training.encoder_lr
+    curv = cfg.model.objective.losses.curv
+    assert curv.head == "agg" and curv.weight == 0.1
+    assert cfg.model.heads.agg.in_dim == 8
+
+
+@pytest.mark.parametrize(
+    ("baseline", "straightened", "env_name"),
+    [
+        ("dmc_cartpole", "dmc_cartpole_straighten", "dmc_cartpole_swingup"),
+        ("dmc_ball_in_cup", "dmc_ball_in_cup_straighten", "dmc_ball_in_cup_catch"),
+    ],
+)
+def test_new_dmc_arms_compose(baseline, straightened, env_name):
+    cfg = make_cfg(baseline)
+    assert cfg.env.name == cfg.dataset.env_name == env_name
+    assert cfg.dataset._target_ == "jepa_agent.data.envs.dmc.load_dmc_slice_train_val"
+    assert cfg.frameskip == 5
+    assert cfg.training.epochs == 20 and cfg.training.batch_size == 32
+    assert cfg.training.encoder_lr == 1e-6
+    assert cfg.model.encoder._target_.endswith("ProjectedDinoV2Encoder")
+    assert cfg.model.encoder.projector._target_.endswith("ChannelProjector")
+    assert cfg.model.proprio_encoder is not None
+    assert "curv" not in cfg.model.objective.losses
+
+    cfg = make_cfg(straightened)
+    assert cfg.env.name == cfg.dataset.env_name == env_name
+    assert cfg.training.encoder_lr == 1e-5
+    assert list(cfg.training.optimizers.agg.modules) == ["heads.agg"]
+    assert cfg.training.optimizers.agg.lr == cfg.training.encoder_lr
+    curv = cfg.model.objective.losses.curv
+    assert curv.head == "agg" and curv.weight == 0.1
+    assert cfg.model.heads.agg.in_dim == 8
+
+
 def test_ogbench_arms_compose():
     cfg = make_cfg("ogbench")
     assert cfg.env.name == "ogbench_point_maze"

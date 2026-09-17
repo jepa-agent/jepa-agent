@@ -1,0 +1,9 @@
+# DM Control cartpole/swingup with arbitrary rendered pose goals.
+name: dmc_cartpole_swingup
+kwargs:
+  render_size: 84
+  action_repeat: 2
+  camera_id: 0
+  density_scale: 1.0
+  damping_scale: 1.0
+sync_only: true

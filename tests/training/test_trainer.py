@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,9 @@ def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
 
     ckpt_path = Path("checkpoints/model_1.pt")
     assert ckpt_path.exists() and Path("checkpoints/model_latest.pt").exists()
+    metrics = [json.loads(line) for line in Path("metrics.train.jsonl").read_text().splitlines()]
+    assert metrics[-1]["epoch"] == 1
+    assert "train_loss" in metrics[-1] and "val_loss" in metrics[-1]
 
     model, ckpt = load_jepa_wm(ckpt_path)
     assert ckpt.meta["epoch"] == 1

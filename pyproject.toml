@@ -17,8 +17,6 @@ dependencies = [
 ]
 
 # Optional extras are added together with the code that needs them (see docs/roadmap.md).
-# Still planned:
-#   envs-maze : gymnasium, mujoco>=3.2
 [project.optional-dependencies]
 envs-pusht = [
     "gymnasium>=1.0",
@@ -38,6 +36,11 @@ envs-tworoom = [
 envs-maze = [
     "gymnasium>=1.0",
     "mujoco>=3.2",
+]
+# DeepMind Control Suite tasks on modern MuJoCo.
+envs-dmc = [
+    "dm-control>=1.0.27",
+    "gymnasium>=1.0",
 ]
 # Meta-World MT50 (v3, gymnasium + modern MuJoCo). Scripted-expert demos via metaworld.policies.
 envs-metaworld = [
@@ -110,7 +113,7 @@ data-lewm = [
 #                   whole MuJoCo stack (envs-maze, envs-ogbench) back from 3.11.x
 #   envs-rope       newton[sim] needs mujoco>=3.12, via mujoco-warp
 # Install either explicitly. CI installs both, one per job, so both stay covered.
-all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-maniskill,envs-ogbench,data-mmbench2,data-lewm,train,eval]"]
+all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-dmc,envs-maniskill,envs-ogbench,data-mmbench2,data-lewm,train,eval]"]
 
 [dependency-groups]
 dev = [

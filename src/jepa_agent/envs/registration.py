@@ -97,6 +97,24 @@ def _point_maze_medium_factory(maze: str = "medium", **kwargs: Any) -> AgentEnv:
     return PointMazeAgentEnv(maze=maze, **kwargs)
 
 
+def _dmc_reacher_hard_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv
+
+    return DMCReacherAgentEnv(**kwargs)
+
+
+def _dmc_cartpole_swingup_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.dmc.cartpole import DMCCartpoleAgentEnv
+
+    return DMCCartpoleAgentEnv(**kwargs)
+
+
+def _dmc_ball_in_cup_catch_factory(**kwargs: Any) -> AgentEnv:
+    from jepa_agent.envs.dmc.ball_in_cup import DMCBallInCupAgentEnv
+
+    return DMCBallInCupAgentEnv(**kwargs)
+
+
 # PushT and PushObj share the environment class; PushObj differs only in the
 # dataset/goal segments (and block shapes) driven from configs.
 register_env("pusht", _pusht_factory)
@@ -105,6 +123,11 @@ register_env("pushobj", _pusht_factory)
 register_env("tworoom", _tworoom_factory)
 register_env("point_maze", _point_maze_factory)
 register_env("point_maze_medium", _point_maze_medium_factory)
+# DM Control does not expose a gymnasium surface; keep it in process initially
+# (its MuJoCo rendering contexts are not fork-safe).
+register_env("dmc_reacher_hard", _dmc_reacher_hard_factory)
+register_env("dmc_cartpole_swingup", _dmc_cartpole_swingup_factory)
+register_env("dmc_ball_in_cup_catch", _dmc_ball_in_cup_catch_factory)
 # Newton tasks (Warp/CUDA): SyncVectorAgentEnv only, GPU nodes only. Named for
 # the engine, as the ManiSkill tasks are, so the granular arm-control version of
 # this task can sit beside it rather than rename it.

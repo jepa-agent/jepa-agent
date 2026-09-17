@@ -201,7 +201,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **Run logging has one home**: `jepa_agent/logging.py` holds `RunLogger` (the
   `wandb.Run` slice this code uses), `NullRun` (logging off, spelled out), and
   `init_wandb`; the planners, the session, and the trainer import it from
-  there instead of the trainer reaching into a planner module.
+  there instead of the trainer reaching into a planner module. Training also
+  appends its local metrics to `metrics.train.jsonl` in every run directory.
 - **`Feedback.rows` -> `episode_idx`**, on `Feedback`, `EpisodeView`,
   `BatchEpisode.step(actions, episode_idx=...)`, and `Goal.select`.
 - **Reports read the episode ledger** (`planning/report.py` replaces
@@ -290,6 +291,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- DM Control `reacher/hard`, `cartpole/swingup`, and `ball_in_cup/catch` as
+  visual-state-goal environments: restorable qpos/qvel state, task-specific
+  success criteria, dynamics shifts, Hydra env/dataset and
+  temporal-straightening configs, an `envs-dmc` extra, and one random-policy
+  collection script/loader. The collector appends resumable progress to
+  `collection_progress.jsonl`. Reacher's native target is hidden.
 - `docs/design/datasets.md`: the design for one trajectory-collection layout
   shared by every environment (manifest with explicit conventions, one loader
   over a per-env spec, one memory-mapped safetensors file per collection, states as
@@ -360,6 +367,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Fixed
 
+- DM Control collection keeps MuJoCo's float64 state as the replay master and
+  derives float32 proprioception separately, so restoring a stored midpoint
+  reproduces the original trajectory suffix without precision loss.
+- Training-time open-loop rollout evaluation accepts trajectories at the exact
+  minimum length and raises a clear error when every trajectory is too short,
+  instead of retrying forever.
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
   all seven dims (saturating at ±1), so the loader had been slicing three real
