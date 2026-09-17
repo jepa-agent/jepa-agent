@@ -4,3 +4,8 @@
 # Scope owners to subtrees as the team grows, e.g.:
 #   /src/jepa_agent/envs/  @<github-handle>
 * @renmengye @YingWANGG
+
+# YOLO-JEPA reproduction subtree: Chris is the de-facto owner; any of the three
+# satisfies the gate here (a later match REPLACES the owner set, so the global
+# owners are re-listed deliberately).
+/projects/yolo-jepa/ @2016choang @renmengye @YingWANGG
