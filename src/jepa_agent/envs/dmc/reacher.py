@@ -72,7 +72,7 @@ class DMCReacherAgentEnv(DMCVisualGoalEnv):
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         del start_state
         rng = np.random.RandomState(seed)
-        self._sample_pose(rng)  # preserve the legacy pair sampler's first draw
+        self._sample_pose(rng)
         return self._sample_pose(rng)
 
     def evaluate(self, state: np.ndarray, task: object) -> EvalResult:

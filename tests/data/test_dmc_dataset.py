@@ -97,6 +97,30 @@ def test_dmc_dataset_rejects_truncated_replay_master(tmp_path) -> None:
         DMControlDataset(str(path))
 
 
+def test_dmc_dataset_keeps_reported_pre_float64_collection_readable(tmp_path, caplog) -> None:
+    path = tmp_path / "dmc"
+    states, _actions = _write_collection(path)
+    torch.save(states.float(), path / "states.pth")
+    manifest = json.loads((path / "manifest.json").read_text())
+    manifest.pop("states")
+    (path / "manifest.json").write_text(json.dumps(manifest))
+
+    dset = DMControlDataset(str(path))
+
+    assert dset.states.dtype == torch.float64
+    assert "Pre-float64" in caplog.text
+
+
+def test_dmc_dataset_treats_success_thresholds_as_informational(tmp_path) -> None:
+    path = tmp_path / "dmc"
+    _write_collection(path)
+    manifest = json.loads((path / "manifest.json").read_text())
+    manifest["goal"]["joint_distance_lt"] = 0.1
+    (path / "manifest.json").write_text(json.dumps(manifest))
+
+    DMControlDataset(str(path))
+
+
 @pytest.mark.parametrize(
     ("env_name", "state_dim", "action_dim"),
     [

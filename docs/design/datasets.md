@@ -8,13 +8,13 @@ from #16 is the starting point; nothing else here is built.
 
 ## Why now
 
-The environment-specific loaders under `data/envs/` (`pusht`, `tworoom`,
-`point_maze`, DMC, and the ManiSkill and Meta-World ones in #16 and #18) each
-re-implement the same
-methods: `get_seq_length`, `get_all_actions`, `get_frames`,
-`load_visual_frames`, padding-aware statistics, the per-frame-file variant.
-About 170 lines each, differing in file names and in conventions that are
-recorded nowhere:
+Seven loaders under `data/envs/` (`pusht`, `tworoom`, `point_maze`, DMC, the
+ManiSkill and OGBench ones over the shared collection layout of
+`data/collection.py`, and the Meta-World one in #18) re-implement the same
+methods: `get_seq_length`,
+`get_all_actions`, `get_frames`, `load_visual_frames`, padding-aware statistics,
+the per-frame-file variant. About 170 lines each, differing in file names and
+in conventions that are recorded nowhere:
 
 | env | low-dim files | frames | proprio | manifest |
 |---|---|---|---|---|
@@ -22,6 +22,7 @@ recorded nowhere:
 | tworoom | `states.pth`, `actions.pth`, `door_locations.pth`, `wall_locations.pth` | `obses/episode_XXX.pth` | = state | none |
 | point_maze | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth` or one file per frame | = state | none |
 | maniskill (#16) | `states.pth`, `actions.pth`, `proprio.pth`, `rewards.pth`, `seq_lengths.pth`, padded to 128/16 wide | `obses/episode_XXX.pth` | zeros(1) | `manifest.json` schema 2 |
+| ogbench (mazes from mmbench2, cube from LeWM) | the maniskill layout (`data/collection.py`); cube at its real 41/5 widths | `obses/episode_XXX.pth` | zeros(1) mazes; 19-dim cube (`proprio_dims_real`) | `manifest.json` schema 2 |
 | metaworld (#18) | `states.pth`, `actions.pth`, `proprios.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth`, optional `obses_<cam>/`, `depths_<cam>/` | separate file | none |
 | DMC tasks | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXXXXX.pth` | = state | `manifest.json` DMC v1 |
 

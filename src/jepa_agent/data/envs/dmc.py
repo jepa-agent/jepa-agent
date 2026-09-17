@@ -82,10 +82,9 @@ class DMControlDataset(TrajDataset):
             raise ValueError(
                 f"Collection has incompatible proprio convention: {conventions.get('proprio')!r}"
             )
-        if self.manifest.get("goal", {}) != spec.goal_contract:
-            raise ValueError(
-                f"Collection has incompatible goal contract: {self.manifest.get('goal')!r}"
-            )
+        goal_metadata = self.manifest.get("goal")
+        if not isinstance(goal_metadata, dict) or goal_metadata.get("type") != "visual_state":
+            raise ValueError(f"Collection has incompatible goal data convention: {goal_metadata!r}")
 
         states = torch.load(self.data_path / "states.pth", map_location="cpu", weights_only=True)
         actions = torch.load(self.data_path / "actions.pth", map_location="cpu", weights_only=True)
@@ -117,8 +116,10 @@ class DMControlDataset(TrajDataset):
 
         n = len(states) if n_rollout is None else min(int(n_rollout), len(states))
         if state_metadata is None and states.dtype != torch.float64:
+            # PR #24's reported Reacher dataset predates the float64 replay-master
+            # fix. Keep it readable for provenance, but never imply exact replay.
             log.warning(
-                "Legacy %s collection stores %s states; exact mid-trajectory replay "
+                "Pre-float64 %s collection stores %s states; exact mid-trajectory replay "
                 "requires recollection with float64 state storage",
                 spec.env_name,
                 states.dtype,

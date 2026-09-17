@@ -102,11 +102,3 @@ def get_task_spec(env_name: str) -> DMCTaskSpec:
         raise ValueError(
             f"Unknown DM Control environment {env_name!r}; choose from {sorted(TASK_SPECS)}"
         ) from error
-
-
-# Backwards-compatible reacher aliases. New code should use REACHER_HARD.
-ENV_NAME = REACHER_HARD.env_name
-DOMAIN = REACHER_HARD.domain
-TASK = REACHER_HARD.task
-STATE_DIM = REACHER_HARD.state_dim
-ACTION_DIM = REACHER_HARD.action_dim

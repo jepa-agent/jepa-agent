@@ -205,6 +205,19 @@ The float64 simulator state restores the episode exactly and scores success;
 the model-facing proprioception is float32. One environment step repeats an
 action for two native DM Control steps.
 
+The table below is a frozen historical result from source commit `d34905f`.
+Its 84 x 84 dataset was collected before the float64 replay-master fix in
+`472db06`, so its simulator states are float32 and exact mid-trajectory replay
+is not guaranteed. The checkpoint and evaluation receipts validate the values
+for that frozen pipeline, but the current float64 collection pipeline has not
+been rerun. The loader retains a warned compatibility path so that dataset can
+still be audited.
+
+The 84 x 84 source resolution is an intentional part of this experiment's
+identity. The shared preprocessor upsamples those frames to DINOv2's 224 x 224
+input. Changing the DMC renderer to 224 would be a new experiment and would
+invalidate direct comparison with these reported numbers.
+
 Install the required packages:
 
 ```bash
@@ -214,8 +227,9 @@ export DATASET_DIR=/path/to/data
 export RUN_DIR=/path/to/dmc-reacher-run
 ```
 
-Collect the dataset used here: 3,000 random-action episodes, 100 frames per
-episode, 84 x 84 pixels, and seed 42. The output path must not exist yet.
+Collect a current exact-replay dataset for the same recipe: 3,000 random-action
+episodes, 100 frames per episode, 84 x 84 pixels, and seed 42. The output path
+must not exist yet.
 
 ```bash
 uv run python scripts/collect_dmc.py \
@@ -244,7 +258,7 @@ for horizon in 25 50; do
   for seed in 100 101 102; do
     uv run python projects/temporal-straightening/plan.py --config-name=plan_gd \
       env=dmc_reacher_hard dataset=dmc_reacher_hard ckpt_path="$CKPT" \
-      seed="$seed" n_evals=50 goal_source=dset goal_H="$horizon" \
+      seed="$seed" n_evals=50 task_source=dset goal_H="$horizon" \
       planner.horizon_env_steps="$horizon" \
       agent.n_taken_env_steps="$horizon" max_replans=1 \
       wandb.mode=disabled \
@@ -252,7 +266,7 @@ for horizon in 25 50; do
 
     uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
       env=dmc_reacher_hard dataset=dmc_reacher_hard ckpt_path="$CKPT" \
-      seed="$seed" n_evals=50 goal_source=dset goal_H="$horizon" \
+      seed="$seed" n_evals=50 task_source=dset goal_H="$horizon" \
       planner.horizon_env_steps="$horizon" \
       agent.n_taken_env_steps=5 max_replans=20 \
       wandb.mode=disabled \
@@ -261,9 +275,9 @@ for horizon in 25 50; do
 done
 ```
 
-The result is `final_eval/success_rate` in each run's `logs.json`. Success
+Each planner writes `final_eval/success_rate` to its run's `logs.json`. Success
 requires both a wrapped joint error below 0.2 radians and a fingertip error
-below 0.05 metres.
+below 0.05 metres. The frozen receipts described above reported:
 
 | goal distance | planner | seed 100 | seed 101 | seed 102 | mean |
 |---|---|---:|---:|---:|---:|

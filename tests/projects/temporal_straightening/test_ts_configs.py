@@ -169,3 +169,20 @@ def test_new_dmc_arms_compose(baseline, straightened, env_name):
     curv = cfg.model.objective.losses.curv
     assert curv.head == "agg" and curv.weight == 0.1
     assert cfg.model.heads.agg.in_dim == 8
+
+
+def test_ogbench_arms_compose():
+    cfg = make_cfg("ogbench")
+    assert cfg.env.name == "ogbench_point_maze"
+    assert cfg.frameskip == 1
+    # same spec as the ManiSkill arms: dino_channel encoder, no decoder, no proprio
+    assert cfg.model.encoder._target_.endswith("ProjectedDinoV2Encoder")
+    assert not cfg.model.heads.decoder and cfg.model.proprio_encoder is None
+    assert list(cfg.model.objective.losses) == ["pred_mse"]
+
+    cfg = make_cfg(
+        "ogbench_straighten", ["env=ogbench_point_bottleneck", "dataset=ogbench_point_bottleneck"]
+    )
+    assert cfg.env.name == "ogbench_point_bottleneck"
+    curv = cfg.model.objective.losses.curv
+    assert curv.head is None and curv.weight == 0.01
