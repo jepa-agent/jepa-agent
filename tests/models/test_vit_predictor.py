@@ -177,6 +177,10 @@ def test_select_params_last_block():
 def test_fused_attention_matches_the_manual_computation():
     """The fused kernel must agree with matmul -> mask -> softmax -> matmul.
 
+    BOTH paths run in float32: this isolates the kernel swap, not precision.
+    Under bfloat16 the same comparison is about 3.4e-03, roughly 28,000 times
+    larger, so this bound must not be read as covering reduced precision.
+
     Locks in the swap: if someone later changes the scale, the mask polarity or
     the kernel call, this fails rather than quietly shifting every plan.
     """

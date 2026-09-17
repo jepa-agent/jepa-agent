@@ -15,7 +15,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   other dtype, because a float mask is added to the scores instead of filtering
   them and would attend everywhere while still running. Mathematically
   equivalent but not bit-for-bit: a fused kernel reduces in a different order,
-  measured at 1.2e-07 maximum absolute difference in eval mode. Attention
+  measured at 1.2e-07 maximum absolute difference in eval mode, with both
+  paths in float32 -- this isolates the kernel swap and says nothing about
+  reduced precision, where the same comparison is ~3.4e-03. Attention
   dropout now runs inside the kernel and draws from a different random stream
   than the `nn.Dropout` it replaces -- planning is in eval mode so plans are
   unaffected, but training with the shipped dropout of 0.1 follows a different
