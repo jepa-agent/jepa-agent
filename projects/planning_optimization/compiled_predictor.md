@@ -13,26 +13,19 @@ together, and a combined result cannot be split back into per-change claims. Thi
 branch was rebuilt to carry this one change against unmodified `main`, and
 measured on the same grid as the other three.
 
-## Terms used here
-
-| Term | Plain meaning |
-|---|---|
-| Search planner | Picks actions by scoring many random candidates and keeping the best. |
-| Gradient planner | Picks actions by repeatedly nudging them downhill. |
-| Open loop | Plan once, execute the whole plan blind (1 plan, 25 steps). |
-| Closed loop | Re-plan after every few steps (20 plans, 5 steps each). |
-| First call / settled | Compilation happens during the first planning call. "Settled" is the cost of every call after that. |
-
 ## Results
 
 One seed. Every number is a single observation, **not an average over seeds**.
 
-| Setting | Success, off → on | Time per planning call | Peak memory | Why it matters |
+`MPC` is 20 replans x 5 env steps (`plan_mpc`); `plan-once` is 1 replan x 25 env
+steps. Full settings in the reference table below.
+
+| Setting | Success, off → on | s / episode-replan | Peak memory | Why it matters |
 |---|---|---|---|---|
-| Closed loop, search | 0.92 → 0.92 | 23.3 s → 21.0 s (**10% less**) | 13.2 → 8.9 GB (**33% less**) | Best case. Real, but a third of what the fused-attention change gives. |
-| Closed loop, gradient | 0.78 → 0.74 | 2.88 s → 2.70 s (6.5% less) | 44.1 → 42.1 GB (4.5% less) | Modest. The success change is within noise. |
-| Open loop, search | 0.68 → 0.68 | 23.3 s → 22.3 s (4.5% less) | 13.2 → 8.9 GB (**33% less**) | One call only, so compilation is barely paid off. |
-| Open loop, gradient | 0.58 → 0.56 | 2.84 s → 4.66 s (**64% MORE**) | 44.1 → 42.1 GB (4.5% less) | The one regression, and it is explained below. |
+| MPC, CEM | 0.92 → 0.92 | 23.3 s → 21.0 s (**10% less**) | 13.2 → 8.9 GB (**33% less**) | Best case. Real, but a third of what the fused-attention change gives. |
+| MPC, GD | 0.78 → 0.74 | 2.88 s → 2.70 s (6.5% less) | 44.1 → 42.1 GB (4.5% less) | Modest. The success change is within noise. |
+| Plan-once, CEM | 0.68 → 0.68 | 23.3 s → 22.3 s (4.5% less) | 13.2 → 8.9 GB (**33% less**) | One call only, so compilation is barely paid off. |
+| Plan-once, GD | 0.58 → 0.56 | 2.84 s → 4.66 s (**64% MORE**) | 44.1 → 42.1 GB (4.5% less) | The one regression, and it is explained below. |
 
 Compilation is confirmed to have taken effect in all four settings: three pieces
 of the model were compiled, with no fallbacks and no recompilation part-way
@@ -42,11 +35,11 @@ through.
 
 | Setting | First call | Settled | Ratio |
 |---|---|---|---|
-| Closed loop, gradient | 4.76 s | 2.46 s | **1.9x** |
-| Closed loop, search | 22.30 s | 20.77 s | 1.07x |
+| MPC, GD | 4.76 s | 2.46 s | **1.9x** |
+| MPC, CEM | 22.30 s | 20.77 s | 1.07x |
 
 This is consistent with the open-loop regression being dominated by the one-off
-compilation cost. An open-loop run consists of exactly one planning call, so it
+compilation cost. A plan-once run consists of exactly one replan, so it
 measures the first call **and nothing else** — the 4.66 s figure in the table is
 the same first call that appears as 4.76 s in the closed-loop row. The regression
 is the price of compiling with no later calls to spread it over, not a slower
@@ -59,7 +52,7 @@ is a real way to use this system, and in that use the cost is real.
 
 | Against adoption | Detail |
 |---|---|
-| A better change exists on the same grid | Fused attention gives 32% less time and 69% less memory in the closed-loop search setting, against 10% and 33% here. |
+| A better change exists on the same grid | Fused attention gives 32% less time and 69% less memory in the MPC with CEM, against 10% and 33% here. |
 | It costs on first use | Roughly twice the normal call, paid every time a process starts. |
 | It adds a build-time dependency | The other changes in this directory do not. |
 
@@ -73,10 +66,10 @@ enough to change the conclusion on their own.
 | Environment / data | PushT, dataset goals |
 | Episodes, seed | 50, seed 100 |
 | Goal horizon | 25 |
-| Closed loop | 20 planning calls, 5 environment steps each, staged objective |
-| Open loop | 1 planning call, 25 environment steps, final-frame objective |
-| Search planner | 200 candidates, top 30 kept, 10 rounds, horizon 25 |
-| Gradient planner | 100 steps, step size 0.1, Adam with cosine schedule, horizon 25 |
+| MPC (closed loop) | `plan_mpc`, 20 replans x 5 env steps, `objective=staged` |
+| Plan-once (open loop) | `plan_cem` / `plan_gd`, 1 replan x 25 env steps, `objective=last` |
+| CEM | `num_samples=200`, `topk=30`, `opt_steps=10`, `horizon_env_steps=25` |
+| GD | `opt_steps=100`, `lr=0.1`, Adam + cosine, `horizon_env_steps=25` |
 | Hardware | One A100 80 GB |
 | Accelerated full-precision matrix mode | Off, so this is a true full-precision comparison and not a precision change in disguise |
 | Reporting | Off — plotting, decoding and latent saving disabled |
@@ -102,7 +95,7 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
 Open loop: use `--config-name=plan_cem`, and replace the loop settings with
 `max_replans=1 agent.n_taken_env_steps=25 objective=last`.
 
-For the gradient planner, swap the planner block for
+For GD, swap the planner block for
 `planner=gd planner.horizon_env_steps=25 planner.lr=0.1 planner.opt_steps=100
 planner.sample_type=zero planner.action_noise=0 +planner.optimizer=adam
 +planner.use_cosine_scheduler=true`, and use `--config-name=plan_gd` for open loop.
