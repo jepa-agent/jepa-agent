@@ -120,8 +120,16 @@ Dividing by `n_active` keeps retired episodes from flattering the number.
 
 ## Status
 
-**Initial results.** One random seed (100), 50 episodes per setting, one
-A100 80 GB. A single seed is a first look, not a settled number: identical code
-has moved success rate by as much as 0.12 between seeds of this benchmark. Runs
-at two further seeds are prepared and will be added here before this is proposed
+**Initial results.** Every number on this page is random seed 100, 50 episodes
+per setting, one A100 80 GB.
+
+A single seed is a first look, not a settled number: identical code has moved
+success rate by as much as 0.12 between seeds of this benchmark, which is wider
+than every success difference in the table above. Runs at two further seeds are
+under way for all four settings and will be added here before this is proposed
 for merge.
+
+Where the extra seeds actually matter, since it is not uniform: with CEM this
+change's outputs matched `main` to six decimal places, so its success rate has
+little room to move. With GD the outputs differ (5.3e-03 and 2.9e-02), so GD
+success **can** move, and the 0.80 against 0.78 above is a single observation.
