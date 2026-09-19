@@ -106,7 +106,15 @@ stacked measurement produced a misleading figure.
 
 ## Status
 
-**Initial results.** One random seed (100), 50 episodes per setting, one
-A100 80 GB. A single seed is a first look, not a settled number: identical code
-has moved success rate by as much as 0.12 between seeds of this benchmark, so no
-success difference above is resolvable.
+**Initial results.** Every number on this page is random seed 100, 50 episodes
+per setting, one A100 80 GB. Runs at two further seeds are under way for all four
+settings and will be added here.
+
+A single seed is a first look, not a settled number: identical code has moved
+success rate by as much as 0.12 between seeds of this benchmark, so no success
+difference above is resolvable.
+
+One thing that will still not follow when those land, worth stating so nobody
+infers it: the MPC rows' first-call timing is not a substitute for a plan-once
+measurement. MPC runs `plan_mpc` with `objective=staged`, a different config and
+loop, and produces no plan-once success rate at all.
