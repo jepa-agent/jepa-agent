@@ -56,22 +56,61 @@ class BasePlanner(ABC):
         self.precision = "fp32"
 
     def _init_acceleration(self, precision: str = "fp32") -> None:
-        """Opt-in bf16 autocast: a planner calls this explicitly from its own
+        """Opt-in reduced precision: a planner calls this explicitly from its own
         constructor (never via forwarded ``**kwargs``), so a planner that never
-        calls it can't be switched to bf16 by an unrelated keyword argument."""
-        if precision not in ("fp32", "bf16"):
-            raise ValueError(f"precision must be fp32|bf16, got {precision!r}")
+        calls it can't be switched by an unrelated keyword argument.
+
+        ``bf16``       autocast the rollout; parameters stay fp32.
+        ``bf16-full``  cast the parameters themselves, and the inputs with them.
+
+        The two are different trades. Autocast leaves normalisation and the rest
+        holding fp32 activations, which is why it can RAISE peak memory; casting
+        the model makes those activations bf16 too. It also loses more precision,
+        so it is a separate opt-in rather than a better default.
+        """
+        if precision not in ("fp32", "bf16", "bf16-full"):
+            raise ValueError(f"precision must be fp32|bf16|bf16-full, got {precision!r}")
         self.precision = precision
-        if precision == "bf16" and torch.device(self.device).type != "cuda":
+        on_cuda = torch.device(self.device).type == "cuda"
+        if precision != "fp32" and not on_cuda:
             log.warning(
-                "%s: precision=bf16 has no effect off-CUDA (device=%s); running fp32.",
+                "%s: precision=%s has no effect off-CUDA (device=%s); running fp32.",
                 type(self).__name__,
+                precision,
                 self.device,
             )
+        #: the single source of truth for the full cast. Inputs are cast only when
+        #: the MODEL was actually cast -- gating them on the string alone would cast
+        #: inputs off-CUDA while the model stayed fp32, which is exactly the
+        #: "Input type (float) and bias type (BFloat16)" crash.
+        self._full_bf16 = precision == "bf16-full" and on_cuda
+        if self._full_bf16:
+            # Module.to() MUTATES in place: this planner now owns the model's dtype
+            # and any caller sharing the same object sees bf16 weights. No fp32
+            # duplicate is kept on the GPU -- keeping one would defeat the saving.
+            self.wm = self.wm.to(torch.bfloat16)
+
+    def _cast_in(self, x):
+        """Cast rollout/encode inputs to bf16 under the full cast, else identity.
+
+        Floating tensors ONLY. A dict here can also carry integer indices or
+        boolean masks, and casting those corrupts them.
+        """
+        if not getattr(self, "_full_bf16", False):
+            return x
+        if isinstance(x, dict):
+            return {k: self._cast_in(v) for k, v in x.items()}
+        if torch.is_tensor(x) and x.is_floating_point():
+            return x.to(torch.bfloat16)
+        return x
 
     def _amp(self) -> contextlib.AbstractContextManager:
         """Autocast context for the rollout when precision='bf16' (CUDA only).
-        A no-op context otherwise, so callers can wrap the rollout unconditionally."""
+        A no-op context otherwise, so callers can wrap the rollout unconditionally.
+
+        Returns a no-op for ``bf16-full`` as well: the weights are already bf16,
+        so autocast on top would be redundant.
+        """
         if (
             self.precision == "bf16"
             and torch.cuda.is_available()

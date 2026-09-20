@@ -90,7 +90,12 @@ class GDPlanner(BasePlanner):
             self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
         )
         with torch.no_grad():
-            z_obs_g = self.wm.encoder.split(self.wm.encode(trans_obs_g))
+            # See cem.py: the goal is cast on the way in and its latents come back
+            # to fp32, so the objective compares fp32 against fp32.
+            # fp32 inline rather than _fp32(): that helper's signature admits None,
+            # and the goal latents are indexed downstream as concrete tensors.
+            _zg = self.wm.encoder.split(self.wm.encode(self._cast_in(trans_obs_g)))
+            z_obs_g = {k: v.float() for k, v in _zg.items() if v is not None}
 
         n_evals = next(iter(obs_0.values())).shape[0]
         actions = self.init_actions(n_evals, warm_start).to(self.device)
@@ -101,7 +106,16 @@ class GDPlanner(BasePlanner):
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
             with self._amp():
-                i_z_obses = self.wm.encoder.split(self.wm.rollout(obs_0=trans_obs_0, act=actions))
+                # `actions` stays an fp32 leaf: Adam's moments and the parameter
+                # update run fp32, and only a differentiable bf16 COPY enters the
+                # rollout. Gradients flow back through that cast to the fp32 leaf.
+                # The fp32 action tensor and its optimiser state are small beside
+                # the rollout activations, so keeping them does not defeat the
+                # memory saving -- casting the leaf itself would put the optimiser
+                # in bf16 for no gain.
+                i_z_obses = self.wm.encoder.split(
+                    self.wm.rollout(obs_0=self._cast_in(trans_obs_0), act=self._cast_in(actions))
+                )
             # Objective arithmetic in fp32. The latents are already bf16-rounded, so
             # this cannot undo their error or keep the descent direction unchanged;
             # it keeps the loss and its reduction off bf16. .float() stays

@@ -57,7 +57,16 @@ class CEMPlanner(BasePlanner):
             self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
         )
         with torch.no_grad():
-            z_obs_g = self.wm.encoder.split(self.wm.encode(trans_obs_g))
+            # Cast the goal input too. Not for dtype compatibility -- encode runs
+            # once -- but because under the full cast the model is bf16 and an fp32
+            # input would force a cast per call anyway. Goal latents go back to
+            # fp32 immediately: the objective compares against them, so leaving
+            # them bf16 would put the comparison in bf16 however carefully the
+            # predicted side is cast.
+            # fp32 inline rather than _fp32(): that helper's signature admits None,
+            # and the goal latents are indexed downstream as concrete tensors.
+            _zg = self.wm.encoder.split(self.wm.encode(self._cast_in(trans_obs_g)))
+            z_obs_g = {k: v.float() for k, v in _zg.items() if v is not None}
 
         n_evals = next(iter(obs_0.values())).shape[0]
         mu, sigma = self.init_mu_sigma(n_evals, warm_start)
@@ -85,13 +94,19 @@ class CEMPlanner(BasePlanner):
                 action[0] = mu[traj]  # optional: make the first one mu itself
                 with torch.no_grad(), self._amp():
                     i_z_obses = self.wm.encoder.split(
-                        self.wm.rollout(obs_0=cur_trans_obs_0, act=action)
+                        self.wm.rollout(
+                            obs_0=self._cast_in(cur_trans_obs_0), act=self._cast_in(action)
+                        )
                     )
 
-                # Objective arithmetic in fp32. The latents are already bf16-rounded,
-                # so this cannot stop a near-tie from swapping; it keeps the reduction
-                # and the top-k ranking off bf16.
+                # Objective arithmetic in fp32, and OUTSIDE the autocast region
+                # above -- inside it, autocast could downcast eligible objective ops
+                # even with fp32 inputs. Both sides are fp32: predicted latents here,
+                # goal latents at the encode. This does not undo the rounding the
+                # latents already carry, so a near-tie can still swap; what it buys
+                # is that the reduction and the top-k ranking are not themselves bf16.
                 loss = self.objective_fn(self._fp32(i_z_obses), cur_z_obs_g, step=step)
+                assert loss.dtype == torch.float32, f"ranking scores are {loss.dtype}, not fp32"
                 topk_idx = torch.argsort(loss)[: self.topk]
                 topk_action = action[topk_idx]
                 losses.append(loss[topk_idx[0]].item())

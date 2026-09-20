@@ -220,6 +220,52 @@ def test_gd_bf16_still_converges_to_goal():
     assert torch.allclose(finals, torch.tensor(goals), atol=0.1)
 
 
+@pytest.mark.parametrize("factory", [make_gd, make_cem])
+def test_bf16_full_off_cuda_warns_and_stays_fp32(factory, caplog):
+    """The full cast must NOT cast inputs when it did not cast the model.
+
+    Gating the input cast on the precision STRING instead of on whether the model
+    was actually cast is the "Input type (float) and bias type (BFloat16)" crash:
+    off CUDA the model stays fp32 while the inputs would go bf16. This asserts the
+    planner takes the fp32 path whole.
+    """
+    torch.manual_seed(0)
+    planner = factory(precision="bf16-full")
+    assert planner.precision == "bf16-full"
+    assert planner._full_bf16 is False, "off CUDA nothing may be cast"
+    assert next(planner.wm.parameters()).dtype is torch.float32
+    with caplog.at_level("WARNING"):
+        actions, action_len = planner.plan(
+            make_context([[0.0, 0.0]]), ObsGoal(make_obs([[0.5, 0.0]]))
+        )
+    assert any("has no effect off-CUDA" in r.message for r in caplog.records)
+    assert torch.isfinite(actions).all()
+    assert np.all(action_len == np.inf)
+
+
+def test_cast_in_leaves_non_float_tensors_alone():
+    """_cast_in must touch floating tensors only: a dict here can carry integer
+    indices or boolean masks, and casting those corrupts them."""
+    planner = make_cem(precision="fp32")
+    planner._full_bf16 = True  # force the branch without needing CUDA
+    out = planner._cast_in(
+        {
+            "f": torch.ones(2, dtype=torch.float32),
+            "i": torch.ones(2, dtype=torch.int64),
+            "b": torch.ones(2, dtype=torch.bool),
+        }
+    )
+    assert out["f"].dtype is torch.bfloat16
+    assert out["i"].dtype is torch.int64
+    assert out["b"].dtype is torch.bool
+
+
+def test_planner_rejects_unknown_precision_including_near_misses():
+    for bad in ("fp16", "bf16_full", "bfloat16"):
+        with pytest.raises(ValueError, match="precision"):
+            make_cem(precision=bad)
+
+
 class _MatmulWorldModel(ph.LinearWorldModel):
     """LinearWorldModel with a matmul on the end of the rollout.
 
