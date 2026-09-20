@@ -1,0 +1,15 @@
+_target_: jepa_agent.data.envs.ogbench.load_ogbench_slice_train_val
+env_name: ogbench_cube_single
+n_rollout: null
+normalize_action: true
+# LeWM's cube_single_expert episodes converted by jepa_agent.data.envs.ogbench_cube_convert
+# (an expert split plus its val-expert hold-out); pass the collection's path explicitly.
+data_path: ???
+# Train on the expert split, validate on the hold-out. Null both to fall back to an
+# episode-level random split.
+train_splits: [expert]
+val_splits: [val-expert]
+split_ratio: 0.9
+transform:
+  _target_: jepa_agent.data.transforms.default_transform
+  img_size: ${oc.select:model.image_size,224}

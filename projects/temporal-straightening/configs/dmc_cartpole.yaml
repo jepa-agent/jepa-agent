@@ -1,0 +1,24 @@
+# DINOv2 patch-token baseline for DM Control cartpole/swingup.
+defaults:
+  - base/train
+  - override /env: dmc_cartpole_swingup
+  - override /dataset: dmc_cartpole_swingup
+  - override /model/encoder: dino_channel
+  - _self_
+
+training:
+  encoder_lr: 1e-6
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train/${env.name}_dino_channel/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/train/${env.name}_dino_channel
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening

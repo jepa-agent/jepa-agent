@@ -6,6 +6,110 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Added
+
+- **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
+  a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
+  with the engine plumbing separate from the task. `NewtonScene` owns the model,
+  the worlds, the solvers, the GPU IK that drives the arm, the headless cameras
+  and the push primitive; `franka.py` owns the FR3, its gains and the welded
+  stick tool. A task adds only the object it manipulates, through four hooks
+  (`_emit_object`, `_object_solver`, `_register_object_attributes`,
+  `_mujoco_budget_per_world`). Observations and videos are raytraced by Warp
+  (`SensorTiledCamera`), so no GL context is needed — they work over SSH and on
+  cluster nodes.
+
+- **Rope manipulation env** (`jepa_agent.envs.newton.rope`, registry name
+  `newton_rope`, config group `env=newton_rope`, docs: `docs/envs/rope.md`): the
+  Franka pushing a deformable rope. A 4-D planar push primitive — one action is a
+  whole approach/sweep/retract/return, not a joint command — one frame per
+  primitive, dummy proprio, rigid-transform goals and a symmetric Chamfer metric,
+  in SI metres over the Franka's measured workspace. `evaluate` is pure numpy, so
+  it scores stored states in a dataloader worker without Newton or a GPU.
+
+  The rope has **three models behind a `rope_model` knob**. `mujoco_chain`
+  (default) is rigid capsule links on hinges off a planar root — **14 rope DOF**
+  (3 root + 11 hinges), strictly in-plane — handed to the same MuJoCo solver that
+  runs the arm, so there is no second solver and no coupling. `xpbd_chain` is the
+  same articulation on `SolverXPBD` coupled to the arm by `SolverCoupledADMM`,
+  2.3x slower per frame and a genuinely different trajectory distribution (28 mm
+  median divergence after one push against a 0.5 mm nondeterminism floor).
+  `vbd_cable` is a Cosserat rod (`newton.Rod`) on `SolverVBD`, fully 3-D at 44
+  DOF. All three discretize the rope into `rope_segments` capsule bodies and
+  share one state layout, one metric and one action space, and every sim-backed
+  test runs against all three — but states are **not** interchangeable across
+  them, because the orientation half means different things.
+  `chain_bend_stiffness` therefore defaults per model: MuJoCo needs ~3x XPBD's
+  hinge spring or the rope folds onto itself in 4 of 5 rollouts.
+
+  **The arm returns home at the end of every push**, before the observation is
+  taken, so the rendered frame is a function of the rope state alone: the action
+  is a push primitive and the arm is its mechanism, not part of the episode
+  state. `settle_frames` is sized by the controller's residual lag (0.3 mm of tip
+  error at 60 frames, 6.7 mm at 20 — about one observation pixel, pointing along
+  the push that just happened).
+
+  Solver budgets (`substeps=8`, `admm_iterations=2`, `xpbd_iterations=8`) were
+  chosen by scoring configs against a 2.4x-more-work reference over 5 seeds x 4
+  pushes from identical starts with identical actions: ~1 cm is this simulation's
+  own resolution and `SUCCESS_CHAMFER_M` is only twice it (`docs/envs/rope.md`,
+  "Cost"). `push` also has a distance gate (`travel_speed`, `contact_gate`) that
+  can move the tool faster where it is clear of the rope; it is off by default,
+  because the arm's PD tracking cannot follow a faster target and the resulting
+  late contact drove the sim non-finite.
+
+- **Batched rope env** (`jepa_agent.envs.newton.rope.vector.RopeVectorAgentEnv`):
+  N environments as N worlds inside **one** Newton model, not N processes,
+  because the env is kernel-dispatch bound — frame cost is flat from 4 to 96 rope
+  bodies. 64 worlds cost 1.46x one world's frame time while doing 64x the work,
+  and contact pairs stay linear in the world count, which is what keeps the
+  unfiltered `CollisionPipeline` that ADMM coupling needs viable at scale.
+  Implements the existing `VectorAgentEnv` contract, except `sub_env`, which
+  raises: the members are worlds in one model, not separable envs.
+
+  Worlds are replicated without spatial offset — they share coordinates, Newton
+  keeps them in separate collision groups, and the tiled camera renders each
+  separately. That independence is asserted directly, since it would otherwise
+  fail silently: identical actions give identical worlds, and a world's outcome
+  does not shift when its neighbours act differently, both to within 0.7 mm.
+
+- `scripts/render_rope_rollout.py`: renders a rollout of random push actions to
+  mp4 (with `--rope-model`) as three labelled panels — a wide scene view, the
+  env's own 224² observation, and the goal (the env rendered at `state_g`, the
+  same frame `planning.tasks.from_random_state` keeps as the `ObsGoal` an agent
+  is shown).
+- The `envs-rope` and `envs-metaworld` extras are declared as **conflicting**
+  (`[tool.uv] conflicts`): metaworld 3.1.1 hard-pins `mujoco==3.3.0` while
+  `newton[sim]` needs `mujoco>=3.12`, and neither pin is ours to loosen. `all`
+  now means "everything that can coexist" and holds both out; `uv sync
+  --all-extras` must drop one of the two and says so. CI drops a different one
+  in each job, and mypy runs once per side, so both stay covered.
+- Meta-World MT50 environment (`envs/metaworld/`, `envs-metaworld` extra:
+  metaworld/gymnasium/mujoco≥3.2). All 50 v3 tasks are registered as
+  `metaworld_<slug>` behind a single `MetaworldAgentEnv` on the `AgentEnv` contract
+  (`reset`/`step`/`evaluate`/`sample_random_start_state`/`sample_random_goal_state`),
+  composing a lazy `metaworld.MT1` sim (`SyncVectorAgentEnv` only). One uniform
+  `MetaworldTask` (obs is task-uniform) carries the state layout
+  (`obs‖success‖mocap‖qpos‖qvel‖rand_vec`) and `restore` (reproduces the recorded scene —
+  the task variation's `rand_vec` re-runs `reset_model`, plus the mocap target and goal
+  site). Success is Meta-World's own native `info["success"]` flag,
+  carried in the state and read back by `eval` for all 50 tasks (exact; recomputed via
+  `evaluate_state` on restore) — the valid plan-time goal source is `dset_final`. Goals are
+  not synthesized: there is no `goal_from_init` and `sample_random_goal_state` is left to the
+  base `AgentEnv` default (raises), since a synthetic goal's `qpos` would keep the object's
+  start pose and mis-render the goal image; see
+  `docs/envs/metaworld.md`. Env configs `configs/env/metaworld_<slug>.yaml`;
+  `tests/envs/test_metaworld.py` (pure-numpy `TestSuccessCriterion` + a sim-backed
+  `env`-tier smoke).
+- Meta-World data pipeline, with collection and loading split (mirrors ManiSkill):
+  `data/envs/metaworld_collect.py` drives the sim (scripted `ENV_POLICY_MAP` oracle)
+  to write the on-disk layout (`manifest.json` + `states/actions/proprios/seq_lengths.pth`
+  + `obses/episode_XXX.pth`, outgoing actions), while `data/envs/metaworld.py`
+  (`MetaworldDataset` / `load_metaworld_slice_train_val`) is a sim-free loader
+  (random `split_ratio` or named `episode_split`). Dataset configs
+  `configs/dataset/metaworld_<slug>.yaml` (×50); `tests/data/test_metaworld_dataset.py`
+  is sim-free (synthetic collection).
+
 ### Changed
 
 - **Fused attention in the predictor** (`models/predictors/vit.py`): one
@@ -25,6 +129,24 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   trajectory, and whether it trains equally well is untested. Checkpoints are
   unaffected: the removed `Softmax`/`Dropout` modules carry no state and
   `Attention.state_dict()` keys are unchanged.
+- Adding `envs-metaworld` pins `mujoco` to 3.3.0 (metaworld's cap; still ≥3.2, in-spec
+  for `envs-maze`/`envs-maniskill`).
+- The cluster launch template (`scripts/torch/env.example.sh`) and
+  `docs/cluster.md` now default MuJoCo rendering to `MUJOCO_GL=egl` on GPU
+  nodes, with `osmesa` documented as the CPU-only fallback. osmesa is ~200x
+  slower per frame (1183 vs 5.6 ms per step+render on the ogbench maze) and
+  turned a 50-episode MPPI eval into a 3h timeout; the same eval takes 7
+  minutes under EGL. No MuJoCo env sets a `MUJOCO_GL` default in code; the
+  environment configures rendering (docs/design/envs.md).
+- One loader and one writer for every converted collection: `data/collection.py`
+  (`CollectionDataset`, `CollectionWriter`, the layout's contract) and
+  `data/mmbench2.py` (the raw mmbench2 regime format), bound per env by
+  `data/envs/maniskill.py` / `ogbench.py` and their converters — the OGBench
+  loader was a copy of the ManiSkill one importing its private helpers. The
+  layout's `proprio.pth` now carries the task's real proprio width
+  (`proprio_dims_real` in the manifest; older manifests load unchanged), sliced
+  and normalized on load like the other loaders do, so envs with
+  proprioception (OGBench cube) train on it.
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
@@ -96,7 +218,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **Run logging has one home**: `jepa_agent/logging.py` holds `RunLogger` (the
   `wandb.Run` slice this code uses), `NullRun` (logging off, spelled out), and
   `init_wandb`; the planners, the session, and the trainer import it from
-  there instead of the trainer reaching into a planner module.
+  there instead of the trainer reaching into a planner module. Training also
+  appends its local metrics to `metrics.train.jsonl` in every run directory.
 - **`Feedback.rows` -> `episode_idx`**, on `Feedback`, `EpisodeView`,
   `BatchEpisode.step(actions, episode_idx=...)`, and `Goal.select`.
 - **Reports read the episode ledger** (`planning/report.py` replaces
@@ -185,12 +308,46 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- DM Control `reacher/hard`, `cartpole/swingup`, and `ball_in_cup/catch` as
+  visual-state-goal environments: restorable qpos/qvel state, task-specific
+  success criteria, dynamics shifts, Hydra env/dataset and
+  temporal-straightening configs, an `envs-dmc` extra, and one random-policy
+  collection script/loader. The collector appends resumable progress to
+  `collection_progress.jsonl`. Reacher's native target is hidden.
 - `docs/design/datasets.md`: the design for one trajectory-collection layout
   shared by every environment (manifest with explicit conventions, one loader
   over a per-env spec, one memory-mapped safetensors file per collection, states as
   the master with frames as a render cache for simulated envs, compressed
   masters above training resolution, and Hugging Face Hub publishing), with
   the migration order.
+- OGBench evaluation envs behind `OGBenchAgentEnv`, one `OGBenchTask` per family
+  (the wrapper delegates state/restore/eval/proprio/render to the task, no
+  env-type branching); docs/envs/ogbench.md:
+  - `PointMazeTask` — the five mmbench2 point mazes
+    `ogbench_point_{arena,maze,bottleneck,circle,spiral}`, with the 9-dim
+    `[xy, vel, goal, xy-goal, dist]/20` state and action-repeat 4 transcribed
+    from mmbench2; success = agent within OGBench's 1.0 goal tolerance of the
+    *bound goal state's* agent position (not the maze's own marker, so `dset`
+    sub-goals are judged as shown; identical to the native criterion for expert
+    `dset_final` and `random_state`). `bottleneck`/`circle`/`spiral`
+    are a subclass of OGBench's `MazeEnv` over map and task tables in
+    `envs/ogbench/tasks.py` (maps from mmbench2, MIT; arena/medium are OGBench's
+    own). Loader (`data.envs.ogbench`) + converter (`data.envs.ogbench_convert`)
+    reuse the ManiSkill collection layout; dataset/env configs for all five
+    (`data_path` is passed explicitly, as for ManiSkill; the collection tests
+    find collections through the manifest `env_name`).
+  - `CubeTask` — `ogbench_cube_single` (manipspace `cube-single-v0`): 41-dim
+    `qpos(21)+qvel(20)` state, `set_state` restore, 19-dim arm proprioception,
+    5-dim action, action-repeat 1, native 0.04 m block-distance success (agrees
+    with LeWM's own success flag on 99.95% of rows); frames from OGBench's
+    `front_pixels` camera with the pixel-task purple gripper, which is how LeWM's
+    `cube_single_expert` collection was rendered (mean abs pixel diff < 1).
+    `data.envs.ogbench_cube_convert` converts that HDF5 file into the collection
+    layout with the real 19-dim proprio (`expert` + `val-expert` splits); env and
+    dataset configs. Evaluate with `task_source: dset_final` — an episode's own end
+    state is the goal, so the block has to move.
+  - the `envs-ogbench` extra (`ogbench`) and the `data-lewm` extra (`h5py`,
+    `hdf5plugin`, for the cube file's blosc-compressed frames).
 - The five remaining mmbench2 ManiSkill tasks as evaluation envs —
   `maniskill_pickbanana` (PickSingleYCB-v1 pinned to `011_banana`),
   `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach` (mmbench2's
@@ -219,9 +376,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `save_latents` plan config (default true): gates the per-eval
   latent-trajectory `.npz` dump, so large planning sweeps can skip its extra
   encoder passes over the executed rollout.
+- `task_source: dset_final` for planning evals: init is a sampled episode's
+  first frame and the goal its last real frame (per-episode `get_seq_length`,
+  never padding), so the planner's target and the env's native success
+  criterion refer to the same end-of-episode state. `from_dset` keeps its
+  fixed `goal_H`-ahead sub-goal.
 
 ### Fixed
 
+- DM Control collection keeps MuJoCo's float64 state as the replay master and
+  derives float32 proprioception separately, so restoring a stored midpoint
+  reproduces the original trajectory suffix without precision loss.
+- Training-time open-loop rollout evaluation accepts trajectories at the exact
+  minimum length and raises a clear error when every trajectory is too short,
+  instead of retrying forever.
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
   all seven dims (saturating at ±1), so the loader had been slicing three real

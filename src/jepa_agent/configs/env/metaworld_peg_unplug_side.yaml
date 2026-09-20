@@ -1,0 +1,6 @@
+# Meta-World peg-unplug-side-v3 behind MetaworldAgentEnv (MuJoCo sim, lazy-constructed).
+name: metaworld_peg_unplug_side
+kwargs:
+  image_size: 224
+# MuJoCo + EGL in a subprocess is fragile -> in-process vectorization only.
+sync_only: true

@@ -22,7 +22,9 @@ image rebuild.
 export UV_CACHE_DIR=/scratch/$USER/.cache/uv
 export UV_PYTHON_INSTALL_DIR=/scratch/$USER/.cache/uv-python
 export UV_PYTHON_PREFERENCE=only-managed
-uv sync --all-extras
+#    envs-metaworld and envs-rope cannot share a resolution (mujoco==3.3.0 vs
+#    >=3.12); drop whichever the job does not need.
+uv sync --all-extras --no-extra envs-rope
 
 # 2. Container image: any CUDA devel image matching the torch build in uv.lock
 #    (currently cuda12.2 / Ubuntu 22.04). The NYU cluster provides one at
@@ -66,7 +68,7 @@ repo-relative or `$DATASET_DIR`-based:
 | `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
 | `DATASET_DIR` | dataset root for configs | hydra/dataset errors about `data/<name>` not existing |
 | `SINGULARITYENV_LD_PRELOAD` | jemalloc in the container | dataloader RSS creeps up over hours → job OOM-killed |
-| `MUJOCO_GL=osmesa` (+`PYOPENGL_PLATFORM`) | headless rendering, mujoco envs only | GL context errors from mujoco |
+| `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
 
 FFmpeg and OSMesa themselves come from the image — decode output is
 bitwise-identical to FFmpeg 7 (verified on the PushT mp4s), so no

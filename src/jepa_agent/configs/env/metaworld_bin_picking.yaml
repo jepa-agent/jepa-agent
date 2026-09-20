@@ -1,0 +1,6 @@
+# Meta-World bin-picking-v3 behind MetaworldAgentEnv (MuJoCo sim, lazy-constructed).
+name: metaworld_bin_picking
+kwargs:
+  image_size: 224
+# MuJoCo + EGL in a subprocess is fragile -> in-process vectorization only.
+sync_only: true

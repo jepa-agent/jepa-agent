@@ -4,6 +4,9 @@ repos:
     hooks:
       - id: check-added-large-files
         args: [--maxkb=500]
+        # uv.lock is text, is the record that makes every install reproducible,
+        # and grows past 500 KB on its own as extras are added (SECURITY.md).
+        exclude: ^uv\.lock$
       - id: end-of-file-fixer
       - id: trailing-whitespace
       - id: check-merge-conflict
