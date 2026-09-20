@@ -34,9 +34,25 @@ caveats before switching it on.
   objective's own reduction and ranking off bf16
 - **untested at other scales**: one checkpoint, one env, one card
 
-**Suggested use**: keep it opt-in and off by default, as it is. Reasonable where
-planning throughput matters more than the last point of success rate; not
-reasonable as a silent default.
+## When to use it
+
+Offered as an **opt-in option**, off by default. It buys time and costs elsewhere,
+so the choice depends on what the run is for.
+
+| | |
+|---|---|
+| **Turn it on when** | planning throughput is the bottleneck — sweeps, large evaluation batteries, many candidates per plan, anything where halving planning time changes what is feasible |
+| **Leave it off when** | the run is a reported result, a baseline others will compare against, or anything where a point or two of success rate matters |
+| **You gain** | 54–55% less planning time in every cell; 12.5 s off each episode-replan in MPC/CEM |
+| **You pay** | success down in 3 of 4 cells (up to −0.033); peak memory **up** 4–10%; tensor-level numerical agreement ~28,000x looser |
+| **Setup cost** | none — one config flag, no build step, no first-call penalty |
+
+- **it does not trade quality uniformly**: mean final `state_dist` actually
+  *improves* in MPC/CEM (78.68 → 75.54) while success dips 0.007, and worsens for
+  GD (50.86 → 52.86). Success rate and distance disagree here, so "bf16 hurts
+  quality" is too simple a summary
+- **GD is the worse case on every quality signal**: largest success drop
+  (−0.033), worse distance, and a worse final planning loss (1.218 → 1.372)
 
 ## Results
 
@@ -57,6 +73,43 @@ replans with 5 env steps per executed replan; `plan-once` is 1 replan, 25 steps.
   roughly half the measured time
 - **for scale**: the baseline's own spread across these seeds is 0.88–0.96 on
   MPC/CEM, wider than any delta in the table
+
+## Other metrics logged
+
+Three-seed means. Lower `state_dist` is better.
+
+| Cell | mean final `state_dist` | s / opt round | final planning loss | peak reserved |
+|---|---|---|---|---|
+| MPC, CEM | 78.68 → **75.54** | 44.99 → 21.02 | 0.084 → 0.074 | 13.79 → 14.04 GB |
+| MPC, GD | 50.86 → 52.86 | 0.707 → 0.336 | 1.218 → **1.372** | 46.57 → 50.62 GB |
+| Plan-once, CEM | 42.71 → 42.69 | 116.5 → 54.0 | 0.170 → 0.171 | 13.79 → 14.04 GB |
+| Plan-once, GD | 47.10 → 50.02 | 1.423 → 0.640 | 13.053 → 13.935 | 46.57 → 50.62 GB |
+
+- **the picture is planner-dependent, not uniformly negative**: MPC/CEM improves
+  on both distance (78.68 → 75.54) and final loss (0.084 → 0.074), while
+  plan-once/CEM splits — distance slightly better (42.71 → 42.69), final loss
+  slightly worse (0.170 → 0.171) — and both GD cells worsen on both
+- **reserved memory rises too** (13.79 → 14.04, 46.57 → 50.62 GB), so the increase
+  is not just allocator fragmentation
+## What the timing metric counts
+
+- **`s / episode-replan` = `t_act_s` summed over replans / `n_active` summed over
+  the same replans.** `t_act_s` times `agent.act` and nothing else — the timer
+  stops before `episode.step`, so **environment stepping is excluded**
+- dividing by `n_active` reports **amortised time per active episode-replan under
+  each arm's realised workload**. It normalises exposure — an arm whose episodes
+  retire sooner is not credited for the planning it never did — but it does
+  **not** make arms with different retirement patterns strictly speed-comparable:
+  retirement changes the distribution of batch sizes, and batch size affects GPU
+  efficiency and fixed-overhead amortisation. The encode-once batch-shape finding
+  shows batch size can even change kernel output. Exact speed attribution would
+  need matching `n_active` trajectories, or timings conditioned on batch size
+- **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in
+  every MPC cell and 85–94% in plan-once. The excluded remainder is recorded as
+  `env_and_other_s`
+- **caveat**: `time.perf_counter()` does not synchronise the GPU, so CUDA work
+  launched inside `agent.act` can land outside the timed region. A synchronised
+  wall clock agreed with these figures to within 1.5 percentage points
 
 ## Reference values, and what they are not
 
