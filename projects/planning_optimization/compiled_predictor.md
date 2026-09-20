@@ -3,30 +3,32 @@
 **Change**: the world model's predictor is compiled once and the compiled version
 is reused for every planning rollout. Off by default.
 
-**Status: not adopted as a default or general optimisation.** Kept as a record so
-the decision rests on an isolated three-seed measurement rather than the stacked
-experiment that produced the original figures.
+**Status: kept as an opt-in option, off by default.** Not a default, because one
+cell gets substantially slower and there is a first-use cost — but it earns its
+place for the workloads described below.
 
-**Not the same as worthless.** In MPC with CEM it gives 10% less time and 33% less
-memory, which is real. The verdict is against turning it on generally, not a
-finding that it never helps — and see the open question at the end.
+## When to use it
 
-## Why it is skipped
+The payoff depends almost entirely on **how many planning calls one process
+makes**, because compilation is paid once and amortised over all of them.
 
-- **not a universal speed-up**: three cells get faster, one gets **61.9% slower**
-- **the best cell is beaten decisively**: 10.0% time and 32.8% memory in MPC/CEM,
-  against fused attention's 31.7% and 69.3% on the same grid
-- **it costs on first use**: for GD the first compiled call is 1.93x the settled
-  compiled cost (4.75 s against 2.46 s) — that ratio is against the compiled
-  steady state, not the 2.88 s uncompiled baseline. Paid at every process start.
-  For CEM the first call is only 1.07x, so the penalty is planner-dependent
-- **it adds a build-time dependency** the other three changes do not
-- **success changes are small and mixed** (+0.007 MPC/GD, −0.007 plan-once/GD,
-  0.000 elsewhere), so nothing here argues for it on quality either
+| | |
+|---|---|
+| **Turn it on when** | closed-loop MPC with many replans, long evaluation sweeps, anything where one process plans many times. The more planning calls, the better it looks |
+| **Leave it off when** | **plan-once with GD** — the one cell that regresses, 61.9% slower — and anything latency-sensitive at start-up. Note plan-once with CEM is still 4.5% faster and 32.8% lighter, so "plan-once" alone is not the deciding factor; the planner is |
+| **You gain** | 10% less time and **33% less memory** in MPC/CEM; 6% time in MPC/GD |
+| **You pay** | a start-up cost: GD's first replan runs at 1.93x the later-replan rate (4.75 vs 2.46 s per active episode-replan, a ratio also affected by the larger first batch); 1.07x for CEM, so it is planner-dependent |
+| **Setup cost** | a build-time dependency the other three changes do not need, plus compilation time at first use |
 
-The isolated numbers are better than the stacked measurement suggested. Still not
-enough to adopt by default when fused attention gives better standalone time and
-memory on the same grid — though composability between the two is untested.
+- **the worst case is plan-once with GD: 61.9% slower.** That run is a single
+  replan, so it pays the compilation and amortises it over nothing
+- **no clear success degradation observed** (+0.007 MPC/GD, −0.007 plan-once/GD,
+  0.000 elsewhere). Two cells are nonzero and the reference yardstick does not
+  establish equivalence, so this is mainly a throughput decision — not a
+  demonstration that quality is untouched
+- **fused attention is the better standalone change** — 31.7% time and 69.3%
+  memory in MPC/CEM against 10.0% and 32.8% here — which is why this one is not
+  the default. Whether the two compose is untested; see the open question below
 
 ## Open question, not answered here
 
@@ -56,24 +58,69 @@ replans with 5 env steps per executed replan; `plan-once` is 1 replan, 25 steps.
 
 ## First call against settled cost
 
-Means over the same three seeds.
+Means over the same three seeds, in **s / active episode-replan** — the same
+unit as the results table, not whole-call latency.
 
-| Cell | First call | Settled | Ratio |
+| Cell | First replan | Later replans | Ratio |
 |---|---|---|---|
 | MPC, GD | 4.75 s | 2.46 s | **1.93x** |
 | MPC, CEM | 22.29 s | 20.77 s | 1.07x |
 | Plan-once, GD | 4.61 s | — (one replan) | — |
 | Plan-once, CEM | 22.25 s | — (one replan) | — |
 
-- **a plan-once run is one replan, so its whole cost IS its first call** — 4.61 s
-  for GD, which is why its first-call and overall figures match
+- **the ratio is confounded by batch size, not purely compilation**: the first
+  replan plans for all 50 episodes while later ones plan for fewer as episodes
+  retire, so 1.93x is an observed cold-versus-later ratio and not a clean measure
+  of compilation overhead. The timing caveat below applies to it directly
+- **a plan-once run is one replan, so its whole cost IS its first replan** — 4.61
+  s for GD, which is why its first and overall figures match
 - the nearby 4.75 s is the corresponding MPC first call: close, as expected, but a
   different measurement under a different config and objective, not the same run
-- **MPC allows up to nineteen further replans to amortise that cost; plan-once has
-  none.** This explains the regression; it does not remove it, and the MPC cold/hot
-  split cannot be used to argue it away
+- **MPC allows up to nineteen further replans to amortise a start-up cost;
+  plan-once has none.** That is the likely account of the regression rather than a
+  demonstration of it, since the cold/later comparison above is batch-confounded.
+  The regression itself does not depend on that account: **plan-once GD is 61.9%
+  slower than plan-once GD on `main`**, and both sides of that comparison are a
+  single replan over the same 50 episodes
 - the plan-once rows are reported rather than withdrawn — "plan once and stop" is
   a real way to use this system, and the 61.9% cost is real in it
+
+## Other metrics logged
+
+Three-seed means. Lower `state_dist` is better.
+
+| Cell | mean final `state_dist` | s / opt round | final planning loss | peak reserved |
+|---|---|---|---|---|
+| MPC, CEM | 78.68 → 78.68 | 44.99 → 40.51 | 0.084 → 0.084 | 13.79 → 10.42 GB |
+| MPC, GD | 50.86 → **49.51** | 0.707 → 0.657 | 1.218 → 1.148 | 46.57 → 42.84 GB |
+| Plan-once, CEM | 42.71 → 42.71 | 116.5 → 111.2 | 0.170 → 0.170 | 13.79 → 10.41 GB |
+| Plan-once, GD | 47.10 → 47.58 | 1.423 → 2.304 | 13.053 → 13.192 | 46.57 → 42.84 GB |
+
+- **CEM matches to the precision shown** on every quality metric; the table is
+  rounded, so that is agreement at this resolution rather than exactness. GD moves
+  slightly in both directions, within the seed-to-seed spread
+- **reserved memory falls with allocated**, so the memory saving is real
+- **`s / opt round` shows the regression cleanly**: plan-once/GD rises 1.423 →
+  2.304 while every other cell falls
+## What the timing metric counts
+
+- **`s / episode-replan` = `t_act_s` summed over replans / `n_active` summed over
+  the same replans.** `t_act_s` times `agent.act` and nothing else — the timer
+  stops before `episode.step`, so **environment stepping is excluded**
+- dividing by `n_active` reports **amortised time per active episode-replan under
+  each arm's realised workload**. It normalises exposure — an arm whose episodes
+  retire sooner is not credited for the planning it never did — but it does
+  **not** make arms with different retirement patterns strictly speed-comparable:
+  retirement changes the distribution of batch sizes, and batch size affects GPU
+  efficiency and fixed-overhead amortisation. The encode-once batch-shape finding
+  shows batch size can even change kernel output. Exact speed attribution would
+  need matching `n_active` trajectories, or timings conditioned on batch size
+- **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in
+  every MPC cell and 85–94% in plan-once. The excluded remainder is recorded as
+  `env_and_other_s`
+- **caveat**: `time.perf_counter()` does not synchronise the GPU, so CUDA work
+  launched inside `agent.act` can land outside the timed region. A synchronised
+  wall clock agreed with these figures to within 1.5 percentage points
 
 ## Reference values, and what they are not
 
