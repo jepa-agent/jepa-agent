@@ -238,7 +238,7 @@ class _MatmulWorldModel(ph.LinearWorldModel):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("factory,is_gd", [(make_gd, True), (make_cem, False)], ids=["gd", "cem"])
-def test_bf16_autocasts_the_rollout_but_not_the_objective_on_cuda(factory, is_gd):
+def test_bf16_autocasts_the_rollout_but_not_the_objective_on_cuda(factory, is_gd, monkeypatch):
     """The one thing precision='bf16' changes, checked where it can actually happen.
 
     The CPU tests only reach the off-CUDA fallback, so they exercise the warning
@@ -261,7 +261,9 @@ def test_bf16_autocasts_the_rollout_but_not_the_objective_on_cuda(factory, is_gd
         seen["rollout_dtype"] = out.dtype
         return out
 
-    wm.rollout = spy_rollout
+    # monkeypatch rather than a bare attribute assignment: mypy rejects assigning
+    # to a method, and this undoes itself at the end of the test.
+    monkeypatch.setattr(wm, "rollout", spy_rollout)
 
     inner_objective = create_objective_fn(alpha=1.0, base=1.0, mode="last")
 
