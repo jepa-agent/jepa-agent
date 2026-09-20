@@ -10,7 +10,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - **Fused attention in the predictor** (`models/predictors/vit.py`): one
   `scaled_dot_product_attention` call replaces matmul -> mask -> softmax ->
-  dropout -> matmul, so the full attention matrix is never materialised. The
+  dropout -> matmul, so the fused backends never materialise the full attention
+  matrix (the CPU math fallback still does). The
   mask must be bool (True = may attend); `Attention.forward` now raises on any
   other dtype, because a float mask is added to the scores instead of filtering
   them and would attend everywhere while still running. Mathematically

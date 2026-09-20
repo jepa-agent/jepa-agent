@@ -10,8 +10,10 @@ measured.
 
 ## Results
 
-Seeds 100/101/102, 50 episodes each (150 pooled per cell). `MPC` allows up to 20
-replans with 5 env steps per executed replan; `plan-once` is 1 replan, 25 steps.
+Seeds 100/101/102, 50 episodes each (150 pooled per cell). **All cells below run
+at full precision (fp32)**; bf16 is covered in its own section further down.
+`MPC` allows up to 20 replans with 5 env steps per executed replan; `plan-once`
+is 1 replan, 25 steps.
 
 | Cell | Success `main` → this | Per seed | s / episode-replan | Peak memory |
 |---|---|---|---|---|
@@ -27,6 +29,27 @@ replans with 5 env steps per executed replan; `plan-once` is 1 replan, 25 steps.
   0.80/0.68/0.72), moving in both directions and pooling to the same rate. The
   other three match seed for seed
 - **the saving holds without re-planning**, so it is not an artefact of the loop
+
+## Under bf16 as well as fp32
+
+Asked for in review: does this change still pay at reduced precision? Both the
+baseline and this branch were run at each precision, so the comparison is
+like-for-like within a column. **Seed 100 only** — the three-seed grid is fp32.
+
+| Cell | fp32: success, time, memory | bf16: success, time, memory |
+|---|---|---|
+| MPC, CEM | 0.92 → 0.92, 23.30 → 15.90 s, 13.2 → 4.0 GB | 0.90 → 0.92, 10.77 → **3.87 s**, 13.7 → **3.0 GB** |
+| MPC, GD | 0.78 → 0.80, 2.88 → 1.91 s, 44.1 → 20.9 GB | 0.70 → 0.70, 1.29 → **0.54 s**, 48.4 → **12.1 GB** |
+| Plan-once, CEM | 0.68 → 0.68, 23.31 → 15.91 s, 13.2 → 4.0 GB | 0.68 → 0.66, 10.78 → 3.88 s, 13.7 → 3.0 GB |
+| Plan-once, GD | 0.58 → 0.58, 2.84 → 1.87 s, 44.1 → 20.9 GB | 0.50 → 0.50, 1.28 → 0.52 s, 48.4 → 12.1 GB |
+
+- **the gain is larger under bf16, not smaller**: about 64% less time and 78% less
+  memory in MPC/CEM, against 32% and 69% at fp32
+- **success moves by at most 0.02 either way** at one seed, which is well inside
+  the seed-to-seed spread of this benchmark
+- **this is not a recommendation to combine them.** bf16 is a separate change with
+  its own trade-offs, documented on its own branch; the point here is only that
+  this kernel swap does not stop paying when precision is reduced
 
 ## Which kernel runs
 
@@ -92,6 +115,39 @@ Three-seed means. Lower `state_dist` is better.
   with the numerical divergence above rather than a quality trend
 - **reserved memory falls as far as allocated does**, so the saving is real and
   not an allocator artefact
+### How stable are the timings?
+
+Two different quantities, kept apart because they answer different questions.
+
+**Re-run agreement** — the same arm, loop, planner, precision and seed, run again
+as a separate job on a different node. Six such pairs exist across the grid.
+
+| | |
+|---|---|
+| Largest observed difference in `s / episode-replan` | **0.089%** (median 0.047%) over 6 pairs |
+| How the pairs were chosen | matched first on recorded metadata — arm, loop, planner, precision, seed, post-objective-fix job set — then **filtered to those whose outputs came out bit-identical** |
+| Why that matters | that second filter is a **selection**, so this figure is optimistic: any pair that diverged for any reason was dropped. It is the largest difference among six surviving CEM pairs, not a bound; further re-runs could exceed it |
+| Coverage | all six are CEM cells. GD re-run agreement is **not measured at all**, and GD's cross-seed spread is wider, so it may well be worse |
+
+**Cross-seed consistency** — the three seeds are three different workloads, so the
+spread below mixes workload variation with timing noise. It is not repeatability.
+
+| Cell | `main` per seed | this branch per seed | CoV | delta |
+|---|---|---|---|---|
+| MPC, CEM | 23.298/23.268/23.299 | 15.901/15.896/15.895 | 0.1% / 0.0% | −31.7% |
+| MPC, GD | 2.882/2.874/2.870 | 1.907/1.917/1.901 | 0.2% / 0.4% | −33.6% |
+| Plan-once, CEM | 23.313/23.295/23.292 | 15.909/15.909/15.988 | 0.0% / 0.3% | −31.6% |
+| Plan-once, GD | 2.835/2.853/2.849 | 1.867/1.886/1.887 | 0.3% / 0.6% | −33.9% |
+
+- **the effect dwarfs both quantities**: ~32% against the 0.089% largest observed
+  re-run difference and at most 0.6% cross-seed spread. Even allowing that both
+  figures are optimistic, nothing here is close to them
+
+- **separately**: the synchronised-clock cross-check differed from these figures
+  by up to 1.5 percentage points. Its direction was not shown to be systematic, so
+  treat it as a potential measurement error of that size sitting on top of the
+  dispersion above — it matters most for the smallest gains
+
 ## What the timing metric counts
 
 - **`s / episode-replan` = `t_act_s` summed over replans / `n_active` summed over
@@ -135,6 +191,7 @@ Three-seed means. Lower `state_dist` is better.
 | Plan-once | `plan_cem` / `plan_gd`, 1 replan, 25 env steps, `objective=last` |
 | CEM | `num_samples=200`, `topk=30`, `opt_steps=10`, `horizon_env_steps=25` |
 | GD | `opt_steps=100`, `lr=0.1`, Adam + cosine, `horizon_env_steps=25` |
+| Commits compared | `da38cc7` (`main`) against `47f747d` — *Use the fused attention kernel in the predictor*. Later commits on this branch are documentation only |
 | Hardware | One A100 80 GB |
 | Checkpoint | DINO-WM released PushT world model, converted: `pusht_wm.pt`, md5 `0f50e253f5dfe4b4f4acff4085fcd46b` |
 | PyTorch / CUDA | 2.13.0+cu130 / 13.0 |
