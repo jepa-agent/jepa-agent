@@ -101,11 +101,11 @@ class GDPlanner(BasePlanner):
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
             with self._amp():
-                i_z_obses = self.wm.encoder.split(
-                    self.wm.rollout(obs_0=trans_obs_0, act=actions)
-                )
-            # Objective/gradient in fp32 — bf16 rounding must not skew the descent
-            # direction. .float() stays differentiable, so backward() is unaffected.
+                i_z_obses = self.wm.encoder.split(self.wm.rollout(obs_0=trans_obs_0, act=actions))
+            # Objective arithmetic in fp32. The latents are already bf16-rounded, so
+            # this cannot undo their error or keep the descent direction unchanged;
+            # it keeps the loss and its reduction off bf16. .float() stays
+            # differentiable, so backward() is unaffected.
             loss = self.objective_fn(self._fp32(i_z_obses), z_obs_g, step=step)  # (n_evals,)
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
             total_loss.backward()

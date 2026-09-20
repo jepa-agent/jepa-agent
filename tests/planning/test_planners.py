@@ -220,6 +220,74 @@ def test_gd_bf16_still_converges_to_goal():
     assert torch.allclose(finals, torch.tensor(goals), atol=0.1)
 
 
+class _MatmulWorldModel(ph.LinearWorldModel):
+    """LinearWorldModel with a matmul on the end of the rollout.
+
+    The stub's rollout is ``cumsum`` and ``cat``, neither of which autocast
+    converts, so under ``precision='bf16'`` it keeps returning fp32 and a test
+    asserting bf16 would pass by never producing a bf16 tensor at all. Ending on
+    a matmul with the identity leaves the dynamics untouched and gives autocast
+    an operation it actually acts on.
+    """
+
+    def rollout(self, obs_0, act):
+        traj = super().rollout(obs_0, act)
+        eye = torch.eye(traj.shape[-1], device=traj.device, dtype=traj.dtype)
+        return traj @ eye
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("factory,is_gd", [(make_gd, True), (make_cem, False)], ids=["gd", "cem"])
+def test_bf16_autocasts_the_rollout_but_not_the_objective_on_cuda(factory, is_gd):
+    """The one thing precision='bf16' changes, checked where it can actually happen.
+
+    The CPU tests only reach the off-CUDA fallback, so they exercise the warning
+    and not the feature. On CUDA this asserts the split the change is built
+    around: the rollout runs in bf16, the objective still receives fp32, the
+    actions come back finite, and GD's gradients are finite and not all zero --
+    a bf16 gradient that silently flushed to zero would still "converge" by
+    standing still.
+    """
+    if not torch.cuda.is_available():  # pragma: no cover - guarded by the gpu marker
+        pytest.skip("needs CUDA")
+    torch.manual_seed(0)
+    wm = _MatmulWorldModel().cuda()
+
+    seen = {}
+    inner_rollout = wm.rollout
+
+    def spy_rollout(obs_0, act):
+        out = inner_rollout(obs_0=obs_0, act=act)
+        seen["rollout_dtype"] = out.dtype
+        return out
+
+    wm.rollout = spy_rollout
+
+    inner_objective = create_objective_fn(alpha=1.0, base=1.0, mode="last")
+
+    def spy_objective(z_obses, z_goal, step=None):
+        seen["objective_dtypes"] = {k: v.dtype for k, v in z_obses.items() if v is not None}
+        return inner_objective(z_obses, z_goal, step=step)
+
+    planner = factory(precision="bf16", wm=wm, objective_fn=spy_objective)
+    assert planner.precision == "bf16"
+
+    actions, action_len = planner.plan(make_context([[0.0, 0.0]]), ObsGoal(make_obs([[0.6, -0.3]])))
+
+    assert seen["rollout_dtype"] is torch.bfloat16, "autocast did not reach the rollout"
+    assert seen["objective_dtypes"], "the objective was never called"
+    assert all(d is torch.float32 for d in seen["objective_dtypes"].values()), (
+        f"objective saw non-fp32 latents: {seen['objective_dtypes']}"
+    )
+    assert torch.isfinite(actions).all()
+    assert np.all(action_len == np.inf)
+
+    if is_gd:
+        assert actions.grad is not None, "no gradient reached the actions"
+        assert torch.isfinite(actions.grad).all(), "bf16 rollout produced a non-finite gradient"
+        assert actions.grad.abs().sum() > 0, "gradient flushed to zero under bf16"
+
+
 def test_cem_bf16_still_converges_to_goal():
     """Same scenario as test_cem_converges_to_goal, precision='bf16'."""
     torch.manual_seed(0)

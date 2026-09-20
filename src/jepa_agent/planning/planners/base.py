@@ -82,8 +82,14 @@ class BasePlanner(ABC):
 
     @staticmethod
     def _fp32(z_dct: dict[str, torch.Tensor | None]) -> dict[str, torch.Tensor | None]:
-        """Cast latents to fp32 before the objective/ranking runs on them — bf16
-        rounding must never swap near-tied candidates or skew a gradient."""
+        """Cast latents to fp32 so the objective's own arithmetic runs in fp32.
+
+        This does NOT undo bf16 rounding: the latents arrive already rounded and
+        the cast cannot recover what they lost, so it cannot stop a near-tie from
+        swapping or a gradient from shifting. What it buys is that the reduction
+        over the horizon, and the ranking built on it, are not themselves
+        computed in bf16.
+        """
         return {k: (v.float() if v is not None else None) for k, v in z_dct.items()}
 
     def _begin_plan(self, step: int | None) -> None:

@@ -88,7 +88,9 @@ class CEMPlanner(BasePlanner):
                         self.wm.rollout(obs_0=cur_trans_obs_0, act=action)
                     )
 
-                # Ranking in fp32 — bf16 rounding must not swap near-tied top-k samples.
+                # Objective arithmetic in fp32. The latents are already bf16-rounded,
+                # so this cannot stop a near-tie from swapping; it keeps the reduction
+                # and the top-k ranking off bf16.
                 loss = self.objective_fn(self._fp32(i_z_obses), cur_z_obs_g, step=step)
                 topk_idx = torch.argsort(loss)[: self.topk]
                 topk_action = action[topk_idx]
