@@ -29,7 +29,10 @@ replans with 5 env steps per executed replan; `plan-once` is 1 replan, 25 steps.
 ## Numerical agreement (measured with CEM only)
 
 - **plan-once**: exact
-- **MPC**: not exact — mean final `state_dist` 86.3157 vs 87.3060, relative 1.1e-02
+- **MPC**: not exact — mean final `state_dist` 86.3157 vs 87.3060, relative 1.1e-02.
+  **These two are seed 100 alone**, at full precision, which is where the trace
+  below was done; the metrics table further down gives three-seed means and so
+  carries different values
 - **cause, traced**: the encoder's output depends on how many images are encoded
   together. Batch 7–50 match batch 200 exactly; **batch 4 does not**. Padding a
   batch of 4 up to 200 and slicing back reproduces the old result exactly, which
@@ -40,6 +43,41 @@ replans with 5 env steps per executed replan; `plan-once` is 1 replan, 25 steps.
   eval mode, and the rollout is unchanged under a deliberately awkward memory layout
 - **GD**: success and `n_active` are unchanged, but its numerical agreement was not
   separately analysed — nothing above covers it
+
+## Other metrics logged
+
+Three-seed means. Lower `state_dist` is better.
+
+| Cell | mean final `state_dist` | s / opt round | final planning loss | peak reserved |
+|---|---|---|---|---|
+| MPC, CEM | 78.68 → 78.33 | 44.99 → 42.68 | 0.084 → 0.084 | 13.79 → 13.71 GB |
+| MPC, GD | 50.86 → 50.86 | 0.707 → 0.691 | 1.218 → 1.218 | 46.57 → 46.57 GB |
+| Plan-once, CEM | 42.71 → 42.71 | 116.5 → 110.7 | 0.170 → 0.170 | 13.79 → 13.71 GB |
+| Plan-once, GD | 47.10 → 47.10 | 1.423 → 1.386 | 13.053 → 13.053 | 46.57 → 46.57 GB |
+
+- **the optimiser's work looks unchanged at this resolution**: final planning loss
+  matches to three decimals everywhere and `state_dist` matches to two except
+  MPC/CEM, which moves 78.68 → 78.33 — the already-failed episodes whose drift is
+  traced above. Matching a rounded table is not exactness
+## What the timing metric counts
+
+- **`s / episode-replan` = `t_act_s` summed over replans / `n_active` summed over
+  the same replans.** `t_act_s` times `agent.act` and nothing else — the timer
+  stops before `episode.step`, so **environment stepping is excluded**
+- dividing by `n_active` reports **amortised time per active episode-replan under
+  each arm's realised workload**. It normalises exposure — an arm whose episodes
+  retire sooner is not credited for the planning it never did — but it does
+  **not** make arms with different retirement patterns strictly speed-comparable:
+  retirement changes the distribution of batch sizes, and batch size affects GPU
+  efficiency and fixed-overhead amortisation. The encode-once batch-shape finding
+  shows batch size can even change kernel output. Exact speed attribution would
+  need matching `n_active` trajectories, or timings conditioned on batch size
+- **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in
+  every MPC cell and 85–94% in plan-once. The excluded remainder is recorded as
+  `env_and_other_s`
+- **caveat**: `time.perf_counter()` does not synchronise the GPU, so CUDA work
+  launched inside `agent.act` can land outside the timed region. A synchronised
+  wall clock agreed with these figures to within 1.5 percentage points
 
 ## Reference values, and what they are not
 
