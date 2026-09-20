@@ -59,6 +59,41 @@ Three-seed means. Lower `state_dist` is better.
   matches to three decimals everywhere and `state_dist` matches to two except
   MPC/CEM, which moves 78.68 → 78.33 — the already-failed episodes whose drift is
   traced above. Matching a rounded table is not exactness
+### How stable are the timings?
+
+Two different quantities, kept apart because they answer different questions.
+
+**Re-run agreement** — the same arm, loop, planner, precision and seed, run again
+as a separate job on a different node. Six such pairs exist across the grid.
+
+| | |
+|---|---|
+| Largest observed difference in `s / episode-replan` | **0.089%** (median 0.047%) over 6 pairs |
+| How the pairs were chosen | matched first on recorded metadata — arm, loop, planner, precision, seed, post-objective-fix job set — then **filtered to those whose outputs came out bit-identical** |
+| Why that matters | that second filter is a **selection**, so this figure is optimistic: any pair that diverged for any reason was dropped. It is the largest difference among six surviving CEM pairs, not a bound; further re-runs could exceed it |
+| Coverage | all six are CEM cells. GD re-run agreement is **not measured at all**, and GD's cross-seed spread is wider, so it may well be worse |
+
+**Cross-seed consistency** — the three seeds are three different workloads, so the
+spread below mixes workload variation with timing noise. It is not repeatability.
+
+| Cell | `main` per seed | this branch per seed | CoV | delta |
+|---|---|---|---|---|
+| MPC, CEM | 23.298/23.268/23.299 | 22.106/22.090/22.095 | 0.1% / 0.0% | −5.1% |
+| MPC, GD | 2.882/2.874/2.870 | 2.818/2.804/2.803 | 0.2% / 0.3% | −2.3% |
+| Plan-once, CEM | 23.313/23.295/23.292 | 22.116/22.193/22.093 | 0.0% / 0.2% | −5.0% |
+| Plan-once, GD | 2.835/2.853/2.849 | 2.788/2.763/2.764 | 0.3% / 0.5% | −2.6% |
+
+- **the gains sit well above the observed re-run differences** — the smallest,
+  2.3% for MPC/GD, is about 26x the 0.089% largest difference seen among the six
+  CEM pairs — but that figure is a selected maximum from CEM cells and GD's own
+  re-run agreement is unmeasured. Treat the ~2% GD numbers as consistent and
+  directionally clear, not tightly bounded
+
+- **separately**: the synchronised-clock cross-check differed from these figures
+  by up to 1.5 percentage points. Its direction was not shown to be systematic, so
+  treat it as a potential measurement error of that size sitting on top of the
+  dispersion above — it matters most for the smallest gains
+
 ## What the timing metric counts
 
 - **`s / episode-replan` = `t_act_s` summed over replans / `n_active` summed over
@@ -102,6 +137,7 @@ Three-seed means. Lower `state_dist` is better.
 | Plan-once | `plan_cem` / `plan_gd`, 1 replan, 25 env steps, `objective=last` |
 | CEM | `num_samples=200`, `topk=30`, `opt_steps=10`, `horizon_env_steps=25` |
 | GD | `opt_steps=100`, `lr=0.1`, Adam + cosine, `horizon_env_steps=25` |
+| Commits compared | `da38cc7` (`main`) against `4239510` — *Encode the starting frames once per plan, not once per candidate*. Later commits on this branch are documentation only |
 | Hardware | One A100 80 GB |
 | Checkpoint | DINO-WM released PushT world model, converted: `pusht_wm.pt`, md5 `0f50e253f5dfe4b4f4acff4085fcd46b` |
 | PyTorch / CUDA | 2.13.0+cu130 / 13.0 |
