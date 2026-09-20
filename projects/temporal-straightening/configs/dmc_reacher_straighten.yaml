@@ -1,0 +1,30 @@
+# Straightened companion to dmc_reacher.yaml. Channel-projected spatial
+# features use the encoder aggregation head for the curvature loss.
+defaults:
+  - base/train
+  - /model/loss@model.objective.losses.curv: curv
+  - /model/loss: curv_pooled
+  - override /env: dmc_reacher_hard
+  - override /dataset: dmc_reacher_hard
+  - override /model/encoder: dino_channel
+  - _self_
+
+model:
+  objective:
+    losses:
+      curv:
+        weight: 0.1
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/straighten/${env.name}_dino_channel_aggcos0.1/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/straighten/${env.name}_dino_channel_aggcos0.1
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening

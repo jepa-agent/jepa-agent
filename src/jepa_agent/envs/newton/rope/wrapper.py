@@ -1,0 +1,179 @@
+# Rope manipulation task, adapted from DINO-WM's env/deformable_env (MIT).
+"""Rope-manipulation :class:`AgentEnv` on Newton, with a Franka pushing the rope.
+
+One action is a whole planar push primitive, and one observation frame comes back
+per primitive. The privileged state is the rope's segment poses, goals are rigid
+transforms of the start rope, and the metric is Chamfer distance
+(docs/envs/rope.md).
+
+The simulator is built lazily on first use, so :meth:`evaluate` — a pure function
+of two states — never boots Newton, never needs CUDA, and can score stored states
+in a dataloader worker.
+"""
+
+from typing import Any
+
+import numpy as np
+
+from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
+from jepa_agent.envs.newton.config import WORKSPACE_X, WORKSPACE_Y
+from jepa_agent.envs.newton.rope import state as rope_state
+from jepa_agent.envs.newton.rope.config import RopeSceneConfig
+
+
+class RopeAgentEnv(AgentEnv):
+    """Franka pushing a rope on a table, one push primitive per ``step``."""
+
+    action_dim = 4
+    """``[x_start, y_start, x_end, y_end]``: where the tool tip enters the table
+    plane and where it leaves it. One action is a whole approach-sweep-retract
+    primitive, not a per-timestep joint command."""
+
+    def __init__(
+        self,
+        image_size: int = 224,
+        device: str | None = None,
+        settle_frames_on_reset: int = 0,
+        start_settle_frames: int = 60,
+        **scene_overrides: Any,
+    ) -> None:
+        self.image_size = int(image_size)
+        # Zero by default: a restored state was recorded at rest, and the scene's
+        # reset is bit-exact, so re-settling would only perturb it. Raise it when
+        # restoring a hand-built state (e.g. a goal from ``transform_state``) that
+        # has not been through the simulator.
+        self.settle_frames_on_reset = int(settle_frames_on_reset)
+        # Distinct from the above, and not optional: a *sampled* start must be an
+        # equilibrium. The rope is placed by rigidly transforming the model's
+        # build pose, which is not one — simulating it settles the rope ~1.4 cm
+        # (0.8 cm of Chamfer) on the first frames. Without this every episode
+        # would begin with a visible unphysical lurch that no action caused.
+        # 60 frames converges the lurch; it does not stop the rope entirely, which
+        # creeps slowly forever (docs/envs/rope.md, "Gotchas").
+        self.start_settle_frames = int(start_settle_frames)
+        # Validated eagerly: an unknown knob should fail at construction, not
+        # twenty minutes into a sweep when the sim is first touched.
+        self.scene_config = RopeSceneConfig(image_size=self.image_size, **scene_overrides)
+        self._device = device
+        self._scene: Any = None
+
+        self.action_low = np.array(
+            [WORKSPACE_X[0], WORKSPACE_Y[0], WORKSPACE_X[0], WORKSPACE_Y[0]], dtype=np.float32
+        )
+        self.action_high = np.array(
+            [WORKSPACE_X[1], WORKSPACE_Y[1], WORKSPACE_X[1], WORKSPACE_Y[1]], dtype=np.float32
+        )
+
+    # -- sim construction (lazy) ------------------------------------------------
+
+    @property
+    def scene(self) -> Any:
+        if self._scene is None:
+            from jepa_agent.envs.newton.rope.scene import RopeScene
+
+            self._scene = RopeScene(self.scene_config, device=self._device)
+        return self._scene
+
+    def close(self) -> None:
+        self._scene = None
+
+    # -- observations -----------------------------------------------------------
+
+    def _obs(self) -> ObsDict:
+        # Proprio mirrors the dataset convention shared with PushT/ManiSkill: a
+        # zero placeholder, and it stays one because the arm is homed at the end
+        # of every push: there is no arm pose to report that the rope state does
+        # not already imply (docs/envs/rope.md, "Re-homing").
+        return {
+            "visual": self.scene.render("obs")[0],
+            "proprio": np.zeros(1, dtype=np.float32),
+        }
+
+    # -- AgentEnv surface -------------------------------------------------------
+
+    def sample_random_start_state(self, seed: int) -> np.ndarray:
+        """A straight rope at a random in-plane pose, at rest on the table.
+
+        The rope is built straight, so an episode's shape variety comes from its
+        pushes rather than its start. This draws a yaw in ``[0, pi)`` (a rope is
+        symmetric end-for-end, so the other half-turn adds nothing) and a centre
+        far enough inside the workspace that the whole rope fits.
+        """
+        self.scene.reset(None)
+        base = self.scene.rope_state()[0]
+        placed = rope_state.random_start_placement(seed, base, self.scene_config.rope_length)
+        self.scene.reset(placed[None])
+        self.scene.settle(self.start_settle_frames)
+        return self.scene.rope_state()[0]
+
+    def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
+        """A goal rope: the start rope yawed and shifted.
+
+        Rigidly moved and never re-simulated, so the goal is always a physically
+        achievable rope shape. The offset is clamped so it stays on the table.
+        """
+        rng = np.random.default_rng(int(seed))
+        yaw = float(rng.uniform(0.0, 0.5 * np.pi))
+        reach = 0.5 * self.scene_config.rope_length
+        delta = rng.uniform(-reach, reach, size=2)
+
+        goal = rope_state.transform_state(start_state, yaw, (float(delta[0]), float(delta[1])))
+        # Slide the whole goal back inside the placement box rather than rejecting
+        # the draw, so goal sampling always terminates. Clamping the extremes
+        # rather than the centroid keeps the whole rope inside, whatever its yaw.
+        cloud = rope_state.positions(goal)[:, :2]
+        extent = 0.5 * (cloud.max(axis=0) - cloud.min(axis=0))
+        low, high = rope_state.placement_bounds(extent)
+        centre = 0.5 * (cloud.max(axis=0) + cloud.min(axis=0))
+        shift = np.clip(centre, low, high) - centre
+        if np.any(shift):
+            goal = rope_state.transform_state(goal, 0.0, (float(shift[0]), float(shift[1])))
+        return goal
+
+    def sample_random_action(self, seed: int, state: np.ndarray) -> np.ndarray:
+        """One random push aimed through the rope described by ``state``.
+
+        Not part of the :class:`AgentEnv` contract — data collection and the
+        rollout video need it, and it must be resampled each step because a
+        useful push depends on where the rope currently is.
+        """
+        return rope_state.sample_push_action(np.random.default_rng(int(seed)), state)
+
+    def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        self.scene.reset(np.asarray(state, dtype=np.float32)[None])
+        self.scene.settle(self.settle_frames_on_reset)
+        return self._obs(), self.scene.rope_state()[0]
+
+    def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
+        actions = np.asarray(actions, dtype=np.float32)
+        if actions.ndim != 2 or actions.shape[1] != self.action_dim:
+            raise ValueError(f"rope expects actions (T, {self.action_dim}), got {actions.shape}")
+        frames, proprios, states = [], [], []
+        for action in actions:
+            # Out-of-reach endpoints would leave IK saturated against the joint
+            # limits and the tool somewhere other than commanded; clamp instead.
+            self.scene.push(np.clip(action, self.action_low, self.action_high)[None])
+            rope = self.scene.rope_state()[0]
+            if not np.isfinite(rope).all():
+                # Loud, not silent: a diverged solver otherwise returns NaN states
+                # that flow into a dataset or a planner and are hard to trace back.
+                raise RuntimeError(
+                    f"rope sim diverged during a push (model={self.scene_config.rope_model}, "
+                    f"action={np.asarray(action).tolist()}); the state is not finite"
+                )
+            frames.append(self.scene.render("obs")[0])
+            proprios.append(np.zeros(1, dtype=np.float32))
+            states.append(rope)
+        obs: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}
+        return obs, np.stack(states)
+
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
+        distance = rope_state.chamfer_distance(
+            rope_state.positions(state), rope_state.positions(np.asarray(task))
+        )
+        return EvalResult(
+            success=distance < rope_state.SUCCESS_CHAMFER_M,
+            metrics={"chamfer_distance": distance},
+        )

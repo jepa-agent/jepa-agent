@@ -1,0 +1,6 @@
+# Meta-World plate-slide-v3 behind MetaworldAgentEnv (MuJoCo sim, lazy-constructed).
+name: metaworld_plate_slide
+kwargs:
+  image_size: 224
+# MuJoCo + EGL in a subprocess is fragile -> in-process vectorization only.
+sync_only: true

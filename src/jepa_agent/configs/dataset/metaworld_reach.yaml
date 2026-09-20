@@ -1,0 +1,14 @@
+# Meta-World reach-v3 collection (jepa_agent.data.envs.metaworld_collect).
+_target_: jepa_agent.data.envs.metaworld.load_metaworld_slice_train_val
+env_name: metaworld_reach
+n_rollout: null
+normalize_action: true
+# Path to the collected dataset dir (holds manifest.json + states/actions/... + obses/).
+data_path: ???
+# Named manifest splits, or null both -> episode-level random split (ratio @ seed 42).
+train_splits: null
+val_splits: null
+split_ratio: 0.9
+transform:
+  _target_: jepa_agent.data.transforms.default_transform
+  img_size: ${oc.select:model.image_size,224}

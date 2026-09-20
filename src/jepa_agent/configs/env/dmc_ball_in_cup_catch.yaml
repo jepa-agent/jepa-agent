@@ -1,0 +1,9 @@
+# DM Control ball_in_cup/catch with arbitrary rendered cup-and-ball goals.
+name: dmc_ball_in_cup_catch
+kwargs:
+  render_size: 84
+  action_repeat: 2
+  camera_id: 0
+  density_scale: 1.0
+  damping_scale: 1.0
+sync_only: true
