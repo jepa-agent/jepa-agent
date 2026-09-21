@@ -26,12 +26,8 @@ makes**, because compilation is paid once and amortised over all of them.
   0.000 elsewhere). Two cells are nonzero and the reference yardstick does not
   establish equivalence, so this is mainly a throughput decision — not a
   demonstration that quality is untouched
-- **fused attention is the better standalone change** — 31.7% time and 69.3%
-  memory in MPC/CEM against 10.0% and 32.8% here — which is why this one is not
-  the default
-- **combining the two is untested**: every change in this grid was measured on its
-  own against `main`, so whether compilation still pays once attention is fused is
-  an open question
+- **off by default**: the gain is real but modest, and the first call is expensive
+  enough that short runs lose more than they save
 
 ## Results
 
@@ -155,8 +151,8 @@ spread below mixes workload variation with timing noise. It is not repeatability
   retire sooner is not credited for the planning it never did — but it does
   **not** make arms with different retirement patterns strictly speed-comparable:
   retirement changes the distribution of batch sizes, and batch size affects GPU
-  efficiency and fixed-overhead amortisation. The encode-once batch-shape finding
-  shows batch size can even change kernel output. Exact speed attribution would
+  efficiency and fixed-overhead amortisation. Batch size can even change
+  kernel output. Exact speed attribution would
   need matching `n_active` trajectories, or timings conditioned on batch size
 - **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in
   every MPC cell and 85–94% in plan-once. The excluded remainder is recorded as
