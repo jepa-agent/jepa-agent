@@ -347,3 +347,125 @@ def test_cem_bf16_still_converges_to_goal():
     assert np.all(action_len == np.inf)
     finals = torch.tensor(starts) + actions.sum(dim=1)
     assert torch.allclose(finals, torch.tensor(goals), atol=0.3)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("factory,is_gd", [(make_gd, True), (make_cem, False)], ids=["gd", "cem"])
+def test_bf16_full_casts_the_model_but_keeps_the_objective_and_leaf_fp32(
+    factory, is_gd, monkeypatch
+):
+    """What precision='bf16-full' actually does, asserted where it can happen.
+
+    Every other bf16-full test runs off CUDA, where the feature is deliberately
+    inert -- one of them even forces ``_full_bf16`` by hand to reach the branch.
+    So until this test the CUDA behaviour of the whole-model cast was never
+    checked: that the parameters really are cast, that the rollout runs in bf16,
+    and, the claim the write-up leans on, that the optimised action tensor stays
+    an fp32 leaf so Adam's moments and the update are not silently bf16.
+
+    SCOPE. This runs against the stand-in world model, so it establishes the
+    planner-side dtype boundaries and nothing else. It says nothing about
+    checkpoint-specific buffers, operations with no bf16 kernel, or the real
+    model's numerical behaviour -- those show up only in an end-to-end
+    real-model planning run.
+    """
+    if not torch.cuda.is_available():  # pragma: no cover - guarded by the gpu marker
+        pytest.skip("needs CUDA")
+    torch.manual_seed(0)
+    wm = _MatmulWorldModel().cuda()
+
+    # EVERY call is recorded, not just the last. The gradient planner runs 100
+    # optimisation steps, so a spy that overwrites would let a run that used the
+    # wrong dtype on 99 of them pass on the strength of the final call.
+    seen: dict[str, list] = {"act_in": [], "rollout": [], "objective": [], "goal": []}
+    inner_rollout = wm.rollout
+
+    def spy_rollout(obs_0, act):
+        seen["act_in"].append(act.dtype)
+        out = inner_rollout(obs_0=obs_0, act=act)
+        seen["rollout"].append(out.dtype)
+        return out
+
+    monkeypatch.setattr(wm, "rollout", spy_rollout)
+
+    inner_objective = create_objective_fn(alpha=1.0, base=1.0, mode="last")
+
+    def _dtypes(x):
+        if isinstance(x, dict):
+            return {k: v.dtype for k, v in x.items() if v is not None}
+        return {"_": x.dtype}
+
+    def spy_objective(z_obses, z_goal, step=None):
+        seen["objective"].append(_dtypes(z_obses))
+        # the GOAL side too: checking only the rollout latents would pass while
+        # the objective compared them against a bf16 goal.
+        seen["goal"].append(_dtypes(z_goal))
+        return inner_objective(z_obses, z_goal, step=step)
+
+    planner = factory(precision="bf16-full", wm=wm, objective_fn=spy_objective)
+    assert planner.precision == "bf16-full"
+    assert planner._full_bf16 is True, "the cast did not engage on CUDA"
+    params = list(planner.wm.parameters())
+    # without this the dtype check below is vacuously true for a parameterless model
+    assert params, "the stand-in has no parameters, so the cast assertion proves nothing"
+    assert all(p.dtype is torch.bfloat16 for p in params), (
+        "bf16-full left model parameters in fp32 -- nothing would be saved"
+    )
+
+    # Capture the optimiser so the fp32-leaf claim is checked against the tensor
+    # Adam actually registered, not inferred from the one plan() hands back.
+    opt_seen: dict = {}
+    if is_gd:
+        inner_get_opt = planner.get_action_optimizer
+
+        def spy_get_opt(act):
+            opt = inner_get_opt(act)
+            opt_seen["optimizer"] = opt
+            opt_seen["params"] = [p for g in opt.param_groups for p in g["params"]]
+            return opt
+
+        monkeypatch.setattr(planner, "get_action_optimizer", spy_get_opt)
+
+    actions, action_len = planner.plan(make_context([[0.0, 0.0]]), ObsGoal(make_obs([[0.6, -0.3]])))
+
+    assert seen["rollout"], "the rollout was never called"
+    assert seen["objective"], "the objective was never called"
+    assert all(d is torch.bfloat16 for d in seen["rollout"]), (
+        f"the cast did not reach every rollout: {set(seen['rollout'])}"
+    )
+    assert all(d is torch.bfloat16 for d in seen["act_in"]), (
+        f"actions entered a rollout in fp32: {set(seen['act_in'])}"
+    )
+    for call in seen["objective"]:
+        assert call, "an objective call recorded no latents, so it proves nothing"
+        assert all(d is torch.float32 for d in call.values()), (
+            f"objective saw non-fp32 latents: {call}"
+        )
+    for call in seen["goal"]:
+        assert call, "an objective call recorded no goal, so it proves nothing"
+        assert all(d is torch.float32 for d in call.values()), (
+            f"objective saw a non-fp32 goal: {call}"
+        )
+    assert torch.isfinite(actions).all()
+    assert np.all(action_len == np.inf)
+
+    if is_gd:
+        # The leaf must NOT follow the model into bf16: a bf16 leaf puts Adam's
+        # moments and the parameter update in bf16 for no memory saving, since
+        # the action tensor is tiny beside the rollout activations.
+        assert actions.is_leaf, "the returned action tensor is not the optimised leaf"
+        assert actions.dtype is torch.float32, "the optimised action leaf was cast to bf16"
+        registered = opt_seen["params"]
+        assert len(registered) == 1 and registered[0] is actions, (
+            "Adam was given a different tensor than the one plan() returned"
+        )
+        state = opt_seen["optimizer"].state[registered[0]]
+        assert state, "Adam never took a step, so its state proves nothing"
+        for key in ("exp_avg", "exp_avg_sq"):
+            assert state[key].dtype is torch.float32, (
+                f"Adam's {key} is {state[key].dtype}, not fp32"
+            )
+        assert actions.grad is not None, "no gradient reached the actions"
+        assert actions.grad.dtype is torch.float32, "gradient on the leaf is not fp32"
+        assert torch.isfinite(actions.grad).all(), "the full cast produced a non-finite gradient"
+        assert actions.grad.abs().sum() > 0, "gradient flushed to zero under the full cast"
