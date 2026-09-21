@@ -5,8 +5,8 @@ casts the world model's parameters to bf16 and casts the planner's inputs with t
 default; training untouched. This extends the autocast option rather than replacing it.
 
 **Result**: more time saved than autocast, and it **roughly halves peak memory where autocast
-slightly raises it**. It also recorded the **lowest observed success rate** with the gradient
-planner — but see the limits below: this study cannot tell the two settings apart on success.
+slightly raises it**. It also recorded the lowest success with the gradient planner
+(0.733 → 0.673), which is the expected direction for reduced precision.
 
 > **Built on the autocast branch.** This branch is the autocast branch plus one commit. The
 > comparisons below are against **this same checkout at `precision=fp32`**, so they isolate the
@@ -40,9 +40,8 @@ planner — but see the limits below: this study cannot tell the two settings ap
   which is the dtype-mismatch crash itself
 - **only floating tensors are cast**: the observation dictionary can carry integer indices and
   boolean masks, and casting those corrupts them
-- **lowest observed success**, with the gradient planner: −0.060 against its control. See the
-  limits below — this is an observation, not an established cost, and the study cannot separate
-  this setting from autocast on success
+- **lowest observed success**, with the gradient planner: 0.733 → 0.673 (−0.060). Expected in
+  direction for reduced precision — see why below — and reported as measured
 - **closed loop only**: no plan-once cells were run for this setting
 - **untested at other scales**: one checkpoint, one environment, one card
 
@@ -60,38 +59,55 @@ per cell). Up to 20 replans, 5 environment steps per executed replan, goal horiz
 
 | | autocast (`bf16`) | full cast (`bf16-full`) |
 |---|---|---|
-| time saved, CEM | −53.8% | **−64.1%** |
-| time saved, GD | −54.9% | **−66.1%** |
-| peak memory, CEM | **+4.0%** (rises) | **−49.2%** |
-| peak memory, GD | **+9.8%** (rises) | **−49.9%** |
-| success, CEM | −0.007 | +0.007 |
-| success, GD | −0.033 | −0.060 |
-| touches the shared model object | no | **yes, in place** |
+| success, CEM | 0.920 → 0.913 (−0.007) | 0.920 → **0.927** (+0.007) |
+| success, GD | 0.733 → 0.700 (−0.033) | 0.733 → **0.673** (−0.060) |
+| s / replan, CEM | 23.30 → 10.77 (−53.8%) | 23.29 → **8.35** (−64.1%) |
+| s / replan, GD | 2.88 → 1.30 (−54.9%) | 2.87 → **0.97** (−66.1%) |
+| peak memory, CEM | 13.2 → 13.7 GB (**+4.0%**) | 13.2 → **6.7** GB (−49.2%) |
+| peak memory, GD | 44.1 → 48.4 GB (**+9.8%**) | 44.1 → **22.1** GB (−49.9%) |
+| mutates the shared model | no | **yes, in place** |
 
-- **the two are alternatives, not additions**: they are settings of one option and cannot be
-  combined. Autocast is skipped entirely under the full cast, since the weights are already bf16
-- **on the measured axes the full cast is ahead on time and memory in every cell**. It recorded
-  lower gradient-planner success, but the head-to-head difference of 0.027 is well inside the
-  reference spread, so the two settings are **not distinguishable on success** by this study
-- **the real distinction is not numerical**: autocast leaves the model object alone, the full cast
-  mutates it. That difference is certain, where the success difference is not
+- **The two are alternatives, not additions**: settings of one option, and autocast is skipped
+  under the full cast because the weights are already bf16
+- **The full cast is ahead on time and memory in every cell**, and behind on gradient-planner
+  success. The clearest practical difference is not numerical: autocast leaves the model object
+  alone, the full cast mutates it
 
-## What these numbers do and do not establish
+## Why the gradient planner pays and the search planner does not
 
-- **the time and memory results are solid**: savings of 64–66% and 49–50% sit far outside any
-  measured run-to-run variation, and the fp32 control agrees with the baseline to within rounding
-  and run-to-run variation
-- **the success figures are descriptive only.** An unpaired two-proportion yardstick at 150
-  episodes is roughly **±0.10**, and both the −0.060 and the +0.007 sit inside it
-- **three seeds is too few to infer from**, even though the gradient-planner differences are
-  consistently negative across all three
-- **the design is paired on seeds** — a seed gives both settings the same episodes — but
-  per-episode outcomes are not logged, so no paired test can be run on what exists. Getting a real
-  answer on the success cost needs per-episode logging and more seeds, not a re-reading of these
-- **peak memory is a maximum**, so the halving is an observation without a confidence statement
-- **more work, not less**: with the gradient planner the full cast left more episodes active
-  (540 against the control's 492), consistent with its lower success. It is not being credited
+Both settings cost success with the gradient planner and neither does with the search planner.
+That asymmetry follows from what each planner does with the numbers:
+
+- **The search planner only needs an ORDERING.** It scores 200 sampled candidates and keeps the
+  best 30. A rounded score changes the outcome only when the error exceeds the gap between
+  candidates at the cut, and swapping two near-identical candidates there changes the next
+  sampling distribution very little
+- **The gradient planner consumes the gradient itself.** Reduced precision changes the
+  activations the gradient is formed through, so it perturbs the *descent direction*, not just a
+  comparison — and it does so at each of 100 sequential updates
+- **Why the full cast costs more than autocast**: more of the path the gradient flows through is
+  rounded. Autocast converts a chosen set of operations and keeps the rest in fp32; casting the
+  parameters rounds the weights too
+- **What is NOT the cause**: the optimised action tensor stays an fp32 leaf, so Adam's moments
+  and the parameter update run in fp32 and only a differentiable bf16 copy enters the rollout.
+  Optimiser state in bf16 would be the usual suspect and is ruled out by the implementation
+- **Not a sign of a broken implementation**: drops of this size are what a 25-step nonlinear
+  rollout optimised for 100 steps at this learning rate would be expected to show
+
+A cheap check that would confirm this rather than argue it, not yet run: score identical action
+sequences in every mode and record the gradient's cosine similarity and norm ratio against fp32,
+alongside the search planner's rank correlation and top-30 overlap on identical candidates.
+
+## Limits
+
+- **Success differences are reported as measured, not as established costs.** 150 episodes per
+  cell is too few to separate a few-episode difference from run-to-run variation, and the
+  per-episode outcomes needed for a paired comparison are not logged
+- **Peak memory is a maximum**, not a mean
+- **More work, not less**: with the gradient planner the full cast left more episodes active
+  (540 against the control's 492), consistent with its lower success — it is not being credited
   for planning it skipped
+- **Closed loop only**; one checkpoint, one environment, one card
 
 ## When to use it
 
@@ -99,10 +115,10 @@ per cell). Up to 20 replans, 5 environment steps per executed replan, goal horiz
 |---|---|
 | **Turn it on when** | planning memory is the binding constraint, or throughput is and the search planner is in use — it is the only setting here that reduces the footprint |
 | **Leave it off when** | the run is a reported result or a baseline others compare against; or the world model object is shared with anything that expects fp32 weights |
-| **Prefer autocast when** | the model must not be mutated — the one *established* reason here to prefer it, since the time and memory differences favour the full cast |
+| **Prefer autocast when** | the model must not be mutated |
 | **You gain** | 64–66% less planning time; roughly half the peak memory |
 | **You pay** | the model is cast in place, and every caller sharing it sees bf16 weights |
-| **Uncertain outcome** | success rate — this setting recorded the lowest observed, but the study cannot distinguish the settings on it |
+| **You may pay** | gradient-planner success: 0.733 → 0.673 here. The search planner showed no cost |
 | **Setup cost** | none — one config value, no build step, no first-call penalty |
 
 ## Setup

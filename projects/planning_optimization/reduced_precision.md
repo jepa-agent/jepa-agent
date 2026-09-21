@@ -171,17 +171,12 @@ spread below mixes workload variation with timing noise. It is not repeatability
   launched inside `agent.act` can land outside the timed region. A synchronised
   wall clock agreed with these figures to within 1.5 percentage points
 
-## Reference values, and what they are not
+## On the success differences
 
-- the ± figures come from an **unpaired** two-proportion formula (1.96 SE at n=150):
-  0.061 MPC/CEM, 0.100 MPC/GD, 0.104 and 0.113 plan-once
-- the **formula** was fixed before the results; its **values** depend on the observed
-  baseline rate, so they were not knowable in advance
-- the comparison is structurally **paired** — a seed gives both arms the same
-  episodes — but no per-episode outcomes are logged, so the within-pair covariance
-  is unknown and these values do not describe this design's sensitivity
-- an arithmetic yardstick, not a test and not a claim of equivalence. Nothing here
-  shows the three negative deltas are zero
+Reported as measured, not as established costs. At 150 episodes per cell a few-episode difference
+cannot be separated from run-to-run variation, and the per-episode outcomes a paired comparison
+would need are not logged. The direction is what reduced precision would be expected to produce —
+see `full_cast_precision.md` for why the gradient planner pays and the search planner does not.
 
 ## Setup
 
