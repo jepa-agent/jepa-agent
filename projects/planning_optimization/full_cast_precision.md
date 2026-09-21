@@ -79,15 +79,26 @@ Both settings cost success with the gradient planner and neither does with the s
 That asymmetry follows from what each planner does with the numbers:
 
 - **The search planner only needs an ORDERING.** It scores 200 sampled candidates and keeps the
-  best 30. A rounded score changes the outcome only when the error exceeds the gap between
-  candidates at the cut, and swapping two near-identical candidates there changes the next
-  sampling distribution very little
-- **The gradient planner consumes the gradient itself.** Reduced precision changes the
-  activations the gradient is formed through, so it perturbs the *descent direction*, not just a
-  comparison — and it does so at each of 100 sequential updates
+  best 30, so a rounded score changes the outcome only when the error exceeds the gap between
+  candidates at the elite cut — and swapping two near-identical candidates there moves the next
+  sampling distribution very little. It is **not fully protected**: a changed elite set feeds all
+  ten later rounds. Its unchanged success rate is what says that path is negligible here, not the
+  argument
+- **The gradient planner consumes the gradient itself.** Reduced precision changes the activations
+  the gradient is formed through, so it perturbs the *descent direction*, not just a comparison —
+  at each of 100 sequential updates
+- **Direction is what matters, not scale.** Adam normalises by its own moment estimates, so a
+  uniformly rescaled gradient costs little. What it cannot absorb is a gradient pointing somewhere
+  slightly different
+- **Where the precision actually goes**, since "bf16 has fewer mantissa bits" is too loose an
+  answer: bf16 keeps fp32's exponent range and its *relative* precision is roughly constant, so
+  small gradient components are not preferentially lost. The damage comes from gradients formed
+  through already-rounded activations and weights, from subtractive cancellation destroying signal
+  where two close values are differenced, and from small updates being added to much larger values
 - **Why the full cast costs more than autocast**: more of the path the gradient flows through is
   rounded. Autocast converts a chosen set of operations and keeps the rest in fp32; casting the
-  parameters rounds the weights too
+  parameters rounds the weights too. Whether normalisation layers specifically are implicated is
+  **not claimed** — that would need kernel-level verification, which has not been done
 - **What is NOT the cause**: the optimised action tensor stays an fp32 leaf, so Adam's moments
   and the parameter update run in fp32 and only a differentiable bf16 copy enters the rollout.
   Optimiser state in bf16 would be the usual suspect and is ruled out by the implementation
