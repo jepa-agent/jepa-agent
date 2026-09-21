@@ -8,6 +8,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **SIGReg objective term** (`jepa_agent.models.objectives.SigReg`): LeJEPA's
+  sketched isotropic-Gaussian regularizer (Epps--Pulley statistic,
+  arXiv:2511.08544), a faithful port of the public reference implementation
+  with values pinned in tests; slices redraw per training forward through a
+  checkpointed step counter, and `width_scaled` optionally makes the loss
+  weight width-free.
+
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
   with the engine plumbing separate from the task. `NewtonScene` owns the model,
