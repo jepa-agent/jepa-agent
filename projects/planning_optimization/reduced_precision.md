@@ -3,9 +3,8 @@
 **Change**: planning rollouts can opt in to bf16 autocast for the world model's
 arithmetic. Off by default; training untouched.
 
-**Result**: the biggest time saving of any change measured — roughly half —
-but **unlike encode-once and fused attention it is not a free win**. Read the
-caveats before switching it on.
+**Result**: roughly half the planning time, but **not a free win** — it costs
+elsewhere. Read the caveats before switching it on.
 
 > **Measured in isolation.** This branch now carries only this change, measured against
 > unmodified `main`. Any earlier figures on it combined several changes at once and do not
@@ -147,8 +146,8 @@ spread below mixes workload variation with timing noise. It is not repeatability
   retire sooner is not credited for the planning it never did — but it does
   **not** make arms with different retirement patterns strictly speed-comparable:
   retirement changes the distribution of batch sizes, and batch size affects GPU
-  efficiency and fixed-overhead amortisation. The encode-once batch-shape finding
-  shows batch size can even change kernel output. Exact speed attribution would
+  efficiency and fixed-overhead amortisation. Batch size can even change
+  kernel output. Exact speed attribution would
   need matching `n_active` trajectories, or timings conditioned on batch size
 - **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in
   every MPC cell and 85–94% in plan-once. The excluded remainder is recorded as
