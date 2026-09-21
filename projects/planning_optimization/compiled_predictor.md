@@ -28,16 +28,10 @@ makes**, because compilation is paid once and amortised over all of them.
   demonstration that quality is untouched
 - **fused attention is the better standalone change** — 31.7% time and 69.3%
   memory in MPC/CEM against 10.0% and 32.8% here — which is why this one is not
-  the default. Whether the two compose is untested; see the open question below
-
-## Open question, not answered here
-
-Every arm in this grid was measured **alone against `main`**, by design. So
-nothing here tests compilation **on top of** fused attention. Fused attention
-beats it standalone, but the two act on different things — one replaces a kernel,
-the other compiles the graph around it — and whether compilation still pays once
-attention is fused is untested. Answering it needs a stacked cell, which this
-grid deliberately excludes.
+  the default
+- **combining the two is untested**: every change in this grid was measured on its
+  own against `main`, so whether compilation still pays once attention is fused is
+  an open question
 
 ## Results
 
@@ -53,6 +47,20 @@ replans with 5 env steps per executed replan; `plan-once` is 1 replan, 25 steps.
 
 - **compilation did take effect** in every cell: three frames compiled, no
   fallbacks, no recompilation part-way through
+
+### Checked against the same branch with the flag off
+
+The `off` column above comes from `main`. Running this branch at `planner.compile=false`
+instead gives the same numbers, so the deltas are the flag's and not the branch's:
+
+| | CEM | GD |
+|---|---|---|
+| success | 0.920 vs 0.920 | 0.733 vs 0.733 |
+| s / episode-replan | 23.29 vs 23.27 | 2.88 vs 2.88 |
+| peak memory | 13.2 vs 13.2 GB | 44.1 vs 44.1 GB |
+
+- **scope**: the control ran **closed-loop only**, so the two plan-once rows still rest on the
+  `main` comparison
 - **every absolute success delta is under its reference value**; the **timing**
   regression in the last row is a separate matter and is measured, not noise
 
@@ -215,5 +223,4 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   +planner.optimizer=adam +planner.use_cosine_scheduler=true`, with
   `--config-name=plan_gd` for plan-once
 - **separate first call from settled cost** using the per-replan timings the run
-  records; do not difference process totals across runs, which is how the original
-  stacked measurement produced a misleading figure
+  records; differencing whole-process totals across runs does not measure this
