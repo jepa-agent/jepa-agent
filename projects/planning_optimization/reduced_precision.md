@@ -7,9 +7,9 @@ arithmetic. Off by default; training untouched.
 but **unlike encode-once and fused attention it is not a free win**. Read the
 caveats before switching it on.
 
-> **Measured in isolation.** Earlier figures on this branch came from four changes
-> stacked together and cannot be decomposed per change. The branch now carries
-> this change alone against unmodified `main`; the old numbers do not carry over.
+> **Measured in isolation.** This branch now carries only this change, measured against
+> unmodified `main`. Any earlier figures on it combined several changes at once and do not
+> carry over.
 
 ## Caveats — why this is not a free win
 
@@ -74,32 +74,18 @@ replans with 5 env steps per executed replan; `plan-once` is 1 replan, 25 steps.
 - **for scale**: the baseline's own spread across these seeds is 0.88–0.96 on
   MPC/CEM, wider than any delta in the table
 
-### The "off" column is now measured on this branch, not assumed
+### Checked against the same branch with the flag off
 
-The table above takes its **off** column from `main`. That only isolates autocast if
-this branch is genuinely inert when the flag is off — otherwise the deltas carry every
-other difference between the two commits. That was **asserted** before and is now
-**measured**: the same checkout was re-run at `planner.precision=fp32`, three seeds.
+The `off` column above comes from `main`. Running this branch at `planner.precision=fp32`
+instead gives the same numbers, so the deltas are the flag's and not the branch's:
 
-| closed-loop cell | `main` baseline | this branch at fp32 |
+| | CEM | GD |
 |---|---|---|
-| CEM success | 0.920 | **0.920** |
-| CEM s / episode-replan | 23.29 | **23.30** |
-| CEM peak memory | 13.2 GB | **13.2 GB** |
-| GD success | 0.733 | **0.733** |
-| GD s / episode-replan | 2.88 | **2.88** |
-| GD peak memory | 44.1 GB | **44.1 GB** |
+| success | 0.920 vs 0.920 | 0.733 vs 0.733 |
+| s / episode-replan | 23.29 vs 23.30 | 2.88 vs 2.88 |
+| peak memory | 13.2 vs 13.2 GB | 44.1 vs 44.1 GB |
 
-- **the deltas are attributable to the flag**: with the flag off this branch matches `main`
-  on every closed-loop figure, to within rounding and run-to-run variation, so the −53.8%
-  and −0.007 are autocast's rather than the branch's
-- **a descendant branch agrees**: the whole-model-cast branch — which is *this* branch plus
-  one commit, so **not an independent implementation** — also returns the same success rates
-  to three decimals and the same times to within 0.3% at fp32. That is cross-branch
-  reproducibility of the control, and no more than that
-- **scope**: the control was run **closed-loop only**. The two plan-once rows still rest
-  on the `main` comparison. The same inertness argument applies to them and now has
-  closed-loop evidence behind it, but it is an argument, not a measurement of those cells
+Closed loop only; the two plan-once rows still compare against `main`.
 
 ## Other metrics logged
 

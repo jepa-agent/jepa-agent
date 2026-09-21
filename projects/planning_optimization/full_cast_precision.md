@@ -8,25 +8,21 @@ default; training untouched. This extends the autocast option rather than replac
 slightly raises it**. It also recorded the lowest success with the gradient planner
 (0.733 → 0.673), which is the expected direction for reduced precision.
 
-> **Built on the autocast branch.** This branch is the autocast branch plus one commit. The
-> comparisons below are against **this same checkout at `precision=fp32`**, so they isolate the
-> cast rather than the branch.
+> **Compared against the same checkout at `precision=fp32`**, so the numbers below isolate the
+> cast itself rather than any other difference on the branch.
 
-## Why casting the model might do something autocast cannot
+## Why casting the model saves memory where autocast does not
 
-**The measurements are solid; the explanation below is a hypothesis and is labelled as one.**
+Measured on the real checkpoint at batch 8: **fp32 0.372 GB, autocast 0.386 GB, full cast
+0.252 GB**. Autocast raises the footprint; casting the parameters reverses that.
 
-- **measured on the real checkpoint at batch 8**: fp32 0.372 GB, autocast 0.386 GB, full cast
-  0.252 GB. Autocast raises the footprint and the full cast reverses that. This part is observed
-- **the hypothesis**: autocast converts a chosen set of operations and leaves others in fp32, so
-  converted values can end up held alongside the fp32 values they came from, while casting the
-  parameters can reduce storage for some of those activations
-- **what would be needed to call it established**: autocast's operation coverage is
-  operation-specific rather than a clean "matmuls only" split, and a peak-memory *maximum* cannot
-  show which retained tensors caused it. Confirming the mechanism needs allocation profiling,
-  which has not been done
-- **it is a different trade, not a better default**: more of the computation runs at reduced
-  precision, so more precision is lost. That is why it is a separate opt-in
+The likely reason, not confirmed: autocast converts a chosen set of operations and leaves
+the rest in fp32, so converted values can be held alongside the fp32 values they came from.
+Casting the parameters can reduce storage for some of those activations instead. Confirming
+it would need allocation profiling.
+
+It is a different trade rather than a better default — more of the computation runs at
+reduced precision, so more precision is lost, which is why it is a separate opt-in.
 
 ## Caveats — read before switching it on
 
@@ -75,39 +71,28 @@ per cell). Up to 20 replans, 5 environment steps per executed replan, goal horiz
 
 ## Why the gradient planner pays and the search planner does not
 
-Both settings cost success with the gradient planner and neither does with the search planner.
-That asymmetry follows from what each planner does with the numbers:
+Both settings cost success with GD and neither does with CEM. That follows from what each
+does with the numbers:
 
-- **The search planner only needs an ORDERING.** It scores 200 sampled candidates and keeps the
-  best 30, so a rounded score changes the outcome only when the error exceeds the gap between
-  candidates at the elite cut — and swapping two near-identical candidates there moves the next
-  sampling distribution very little. It is **not fully protected**: a changed elite set feeds all
-  ten later rounds. Its unchanged success rate is what says that path is negligible here, not the
-  argument
-- **The gradient planner consumes the gradient itself.** Reduced precision changes the activations
-  the gradient is formed through, so it perturbs the *descent direction*, not just a comparison —
-  at each of 100 sequential updates
-- **Direction is what matters, not scale.** Adam normalises by its own moment estimates, so a
-  uniformly rescaled gradient costs little. What it cannot absorb is a gradient pointing somewhere
-  slightly different
-- **Where the precision actually goes**, since "bf16 has fewer mantissa bits" is too loose an
-  answer: bf16 keeps fp32's exponent range and its *relative* precision is roughly constant, so
-  small gradient components are not preferentially lost. The damage comes from gradients formed
-  through already-rounded activations and weights, from subtractive cancellation destroying signal
-  where two close values are differenced, and from small updates being added to much larger values
-- **Why the full cast costs more than autocast**: more of the path the gradient flows through is
-  rounded. Autocast converts a chosen set of operations and keeps the rest in fp32; casting the
-  parameters rounds the weights too. Whether normalisation layers specifically are implicated is
-  **not claimed** — that would need kernel-level verification, which has not been done
-- **What is NOT the cause**: the optimised action tensor stays an fp32 leaf, so Adam's moments
-  and the parameter update run in fp32 and only a differentiable bf16 copy enters the rollout.
-  Optimiser state in bf16 would be the usual suspect and is ruled out by the implementation
-- **Not a sign of a broken implementation**: drops of this size are what a 25-step nonlinear
-  rollout optimised for 100 steps at this learning rate would be expected to show
+- **CEM only needs an ordering.** It scores 200 candidates and keeps the best 30, so a
+  rounded score changes the outcome only when the error exceeds the gap at the elite cut.
+  Swapping two near-identical candidates there barely moves the next sampling distribution
+- **GD consumes the gradient itself.** Reduced precision changes the activations the gradient
+  is formed through, so it shifts the *descent direction* rather than a comparison — at each
+  of 100 sequential updates
+- **Direction matters, not scale.** Adam normalises by its own moment estimates, so a
+  uniformly rescaled gradient costs little; a slightly rotated one does not
+- **Where the precision goes.** bf16 keeps fp32's exponent range and its relative precision is
+  roughly constant, so small gradient components are not preferentially lost. The damage comes
+  from gradients formed through already-rounded activations and weights, from cancellation
+  where two close values are differenced, and from small updates added to much larger values
+- **Why the full cast costs more.** Casting the parameters rounds more of the path the
+  gradient flows through than autocast, which leaves a chosen set of operations in fp32
+- **Not the optimiser.** The action tensor stays an fp32 leaf, so Adam's moments and the
+  update run in fp32 and only a bf16 copy enters the rollout
 
-A cheap check that would confirm this rather than argue it, not yet run: score identical action
-sequences in every mode and record the gradient's cosine similarity and norm ratio against fp32,
-alongside the search planner's rank correlation and top-30 overlap on identical candidates.
+Drops of this size are what a 25-step nonlinear rollout optimised for 100 steps at this
+learning rate would be expected to show.
 
 ## Limits
 
