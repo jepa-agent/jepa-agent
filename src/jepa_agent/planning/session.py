@@ -30,7 +30,7 @@ from omegaconf import DictConfig, OmegaConf
 from jepa_agent.agents.action_space import ActionSpaceSpec
 from jepa_agent.agents.adajepa import AdaJEPAAdaptation
 from jepa_agent.agents.base import ObsGoal
-from jepa_agent.agents.episode import BatchEpisode, run_episode
+from jepa_agent.agents.episode import BatchEpisode, SuccessCheck, run_episode
 from jepa_agent.agents.planning_agent import PlannerAgent
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.traj_dataset import TrajDataset
@@ -146,6 +146,9 @@ class PlanningSession:
 
         self.log_filename = "logs.json"  # per-step and final eval logs are dumped here
         self.max_replans = int(self.cfg["max_replans"])
+        # where in an executed block success counts: its end state (the DINO-WM
+        # protocol, default) or any env step of it (jepa_agent.agents.episode)
+        self.success_check = SuccessCheck(self.cfg.get("success_check", SuccessCheck.BLOCK_END))
 
         # Planner horizon config is in env steps; the model plans at the
         # frameskip stride, so divide it down (exactly) before instantiation.
@@ -227,9 +230,9 @@ class PlanningSession:
             self.adaptation.restore()
         self._write_reports(records, action_len)
 
-        # One source of truth: the episodes' ledgers — sticky per-env-step
-        # verdicts and the metrics recorded at the reach step, never a
-        # re-execution of the actions.
+        # One source of truth: the episodes' ledgers — sticky verdicts under
+        # the configured success_check and the metrics recorded at the reach
+        # step, never a re-execution of the actions.
         logs = {f"final_eval/{k}": v for k, v in self._final_report(episodes).items()}
         # TODO(#31): log once — make the logs.json sink a RunLogger and fan out.
         self.wandb_run.log(logs)
@@ -295,6 +298,7 @@ class PlanningSession:
             tasks=self.tasks,
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
+            success_check=self.success_check,
         )
 
     def _run_sample(self, index: int, warm_start: torch.Tensor | None) -> BatchEpisode:
@@ -322,6 +326,7 @@ class PlanningSession:
                 tasks=self.tasks[index : index + 1],
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,
+                success_check=self.success_check,
             )
         finally:
             self.planner.logging_suffix = ""

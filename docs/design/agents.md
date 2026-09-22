@@ -39,7 +39,8 @@ def run_episode(agent, env, obs_0, goal, action_spec, *, budget) -> BatchEpisode
 This loop is the whole system. `act` decides for the episodes still running;
 `step` executes — scattering those decisions into the lockstep batch with the
 env no-op for finished episodes, converting currency, stepping the env,
-scoring every state with the env's `evaluate`, and recording, atomically, so stepping without recording is impossible and a
+scoring every state with the env's `evaluate`, counting success where the protocol's `success_check` says (the
+block's end state by default, as DINO-WM judges), and recording, atomically, so stepping without recording is impossible and a
 finished row can never receive a planned action; `adapt` learns from the
 resulting transition. Planning cost is therefore proportional to the number
 of live episodes per replan rather than `max_replans × B`
@@ -66,8 +67,9 @@ must agree exactly).
 3. **Privilege stays behind the episode.** The env restores the world
    (`reset`), advances it (`step` returns frames and states), and judges one
    state under one task (`evaluate(state, task)`, pure). The episode holds the
-   tasks and is the seam: it scores every state of a block with `evaluate` and
-   hands the agent only frames and per-env-step `success` verdicts. States and
+   tasks and is the seam: it scores every state of a block with `evaluate`,
+   counts success under its `success_check`, and hands the agent only frames
+   and the per-env-step `success` verdicts as evaluated. States and
    tasks never reach the agent; metrics are recorded in the episode's ledger.
 4. **Goals are format-open, at both seams.** Agent-side, `Goal` variants
    are frozen dataclasses (`ObsGoal`, `TextGoal`, ...) and an agent raises
@@ -116,8 +118,13 @@ scatters only the live episodes' actions — so there is no separate masking hel
 ## The episode (`agents/episode.py`)
 
 ```python
+class SuccessCheck(StrEnum):            # where in an executed block success counts
+    BLOCK_END = "block_end"             #   the state the block ends in (DINO-WM; default)
+    EVERY_ENV_STEP = "every_env_step"   #   any env step of the block (first crossing, exact reach step)
+
 class BatchEpisode:                     # the episode in progress: env + action_spec + budget + ledger
     env, action_spec, tasks                    # the reset env, the currency converter, one task per episode
+    success_check: SuccessCheck         # the protocol's notion of reached (a plan-config key)
     budget_replans, budget_fs_actions, budget_env_steps
     actions: Tensor                     # (B, budget_fs_actions, action_dim),
                                         #   preallocated, cursor-written per replan —
@@ -137,11 +144,11 @@ class BatchEpisode:                     # the episode in progress: env + action_
     last_obs: ObsDict                   # (B, 1, ...) view: the latest frame
     env_frames: ObsDict                 # (B, num_env_steps + 1, ...) view of frames
     done: np.ndarray                    # (B,) STICKY success — the episode ORs the
-                                        #   env's instantaneous verdicts
+                                        #   verdicts success_check counts
     fs_actions_to_success: np.ndarray   # (B,) fs actions until first success, attributed
                                         #   to the reach block's end (np.inf if never)
     env_steps_to_success: np.ndarray    # (B,) the exact first-reach env step —
-                                        #   plots stop here
+                                        #   plots stop here (a block end under BLOCK_END)
     num_replans, num_fs_actions, num_env_steps
     logs: list[dict]                    # one dict per replan (incl. t_act_s, n_active)
     replans_left, any_active: bool      # budget left / some episode not done
@@ -172,13 +179,16 @@ class EpisodeView:                      # what act() receives: the read surface 
   when it will write videos or latent dumps).
 - Batches run in lockstep: finished episodes keep executing the env no-op —
   never planned for, since `step` scatters only the live episodes' actions — and
-  a reach mid-block still executes its block in full. Success is sticky in
-  the episode; metrics attribute it to the reach block's end
-  (`fs_actions_to_success`, comparable across protocols) while plots and
-  videos stop at the exact reach step (`env_steps_to_success`), so
-  post-success drift appears in no number and no frame. A reach-*and-stay*
-  notion of success would be a new `evaluate` criterion; the loop stays
-  the same.
+  a block always executes in full. `success_check` says where in it success
+  counts: `block_end` (default) judges the state the executed actions end
+  in — the DINO-WM protocol, under which a mid-block crossing the block
+  leaves again is not a success — and `every_env_step` counts the first
+  crossing. Success is sticky in the episode either way; metrics attribute
+  it to the reach block's end (`fs_actions_to_success`, comparable across
+  protocols) while plots and videos stop at the counted reach step
+  (`env_steps_to_success`), so post-success drift appears in no number and
+  no frame. A reach-*and-stay* notion of success would be a new `evaluate`
+  criterion; the loop stays the same.
 - Planning a shrinking batch changes nothing semantically but is not
   bitwise-identical to planning the full batch: GPU kernels pick algorithms
   by shape, so a row planned among 50 and among 6 can differ at float-noise
@@ -310,8 +320,9 @@ class Feedback:                         # one executed block as a transition rec
     obs: ObsDict                        # env-stride, n_taken_fs_actions*frameskip + 1
                                         #   frames incl. the acted-on frame (the episode's
                                         #   own last_obs, prepended)
-    success: np.ndarray                 # (n, T) per-env-step verdicts from env.evaluate —
-                                        #   reach-then-leave counts, and the reach step is exact
+    success: np.ndarray                 # (n, T) per-env-step verdicts from env.evaluate, as
+                                        #   evaluated; what counts as a reach is the episode's
+                                        #   success_check, not the agent's business
     executed: Tensor                    # (n, T_fs, action_dim) what ran, model currency
     episode_idx: ndarray                # (n,) which episodes of the batch this record covers
 ```
