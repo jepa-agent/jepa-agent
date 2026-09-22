@@ -119,6 +119,13 @@ class TDMPC2(WorldModel):
         #: world-model consumer surface: single-frame conditioning
         self.num_hist, self.num_pred = predictor.num_hist, predictor.num_pred
 
+    def train(self, mode: bool = True) -> "TDMPC2":
+        """As the original's ``WorldModel.train``: the target Q ensemble stays in eval
+        mode, so TD targets never see Q dropout."""
+        super().train(mode)
+        self.target_qs.eval()
+        return self
+
     # -- dynamics and heads ----------------------------------------------------
 
     def next(self, z: torch.Tensor, action: torch.Tensor) -> torch.Tensor:

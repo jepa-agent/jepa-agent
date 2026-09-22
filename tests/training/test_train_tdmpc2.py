@@ -225,3 +225,46 @@ def test_policy_update_restores_q_requires_grad(tmp_path, monkeypatch):
     batch = next(iter(trainer.dataloaders["train"]))
     trainer.update(batch)
     assert all(p.requires_grad for p in trainer.model.qs.parameters())
+
+
+class _IndexDataset:
+    """states[t] == t == every pixel of frame t, so a window reveals which frames it read."""
+
+    def __init__(self, n_traj: int = 2, traj_len: int = 12):
+        self.n_traj, self.traj_len = n_traj, traj_len
+        self.action_dim, self.proprio_dim = 2, 1
+
+    def __len__(self):
+        return self.n_traj
+
+    def get_seq_length(self, i):
+        return self.traj_len
+
+    def __getitem__(self, i):
+        t = torch.arange(self.traj_len, dtype=torch.float32)
+        obs = {"visual": t.view(-1, 1, 1, 1).expand(-1, 3, 4, 4).clone(), "proprio": t[:, None]}
+        return obs, torch.zeros(self.traj_len, 2), t[:, None], {}
+
+
+def test_hindsight_reward_t_pairs_action_t_with_the_state_after_it():
+    """reward[t] is the env's verdict on the state *after* action t (frame t+1 of the
+    window) against the sampled goal frame, and the goal frame is the sampled index."""
+    np.random.seed(0)  # noqa: NPY002 -- slicer draws from the global RNG
+    frameskip, horizon = 2, 3
+    dset = HindsightSlicerDataset(
+        _IndexDataset(),
+        horizon=horizon,
+        frameskip=frameskip,
+        reward_fn=lambda states, goal: (states[:, 0] == goal[0]).float(),
+        goal_future_env_steps=4,
+    )
+    assert len(dset) > 0
+    for k in range(len(dset)):
+        _i, start, goal = dset.slices[k]
+        obs, act, goal_obs, reward = dset[k]
+        frames = [start + t * frameskip for t in range(horizon + 1)]
+        assert obs["proprio"][:, 0].tolist() == frames
+        assert goal_obs["proprio"][0, 0].item() == goal
+        expected = torch.tensor([float(frames[t + 1] == goal) for t in range(horizon)])
+        assert torch.equal(reward, expected)
+        assert act.shape == (horizon, 2 * frameskip)
