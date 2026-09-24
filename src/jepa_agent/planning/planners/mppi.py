@@ -100,11 +100,13 @@ class MPPIPlanner(BasePlanner):
         zg = self.wm.encode(trans_obs_g).flatten(2)[:, 0]
         b, horizon, action_dim = z0.shape[0], self.horizon_fs_actions, self.action_dim
         bound = self.wm.action_bound
+        # the model's action units: fs actions / action_scale (1 unless the model rescales)
+        scale = float(getattr(self.wm, "action_scale", 1.0))
 
         mean = torch.zeros(b, horizon, action_dim, device=self.device)
         if warm_start is not None:
             t = min(warm_start.shape[1], horizon)
-            mean[:, :t] = warm_start[:, :t].to(self.device)
+            mean[:, :t] = warm_start[:, :t].to(self.device) / scale
         std = torch.full_like(mean, self.max_std)
 
         # policy-prior trajectories occupy part of the sample budget (the
@@ -149,4 +151,4 @@ class MPPIPlanner(BasePlanner):
                 {f"{self.logging_prefix}/value": elite_values.mean().item(), "step": i + 1}
             )
 
-        return mean.clamp(-bound, bound), np.full(b, np.inf)
+        return mean.clamp(-bound, bound) * scale, np.full(b, np.inf)

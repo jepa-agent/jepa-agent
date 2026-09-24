@@ -221,3 +221,39 @@ def test_session_end_to_end_with_mppi(tmp_path, monkeypatch):
     logs = session.perform_planning()
     assert logs["final_eval/success_rate"] == 1.0
     env.close()
+
+
+def test_plan_returns_fs_actions_when_the_model_rescales():
+    """A model with ``action_scale`` plans in its own units and hands back fs actions:
+    the same seed gives exactly ``scale`` times the plan of an unscaled model."""
+    context = Context(obs=make_obs([[0.0, 0.0]]), actions=torch.zeros(1, 0, 2))
+    goal = ObsGoal(make_obs([[1.0, 0.5]]))
+    warm = torch.rand(1, HORIZON, 2) * 0.5  # fs units; the scaled model sees warm / scale
+    torch.manual_seed(0)
+    plain, _ = make_planner().plan(context, goal, warm_start=warm)
+    scaled_model = LinearValueModel()
+    scaled_model.action_scale = 2.0
+    torch.manual_seed(0)
+    scaled, _ = make_planner(wm=scaled_model).plan(context, goal, warm_start=2.0 * warm)
+    assert torch.allclose(scaled, 2.0 * plain, atol=1e-6)
+
+
+def test_planner_discount_follows_the_checkpoint():
+    """``discount: null`` takes the checkpoint's training discount (0.99 without one);
+    an explicit number wins, and planners without a discount are untouched."""
+    from omegaconf import OmegaConf
+
+    from jepa_agent.planning.runner import fill_planner_discount
+
+    cfg = OmegaConf.create({"discount": None})
+    fill_planner_discount(cfg, {"discount": 0.95})
+    assert cfg.discount == 0.95
+    cfg = OmegaConf.create({"discount": None})
+    fill_planner_discount(cfg, {})
+    assert cfg.discount == 0.99
+    cfg = OmegaConf.create({"discount": 0.97})
+    fill_planner_discount(cfg, {"discount": 0.95})
+    assert cfg.discount == 0.97
+    cfg = OmegaConf.create({"lr": 0.1})
+    fill_planner_discount(cfg, {"discount": 0.95})
+    assert "discount" not in cfg

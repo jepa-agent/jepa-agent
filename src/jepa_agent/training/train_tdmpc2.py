@@ -146,6 +146,25 @@ class HindsightSlicerDataset(Dataset):
 # -- the update -------------------------------------------------------------------
 
 
+def discount_heuristic(
+    num_decisions: int, denom: float = 5.0, low: float = 0.95, high: float = 0.995
+) -> float:
+    """The reference's episode-length heuristic (``tdmpc2.py:_get_discount``):
+    ``clip((L/denom - 1) / (L/denom), low, high)`` for an episode of ``L`` decisions."""
+    frac = max(int(num_decisions), 1) / denom
+    return float(min(max((frac - 1) / frac, low), high))
+
+
+def resolve_discount(setting: Any, episode_env_steps: int, frameskip: int) -> float:
+    """``training.discount``: a number, or ``auto`` for the heuristic over the
+    evaluation budget in frameskip actions (``episode_env_steps // frameskip``)."""
+    if isinstance(setting, str):
+        if setting != "auto":
+            raise ValueError(f"training.discount must be a number or 'auto', got {setting!r}")
+        return discount_heuristic(episode_env_steps // max(frameskip, 1))
+    return float(setting)
+
+
 class RunningScale:
     """EMA of the Q-value spread (5th-95th percentile range), used to
     normalize the policy objective."""
@@ -237,7 +256,10 @@ class TDMPC2Trainer:
                 self.optimizers[name].load_state_dict(state)
 
         self.rho = float(training.rho)
-        self.discount = float(training.discount)
+        self.discount = resolve_discount(
+            training.discount, int(training.get("episode_env_steps", 100)), int(cfg.frameskip)
+        )
+        log.info("Discount: %.4f (training.discount=%s)", self.discount, training.discount)
         self.consistency_coef = float(training.consistency_coef)
         self.reward_coef = float(training.reward_coef)
         self.value_coef = float(training.value_coef)
@@ -335,15 +357,20 @@ class TDMPC2Trainer:
             )
         return loss / zs.shape[1]
 
+    def _model_actions(self, act: torch.Tensor) -> torch.Tensor:
+        """The window's first ``horizon`` fs actions, on device, in model units
+        (divided by the model's ``action_scale``)."""
+        return act.to(self.device)[:, : self.horizon] / self.model.action_scale
+
     def update(self, batch) -> dict[str, float]:
         obs, act, goal_obs, reward = batch
         obs = move_to_device(obs, self.device)
         goal_obs = move_to_device(goal_obs, self.device)
-        act, reward = act.to(self.device), reward.to(self.device)
+        act, reward = self._model_actions(act), reward.to(self.device)
 
         self.optimizers["model"].zero_grad()
         self.optimizers["policy"].zero_grad()
-        loss, zs, z_goal, logs = self._losses(obs, act[:, : self.horizon], goal_obs, reward)
+        loss, zs, z_goal, logs = self._losses(obs, act, goal_obs, reward)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(
             [p for group in self.optimizers["model"].param_groups for p in group["params"]],
@@ -377,6 +404,7 @@ class TDMPC2Trainer:
         meta = {
             "epoch": self.epoch,
             "frameskip": int(self.cfg.frameskip),
+            "discount": self.discount,
             "wandb_run_id": getattr(self.wandb_run, "id", None),
         }
         path = Path(f"checkpoints/model_{self.epoch}.pt")
@@ -409,7 +437,7 @@ class TDMPC2Trainer:
                 with torch.no_grad():
                     _, _, _, logs = self._losses(
                         move_to_device(obs, self.device),
-                        act.to(self.device)[:, : self.horizon],
+                        self._model_actions(act),
                         move_to_device(goal_obs, self.device),
                         reward.to(self.device),
                     )

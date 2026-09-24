@@ -12,8 +12,11 @@ Adaptations for this repo:
 
 - Reward, Q, and the policy condition on a goal latent ``z_g`` — the training
   protocol is goal-conditioned (:mod:`jepa_agent.training.train_tdmpc2`).
-- One latent step = one frameskip action (normalized fs actions; the policy
-  and planner bound actions to ``action_bound`` in normalized units).
+- One latent step = one frameskip action. The model works in its own action
+  units, normalized fs actions divided by ``action_scale``; the policy and planner
+  bound them to ``action_bound``. The training config uses ``action_bound=1``,
+  ``action_scale=3`` (the original's [-1, 1] range); the constructor defaults
+  (3, 1: no rescaling) keep checkpoints that predate ``action_scale`` loading as trained.
 - The model is a :class:`~jepa_agent.models.base.WorldModel` (``encode`` +
   ``encoder.split``, ``rollout``, ``heads`` / ``decode``, ``num_hist``), so
   evaluators and representation probes treat it like any world model. The
@@ -80,6 +83,7 @@ class TDMPC2(WorldModel):
         log_std_min: float = -10.0,
         log_std_max: float = 2.0,
         action_bound: float = 3.0,
+        action_scale: float = 1.0,
         tau: float = 0.01,
     ) -> None:
         # named heads: the decoder probe is the only one, absent unless fitted afterwards
@@ -90,12 +94,19 @@ class TDMPC2(WorldModel):
         self.vmin, self.vmax = vmin, vmax
         self.log_std_min, self.log_std_max = log_std_min, log_std_max
         self.action_bound = action_bound
+        #: model units = normalized fs actions / action_scale. The trainer and MPPI
+        #: convert at their boundaries; ``predict`` / ``rollout`` take raw fs actions
+        #: and convert through ``action_encoder``. With ``action_bound=1`` and
+        #: ``action_scale=3`` the model works in the original's [-1, 1] range.
+        self.action_scale = action_scale
         self.tau = tau
 
         self.encoder = encoder
-        # actions enter the predictor raw, so the action tokenizer is the identity
+        # actions enter the predictor as one token, scaled into model units
         self.predictor = predictor
-        self.action_encoder = IdentityEmbedding(action_dim, modality=Modality.ACTION)
+        self.action_encoder = IdentityEmbedding(
+            action_dim, modality=Modality.ACTION, scale=action_scale
+        )
         # goal-conditioned heads: inputs carry the goal latent z_g
         self.reward_head = mlp(2 * latent_dim + action_dim, mlp_dim, num_bins)
         self.qs = nn.ModuleList(
@@ -130,8 +141,10 @@ class TDMPC2(WorldModel):
 
     def next(self, z: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
         """One flat latent step for the trainer and MPPI: (B, L), (B, action_dim)
-        -> (B, L) — :meth:`predict` on one token of one frame."""
-        return self.predict(z[:, None, None], action[:, None])[:, 0, 0]
+        -> (B, L). ``action`` is in model units (already divided by
+        ``action_scale``), so it goes to the predictor as the action token directly;
+        :meth:`predict` / :meth:`rollout` take raw fs actions instead."""
+        return self.predictor(z[:, None, None], action[:, None, None])[:, 0, 0]
 
     def reward_logits(
         self, z: torch.Tensor, action: torch.Tensor, z_goal: torch.Tensor

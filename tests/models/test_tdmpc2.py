@@ -379,3 +379,16 @@ def test_pi_log_prob_is_the_density_of_the_bounded_action():
         [TanhTransform(), AffineTransform(0.0, model.action_bound)],
     )
     assert torch.allclose(info["log_prob"], dist.log_prob(action), rtol=1e-3, atol=1e-3)
+
+
+def test_action_scale_maps_raw_actions_into_model_units():
+    """``predict``/``rollout`` take raw fs actions and divide by ``action_scale``;
+    ``next`` takes model units, so ``next(z, a / scale)`` equals ``predict`` on ``a``."""
+    torch.manual_seed(0)
+    model = make_model(action_bound=1.0, action_scale=3.0).eval()
+    z = model.encode(make_obs(b=2, t=1)).flatten(2)[:, 0]
+    a = torch.randn(2, ACT) * 3
+    via_predict = model.predict(z[:, None, None], a[:, None])[:, 0, 0]
+    assert torch.allclose(model.next(z, a / 3.0), via_predict, atol=1e-6)
+    assert not torch.allclose(model.next(z, a), via_predict, atol=1e-3)
+    assert model.action_encoder.scale == 3.0

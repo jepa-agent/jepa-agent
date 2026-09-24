@@ -268,3 +268,41 @@ def test_hindsight_reward_t_pairs_action_t_with_the_state_after_it():
         expected = torch.tensor([float(frames[t + 1] == goal) for t in range(horizon)])
         assert torch.equal(reward, expected)
         assert act.shape == (horizon, 2 * frameskip)
+
+
+def test_discount_heuristic_matches_the_original():
+    from jepa_agent.training.train_tdmpc2 import discount_heuristic, resolve_discount
+
+    assert discount_heuristic(20) == 0.95  # 100 env steps at frameskip 5
+    assert discount_heuristic(100) == 0.95  # 100 env steps at frameskip 1
+    assert abs(discount_heuristic(500) - 0.99) < 1e-9
+    assert discount_heuristic(100000) == 0.995
+    assert resolve_discount("auto", 100, 1) == 0.95
+    assert resolve_discount(0.9, 100, 1) == 0.9
+    with pytest.raises(ValueError, match="auto"):
+        resolve_discount("later", 100, 1)
+
+
+def test_trainer_feeds_the_model_scaled_actions(tmp_path, monkeypatch):
+    """With action_scale the losses see fs actions / scale; the checkpoint records the discount."""
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg()
+    cfg.model.action_bound, cfg.model.action_scale = 1.0, 2.0
+    cfg.training.discount = "auto"
+    trainer = TDMPC2Trainer(cfg)
+    assert trainer.discount == 0.95
+    seen = {}
+    original = trainer._losses
+
+    def spy(obs, act, goal_obs, reward):
+        seen["act"] = act.detach().clone()
+        return original(obs, act, goal_obs, reward)
+
+    trainer._losses = spy
+    obs, act, goal_obs, reward = next(iter(trainer.dataloaders["train"]))
+    trainer.update((obs, act, goal_obs, reward))
+    assert torch.allclose(seen["act"], act[:, :HORIZON].to(seen["act"].device) / 2.0)
+    path = trainer.save_ckpt()
+    from jepa_agent.models.checkpoint import load_checkpoint
+
+    assert load_checkpoint(path).meta["discount"] == 0.95
