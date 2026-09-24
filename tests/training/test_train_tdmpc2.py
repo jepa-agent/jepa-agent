@@ -298,7 +298,7 @@ def test_trainer_feeds_the_model_scaled_actions(tmp_path, monkeypatch):
         seen["act"] = act.detach().clone()
         return original(obs, act, goal_obs, reward)
 
-    trainer._losses = spy
+    monkeypatch.setattr(trainer, "_losses", spy)
     obs, act, goal_obs, reward = next(iter(trainer.dataloaders["train"]))
     trainer.update((obs, act, goal_obs, reward))
     assert torch.allclose(seen["act"], act[:, :HORIZON].to(seen["act"].device) / 2.0)

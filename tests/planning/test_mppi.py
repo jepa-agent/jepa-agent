@@ -39,6 +39,7 @@ class LinearValueModel(WorldModel):
     distances — so MPPI's value estimates are ground truth."""
 
     action_bound = 1.0
+    action_scale = 1.0
 
     def __init__(self):
         super().__init__()
