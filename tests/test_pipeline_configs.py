@@ -90,7 +90,7 @@ def test_train_tdmpc2_root_composes():
     assert cfg.frameskip == 5
     assert cfg.model.latent_dim == 512
     assert cfg.model.encoder._target_ == "jepa_agent.models.tdmpc2.TDMPC2Encoder"
-    assert cfg.model.encoder.trunk._target_ == "jepa_agent.models.tdmpc2.ConvTrunk"
+    assert cfg.model.encoder.trunk._target_ == "jepa_agent.models.tdmpc2.Conv512Trunk"
     assert cfg.model.predictor._target_ == "jepa_agent.models.predictors.MLPPredictor"
     assert cfg.model.predictor.out_act.dim == 8
     assert cfg.training.horizon == 3

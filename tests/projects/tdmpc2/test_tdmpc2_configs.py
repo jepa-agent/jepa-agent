@@ -16,7 +16,8 @@ def make_cfg(name, overrides=()):
 
 def test_train_config_composes():
     cfg = make_cfg("train")
-    assert cfg.model.encoder.trunk._target_.endswith("ConvTrunk")
+    assert cfg.model.encoder.trunk._target_.endswith("Conv512Trunk")
+    assert cfg.model.encoder.direct is True
     assert cfg.model.predictor._target_.endswith("MLPPredictor")
     assert cfg.training.reward == "sparse"
     assert cfg.wandb.project == "tdmpc2"
