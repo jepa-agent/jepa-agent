@@ -407,7 +407,8 @@ def test_direct_encoder_applies_simnorm_without_projection():
     from jepa_agent.models.tdmpc2 import Conv512Trunk, ConvTrunk, TDMPC2Encoder
 
     enc = TDMPC2Encoder(512, Conv512Trunk(image_size=224), direct=True)
-    assert not any(isinstance(m, (torch.nn.Linear, torch.nn.LayerNorm)) for m in enc.project.modules())
+    normalized = (torch.nn.Linear, torch.nn.LayerNorm)
+    assert not any(isinstance(m, normalized) for m in enc.project.modules())
     z = enc({"visual": torch.rand(2, 2, 3, 224, 224) * 2 - 1})
     assert z.shape == (2, 2, 1, 512)
     groups = z.reshape(2, 2, 1, -1, 8)

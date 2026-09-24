@@ -176,7 +176,9 @@ class TDMPC2Encoder(Encoder):
         width = int(trunk.num_tokens) * int(trunk.emb_dim)
         if direct:
             if width != latent_dim:
-                raise ValueError(f"direct=True needs a trunk with {latent_dim} features, got {width}")
+                raise ValueError(
+                    f"direct=True needs a trunk with {latent_dim} features, got {width}"
+                )
             self.project = nn.Sequential(SimNorm(simnorm_dim))
         else:
             self.project = nn.Sequential(
