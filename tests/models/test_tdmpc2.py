@@ -392,3 +392,25 @@ def test_action_scale_maps_raw_actions_into_model_units():
     assert torch.allclose(model.next(z, a / 3.0), via_predict, atol=1e-6)
     assert not torch.allclose(model.next(z, a), via_predict, atol=1e-3)
     assert model.action_encoder.scale == 3.0
+
+
+def test_conv512_trunk_flattens_224px_to_512_features():
+    from jepa_agent.models.tdmpc2 import Conv512Trunk
+
+    trunk = Conv512Trunk(image_size=224)
+    assert trunk.emb_dim == 512
+    out = trunk(torch.rand(2, 3, 3, 224, 224) * 2 - 1)
+    assert out.shape == (2, 3, 1, 512)
+
+
+def test_direct_encoder_applies_simnorm_without_projection():
+    from jepa_agent.models.tdmpc2 import Conv512Trunk, ConvTrunk, TDMPC2Encoder
+
+    enc = TDMPC2Encoder(512, Conv512Trunk(image_size=224), direct=True)
+    assert not any(isinstance(m, (torch.nn.Linear, torch.nn.LayerNorm)) for m in enc.project.modules())
+    z = enc({"visual": torch.rand(2, 2, 3, 224, 224) * 2 - 1})
+    assert z.shape == (2, 2, 1, 512)
+    groups = z.reshape(2, 2, 1, -1, 8)
+    assert torch.allclose(groups.sum(-1), torch.ones_like(groups.sum(-1)), atol=1e-5)
+    with pytest.raises(ValueError, match="direct=True needs a trunk with 512 features"):
+        TDMPC2Encoder(512, ConvTrunk(image_size=224), direct=True)

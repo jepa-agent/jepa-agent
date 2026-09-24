@@ -12,17 +12,21 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   offline and goal-conditioned on the same trajectory datasets as the JEPA
   world models and evaluated under the same goal protocol
   (`projects/tdmpc2/README.md`). `jepa_agent.models.tdmpc2`: SimNorm latent;
-  `TDMPC2Encoder` over a swappable visual trunk (`ConvTrunk`, the original conv
-  stack with its always-on shift augmentation, or a JEPA recipe such as the
-  split `ProjectedDinoV2Encoder`); goal-conditioned reward / Q-ensemble /
+  `TDMPC2Encoder` over a swappable visual trunk (`Conv512Trunk`, the default:
+  the original's pixel path at 224 px, SimNorm directly on 512 conv features
+  with the always-on shift augmentation; `ConvTrunk` with a two-layer
+  projection; or a JEPA recipe such as the split `ProjectedDinoV2Encoder`); goal-conditioned reward / Q-ensemble /
   policy heads with symlog two-hot regression and EMA target Qs; dynamics is
   the shared `MLPPredictor` over raw actions, so the GD/CEM planners can drive
   it too. `training/train_tdmpc2.py` (root config `train_tdmpc2`):
   hindsight-relabeled horizon windows with rewards from `env.evaluate` or a
-  shaped state distance, the full TD-MPC2 update. `planner=mppi`
+  shaped state distance, the full TD-MPC2 update, in the original's
+  [-1, 1] action range (`action_scale`) with its episode-length discount
+  heuristic (`training.discount: auto`). `planner=mppi`
   (`planning/planners/mppi.py`): the TD-MPC2 planning loop behind
-  `BasePlanner`, horizon in env steps. Config groups `tdmpc2/encoder`
-  (`conv`, `dino`) and `tdmpc2/predictor` (`mlp`); `projects/tdmpc2`
+  `BasePlanner`, horizon in env steps, discounting with the checkpoint's
+  training discount. Config groups `tdmpc2/encoder`
+  (`conv512`, `conv`, `dino`) and `tdmpc2/predictor` (`mlp`); `projects/tdmpc2`
   entry points (`train.py`, `plan.py`, `train_decoder.py`).
 - `WorldModel` (`models/base.py`): the composition every family shares —
   `encoder`, `action_encoder`, `predictor`, `heads` — with `encode`,

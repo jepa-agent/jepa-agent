@@ -31,7 +31,10 @@ The latent is simplicial-normalized (`SimNorm`: softmax over groups of
 discrete regression over symlog-spaced bins (`two_hot` / `expected_value` /
 `soft_ce`). Reward, Q, and the policy condition on a goal latent `z_g` from
 the same encoder; the dynamics are goal-free. One latent step = one
-frameskip action, in normalized units bounded by `action_bound`.
+frameskip action. The model works in the original's [-1, 1] action range:
+normalized fs actions are divided by `action_scale` (3) on the way in and
+multiplied back on the way out, and the policy and planner bound them to
+`action_bound` (1).
 
 `build_tdmpc2(config, action_dim, proprio_dim)` derives every dependent
 quantity and injects it into the components — the encoder receives
@@ -63,23 +66,29 @@ Every public name is re-exported from the package, so import paths and hydra
 `(b, t, ...)` -> `(b, t, 1, latent_dim)`, so `emb_dim = latent_dim`,
 `num_tokens = 1`, and the shared head factory and `split` treat the latent like
 any other. It reads pixels only (`obs[Modality.VISUAL]`, as the dataset
-transform yields them), runs them through a visual `trunk`, flattens the
-trunk's tokens, and projects them through two `NormedLinear` layers to the
-SimNorm latent — the original design's encoder tail. The dynamics, value heads,
+transform yields them), runs them through a visual `trunk` and flattens the
+trunk's tokens. With `direct: true` (the default `conv512`) SimNorm applies to
+the flattened features themselves, as the original's pixel encoder does; other
+trunks are projected through two `NormedLinear` layers to the SimNorm latent. The dynamics, value heads,
 trainer, and MPPI consume it flattened: `encode(obs).flatten(2)` ->
 `(B, T, latent_dim)`.
 
 The trunk is the swappable part, any visual `Encoder`:
 
-- `conv` (default, `ConvTrunk`) — the original design: shallow conv stack with
-  random-shift augmentation (always on, as in the original), one flat token per frame.
+- `conv512` (default, `Conv512Trunk`) — the original's pixel path at 224 px: five
+  stride-2 convs that flatten a frame to exactly 512 features, SimNorm applied
+  directly (no projection, no LayerNorm), random-shift augmentation always on.
+  Offline, a normalized projection between the conv features and SimNorm can
+  collapse to a constant latent; this design has none.
+- `conv` (`ConvTrunk`) — the original's four-conv stack at 224 px (18432
+  features), projected by the two-layer tail.
 - `dino` — the JEPA arms' `dino_channel` stack (frozen DINOv2-S/14 + trainable
   `ChannelProjector` on the 196px grid), so both families see identical visual
   features. No shift augmentation: a pixel shift under a frozen backbone
   changes tokens nonlinearly.
 
 ```bash
-python projects/tdmpc2/train.py                                   # conv
+python projects/tdmpc2/train.py                                   # conv512
 python projects/tdmpc2/train.py tdmpc2/encoder@model.encoder=dino # frozen DINO
 ```
 
@@ -120,7 +129,9 @@ The update is the TD-MPC2 objective with temporal weighting `rho^t`: latent
 consistency (predicted vs. encoded next latents, targets detached), reward
 and TD-value soft cross-entropy (targets bootstrap through the EMA target
 ensemble: `r + γ · min of two target Qs at π(z')`), and a separate policy
-step maximizing scale-normalized Q with an entropy bonus. Windows never
+step maximizing scale-normalized Q with an entropy bonus. γ follows the
+original's episode-length heuristic (`training.discount: auto`, 0.95 for the
+100-step evaluation budget) and is recorded in the checkpoint. Windows never
 cross episode ends; there are no terminal flags, so TD targets always
 bootstrap.
 
@@ -130,7 +141,8 @@ MPPI behind `BasePlanner`: Gaussian samples around a running mean
 plus `num_pi_trajs` policy-prior rollouts, scored by the imagined return
 (discounted predicted rewards + terminal Q under the prior), mean/std refit
 to softmax-weighted elites over `iterations`. The planner returns the
-elite-weighted mean sequence and warm-starts from the agent's memo. Unlike
+elite-weighted mean sequence and warm-starts from the agent's memo. It
+discounts with the checkpoint's training discount unless `planner.discount` is set. Unlike
 GD/CEM it needs no goal-image objective — the reward and value heads carry
 the goal.
 

@@ -8,7 +8,7 @@ defaults:
   - /config
   - /env: pusht
   - /dataset: pusht
-  - /tdmpc2/encoder@model.encoder: conv
+  - /tdmpc2/encoder@model.encoder: conv512
   - /tdmpc2/predictor@model.predictor: mlp
   - _self_
 
