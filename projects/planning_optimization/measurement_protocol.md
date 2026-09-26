@@ -78,12 +78,16 @@ every host sampled more than once stayed within 3%.
 
 | | speed and memory | objective and per-round cost |
 | --- | --- | --- |
-| branches | the arm branches | one instrumented branch per arm |
+| branches | the arm branches | one instrumented branch per arm, **not published** |
 | seeds | 3 | 1 |
 | control | yes | none |
 | status | the measurement | descriptive diagnostic |
 
 - **why split**: the round timer measures inside the region a speed comparison measures; the launcher refuses the two modes together
+- **the instrumented code is not on the remote**: it is two commits taken from a local
+  measurement branch plus one hand-applied call site, so the objective and per-round
+  columns are **not reproducible from this branch**. They are reported as descriptive
+  diagnostics for that reason as much as for the single seed
 - **hard rule**: no timing figure may be sourced from the instrumented pass. It corroborates the speed numbers and cannot revise them
 
 ## What these numbers are not
