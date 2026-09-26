@@ -119,6 +119,18 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   of repeating the pixels and re-encoding them for every candidate -- removing
   `opt_steps x n_evals` encoder passes per plan. The single-step-prediction
   guard still runs before any encoding.
+- **Success is judged at the end of each executed block by default** — the
+  DINO-WM protocol. The episode used to OR the env's verdict at every env
+  step of a block, so a trajectory that crossed the goal region mid-block
+  and left it again counted as a success. `BatchEpisode` / `run_episode`
+  take `success_check` (`jepa_agent.agents.episode.SuccessCheck`), and the
+  plan config has the key next to `max_replans`: `block_end` (default)
+  counts only the state the executed actions end in; `every_env_step`
+  keeps the old rule. `evaluate` still runs on every state, so the per-step
+  metrics and `Feedback.success` are unchanged; only what `done` counts (and
+  so `success_rate` and the reach steps) moves. Success rates of runs with
+  frameskip > 1 or `n_taken_env_steps` > 1 are not comparable across the
+  two settings.
 - Adding `envs-metaworld` pins `mujoco` to 3.3.0 (metaworld's cap; still ≥3.2, in-spec
   for `envs-maze`/`envs-maniskill`).
 - The cluster launch template (`scripts/torch/env.example.sh`) and
