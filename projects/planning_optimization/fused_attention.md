@@ -12,23 +12,74 @@ measured.
 
 Seeds 100/101/102, 50 episodes each (150 pooled per cell). **All cells below run
 at full precision (fp32)**, which is what this change is measured at throughout.
-`MPC` allows up to 20 replans with 5 env steps per executed replan; `plan-once`
+`closed loop` allows up to 20 replans with 5 env steps per executed replan; `open loop`
 is 1 replan, 25 steps.
 
 | Cell | Success `main` → this | Per seed | s / episode-replan | Peak memory |
 |---|---|---|---|---|
-| MPC, CEM | 0.920 → 0.920 (+0.000) | 0.92/0.96/0.88, identical | 23.29 → 15.90 (**−31.7%**) | 13.2 → 4.0 GB (**−69.3%**) |
-| MPC, GD | 0.733 → 0.733 (+0.000) | 0.78/0.70/0.72 → 0.80/0.68/0.72 | 2.88 → 1.91 (**−33.6%**) | 44.1 → 20.9 GB (**−52.6%**) |
-| Plan-once, CEM | 0.700 → 0.700 (+0.000) | 0.68/0.64/0.78, identical | 23.30 → 15.94 (**−31.6%**) | 13.2 → 4.0 GB (**−69.4%**) |
-| Plan-once, GD | 0.533 → 0.533 (+0.000) | 0.58/0.48/0.54, identical | 2.85 → 1.88 (**−33.9%**) | 44.1 → 20.9 GB (**−52.6%**) |
+| closed loop, CEM | 0.920 → 0.920 (+0.000) | 0.92/0.96/0.88, identical | 23.29 → 15.90 (**−31.7%**) | 13.2 → 4.0 GB (**−69.3%**) |
+| closed loop, GD | 0.733 → 0.733 (+0.000) | 0.78/0.70/0.72 → 0.80/0.68/0.72 | 2.88 → 1.91 (**−33.6%**) | 44.1 → 20.9 GB (**−52.6%**) |
+| open loop, CEM | 0.700 → 0.700 (+0.000) | 0.68/0.64/0.78, identical | 23.30 → 15.94 (**−31.6%**) | 13.2 → 4.0 GB (**−69.4%**) |
+| open loop, GD | 0.533 → 0.533 (+0.000) | 0.58/0.48/0.54, identical | 2.85 → 1.88 (**−33.9%**) | 44.1 → 20.9 GB (**−52.6%**) |
 
 - **memory is the bigger prize**: GD's peak drops 44.1 → 20.9 GB, freeing ~23 GB;
   CEM's 13.2 → 4.0 GB. Both arms already fit the 80 GB card, so nothing was
   failing — what changes is headroom for more candidates, or a smaller card
-- **MPC/GD is the only cell whose per-seed success differs** (0.78/0.70/0.72 →
+- **closed loop + GD is the only cell whose per-seed success differs** (0.78/0.70/0.72 →
   0.80/0.68/0.72), moving in both directions and pooling to the same rate. The
   other three match seed for seed
 - **the saving holds without re-planning**, so it is not an artefact of the loop
+
+![fused attention, patch encoder](assets/patch_sdpa.png)
+
+*The table above, plotted: seconds per episode-replan on a log scale, peak memory, and
+mean success rate with the three individual seeds as dots. Patch encoder, `main` against
+fused attention. The success panel is descriptive; three seeds do not
+support reading a few points as a result.*
+
+## The same change on the pooled encoder
+
+Second model, 1 token per frame against 196. Protocol, floor and caveats:
+`measurement_protocol.md`. 3 seeds, A100, cold-inclusive.
+
+![fused attention against baseline](assets/pooled_sdpa.png)
+
+*The table above, plotted: seconds per episode planned on a log scale, peak memory,
+and mean success rate, baseline against fused attention, for all four cells. Dots on the
+success panel are the three individual seeds: that panel is descriptive, and the
+design does not support reading a few points of difference as a result. 3 seeds, A100.*
+
+| cell | s/episode off → on | speed | worst pair | threshold (2x) | verdict |
+| --- | --- | --- | --- | --- | --- |
+| closed loop, CEM | 1.3063 → 1.3384 | 0.98x | 0.26% | 0.52% | outside the floor |
+| open loop, CEM | 1.3387 → 1.3485 | 0.99x | 0.61% | 1.22% | marginal |
+| closed loop, GD | 0.1664 → **0.1269** | **1.31x** | 3.00% | 6.00% | outside the floor |
+| open loop, GD | 0.1282 → **0.1058** | **1.21x** | 9.95% | 19.9% | marginal |
+
+Peak memory 1.070 GB unchanged in the CEM cells, 0.509 GB in the GD cells.
+Success unchanged except closed loop + GD, 0.567 → 0.553.
+
+- **CEM**: a small slowdown, not a null. closed loop + CEM is 2.4% slower, outside its 0.52%
+  threshold; open loop + CEM at 0.73% is marginal
+- **GD**: closed loop is faster by a margin outside its floor; open loop at 1.21x is
+  marginal, its effect straddling the threshold depending on ratio orientation. Still the
+  clearest split by planner in the pooled grid, and one the patch measurements did not show
+- **token count as context, not cause**: this predictor attends over 3 tokens against 588 on the patch encoder, which is consistent with the CEM result and does not account for the GD one. Both planners see the same 3 tokens. Neither result is explained here
+- **a tight floor licenses a small claim**: closed loop + CEM clears its 0.52% threshold (2x the 0.26% worst pair) on a 2.4% effect; open loop + CEM at 0.73% clears its 0.61% worst pair but not the 1.22% threshold, so it is marginal
+
+### Corroboration from the instrumented pass
+
+A separate untimed run on an instrumented branch measured the per-round cost. It is
+single-seed and uncontrolled, so it corroborates the table above and cannot revise it.
+These values are descriptive: do not use them to compare changes or to revise the
+controlled timing result.
+
+| cell | timed grid, 3 seeds | instrumented pass, 1 seed |
+| --- | --- | --- |
+| closed loop, CEM | 0.98x | 0.98x |
+| closed loop, GD | 1.31x | 1.17x |
+| open loop, CEM | 0.99x | 1.00x |
+| open loop, GD | 1.21x | 1.40x |
 
 ## Which kernel runs
 
@@ -55,16 +106,16 @@ Distinct from the planning figures below, and easy to confuse with them.
 
 Relative difference in mean final `state_dist` versus `main`:
 
-| Planner | How it uses the model | Plan-once | MPC |
+| Planner | How it uses the model | open loop | closed loop |
 |---|---|---|---|
 | CEM | forward only | 1.5e-08 | 1.7e-09 |
 | GD | differentiates through it | **5.3e-03** | **2.9e-02** |
 
-- **CEM**: the mean agrees to six decimal places (37.905530 plan-once, 87.306023
-  MPC). Close, not identical — the relative difference is small but nonzero.
+- **CEM**: the mean agrees to six decimal places (37.905530 open loop, 87.306023
+  closed loop). Close, not identical — the relative difference is small but nonzero.
   **These figures are seed 100 alone**; the metrics table further down reports
   three-seed means, which is why its numbers differ
-- **GD**: differs in the first decimal, and the gap grows ~5x under MPC, which
+- **GD**: differs in the first decimal, and the gap grows ~5x under closed loop, which
   allows up to twenty replans rather than one
 - **likely reason, untested**: CEM only runs the model forward and a difference
   this small did not reorder its candidate ranking in these runs; GD
@@ -73,8 +124,8 @@ Relative difference in mean final `state_dist` versus `main`:
   propagating into the gradients is **not tested**. Separating them requires a
   controlled forward/backward comparison at fixed inputs; a shortened planner run
   would not do it, because a different forward changes the backward's inputs
-- **pooled GD success did not worsen** (0.733 → 0.733 MPC, 0.533 → 0.533
-  plan-once), but per seed it moves both ways under MPC. This is about agreement,
+- **pooled GD success did not worsen** (0.733 → 0.733 closed loop, 0.533 → 0.533
+  open loop), but per seed it moves both ways under closed loop. This is about agreement,
   not about planning quality
 
 ## Other metrics logged
@@ -83,14 +134,14 @@ Three-seed means. Lower `state_dist` is better.
 
 | Cell | mean final `state_dist` | s / opt round | final planning loss | peak reserved |
 |---|---|---|---|---|
-| MPC, CEM | 78.68 → 78.68 | 44.99 → 30.71 | 0.084 → 0.084 | 13.79 → 4.46 GB |
-| MPC, GD | 50.86 → 52.68 | 0.707 → 0.467 | 1.218 → 1.239 | 46.57 → 21.33 GB |
-| Plan-once, CEM | 42.71 → 42.71 | 116.5 → 79.7 | 0.170 → 0.170 | 13.79 → 4.46 GB |
-| Plan-once, GD | 47.10 → 47.24 | 1.423 → 0.940 | 13.053 → 12.883 | 46.57 → 21.32 GB |
+| closed loop, CEM | 78.68 → 78.68 | 44.99 → 30.71 | 0.084 → 0.084 | 13.79 → 4.46 GB |
+| closed loop, GD | 50.86 → 52.68 | 0.707 → 0.467 | 1.218 → 1.239 | 46.57 → 21.33 GB |
+| open loop, CEM | 42.71 → 42.71 | 116.5 → 79.7 | 0.170 → 0.170 | 13.79 → 4.46 GB |
+| open loop, GD | 47.10 → 47.24 | 1.423 → 0.940 | 13.053 → 12.883 | 46.57 → 21.32 GB |
 
 - **CEM matches to the precision shown** on every quality metric — the table is
   rounded, so this is agreement at that resolution, not exactness; GD moves slightly in both
-  directions (`state_dist` worse, final loss better at plan-once), consistent
+  directions (`state_dist` worse, final loss better at open loop), consistent
   with the numerical divergence above rather than a quality trend
 - **reserved memory falls as far as allocated does**, so the saving is real and
   not an allocator artefact
@@ -113,10 +164,10 @@ spread below mixes workload variation with timing noise. It is not repeatability
 
 | Cell | `main` per seed | this branch per seed | CoV | delta |
 |---|---|---|---|---|
-| MPC, CEM | 23.298/23.268/23.299 | 15.901/15.896/15.895 | 0.1% / 0.0% | −31.7% |
-| MPC, GD | 2.882/2.874/2.870 | 1.907/1.917/1.901 | 0.2% / 0.4% | −33.6% |
-| Plan-once, CEM | 23.313/23.295/23.292 | 15.909/15.909/15.988 | 0.0% / 0.3% | −31.6% |
-| Plan-once, GD | 2.835/2.853/2.849 | 1.867/1.886/1.887 | 0.3% / 0.6% | −33.9% |
+| closed loop, CEM | 23.298/23.268/23.299 | 15.901/15.896/15.895 | 0.1% / 0.0% | −31.7% |
+| closed loop, GD | 2.882/2.874/2.870 | 1.907/1.917/1.901 | 0.2% / 0.4% | −33.6% |
+| open loop, CEM | 23.313/23.295/23.292 | 15.909/15.909/15.988 | 0.0% / 0.3% | −31.6% |
+| open loop, GD | 2.835/2.853/2.849 | 1.867/1.886/1.887 | 0.3% / 0.6% | −33.9% |
 
 - **the effect dwarfs both quantities**: ~32% against the 0.089% largest observed
   re-run difference and at most 0.6% cross-seed spread. Even allowing that both
@@ -141,7 +192,7 @@ spread below mixes workload variation with timing noise. It is not repeatability
   kernel output. Exact speed attribution would
   need matching `n_active` trajectories, or timings conditioned on batch size
 - **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in
-  every MPC cell and 85–94% in plan-once. The excluded remainder is recorded as
+  every closed loop cell and 85–94% in open loop. The excluded remainder is recorded as
   `env_and_other_s`
 - **caveat**: `time.perf_counter()` does not synchronise the GPU, so CUDA work
   launched inside `agent.act` can land outside the timed region. A synchronised
@@ -150,7 +201,7 @@ spread below mixes workload variation with timing noise. It is not repeatability
 ## Reference values, and what they are not
 
 - the ± figures come from an **unpaired** two-proportion formula (1.96 SE at n=150):
-  0.061 MPC/CEM, 0.100 MPC/GD, 0.104 and 0.113 plan-once
+  0.061 closed loop + CEM, 0.100 closed loop + GD, 0.104 and 0.113 open loop
 - the **formula** was fixed before the results; its **values** depend on the observed
   baseline rate, so they were not knowable in advance
 - the comparison is structurally **paired** — a seed gives both arms the same
@@ -166,8 +217,8 @@ spread below mixes workload variation with timing noise. It is not repeatability
 | Env / data | PushT, dataset goals |
 | Episodes, seeds | 50 per seed; seeds 100, 101, 102 (150 pooled per cell) |
 | Goal horizon | 25 |
-| MPC | `plan_mpc`, up to 20 replans, 5 env steps per executed replan, `objective=staged` |
-| Plan-once | `plan_cem` / `plan_gd`, 1 replan, 25 env steps, `objective=last` |
+| closed loop | `plan_mpc`, up to 20 replans, 5 env steps per executed replan, `objective=staged` |
+| open loop | `plan_cem` / `plan_gd`, 1 replan, 25 env steps, `objective=last` |
 | CEM | `num_samples=200`, `topk=30`, `opt_steps=10`, `horizon_env_steps=25` |
 | GD | `opt_steps=100`, `lr=0.1`, Adam + cosine, `horizon_env_steps=25` |
 | Commits compared | `da38cc7` (`main`) against `47f747d` — *Use the fused attention kernel in the predictor*. Later commits on this branch are documentation only |
@@ -197,11 +248,11 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
 - **the three `~planner.*` deletions are required**: `plan_mpc` carries a GD-shaped
   planner block, so `action_noise`, `sample_type` and `lr` survive the
   `planner=cem` group swap and reach `CEMPlanner.__init__`, which rejects them
-- **plan-once**: `--config-name=plan_cem`, and `max_replans=1
+- **open loop**: `--config-name=plan_cem`, and `max_replans=1
   agent.n_taken_env_steps=25 objective=last`
 - **GD**: `planner=gd planner.horizon_env_steps=25 planner.lr=0.1
   planner.opt_steps=100 planner.sample_type=zero planner.action_noise=0
   +planner.optimizer=adam +planner.use_cosine_scheduler=true`, with
-  `--config-name=plan_gd` for plan-once
+  `--config-name=plan_gd` for open loop
 - **timing metric**: `s / episode-replan` is `t_act_s` summed over replans divided
   by `n_active` summed over the same replans, both in `per_iter_logs.json`
