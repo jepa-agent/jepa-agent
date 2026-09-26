@@ -13,7 +13,12 @@ import planning_helpers as ph  # noqa: E402
 from jepa_agent.agents.action_space import ActionSpaceSpec  # noqa: E402
 from jepa_agent.agents.adaptation import Adaptation, NullAdaptation  # noqa: E402
 from jepa_agent.agents.base import BaseAgent, Context, ObsGoal, TextGoal  # noqa: E402
-from jepa_agent.agents.episode import BatchEpisode, EpisodeView, run_episode  # noqa: E402
+from jepa_agent.agents.episode import (  # noqa: E402
+    BatchEpisode,
+    EpisodeView,
+    SuccessCheck,
+    run_episode,
+)
 from jepa_agent.agents.planning_agent import PlannerAgent  # noqa: E402
 from jepa_agent.envs.core import Feedback  # noqa: E402
 from jepa_agent.envs.vector import VectorAgentEnv  # noqa: E402
@@ -302,48 +307,111 @@ def test_budget_in_env_steps_and_loud_validation():
     assert episode.num_replans == 1
 
 
-def test_mid_block_success_attribution():
-    """Success at the 1st env step of a 2-env-step fs action: the block still
-    executes in full and the block-end metric matches legacy, while the exact
-    reach step is recorded at env-step grain (plots stop there)."""
-    action_spec = ActionSpaceSpec(
-        frameskip=2,
-        env_action_dim=1,
-        action_mean=np.zeros(1, dtype=np.float32),
-        action_std=np.ones(1, dtype=np.float32),
-    )
+FS2_SPEC = ActionSpaceSpec(  # 1 fs action = 2 env steps of a 1-D action
+    frameskip=2,
+    env_action_dim=1,
+    action_mean=np.zeros(1, dtype=np.float32),
+    action_std=np.ones(1, dtype=np.float32),
+)
 
-    class ForwardAgent(BaseAgent):
-        def act(self, episode):
-            return torch.ones(1, self.n_taken_fs_actions, episode.action_spec.action_dim)
 
-    class LineEnv(VectorStub):
-        """state += 1 per env step; success once state >= 3."""
+class ForwardAgent(BaseAgent):
+    def act(self, episode):
+        return torch.ones(1, self.n_taken_fs_actions, episode.action_spec.action_dim)
 
-        def __init__(self):
-            self.state = 0.0
 
-        def step(self, env_actions):
-            frames = []
-            for t in range(env_actions.shape[1]):
-                self.state += float(env_actions[0, t, 0])
-                frames.append(self.state)
-            arr = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
-            return {"proprio": arr}, arr.astype(np.float64)
+class LineEnv(VectorStub):
+    """state += action per env step; success while ``lo <= state <= hi``."""
 
-        def evaluate(self, states, tasks):
-            return {"success": np.asarray(states)[..., 0] >= 3.0}
+    def __init__(self, lo, hi=np.inf):
+        self.state = 0.0
+        self.lo, self.hi = lo, hi
 
-    obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
-    episode = run_episode(
+    def step(self, env_actions):
+        frames = []
+        for t in range(env_actions.shape[1]):
+            self.state += float(env_actions[0, t, 0])
+            frames.append(self.state)
+        arr = np.asarray(frames, dtype=np.float32).reshape(1, -1, 1)
+        return {"proprio": arr}, arr.astype(np.float64)
+
+    def evaluate(self, states, tasks):
+        s = np.asarray(states)[..., 0]
+        return {"success": (s >= self.lo) & (s <= self.hi)}
+
+
+def drive_line(env, max_replans=4, **kwargs):
+    """The forward agent on ``env`` at frameskip 2: env steps 1, 2 | 3, 4 | ..."""
+    return run_episode(
         ForwardAgent(n_taken_fs_actions=1),
-        LineEnv(),
-        obs_0,
-        ObsGoal({"proprio": np.full((1, 1, 1), 3.0, dtype=np.float32)}),
-        action_spec,
+        env,
+        {"proprio": np.zeros((1, 1, 1), dtype=np.float32)},
+        None,
+        FS2_SPEC,
         tasks=[None],
-        max_replans=4,
+        max_replans=max_replans,
+        **kwargs,
     )
+
+
+def test_block_end_is_the_default_and_judges_only_the_end_state():
+    """The DINO-WM protocol: the executed actions run, then the state they end
+    in is judged. A crossing at env step 3 that the block leaves again at step
+    4 (block 2 of 2-step blocks) is not a success; the episode runs its
+    budget out."""
+    episode = drive_line(LineEnv(lo=2.5, hi=3.5))
+    assert episode.success_check is SuccessCheck.BLOCK_END
+    assert not episode.done[0]
+    assert episode.num_replans == 4  # never done -> the budget ran out
+    assert episode.fs_actions_to_success[0] == np.inf
+    assert episode.env_steps_to_success[0] == np.inf
+    # the same trajectory under the every-env-step protocol reaches at step 3
+    episode = drive_line(LineEnv(lo=2.5, hi=3.5), success_check=SuccessCheck.EVERY_ENV_STEP)
+    assert episode.done[0]
+    assert np.array_equal(episode.env_steps_to_success, [3.0])
+    assert np.array_equal(episode.fs_actions_to_success, [2.0])
+
+
+def test_block_end_reach_lands_on_the_block_end():
+    # success window holds exactly the end state of block 2 (state 4)
+    episode = drive_line(LineEnv(lo=3.5, hi=4.5))
+    assert episode.done[0]
+    assert episode.num_replans == 2
+    assert np.array_equal(episode.env_steps_to_success, [4.0])  # the block end
+    assert np.array_equal(episode.fs_actions_to_success, [2.0])
+
+
+def test_feedback_carries_the_env_verdicts_under_either_protocol():
+    """``Feedback.success`` is the env's per-env-step verdict as evaluated; the
+    protocol decides only what the episode's ``done`` counts."""
+    env = LineEnv(lo=2.5, hi=3.5)
+    obs_0 = {"proprio": np.zeros((1, 1, 1), dtype=np.float32)}
+    episode = BatchEpisode(
+        env, obs_0, FS2_SPEC, tasks=[None], budget_replans=2, n_taken_fs_actions=1
+    )
+    episode.step(torch.ones(1, 1, 2))
+    feedback = episode.step(torch.ones(1, 1, 2))  # env steps 3 (in) and 4 (out)
+    assert feedback.success.tolist() == [[True, False]]
+    assert not episode.done[0]
+    assert "block_end" in str(SuccessCheck.BLOCK_END)  # config spelling
+    with pytest.raises(ValueError):
+        BatchEpisode(
+            env,
+            obs_0,
+            FS2_SPEC,
+            tasks=[None],
+            budget_replans=1,
+            n_taken_fs_actions=1,
+            success_check="mid_block",  # type: ignore[arg-type]
+        )
+
+
+def test_mid_block_success_attribution_under_every_env_step():
+    """Every-env-step protocol: success at the 1st env step of a 2-env-step fs
+    action still executes the block in full and the block-end metric matches
+    legacy, while the exact reach step is recorded at env-step grain (plots
+    stop there)."""
+    episode = drive_line(LineEnv(lo=3.0), success_check=SuccessCheck.EVERY_ENV_STEP)
     # reach at env step 3 = the 1st env step of fs action 2 (block 2 of 2-step blocks)
     assert np.array_equal(episode.env_steps_to_success, [3.0])
     assert np.array_equal(episode.fs_actions_to_success, [2.0])  # block-end attribution
