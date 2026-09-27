@@ -95,12 +95,26 @@ class JEPAWorldModel(nn.Module):
         """obs dict of (b, t, ...) -> z (b, t, p, d)."""
         return self.encoder(obs)
 
-    def predict(self, z: torch.Tensor, act: torch.Tensor) -> torch.Tensor:
+    def predict(
+        self, z: torch.Tensor, act: torch.Tensor, predictor: torch.nn.Module | None = None
+    ) -> torch.Tensor:
         """(b, t, p, d) latents + (b, t, action_dim) raw actions taken at those
-        frames -> (b, t, p, d) latents ``num_pred`` frames ahead (causal)."""
-        return self.predictor(z, self.action_encoder(act))
+        frames -> (b, t, p, d) latents ``num_pred`` frames ahead (causal).
 
-    def rollout(self, obs_0: Mapping[str, torch.Tensor], act: torch.Tensor) -> torch.Tensor:
+        ``predictor`` overrides the model's own for this call and nothing else.
+        A caller that has wrapped the predictor -- ``torch.compile`` is the one
+        that matters -- passes its wrapper here instead of assigning it onto the
+        model, so a world model shared with another caller is not altered
+        underneath it.
+        """
+        return (predictor or self.predictor)(z, self.action_encoder(act))
+
+    def rollout(
+        self,
+        obs_0: Mapping[str, torch.Tensor],
+        act: torch.Tensor,
+        predictor: torch.nn.Module | None = None,
+    ) -> torch.Tensor:
         """Autoregressive latent rollout.
 
         obs_0: (b, n, ...) seed frames; act: (b, n + T, action_dim), the first n
@@ -118,7 +132,7 @@ class JEPAWorldModel(nn.Module):
         for k in range(num_init, act.shape[1] + 1):
             z_hist = z[:, -self.num_hist :]
             a_hist = act[:, :k][:, -z_hist.shape[1] :]
-            z_next = self.predict(z_hist, a_hist)[:, -1:]
+            z_next = self.predict(z_hist, a_hist, predictor=predictor)[:, -1:]
             z = torch.cat([z, z_next], dim=1)
         return z
 

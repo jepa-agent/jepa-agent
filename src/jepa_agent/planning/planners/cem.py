@@ -85,7 +85,7 @@ class CEMPlanner(BasePlanner):
                 action[0] = mu[traj]  # optional: make the first one mu itself
                 with torch.no_grad():
                     i_z_obses = self.wm.encoder.split(
-                        self.wm.rollout(obs_0=cur_trans_obs_0, act=action)
+                        self.wm.rollout(obs_0=cur_trans_obs_0, act=action, predictor=self.predictor)
                     )
 
                 self._log_compile_status()  # once, after the first real rollout

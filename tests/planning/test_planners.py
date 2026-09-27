@@ -10,6 +10,7 @@ pytest.importorskip("tqdm")
 
 import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
+from torch import nn  # noqa: E402
 
 from jepa_agent.agents.base import Context, ObsGoal, TextGoal  # noqa: E402
 from jepa_agent.planning.objectives import create_objective_fn  # noqa: E402
@@ -167,3 +168,75 @@ def test_planners_freeze_the_world_model():
     planner = make_gd()
     assert not planner.wm.training
     assert all(not p.requires_grad for p in planner.wm.parameters())
+
+
+def test_compile_leaves_the_shared_world_model_alone(monkeypatch):
+    """Compiling for one planner must not change the world model itself.
+
+    `torch.compile` returns a wrapper around the predictor. Assigning that
+    wrapper onto `wm.predictor` would change a model the caller may hand to
+    another planner, and that planner would then run compiled while its own
+    setting said otherwise -- silently erasing the difference this option
+    exists to measure. So the wrapper lives on the planner.
+
+    The compile call itself is stubbed: whether torch.compile works is
+    PyTorch's business, and what needs guarding here is where the result is
+    kept.
+    """
+    wm = ph.LinearWorldModel()
+    wm.predictor = nn.Linear(2, 2)
+    eager = wm.predictor
+    marker = nn.Linear(2, 2)
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: marker)
+
+    planner = make_gd(wm=wm, compile=True)
+
+    assert planner.predictor is marker, "the planner must hold its own compiled predictor"
+    assert wm.predictor is eager, "the shared world model must be untouched"
+
+
+def test_a_planner_that_did_not_ask_for_compile_runs_eager(monkeypatch):
+    """The leak this guards against: two planners, one world model, one asked
+    for compile and the other did not. The second must still run eager."""
+    wm = ph.LinearWorldModel()
+    wm.predictor = nn.Linear(2, 2)
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: nn.Linear(2, 2))
+
+    compiled = make_gd(wm=wm, compile=True)
+    plain = CEMPlanner(  # same world model, no compile requested
+        horizon_fs_actions=3,
+        topk=5,
+        num_samples=8,
+        var_scale=1.0,
+        opt_steps=1,
+        wm=wm,
+        objective_fn=create_objective_fn(alpha=1.0, base=1.0, mode="last"),
+        preprocessor=ph.make_preprocessor(),
+        action_spec=ph.make_action_spec(),
+    )
+
+    assert compiled.predictor is not None
+    assert plain.predictor is None, "a planner that did not ask for compile must hold none"
+    assert not plain.compile
+
+
+def test_the_planner_hands_its_own_predictor_to_every_rollout(monkeypatch):
+    """Owning the compiled predictor is only half of it; it has to arrive.
+
+    If the planner kept the wrapper but rolled out without passing it, the
+    world model would quietly use its own eager predictor and `compile=True`
+    would be a no-op that still reported itself as enabled.
+    """
+    wm = ph.LinearWorldModel()
+    wm.predictor = nn.Linear(2, 2)
+    marker = nn.Linear(2, 2)
+    monkeypatch.setattr(torch, "compile", lambda module, **kwargs: marker)
+
+    planner = make_gd(wm=wm, compile=True, opt_steps=1)
+    planner.plan(make_context([[0.0, 0.0]]), ObsGoal(make_obs([[1.0, 0.0]])))
+
+    assert wm.seen_predictor is marker
+
+    plain = make_gd(opt_steps=1)
+    plain.plan(make_context([[0.0, 0.0]]), ObsGoal(make_obs([[1.0, 0.0]])))
+    assert plain.wm.seen_predictor is None, "an uncompiled planner passes no predictor"

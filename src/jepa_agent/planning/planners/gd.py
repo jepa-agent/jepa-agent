@@ -100,7 +100,9 @@ class GDPlanner(BasePlanner):
 
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
-            i_z_obses = self.wm.encoder.split(self.wm.rollout(obs_0=trans_obs_0, act=actions))
+            i_z_obses = self.wm.encoder.split(
+                self.wm.rollout(obs_0=trans_obs_0, act=actions, predictor=self.predictor)
+            )
             loss = self.objective_fn(i_z_obses, z_obs_g, step=step)  # (n_evals, )
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
             self._log_compile_status()  # once, after the first real rollout+backward

@@ -10,7 +10,7 @@ evaluated in the env by the eval layer, once per episode.
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -53,43 +53,41 @@ class BasePlanner(ABC):
         #: appended to per-replan log names — the per-sample protocol sets "_s<i>"
         self.logging_suffix = ""
         self.compile = False
+        #: this planner's own predictor, passed to every rollout it makes. None
+        #: means "whatever the world model holds", which is the uncompiled case.
+        self.predictor: torch.nn.Module | None = None
         self._compile_checked = False  # one-time post-rollout compile-status log
         self._compile_baseline = (0, 0)  # (ok frames, graph breaks) at compile time
 
     def _init_compile(self, compile: bool = False) -> None:
-        """Opt-in ``torch.compile`` of the world model's predictor.
+        """Opt-in ``torch.compile`` of the world model's predictor, for THIS planner.
 
         A planner calls this explicitly from its own constructor, never via
         forwarded ``**kwargs``, so a planner that does not call it cannot be
         switched to compile by an unrelated keyword argument.
 
-        CAUTION: this replaces ``self.wm.predictor`` with a compiled module IN
-        PLACE on a possibly shared world model. If the same ``wm`` is handed to
-        another planner, that planner silently receives an already-compiled
-        predictor; that case is detected below and reused rather than
-        double-wrapped, but the other planner's own status log never runs. Do
-        not compile a model you intend to checkpoint afterwards — a later
-        ``state_dict()`` would carry ``_orig_mod.`` key prefixes.
+        The compiled module is kept on the planner and handed to each rollout,
+        rather than assigned onto ``wm.predictor``. Assigning would change a
+        world model the caller may hand to another planner, and that planner
+        would then run compiled while its own setting said otherwise -- which
+        is exactly the comparison this option exists to measure. Nothing here
+        mutates the world model, so a planner always runs what it configured
+        and ``state_dict()`` never grows ``_orig_mod.`` prefixes.
         """
         self.compile = compile
-        if not compile or getattr(self.wm, "predictor", None) is None:
+        predictor = getattr(self.wm, "predictor", None)
+        if not compile or predictor is None:
             return
-        from torch._dynamo import OptimizedModule
         from torch._dynamo.utils import counters
 
-        if isinstance(self.wm.predictor, OptimizedModule):
-            log.warning(
-                "%s: wm.predictor is already torch.compile'd (shared with another "
-                "planner) — reusing it, not double-wrapping.",
-                type(self).__name__,
-            )
-        else:
-            # No suppress_errors: a genuine compilation failure should raise rather
-            # than fall back to eager while compile=True was explicitly requested,
-            # which would look like a speedup had been applied when none was. Graph
-            # breaks are normal and are reported below, not raised.
-            self.wm.predictor = torch.compile(self.wm.predictor, dynamic=True)
-            log.info("%s: torch.compile'd predictor (dynamic=True)", type(self).__name__)
+        # No suppress_errors: a genuine compilation failure should raise rather
+        # than fall back to eager while compile=True was explicitly requested,
+        # which would look like a speedup had been applied when none was. Graph
+        # breaks are normal and are reported below, not raised.
+        # torch.compile is typed as returning a bare callable; at runtime it
+        # returns an OptimizedModule, which is the nn.Module the rollout expects.
+        self.predictor = cast(torch.nn.Module, torch.compile(predictor, dynamic=True))
+        log.info("%s: torch.compile'd predictor (dynamic=True)", type(self).__name__)
         # Snapshot BEFORE this planner's first rollout: the counters are
         # process-wide and cumulative, so without a baseline, earlier compilation
         # in this process would be attributed to this planner.
@@ -103,11 +101,11 @@ class BasePlanner(ABC):
         """Once, after the first real rollout: an APPROXIMATE signal for whether
         compile newly traced a frame since this planner's own call.
 
-        KNOWN LIMITATION: these counters track new COMPILATIONS, not EXECUTIONS.
-        A predictor reused from another planner is genuinely running compiled
-        code yet shows a zero delta here, and unrelated compilation elsewhere in
-        the process inflates it. Treat it as a hint; wall-clock and memory
-        profiling are the source of truth for whether compile helped.
+        KNOWN LIMITATION: these counters track new COMPILATIONS, not EXECUTIONS,
+        and they are process-wide, so unrelated compilation elsewhere inflates
+        the delta and a warm compile cache deflates it. Treat it as a hint;
+        wall-clock and memory profiling are the source of truth for whether
+        compile helped.
         """
         if not self.compile or self._compile_checked:
             return
@@ -120,8 +118,8 @@ class BasePlanner(ABC):
         if ok <= 0:
             log.info(
                 "%s: no NEW torch.compile frame traced since this planner's compile "
-                "call (delta=%d) — expected if the predictor was already compiled or "
-                "cached. Check profiling, not this counter, for a speedup.",
+                "call (delta=%d) — expected if the compile cache was already warm. "
+                "Check profiling, not this counter, for a speedup.",
                 type(self).__name__,
                 ok,
             )
