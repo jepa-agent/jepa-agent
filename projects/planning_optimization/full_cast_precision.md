@@ -127,7 +127,7 @@ learning rate would be expected to show.
 | MPC | `plan_mpc`, up to 20 replans, 5 env steps per executed replan, `objective=staged` |
 | CEM | `num_samples=200`, `topk=30`, `opt_steps=10`, `horizon_env_steps=25` |
 | GD | `opt_steps=100`, `lr=0.1`, Adam + cosine, `horizon_env_steps=25` |
-| Commits compared | `1921777` at `precision=fp32` against the same commit at `precision=bf16-full` — the same checkout, so no code difference is in the comparison |
+| Commits compared | `1921777` — **local only**, not on the remote, so it cannot be linked — at `precision=fp32` against the same commit at `precision=bf16-full` — the same checkout, so no code difference is in the comparison |
 | Hardware | One A100 80 GB |
 | Checkpoint | DINO-WM released PushT world model, converted: `pusht_wm.pt`, md5 `0f50e253f5dfe4b4f4acff4085fcd46b` |
 | PyTorch / CUDA | 2.13.0+cu130 / 13.0 |
