@@ -285,7 +285,7 @@ def test_fused_attention_matches_the_manual_computation_on_cuda(dtype):
     heads, dim, dim_head = 4, 404, 64
     att = Attention(dim=dim, heads=heads, dim_head=dim_head, dropout=0.1).cuda().eval()
     att = att.to(dtype)
-    mask = block_causal_mask(num_tokens=3, num_frames=3, device="cuda")
+    mask = block_causal_mask(num_tokens=3, num_frames=3, device=torch.device("cuda"))
     base = torch.randn(2, mask.shape[-1], dim, device="cuda", dtype=dtype)
     upstream = torch.randn_like(base)
 
@@ -320,6 +320,10 @@ def test_fused_attention_matches_the_manual_computation_on_cuda(dtype):
         out_manual.backward(upstream)
     finally:
         torch.backends.cuda.matmul.allow_tf32 = tf32_was
+
+    # Both paths must actually have produced a gradient; a None here would mean
+    # the backward never reached the input, which is a failure, not a pass.
+    assert x_fused.grad is not None and x_manual.grad is not None
 
     scale = out_manual.abs().max().item()
     fwd = (out_fused - out_manual).abs().max().item() / scale
