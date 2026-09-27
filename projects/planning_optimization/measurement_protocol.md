@@ -7,6 +7,25 @@ Everything common to all four is here, so a correction lands once.
 - **comparable to**: the pooled baseline and the other pooled arms, nothing else
 - **never compare**: a pooled number against a patch number in the same document
 
+## Terms, and which version each names
+
+"Baseline" means two different things across these documents, so each use is
+named here with the version it refers to.
+
+| term | what it is | version |
+| --- | --- | --- |
+| `main` | the unchanged library, the reference for every **patch-encoder** comparison | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) |
+| baseline (pooled) | the unchanged **pooled** configuration, run as an arm of this grid alongside the changed ones -- NOT `main` | `6edafa73`, local only, cannot be linked |
+| arm | one configuration in the grid: the baseline, or the baseline plus exactly one change | same commit as the baseline |
+| patch / pooled encoder | 196 tokens per frame against 1; different models, not settings | — |
+
+- **why the pooled baseline is not `main`**: every pooled arm runs at one commit, so a
+  comparison isolates the change rather than the difference between two branches. The
+  patch documents do compare against `main`, at the commit pinned above
+- **why one of them cannot be linked**: the pooled grid ran from a local branch that was
+  never pushed, so there is no URL to point at. Stating that is more use than a link
+  that would 404
+
 ## What was run
 
 | | |
@@ -17,8 +36,42 @@ Everything common to all four is here, so a correction lands once.
 | checkpoint | one, pinned by digest, verified per cell |
 | closed loop | 20 replans x 5 env steps, staged objective |
 | open loop | 1 replan x 25 env steps, terminal objective |
+| commit | `6edafa73`, the same for every arm (see Terms above) |
 
 - **objective differs by loop on purpose**: matches the original protocol. An earlier attempt ran open loop against the staged objective and was discarded
+
+## Re-running these numbers
+
+| | |
+| --- | --- |
+| checkpoint | the pooled world model trained for this work, `model_latest.pt`, md5 `b45cfc3c3e1ccd0d5071d64d8afba0cf` (548 MB) |
+| commit | `6edafa73` for every arm (see Terms) |
+| arm branches | baseline on the pooled ladder; one branch per change, each the baseline plus that one change |
+| accelerator | A100 80GB, enforced -- a timed run refuses to start on anything else |
+| seeds | 100 / 101 / 102, 50 episodes each |
+
+```bash
+uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
+  ckpt_path=<pooled model_latest.pt> env=pusht dataset=pusht task_source=dset \
+  agent=planner planner=<cem|gd> n_evals=50 seed=<100|101|102> \
+  max_replans=20 agent.n_taken_env_steps=5 objective=staged \
+  n_plot_samples=0 decode_for_viz=false save_latents=false wandb.mode=disabled
+```
+
+- **open loop instead**: `--config-name=plan_cem` (or `plan_gd`) with `max_replans=1
+  agent.n_taken_env_steps=25 objective=last`
+- **the arm is the branch, plus a flag where the change has one**: reduced precision adds
+  `planner.precision=bf16` and the compiled predictor `planner.compile=true`; the
+  latent-entry rollout and fused attention carry no flag, because the change is in the
+  code rather than in a setting
+- **reporting must be off**: `n_plot_samples=0 decode_for_viz=false save_latents=false`.
+  Left on, a run measures video encoding -- 25.468 GB against 0.468 GB on one cell
+- **this is a rerun recipe, not a reproduction**: the arm branches are local and the
+  timed runs went through an unpublished profiling wrapper. The wrapper only wraps the
+  same `run_planning` the command above calls, so the recipe re-creates the *run*, but
+  it cannot re-create the *timings* -- instrumentation affects synchronisation, and the
+  arm code is not published. Re-creating an arm means applying that one change to the
+  pooled baseline, which for each change is the diff of its own pull request
 
 ## Noise floor
 

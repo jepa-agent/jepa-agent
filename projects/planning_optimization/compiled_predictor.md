@@ -69,8 +69,11 @@ support reading a few points as a result.*
 
 ## The same change on the pooled encoder
 
-Second model, 1 token per frame against 196. Protocol, floor and caveats:
-`measurement_protocol.md`. 3 seeds, A100.
+Second model, 1 token per frame against 196. Protocol, floor, caveats and the
+definition of "baseline" in this section -- which is the unchanged pooled arm,
+not `main` -- and how to re-run: `measurement_protocol.md`. This row compares the
+baseline against the compiled predictor at commit `6edafa73`, the same commit for both, with
+`planner.compile=true`. 3 seeds, A100.
 
 ![compiled predictor against baseline](assets/pooled_compile.png)
 
@@ -231,7 +234,7 @@ spread below mixes workload variation with timing noise. It is not repeatability
 | open loop | `plan_cem` / `plan_gd`, 1 replan, 25 env steps, `objective=last` |
 | CEM | `num_samples=200`, `topk=30`, `opt_steps=10`, `horizon_env_steps=25` |
 | GD | `opt_steps=100`, `lr=0.1`, Adam + cosine, `horizon_env_steps=25` |
-| Commits compared | `da38cc7` (`main`) against `c47b29d` — *Opt-in torch.compile of the predictor, isolated*. Later commits on this branch are documentation only |
+| Commits compared | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) (`main`; every bare `main` in this document is that commit) against [`c47b29d`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c47b29d4f53d7d018c85714802417f4a02ee4e4b) — *Opt-in torch.compile of the predictor, isolated*. Later commits on this branch are documentation only, verified: nothing under `src/` differs between that commit and the branch head |
 | Hardware | One A100 80 GB |
 | Checkpoint | DINO-WM released PushT world model, converted: `pusht_wm.pt`, md5 `0f50e253f5dfe4b4f4acff4085fcd46b` |
 | PyTorch / CUDA | 2.13.0+cu130 / 13.0 |
