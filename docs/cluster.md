@@ -60,6 +60,7 @@ existing git and uv configuration.
 | `TORCHINDUCTOR_CACHE_DIR` | torch.compile generated code |
 | `MPLCONFIGDIR` | matplotlib's font cache and settings |
 | `APPTAINER_CONFIGDIR` | Apptainer's per-user configuration and remotes |
+| `MAMBA_ROOT_PREFIX` | micromamba's package cache, for the host-side library recipes below |
 | `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | run files, artifacts, settings, staging (credentials go in `env.sh` as `WANDB_API_KEY`, never `wandb login`) |
 | `APPTAINER_HOME` | the container's home; the launchers pass it as `--home` |
 
@@ -110,7 +111,8 @@ bitwise-identical to FFmpeg 7 (verified on the PushT mp4s), so no
 Compute/login nodes typically lack FFmpeg and GL entirely, so `.venv` Python
 on the bare host cannot decode video or render. For interactive debugging
 either run inside the container (`singularity exec $SIF .venv/bin/python ...`)
-or provide the libraries once via conda-forge:
+or provide the libraries once via conda-forge (with `env.sh` sourced, so
+micromamba's package cache lands on scratch):
 
 ```bash
 micromamba create -p <prefix>/ffmpeg-env -c conda-forge 'ffmpeg=7' jemalloc

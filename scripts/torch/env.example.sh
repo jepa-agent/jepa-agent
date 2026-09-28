@@ -48,6 +48,7 @@ export MPLCONFIGDIR=$CACHE_ROOT/matplotlib        # matplotlib's font cache and 
 export APPTAINER_CACHEDIR=$CACHE_ROOT/apptainer   # pulled layers
 export APPTAINER_TMPDIR=/scratch/$USER/.apptainer-tmp
 export APPTAINER_CONFIGDIR=/scratch/$USER/.apptainer  # its per-user configuration and remotes
+export MAMBA_ROOT_PREFIX=$CACHE_ROOT/micromamba    # micromamba's package cache, for the host-side recipes
 export WANDB_DIR=/scratch/$USER/wandb             # run files
 export WANDB_CACHE_DIR=$CACHE_ROOT/wandb          # artifacts
 export WANDB_CONFIG_DIR=/scratch/$USER/.config/wandb  # settings
