@@ -43,13 +43,14 @@ diff changes, edit the message. Review discussion stays in comments.
 - Other sections, such as Results for an experiment PR, go between Summary and
   Test plan. No review history, no changelog copy, no title repeated as a
   heading, no people or dates ("the launchers now require", not who asked or
-  when). Delete the template's comments. Under about 40 non-blank lines; the
-  checker warns past 40 and refuses more than 60.
+  when). Delete the template's comments; the checker rejects any HTML comment.
+  Under about 40 non-blank lines; the checker warns past 40 and refuses more
+  than 60.
 
 `python scripts/check_pr_message.py --title "..." --body-file body.md` checks
 the shape (sections, order, ticked boxes, title length) before the PR opens;
-`--pr N` checks an open one. A missing issue link is a warning, everything else
-an error. It cannot judge the prose.
+`--pr N` checks an open one. A missing issue link and a body past 40 lines are
+warnings; everything else is an error. It cannot judge the prose.
 
 ## Style
 

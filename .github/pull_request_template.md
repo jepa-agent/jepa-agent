@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- The problem and the outcome in two or three sentences, then one bullet per change naming the file or component and what it does now. End with `Closes #N` or `Part of #N`. Describe the diff as it is, not how it got there (CONTRIBUTING.md, "The PR message"). -->
+<!-- The problem and the outcome in two or three sentences, then one bullet per change naming the file or component and what it does now. End with `Closes #N` or `Part of #N` when there is an issue. Describe the diff as it is, not how it got there (CONTRIBUTING.md, "The PR message"). -->
 
 ## Choices to check
 
@@ -8,7 +8,7 @@
 
 ## Test plan
 
-<!-- What ran beyond CI, where, and the result. Commands in code formatting, cluster jobs by ID. -->
+<!-- What ran beyond CI, where, and the result. Commands in code formatting, cluster jobs by ID. If CI covers everything, say so. -->
 
 ## Checklist
 

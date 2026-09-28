@@ -22,7 +22,10 @@ ISSUE_REF = re.compile(r"\b(Closes|Fixes|Resolves|Part of)\s+#\d+")
 MAX_TITLE = 72
 TARGET_LINES = 40
 MAX_LINES = 60
-BOX = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s*(.*)$")
+LIST = r"(?:[-*+]|\d+[.)])"
+BOX = re.compile(rf"^\s*{LIST}\s+\[([ xX])\]\s*(.*)$")
+BULLET = re.compile(rf"^\s*{LIST}\s")
+NOT_PROSE = re.compile(r"^\s*(#|\||```)")
 CHECKLIST_TOPICS = ["secrets", "500 KB", "uv.lock", "CHANGELOG"]
 
 
@@ -48,15 +51,15 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
     warnings: list[str] = []
     if not title.strip():
         errors.append("title is empty")
-    if "\n" in title.strip():
+    if re.search(r"[\r\n]", title):
         errors.append("title must be one line")
     if len(title) > MAX_TITLE:
         errors.append(f"title is {len(title)} characters, max {MAX_TITLE}")
-    if title.rstrip().endswith("."):
-        errors.append("title ends with a period")
+    if re.search(r"\.(\s|$)", title):
+        errors.append("title has a period")
     if re.search(r"#\d+", title):
         errors.append("title carries an issue number; put it in the body")
-    if re.search(r"\bWIP\b", title):
+    if re.search(r"\bwip\b", title, re.I):
         errors.append("title says WIP")
 
     lines = body.splitlines()
@@ -68,10 +71,12 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
     if lines and lines[0].startswith("# "):
         errors.append("body starts with a top-level heading (the title repeated)")
     if "<!--" in body:
-        errors.append("template comments left in the body")
+        errors.append("HTML comments left in the body (the template's, or any other)")
 
     heads = sections(lines)
     names = [head for _, head in heads]
+    if any(head.strip().lower() == title.strip().lower() for head in names):
+        errors.append("title repeated as a heading")
     for name in sorted({n for n in names if names.count(n) > 1}):
         errors.append(f"section '## {name}' appears more than once")
     if len(set(names)) != len(names):
@@ -94,19 +99,21 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
             errors.append(f"section '## {head}' is empty; fill it or drop it")
     if "Summary" in names:
         summary = body_of(lines, heads, "Summary")
-        if not any(re.match(r"^\s*[-*]\s", line) for line in summary) or not any(
-            not re.match(r"^\s*[-*]\s", line) for line in summary
-        ):
+        bullets = [line for line in summary if BULLET.match(line)]
+        prose = [line for line in summary if not BULLET.match(line) and not NOT_PROSE.match(line)]
+        if not bullets or not prose:
             errors.append("Summary needs a paragraph and at least one bullet")
     if "Checklist" in names:
         boxes = [m for line in body_of(lines, heads, "Checklist") if (m := BOX.match(line))]
         unticked = [m for m in boxes if m.group(1) == " "]
         if unticked:
             errors.append(f"{len(unticked)} checklist box(es) unticked")
-        ticked_text = " ".join(m.group(2) for m in boxes if m.group(1) != " ")
+        ticked = [m.group(2).lower() for m in boxes if m.group(1) != " "]
         for topic in CHECKLIST_TOPICS:
-            if topic.lower() not in ticked_text.lower():
-                errors.append(f"Checklist lacks a ticked box about {topic}")
+            others = [t.lower() for t in CHECKLIST_TOPICS if t != topic]
+            own = [t for t in ticked if topic.lower() in t and not any(o in t for o in others)]
+            if not own:
+                errors.append(f"Checklist lacks a ticked box of its own about {topic}")
     if not ISSUE_REF.search(body):
         warnings.append("no issue reference (Closes #N or Part of #N)")
     return errors, warnings

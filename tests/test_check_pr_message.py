@@ -78,11 +78,14 @@ def test_title_length_boundary() -> None:
 
 
 def test_title_rules() -> None:
-    assert "title ends with a period" in errors("Add a thing.", GOOD)
+    assert "title has a period" in errors("Add a thing.", GOOD)
     assert "title carries an issue number; put it in the body" in errors("Fix #12", GOOD)
-    assert "title says WIP" in errors("Add a thing (WIP)", GOOD)
+    assert "title says WIP" in errors("Add a thing (wip)", GOOD)
+    assert "title has a period" in errors("Fix config. Preserve defaults", GOOD)
+    assert errors("Bump to v0.1 defaults", GOOD) == []
     assert "title is empty" in errors("  ", GOOD)
-    assert "title must be one line" in errors("a\nb", GOOD)
+    assert "title must be one line" in errors("a\rb", GOOD)
+    assert "title must be one line" in errors("\nAdd a thing", GOOD)
 
 
 def test_duplicate_sections_fail_before_order_checks() -> None:
@@ -91,19 +94,27 @@ def test_duplicate_sections_fail_before_order_checks() -> None:
 
 
 def test_checklist_topics_and_bullet_styles() -> None:
-    assert "Checklist lacks a ticked box about uv.lock" in errors(
+    assert "Checklist lacks a ticked box of its own about uv.lock" in errors(
         "t", GOOD.replace("- [x] `uv.lock` unchanged: no dependency change\n", "")
     )
-    assert "1 checklist box(es) unticked" in errors(
-        "t", GOOD.replace("- [x] No binaries", "* [ ] No binaries")
-    )
+    assert errors("t", GOOD + "* [ ] extra\n") == ["1 checklist box(es) unticked"]
     assert errors("t", GOOD.replace("- [x] No binaries", "* [X] No binaries")) == []
+    assert errors("t", GOOD.replace("- [x] No binaries", "+ [x] No binaries")) == []
+    assert "1 checklist box(es) unticked" in errors("t", GOOD + "1. [ ] numbered\n")
+    two_topics = "- [x] `uv.lock` unchanged and CHANGELOG.md updated\n"
+    one_box = GOOD.replace("- [x] `uv.lock` unchanged: no dependency change\n", two_topics)
+    one_box = one_box.replace("- [x] CHANGELOG.md updated under [Unreleased]\n", "")
+    assert "Checklist lacks a ticked box of its own about uv.lock" in errors("t", one_box)
 
 
 def test_summary_needs_a_paragraph_and_a_bullet() -> None:
     assert "Summary needs a paragraph and at least one bullet" in errors(
         "t", GOOD.replace("- `a.py`: does this now.\n", "Another sentence.\n")
     )
+    heading_only = GOOD.replace("The problem and the outcome.", "### Detail")
+    heading_only = heading_only.replace("Part of #1.\n", "")
+    assert "Summary needs a paragraph and at least one bullet" in errors("t", heading_only)
+    assert errors("t", GOOD.replace("- `a.py`", "+ `a.py`")) == []
 
 
 def padded(bullets: int) -> tuple[str, int]:
@@ -121,10 +132,15 @@ def test_long_body_warns_then_fails() -> None:
     assert errors("t", body) == [f"body has {n} non-blank lines, max 60"]
 
 
+def test_title_repeated_as_a_heading_fails() -> None:
+    assert "title repeated as a heading" in errors("Add a thing", "## Add a thing\n\n" + GOOD)
+
+
 def test_history_section_and_template_comment_fail() -> None:
     body = GOOD.replace("## Test plan", "## Review history\n\nr1\n\n## Test plan")
     assert "section '## Review history' does not belong in a PR message" in errors("t", body)
-    assert "template comments left in the body" in errors("t", GOOD + "<!-- x -->\n")
+    comment = "HTML comments left in the body (the template's, or any other)"
+    assert comment in errors("t", GOOD + "<!-- x -->\n")
 
 
 def test_missing_issue_reference_is_a_warning() -> None:
