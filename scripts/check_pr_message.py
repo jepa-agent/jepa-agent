@@ -31,7 +31,7 @@ BOX = re.compile(rf"^\s*{LIST}\s+\[([ xX])\]\s*(.*)$")
 BULLET = re.compile(rf"^\s*{LIST}\s")
 NOT_PROSE = re.compile(r"^\s*(#|\||\x00)")
 EXPERIMENT_PATH = re.compile(r"^projects/|(^|/)configs/.*\.yaml$")
-NO_RESULTS = "the diff touches projects/ or a config: add a Results section, or say why not"
+NO_RESULTS = "the diff touches projects/ or configs/*.yaml: add a Results section, or say why not"
 CHECKLIST_TOPICS = {
     "secrets": r"secrets",
     "500 KB": r"500\s*kb",
