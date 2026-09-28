@@ -1,3 +1,5 @@
+<!-- Rules: CONTRIBUTING.md, "The PR message". Delete every comment before opening; the checker rejects them. A missing issue link and more than 40 non-blank lines are warnings, everything else it reports is an error. -->
+
 ## Summary
 
 <!-- The problem and the outcome in two or three sentences, then one bullet per change naming the file or component and what it does now. End with `Closes #N` or `Part of #N` when there is an issue. Describe the diff as it is, not how it got there (CONTRIBUTING.md, "The PR message"). -->

@@ -30,8 +30,9 @@ The message is the record of the change for someone who did not watch it
 happen. It describes the diff as it is now, not how it got there; when the
 diff changes, edit the message. Review discussion stays in comments.
 
-- **Title**: one line, at most 72 characters, saying what changes. No period,
-  no issue number, no "WIP".
+- **Title**: one line, at most 72 characters, saying what changes. No
+  sentence-ending period (a dot inside a version is fine), no issue number,
+  no "WIP".
 - **Summary**: two or three sentences on the problem and the outcome, then one
   bullet per change naming the file or component and what it does now, then
   `Closes #N` or `Part of #N` when there is an issue.

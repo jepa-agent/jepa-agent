@@ -94,7 +94,7 @@ def test_duplicate_sections_fail_before_order_checks() -> None:
 
 
 def test_checklist_topics_and_bullet_styles() -> None:
-    assert "Checklist lacks a ticked box of its own about uv.lock" in errors(
+    assert "Checklist lacks a ticked box about uv.lock" in errors(
         "t", GOOD.replace("- [x] `uv.lock` unchanged: no dependency change\n", "")
     )
     assert errors("t", GOOD + "* [ ] extra\n") == ["1 checklist box(es) unticked"]
@@ -104,7 +104,25 @@ def test_checklist_topics_and_bullet_styles() -> None:
     two_topics = "- [x] `uv.lock` unchanged and CHANGELOG.md updated\n"
     one_box = GOOD.replace("- [x] `uv.lock` unchanged: no dependency change\n", two_topics)
     one_box = one_box.replace("- [x] CHANGELOG.md updated under [Unreleased]\n", "")
-    assert "Checklist lacks a ticked box of its own about uv.lock" in errors("t", one_box)
+    assert "Checklist needs a separate ticked box for each of the four topics" in errors(
+        "t", one_box
+    )
+
+
+def test_checklist_notes_may_mention_other_topics() -> None:
+    secrets = "- [x] No secrets, credentials, or cluster-specific personal paths"
+    assert errors("t", GOOD.replace(secrets, secrets + " (also checked uv.lock)")) == []
+    assert errors("t", GOOD.replace(">500 KB", ">500KB")) == []
+
+
+def test_fenced_code_is_not_a_paragraph() -> None:
+    body = GOOD.replace("The problem and the outcome.", "```python\nprint(42)\n```")
+    body = body.replace("Part of #1.\n", "")
+    assert "Summary needs a paragraph and at least one bullet" in errors("t", body)
+
+
+def test_body_starts_with_summary() -> None:
+    assert "body must start with '## Summary', nothing before it" in errors("t", "intro\n\n" + GOOD)
 
 
 def test_summary_needs_a_paragraph_and_a_bullet() -> None:
@@ -144,6 +162,9 @@ def test_history_section_and_template_comment_fail() -> None:
 
 
 def test_missing_issue_reference_is_a_warning() -> None:
-    assert check("t", GOOD.replace("Part of #1.", "Done."))[1] == [
-        "no issue reference (Closes #N or Part of #N)"
-    ]
+    warning = "no issue reference in Summary (Closes #N or Part of #N, when there is one)"
+    assert check("t", GOOD.replace("Part of #1.", "Done."))[1] == [warning]
+    moved = GOOD.replace("Part of #1.", "Done.").replace(
+        "## Checklist", "Part of #1.\n\n## Checklist"
+    )
+    assert check("t", moved)[1] == [warning]

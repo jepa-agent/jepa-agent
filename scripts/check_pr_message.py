@@ -11,6 +11,7 @@ warnings do not fail. It cannot judge the prose.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import re
 import subprocess
@@ -18,7 +19,7 @@ import sys
 
 REQUIRED = ["Summary", "Test plan", "Checklist"]
 FORBIDDEN = re.compile(r"review history|changelog", re.I)
-ISSUE_REF = re.compile(r"\b(Closes|Fixes|Resolves|Part of)\s+#\d+")
+ISSUE_REF = re.compile(r"\b(Closes|Part of)\s+#\d+")
 MAX_TITLE = 72
 TARGET_LINES = 40
 MAX_LINES = 60
@@ -26,7 +27,12 @@ LIST = r"(?:[-*+]|\d+[.)])"
 BOX = re.compile(rf"^\s*{LIST}\s+\[([ xX])\]\s*(.*)$")
 BULLET = re.compile(rf"^\s*{LIST}\s")
 NOT_PROSE = re.compile(r"^\s*(#|\||```)")
-CHECKLIST_TOPICS = ["secrets", "500 KB", "uv.lock", "CHANGELOG"]
+CHECKLIST_TOPICS = {
+    "secrets": r"secrets",
+    "500 KB": r"500\s*kb",
+    "uv.lock": r"uv\.lock",
+    "CHANGELOG": r"changelog",
+}
 
 
 def sections(lines: list[str]) -> list[tuple[int, str]]:
@@ -36,6 +42,16 @@ def sections(lines: list[str]) -> list[tuple[int, str]]:
         if m:
             heads.append((i, m.group(1)))
     return heads
+
+
+def outside_fences(lines: list[str]) -> list[str]:
+    out, in_fence = [], False
+    for line in lines:
+        if re.match(r"^\s*(```|~~~)", line):
+            in_fence = not in_fence
+        elif not in_fence:
+            out.append(line)
+    return out
 
 
 def body_of(lines: list[str], heads: list[tuple[int, str]], name: str) -> list[str]:
@@ -70,6 +86,8 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
         warnings.append(f"body has {len(nonblank)} non-blank lines; aim under {TARGET_LINES}")
     if lines and lines[0].startswith("# "):
         errors.append("body starts with a top-level heading (the title repeated)")
+    elif nonblank and not nonblank[0].startswith("## "):
+        errors.append("body must start with '## Summary', nothing before it")
     if "<!--" in body:
         errors.append("HTML comments left in the body (the template's, or any other)")
 
@@ -98,24 +116,32 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
         if not body_of(lines, heads, head):
             errors.append(f"section '## {head}' is empty; fill it or drop it")
     if "Summary" in names:
-        summary = body_of(lines, heads, "Summary")
+        summary = outside_fences(body_of(lines, heads, "Summary"))
         bullets = [line for line in summary if BULLET.match(line)]
         prose = [line for line in summary if not BULLET.match(line) and not NOT_PROSE.match(line)]
         if not bullets or not prose:
             errors.append("Summary needs a paragraph and at least one bullet")
+        if not ISSUE_REF.search("\n".join(summary)):
+            warnings.append(
+                "no issue reference in Summary (Closes #N or Part of #N, when there is one)"
+            )
     if "Checklist" in names:
         boxes = [m for line in body_of(lines, heads, "Checklist") if (m := BOX.match(line))]
         unticked = [m for m in boxes if m.group(1) == " "]
         if unticked:
             errors.append(f"{len(unticked)} checklist box(es) unticked")
-        ticked = [m.group(2).lower() for m in boxes if m.group(1) != " "]
-        for topic in CHECKLIST_TOPICS:
-            others = [t.lower() for t in CHECKLIST_TOPICS if t != topic]
-            own = [t for t in ticked if topic.lower() in t and not any(o in t for o in others)]
-            if not own:
-                errors.append(f"Checklist lacks a ticked box of its own about {topic}")
-    if not ISSUE_REF.search(body):
-        warnings.append("no issue reference (Closes #N or Part of #N)")
+        ticked = [m.group(2) for m in boxes if m.group(1) != " "]
+        candidates = {
+            topic: [i for i, text in enumerate(ticked) if re.search(pattern, text, re.I)]
+            for topic, pattern in CHECKLIST_TOPICS.items()
+        }
+        for topic, found in candidates.items():
+            if not found:
+                errors.append(f"Checklist lacks a ticked box about {topic}")
+        if all(candidates.values()) and not any(
+            len(set(pick)) == len(pick) for pick in itertools.product(*candidates.values())
+        ):
+            errors.append("Checklist needs a separate ticked box for each of the four topics")
     return errors, warnings
 
 
