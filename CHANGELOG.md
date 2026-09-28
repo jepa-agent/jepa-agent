@@ -8,12 +8,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
-- **Cluster base image** (`docker/Dockerfile`, workflow `image.yml`): the OS
-  layer for containerized jobs, CUDA/cuDNN plus FFmpeg 7, OSMesa/EGL and
-  jemalloc, with no Python environment inside. CI builds it on every change
-  and publishes `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda12.8`
-  and `:cuda13.0` (plus dated and commit tags). `docs/cluster.md` and
-  `scripts/torch/env.example.sh` point at it; jemalloc is now preloaded from
+- **Cluster base image** (`containers/jepa-agent-base.def`, workflow
+  `build-image.yml`): the OS layer for containerized jobs, CUDA/cuDNN plus
+  FFmpeg 7, OSMesa/EGL and jemalloc, with no Python environment inside. CI
+  builds one SIF per CUDA variant (`cuda12.8`, `cuda13.0`) on every change to
+  the recipe and publishes them with checksums to the Hub repo
+  `agentic-learning-ai-lab/jepa-agent-images`. `docs/cluster.md` and
+  `scripts/torch/env.example.sh` fetch from there; jemalloc is preloaded from
   the image's own `/opt/env/lib`, so `env.sh` needs no per-user library.
 
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):

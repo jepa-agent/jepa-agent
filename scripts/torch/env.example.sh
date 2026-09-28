@@ -3,10 +3,10 @@
 # `source env.sh` once per shell before submitting jobs.
 # docs/cluster.md explains each entry and the failure mode when it is missing.
 
-# Container image: the lab's base image (docs/cluster.md, "The image"). Pull it
-# once and point SIF at the file:
-#   apptainer pull jepa-agent-base_cuda12.8.sif \
-#       docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda12.8
+# Container image: the lab's base image (docs/cluster.md, "The image"). Fetch
+# it once and point SIF at the file:
+#   uv run hf download agentic-learning-ai-lab/jepa-agent-images \
+#       jepa-agent-base_cuda12.8.sif jepa-agent-base_cuda12.8.sif.sha256 --local-dir .
 # Sites may keep one shared copy; use that path here instead of your own.
 export SIF=/path/to/jepa-agent-base_cuda12.8.sif
 

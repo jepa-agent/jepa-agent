@@ -1,0 +1,68 @@
+name: build-image
+
+# Builds the cluster base image from containers/jepa-agent-base.def, one SIF per
+# CUDA variant, and publishes them with checksums to the Hugging Face repo
+# agentic-learning-ai-lab/jepa-agent-images. Runs on every change to the recipe
+# on main, and by hand; a pull request that touches the recipe builds without
+# publishing. Needs the HF_TOKEN secret (write access to the org).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "containers/**"
+      - ".github/workflows/build-image.yml"
+  pull_request:
+    paths:
+      - "containers/**"
+      - ".github/workflows/build-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: cuda12.8
+            base: nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
+          - variant: cuda13.0
+            base: nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04
+    env:
+      IMAGE: jepa-agent-base_${{ matrix.variant }}.sif
+    steps:
+      - uses: actions/checkout@v4
+      # The CUDA devel bases are 4-5 GB; the runner's preinstalled toolchains are not needed.
+      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/.ghcup
+      - uses: eWaterCycle/setup-apptainer@v2
+      - name: Build
+        run: >
+          sudo -E apptainer build --force --build-arg BASE=${{ matrix.base }}
+          "$IMAGE" containers/jepa-agent-base.def
+      - name: Describe
+        run: |
+          apptainer inspect --labels "$IMAGE"
+          apptainer exec "$IMAGE" sh -c '
+            set -e
+            ffmpeg -version | head -1
+            ls /opt/env/lib/libjemalloc.so.2 \
+               /usr/lib/x86_64-linux-gnu/libOSMesa.so.8 \
+               /usr/lib/x86_64-linux-gnu/libEGL.so.1
+            nvcc --version | tail -1'
+          ls -l "$IMAGE"
+          sha256sum "$IMAGE" | tee "$IMAGE.sha256"
+      - name: Publish
+        if: github.event_name != 'pull_request'
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then echo "HF_TOKEN secret not set; built but not published"; exit 0; fi
+          python3 -m pip install -q "huggingface_hub[cli]"
+          hf upload --repo-type model --private agentic-learning-ai-lab/jepa-agent-images \
+            "$IMAGE" "$IMAGE" --commit-message "$IMAGE built from ${{ github.sha }}"
+          hf upload --repo-type model agentic-learning-ai-lab/jepa-agent-images \
+            "$IMAGE.sha256" "$IMAGE.sha256" --commit-message "checksum for ${{ github.sha }}"

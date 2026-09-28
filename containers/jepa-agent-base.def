@@ -1,0 +1,54 @@
+# The jepa-agent cluster base image: the OS layer for containerized jobs
+# (docs/cluster.md). A CUDA/cuDNN devel base, FFmpeg 7 and jemalloc under
+# /opt/env, the EGL/GL front ends and OSMesa. No Python environment: jobs run
+# the checkout's own uv .venv inside it, so a dependency change never rebuilds
+# the image. Two variants differ only in the base, chosen by the node driver:
+#   apptainer build --build-arg BASE=nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04 ...
+#
+# Built by .github/workflows/build-image.yml and published with a checksum to
+# https://huggingface.co/agentic-learning-ai-lab/jepa-agent-images.
+# Build by hand: apptainer build jepa-agent-base_cuda12.8.sif containers/jepa-agent-base.def
+
+Bootstrap: docker
+From: {{ BASE }}
+
+%arguments
+    BASE=nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
+
+%post
+    set -eu
+    export DEBIAN_FRONTEND=noninteractive
+    # EGL and GL front ends for headless MuJoCo (the driver's EGL arrives through
+    # --nv), OSMesa for CPU-only nodes, and what git and uv need to run.
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        ca-certificates curl git bzip2 \
+        libegl1 libgl1 libgles2 libglvnd0 libosmesa6
+    rm -rf /var/lib/apt/lists/*
+    # FFmpeg 7 (torchcodec decodes are verified against it) and jemalloc from
+    # conda-forge, in a prefix that holds only these two and their libraries.
+    curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
+        | tar -xj -C /usr/local bin/micromamba
+    /usr/local/bin/micromamba create -y -p /opt/env -c conda-forge 'ffmpeg=7' jemalloc
+    /usr/local/bin/micromamba clean -a -y
+    rm -rf /root/.mamba
+    /opt/env/bin/ffmpeg -version | head -1
+    test -f /opt/env/lib/libjemalloc.so.2
+
+%environment
+    export PATH=/opt/env/bin:$PATH
+    # Appended, not prepended: the image ships no other FFmpeg, and torch's
+    # bundled CUDA libraries resolve through their own rpaths.
+    export LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+$LD_LIBRARY_PATH:}/opt/env/lib
+
+%labels
+    org.opencontainers.image.title jepa-agent base image
+    org.opencontainers.image.source https://github.com/agentic-learning-ai-lab/jepa-agent
+    jepa_agent.recipe containers/jepa-agent-base.def
+    jepa_agent.base {{ BASE }}
+
+%help
+    jepa-agent cluster base: CUDA/cuDNN from the base image, FFmpeg 7, OSMesa
+    and EGL, jemalloc at /opt/env/lib/libjemalloc.so.2. No Python environment:
+    run the checkout's own .venv inside it,
+        singularity exec --nv <this.sif> .venv/bin/python ...
