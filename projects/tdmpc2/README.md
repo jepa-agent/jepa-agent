@@ -69,9 +69,9 @@ any other. It reads pixels only (`obs[Modality.VISUAL]`, as the dataset
 transform yields them), runs them through a visual `trunk` and flattens the
 trunk's tokens. With `direct: true` (the default `conv512`) SimNorm applies to
 the flattened features themselves, as the original's pixel encoder does; other
-trunks are projected through two `NormedLinear` layers to the SimNorm latent. The dynamics, value heads,
-trainer, and MPPI consume it flattened: `encode(obs).flatten(2)` ->
-`(B, T, latent_dim)`.
+trunks are projected through two `NormedLinear` layers to the SimNorm latent.
+The dynamics, value heads, trainer, and MPPI consume it flattened:
+`encode(obs).flatten(2)` -> `(B, T, latent_dim)`.
 
 The trunk is the swappable part, any visual `Encoder`:
 
@@ -103,10 +103,11 @@ planning, and checkpointing see only the latent.
 The latent dynamics is a repo `Predictor`: `mlp` (default) is the shared
 `MLPPredictor` (`models/predictors/mlp.py`), a per-step MLP over the flattened
 tokens and action tokens with `num_hist = num_pred = 1` and a SimNorm output —
-the original LayerNorm+Mish MLP. Actions enter raw (the action tokenizer is the
-identity), so the shared planners and `rollout` drive it through `predict`;
+the original LayerNorm+Mish MLP. The action tokenizer is an identity that only
+divides by `action_scale`, so `predict` and `rollout` take normalized fs actions
+and the shared GD/CEM planners can drive the dynamics unchanged;
 `TDMPC2.next(z (B, latent_dim), a (B, action_dim)) -> (B, latent_dim)` is the
-flat per-step form the trainer and MPPI use.
+flat per-step form the trainer and MPPI use, with `a` already in model units.
 
 *Add a new predictor*: any `Predictor` recipe works — add
 `configs/tdmpc2/predictor/<name>.yaml`, select it with
@@ -142,9 +143,76 @@ plus `num_pi_trajs` policy-prior rollouts, scored by the imagined return
 (discounted predicted rewards + terminal Q under the prior), mean/std refit
 to softmax-weighted elites over `iterations`. The planner returns the
 elite-weighted mean sequence and warm-starts from the agent's memo. It
-discounts with the checkpoint's training discount unless `planner.discount` is set. Unlike
-GD/CEM it needs no goal-image objective — the reward and value heads carry
-the goal.
+discounts with the checkpoint's training discount (`planner.discount: null`,
+filled by the planning runner from the checkpoint meta; a number overrides).
+Unlike GD/CEM it needs no goal-image objective — the reward and value heads
+carry the goal.
+
+## Results: OGBench point mazes
+
+The defaults above (the `[-1, 1]` action range, the discount heuristic, the
+`conv512` encoder, and the target ensemble in eval mode) were chosen on the five
+OGBench point mazes (maze, arena, bottleneck, circle, spiral) at frameskip 1:
+50 epochs at batch 256, checkpoints every 10 epochs, sparse reward, training
+seeds 0 and 1, trained on a collection's expert / holdout / mixed / zeros regimes
+and validated on its held-out `val-*` regimes. Evaluation: MPPI with the
+`planner=mppi` settings, goals from the final states of the 20 held-out expert
+episodes sampled to 60 episodes (`task_source=dset_final`), evaluation seed
+100, 20 replans of 5 env steps. Success is the maze criterion. Numbers are means
+over the 10 (maze, seed) cells: success of the final checkpoint, the mean over
+the epoch-30/40/50 checkpoints, and the epoch-10 checkpoint. Every row includes
+the target-ensemble fix; the overrides reproduce each row on the current
+defaults.
+
+| configuration | overrides | final | epochs 30-50 | epoch 10 |
+|---|---|---|---|---|
+| #33 with the target-ensemble fix (γ 0.99, actions in ±3, `conv`) | `model.action_bound=3.0 model.action_scale=1.0 training.discount=0.99 tdmpc2/encoder@model.encoder=conv` | 0.59 | 0.65 | 0.25 |
+| discount heuristic alone | `model.action_bound=3.0 model.action_scale=1.0 tdmpc2/encoder@model.encoder=conv` | 0.75 | 0.70 | 0.20 |
+| `[-1, 1]` action range alone | `training.discount=0.99 tdmpc2/encoder@model.encoder=conv` | 0.84 | 0.67 | 0.20 |
+| both | `tdmpc2/encoder@model.encoder=conv` | 0.88 | 0.83 | 0.34 |
+| **both + `conv512` (the defaults)** | none | **0.95** | **0.94** | **0.73** |
+
+Re-evaluating the final checkpoints at the original's planning cadence
+(`planner.horizon_env_steps=3 agent.n_taken_env_steps=1 max_replans=100`)
+gives 0.52 / 0.75 / 0.70 / 0.87 / 0.93 for the same rows. A 3-frame stack on
+the last row was tried and not adopted (0.83: without a normalization before
+SimNorm the stacked input saturates it).
+
+One (maze, seed) cell, from a checkout that has the `ogbench_point_<maze>`
+env/dataset configs and `task_source=dset_final` (both on `main`):
+
+```bash
+python projects/tdmpc2/train.py env=ogbench_point_<maze> dataset=ogbench_point_<maze> \
+    dataset.data_path=<collection> frameskip=1 training.seed=<0|1> training.epochs=50 \
+    training.save_every_x_epoch=10 <row overrides>
+python projects/tdmpc2/plan.py env=ogbench_point_<maze> dataset=ogbench_point_<maze> \
+    dataset.data_path=<collection> 'dataset.val_splits=[val-expert]' \
+    ckpt_path=<run>/checkpoints/model_latest.pt task_source=dset_final n_evals=60 seed=100 max_replans=20
+```
+
+Only the mazes were measured; PushT (the config default) has not been run with
+these defaults yet.
+
+## Reference parity (`tests/parity/`)
+
+`tests/parity/test_parity.py` checks the port numerically against
+[nicklashansen/tdmpc2](https://github.com/nicklashansen/tdmpc2) at `e9f5932`:
+the discrete-regression math, the MLP blocks and their init, the shift
+augmentation and conv stack at 64 px, the encoder tails, the policy prior, the
+value heads and return estimate, the MPPI fitted mean, the running scale, one
+full training step, the target ensemble's eval mode, and the shared
+hyperparameters (reference weights are copied into the port and torch's samplers
+are replaced by deterministic stand-ins). The suite is collected only when
+`TDMPC2_REF` is set and must run under the reference's pinned versions, from an
+interpreter that has them and imports this checkout's `src`:
+
+```bash
+uv venv /tmp/refenv --python 3.12
+uv pip install --python /tmp/refenv/bin/python "torch==2.7.1" "torchvision==0.22.1" \
+    "tensordict==0.8.3" numpy omegaconf hydra-core einops pytest tqdm
+git clone https://github.com/nicklashansen/tdmpc2 /tmp/tdmpc2-ref && git -C /tmp/tdmpc2-ref checkout e9f5932
+TDMPC2_REF=/tmp/tdmpc2-ref/tdmpc2 /tmp/refenv/bin/python -m pytest tests/parity -q -p no:cacheprovider
+```
 
 ## Checkpoints
 
