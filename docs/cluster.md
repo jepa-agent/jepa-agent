@@ -27,12 +27,10 @@ export UV_PYTHON_PREFERENCE=only-managed
 uv sync --all-extras --no-extra envs-rope
 
 # 2. Container image: the lab's base image, built by CI from
-#    containers/jepa-agent-base.def and published on the Hub ("The image"
-#    below). Fetch it once, to a site-shared location or your own, check it,
-#    and point SIF at the file.
-uv run hf download agentic-learning-ai-lab/jepa-agent-images \
-    jepa-agent-base_cuda12.8.sif jepa-agent-base_cuda12.8.sif.sha256 --local-dir .
-sha256sum -c jepa-agent-base_cuda12.8.sif.sha256
+#    containers/Dockerfile and published on GHCR ("The image" below). Derive
+#    the SIF once, to a site-shared location or your own, and point SIF at it.
+apptainer pull jepa-agent-base_cuda12.8.sif \
+    docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda12.8
 
 # 3. Personal environment: copy the template, fill in paths, source it.
 cp scripts/torch/env.example.sh env.sh   # env.sh is git-ignored
@@ -42,33 +40,36 @@ source env.sh
 
 ## The image
 
-`containers/jepa-agent-base.def` is the OS layer and nothing else: a
-CUDA/cuDNN devel base from Docker Hub, FFmpeg 7 and jemalloc under `/opt/env`,
-the EGL/GL front ends and OSMesa. The `build-image` workflow builds one SIF per
-variant on every change to the recipe and publishes it with a checksum to the
-Hub repo `agentic-learning-ai-lab/jepa-agent-images`; pull requests only build
-and smoke-test.
+`containers/Dockerfile` is the OS layer and nothing else: a CUDA/cuDNN devel
+base, FFmpeg 7 and jemalloc under `/opt/env`, the EGL/GL front ends and
+OSMesa. The OCI image is the artifact. The `build-image` workflow builds one
+per variant on every change to the recipe, checks it under Docker and, derived
+into a SIF, under Apptainer, and publishes it as
+`ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>`; pull requests
+build and check only.
 
-| file | base | use when |
+| tag | base | use when |
 | --- | --- | --- |
-| `jepa-agent-base_cuda12.8.sif` | `nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 12.8 (R570+) |
-| `jepa-agent-base_cuda13.0.sif` | `nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 13 (R580+) |
+| `cuda12.8` | `nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 12.8 (R570+) |
+| `cuda13.0` | `nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 13 (R580+) |
 
-The Hub versions every upload, so a run you intend to reproduce records the
-image's checksum (or the Hub revision it came from) with the run. To build by
-hand instead, `apptainer build --build-arg BASE=<base> out.sif
-containers/jepa-agent-base.def`.
+Each variant also carries `<variant>-YYYYMMDD` and `<variant>-<sha>` tags.
+Pin a dated tag when deriving a SIF you intend to reproduce with, and record
+the SIF's sha256 with the run.
+
+Clusters run the SIF: `apptainer pull <name>.sif docker://ghcr.io/...:<tag>`
+derives it from the image, and a site keeps one shared copy so nobody pulls
+5 GB twice (on the NYU cluster the lab's project space holds one; ask in the
+lab channel for the path). Docker users, on a workstation or a cloud queue,
+run the image as is. Until the repository is public the package is private:
+`apptainer registry login --username <github-user> docker://ghcr.io` once,
+with a token that has `read:packages`.
 
 The image's CUDA toolkit matters only for kernels compiled on the node (Warp,
 Newton); the torch wheels in `uv.lock` bundle their own CUDA runtime. What has
 to match is the node **driver** against that bundled runtime: the current lock
 carries torch's CUDA 13 build, so nodes need a CUDA 13 capable driver, or
 install torch from a CUDA 12 index into the `.venv`.
-
-A site keeps one shared copy of the `.sif` so nobody downloads 4 GB twice (on
-the NYU cluster the lab's project space holds one; ask in the lab channel for
-the path). A Docker variant of the same recipe can come later for cloud use;
-the cluster path is Apptainer.
 
 ## Submitting jobs
 

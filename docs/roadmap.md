@@ -137,9 +137,9 @@ unported.]
       [`container_run.sbatch`, the array variant, `env.example.sh` /
       `job.example.sbatch` templates; contract in
       [docs/cluster.md](cluster.md)]
-- [x] The cluster base image built by CI as a SIF per CUDA variant and
-      published on the Hub (`containers/jepa-agent-base.def`,
-      `build-image.yml`; docs/cluster.md "The image")
+- [x] The cluster base image built by CI as an OCI image per CUDA variant,
+      checked under Docker and Apptainer, and published on GHCR
+      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 
