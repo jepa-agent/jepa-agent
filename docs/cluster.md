@@ -109,9 +109,8 @@ repo-relative or `$DATASET_DIR`-based:
 | `SINGULARITYENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
 
-FFmpeg and OSMesa themselves come from the image — decode output is
-bitwise-identical to FFmpeg 7 (verified on the PushT mp4s), so no
-`LD_LIBRARY_PATH` is needed for containerized jobs.
+FFmpeg and OSMesa come from the image, which sets `PATH` and `LD_LIBRARY_PATH`
+for its own FFmpeg prefix, so `env.sh` sets neither for containerized jobs.
 
 ## Running on the host (outside the container)
 
