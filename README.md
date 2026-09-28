@@ -16,6 +16,10 @@ JEPA world models, planners, and environments for embodied agents.
 
 ## Quickstart
 
+On the cluster, first clone under `/scratch/$USER`, copy `scripts/torch/env.example.sh`
+to `env.sh` (mode 0600, it may hold a W&B key), edit it, and `source env.sh`, so
+that nothing below lands under `$HOME` ([docs/cluster.md](docs/cluster.md)). Then:
+
 ```bash
 git clone git@github.com:agentic-learning-ai-lab/jepa-agent.git
 cd jepa-agent
@@ -25,9 +29,6 @@ uv run pytest                # unit tests (slow/gpu tiers excluded by default)
 ```
 
 Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatically.
-On the cluster, clone under `/scratch/$USER`, keep `env.sh` at mode 0600 (it may
-hold a W&B key), and source it **before** the first `uv sync`, so nothing lands
-under `$HOME` ([docs/cluster.md](docs/cluster.md)).
 
 ## Layout
 
@@ -46,7 +47,7 @@ Everything above runs anywhere uv does. GPU jobs on SLURM run the same `.venv`
 inside a generic CUDA container:
 
 ```bash
-cp scripts/torch/env.example.sh env.sh    # once; git-ignored — fill in your paths here
+cp scripts/torch/env.example.sh env.sh && chmod 600 env.sh   # once; git-ignored
 cp scripts/torch/job.example.sbatch my_run.sbatch && $EDITOR my_run.sbatch
 sbatch my_run.sbatch
 ```

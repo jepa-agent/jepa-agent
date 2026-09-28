@@ -21,8 +21,10 @@
 set -euo pipefail
 : "${SIF:?set SIF to the container image path}"
 mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}"
-# the Apptainer directories env.sh names; other tools create their own
-mkdir -p ${APPTAINER_TMPDIR:+"$APPTAINER_TMPDIR"} ${APPTAINER_CONFIGDIR:+"$APPTAINER_CONFIGDIR"} ${APPTAINER_CACHEDIR:+"$APPTAINER_CACHEDIR"}
+# the Apptainer directories env.sh names (each only if set); other tools create their own
+for d in "${APPTAINER_TMPDIR:-}" "${APPTAINER_CONFIGDIR:-}" "${APPTAINER_CACHEDIR:-}"; do
+  if [ -n "$d" ]; then mkdir -p "$d"; fi
+done
 
 cd "${SLURM_SUBMIT_DIR:?}"
 echo "job=${SLURM_JOB_ID} node=$(hostname) cmd: $*"

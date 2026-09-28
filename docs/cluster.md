@@ -30,6 +30,7 @@ uv sync --all-extras --no-extra envs-rope
 # 2. Container image: any CUDA devel image matching the torch build in uv.lock
 #    (currently cuda12.2 / Ubuntu 22.04). The NYU cluster provides one at
 #    /share/apps/images/ (pre-filled in the env.sh template); elsewhere:
+#    mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR"   # env.sh names them; a pull needs them
 #    singularity pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04
 
 ```
