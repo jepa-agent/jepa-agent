@@ -1,10 +1,14 @@
 ## Summary
 
-<!-- What does this PR do, and why? -->
+<!-- The problem and the outcome in two or three sentences, then one bullet per change naming the file or component and what it does now. End with `Closes #N` or `Part of #N`. Describe the diff as it is, not how it got there (CONTRIBUTING.md, "The PR message"). -->
+
+## Choices to check
+
+<!-- Optional: decisions a reviewer may weigh differently, one bullet each with the reason. Delete the section if empty. -->
 
 ## Test plan
 
-<!-- How was this verified? e.g. `uv run pytest`, new tests, manual rollout -->
+<!-- What ran beyond CI, where, and the result. Commands in code formatting, cluster jobs by ID. -->
 
 ## Checklist
 

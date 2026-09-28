@@ -8,6 +8,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **PR message format**: CONTRIBUTING.md "The PR message" and the PR template
+  fix the sections (Summary, optional Choices to check, Test plan, Checklist)
+  and what goes in each; `scripts/check_pr_message.py` checks a draft's shape.
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
   with the engine plumbing separate from the task. `NewtonScene` owns the model,

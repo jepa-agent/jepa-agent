@@ -22,8 +22,30 @@ uv run pre-commit install
 - All five CI checks must pass: `lint`, `types`, `test`, `lock`, `gitleaks`.
 - Every PR needs an approving review from a code owner (`.github/CODEOWNERS`),
   who are auto-requested. Your own approval doesn't count, even as a code owner.
-- Fill in the PR template; update `CHANGELOG.md` under `[Unreleased]` for
-  user-visible changes.
+- Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+
+### The PR message
+
+The message is the record of the change for someone who did not watch it
+happen. It describes the diff as it is now, not how it got there; when the
+diff changes, edit the message. Review discussion stays in comments.
+
+- **Title**: one line under 72 characters saying what changes. No period, no
+  issue number, no "WIP".
+- **Summary**: two or three sentences on the problem and the outcome, then one
+  bullet per change naming the file or component and what it does now, then
+  `Closes #N` or `Part of #N`.
+- **Choices to check** (optional): decisions a reviewer may weigh differently,
+  one bullet each with the reason.
+- **Test plan**: what ran beyond CI, where, and the result. Commands in code
+  formatting, cluster jobs by ID.
+- **Checklist**: the template's boxes, ticked.
+- Nothing else: no review history, no changelog copy, no people or dates ("the
+  launchers now require", not who asked or when). Under about 40 lines.
+
+`python scripts/check_pr_message.py --title "..." --body-file body.md` checks
+the shape (sections, order, ticked boxes, title length) before the PR opens;
+`--pr N` checks an open one. It cannot judge the prose.
 
 ## Style
 
