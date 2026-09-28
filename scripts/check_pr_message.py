@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 REQUIRED = ["Summary", "Test plan", "Checklist"]
-FORBIDDEN = re.compile(r"review history|history|changelog", re.I)
+FORBIDDEN = re.compile(r"review history|changelog", re.I)
 ISSUE_REF = re.compile(r"\b(Closes|Fixes|Resolves|Part of)\s+#\d+")
 MAX_TITLE = 72
 MAX_LINES = 60
@@ -48,7 +48,7 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
     if title.rstrip().endswith("."):
         errors.append("title ends with a period")
     if re.search(r"#\d+", title):
-        warnings.append("title carries an issue number; put it in the body")
+        errors.append("title carries an issue number; put it in the body")
     if re.match(r"(?i)(wip|draft)\b", title):
         errors.append("title starts with WIP or draft")
 
@@ -76,15 +76,14 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
     for head in names:
         if FORBIDDEN.search(head):
             errors.append(f"section '## {head}' does not belong in a PR message")
+    for head in names:
+        if not body_of(lines, heads, head):
+            errors.append(f"section '## {head}' is empty; fill it or drop it")
     if "Summary" in names and len(body_of(lines, heads, "Summary")) < 2:
         errors.append("Summary needs a paragraph and at least one bullet")
-    if "Test plan" in names and not body_of(lines, heads, "Test plan"):
-        errors.append("Test plan is empty")
     if "Checklist" in names:
         boxes = body_of(lines, heads, "Checklist")
         unticked = [box for box in boxes if box.lstrip().startswith("- [ ]")]
-        if not boxes:
-            errors.append("Checklist is empty")
         if unticked:
             errors.append(f"{len(unticked)} checklist box(es) unticked")
     if not ISSUE_REF.search(body):
@@ -101,7 +100,7 @@ def main() -> int:
     if args.pr:
         out = subprocess.check_output(["gh", "pr", "view", args.pr, "--json", "title,body"])
         data = json.loads(out)
-        title, body = data["title"], data["body"]
+        title, body = data["title"], data["body"] or ""
     elif args.title is not None and args.body_file:
         with open(args.body_file, encoding="utf-8") as f:
             title, body = args.title, f.read()

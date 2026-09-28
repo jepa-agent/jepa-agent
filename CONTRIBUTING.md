@@ -40,8 +40,10 @@ diff changes, edit the message. Review discussion stays in comments.
 - **Test plan**: what ran beyond CI, where, and the result. Commands in code
   formatting, cluster jobs by ID.
 - **Checklist**: the template's boxes, ticked.
-- Nothing else: no review history, no changelog copy, no people or dates ("the
-  launchers now require", not who asked or when). Under about 40 lines.
+- Other sections, such as Results for an experiment PR, go between Summary and
+  Test plan. No review history, no changelog copy, no people or dates ("the
+  launchers now require", not who asked or when). Under about 40 lines; the
+  checker refuses more than 60.
 
 `python scripts/check_pr_message.py --title "..." --body-file body.md` checks
 the shape (sections, order, ticked boxes, title length) before the PR opens;
