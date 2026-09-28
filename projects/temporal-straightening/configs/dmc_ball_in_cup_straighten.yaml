@@ -1,0 +1,29 @@
+# AggCos companion to dmc_ball_in_cup.yaml.
+defaults:
+  - base/train
+  - /model/loss@model.objective.losses.curv: curv
+  - /model/loss: curv_pooled
+  - override /env: dmc_ball_in_cup_catch
+  - override /dataset: dmc_ball_in_cup_catch
+  - override /model/encoder: dino_channel
+  - _self_
+
+model:
+  objective:
+    losses:
+      curv:
+        weight: 0.1
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/straighten/${env.name}_dino_channel_aggcos0.1/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/straighten/${env.name}_dino_channel_aggcos0.1
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening

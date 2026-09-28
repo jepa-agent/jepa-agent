@@ -26,6 +26,7 @@ through it. The decoder's optimizer steps from that epoch on; every other
 optimizer steps every iteration.
 """
 
+import json
 import logging
 import random
 from collections import OrderedDict
@@ -237,6 +238,12 @@ class Trainer:
             self.wandb_run = NullRun()
         self.metrics = MetricAccumulator()
 
+    def _log_metrics(self, values: Mapping[str, Any]) -> None:
+        """Persist metrics locally as well as sending them to the configured logger."""
+        with Path("metrics.train.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(values)) + "\n")
+        self.wandb_run.log(dict(values))
+
     # -- gating -----------------------------------------------------------
 
     @property
@@ -311,7 +318,7 @@ class Trainer:
                 epoch_log.get("val_loss", float("nan")),
             )
             if self.accelerator.is_main_process:
-                self.wandb_run.log(epoch_log)
+                self._log_metrics(epoch_log)
 
             if epoch % self.save_every_x_epoch == 0:
                 self.save_ckpt()
@@ -352,7 +359,7 @@ class Trainer:
                 val_probe = self._val_probe()
                 if self.accelerator.is_main_process:
                     global_step = (self.epoch - 1) * steps_per_epoch + i
-                    self.wandb_run.log(
+                    self._log_metrics(
                         {
                             **self.metrics.means(),
                             **val_probe,

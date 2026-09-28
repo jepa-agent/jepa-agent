@@ -2,10 +2,11 @@
 
 A :class:`TaskSpec` is data — start and goal states, each episode's world
 settings, and the goal as the agent is shown it. A task source is a function
-``(TaskContext) -> TaskSpec`` registered in ``TASK_SOURCES``. Three sources
+``(TaskContext) -> TaskSpec`` registered in ``TASK_SOURCES``. Four sources
 create tasks on the spot (``dset`` and ``random_action`` replay actions from a
-dataset start; ``random_state`` draws from the env's own start and task
-distributions), two load them (``segments`` from pre-sampled segment files,
+dataset start; ``dset_final`` takes an episode's start and its last frame;
+``random_state`` draws from the env's own start and task distributions), two
+load them (``segments`` from pre-sampled segment files,
 ``file`` from the spec an earlier run saved). Adding a suite-specific source
 (e.g. maze BFS-distance goals) is one new entry. RNG call order inside each
 source is load-bearing for reproducing evaluation sets — do not reorder
@@ -261,6 +262,41 @@ def from_random_action(ctx: TaskContext) -> TaskSpec:
     return _replay_from_dset(ctx, randomize_actions=True)
 
 
+def from_dset_final(ctx: TaskContext) -> TaskSpec:
+    """Start = a sampled episode's first frame; goal = its LAST real frame.
+
+    Unlike :func:`from_dset` (a fixed ``goal_H``-ahead sub-goal from a random
+    offset), this uses the whole episode: the goal is the task's true
+    end-of-episode state, so the planner's target and the env's native success
+    criterion refer to the same goal. The goal frames come from resetting the
+    env at the recorded end states under each episode's params (per-episode
+    real length via ``get_seq_length``, so padded tail frames are never used).
+    ``goal_H`` stays the config's per-plan horizon.
+    """
+    if ctx.dset is None:
+        raise ValueError("task_source='dset_final' samples a trajectory dataset; the run has none")
+    starts, goals, params = [], [], []
+    for _ in range(ctx.n_evals):
+        traj_id = random.randint(0, len(ctx.dset) - 1)
+        _obs, _act, state, traj_params = ctx.dset[traj_id]
+        last = ctx.dset.get_seq_length(traj_id) - 1
+        state_np = state.numpy()
+        starts.append(state_np[0])
+        goals.append(state_np[last])
+        params.append(dict(traj_params))
+    state_g = np.array(goals)
+    obs_g, _ = ctx.env.reset(ctx.eval_seed, state_g, params)
+    return TaskSpec(
+        env_name=ctx.env_name,
+        state_0=np.array(starts),
+        state_g=state_g,
+        params=params,
+        goal=ObsGoal({key: np.expand_dims(arr, axis=1) for key, arr in obs_g.items()}),
+        goal_H=ctx.goal_H,
+        gt_actions=None,
+    )
+
+
 def from_random_state(ctx: TaskContext) -> TaskSpec:
     """Random start states from the env's start distribution and goals from its
     task distribution, both under the sampled trajectories' per-episode params
@@ -363,6 +399,7 @@ def from_segments(ctx: TaskContext) -> TaskSpec:
 
 TASK_SOURCES = {
     "dset": from_dset,
+    "dset_final": from_dset_final,
     "random_action": from_random_action,
     "random_state": from_random_state,
     "file": from_file,

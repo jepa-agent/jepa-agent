@@ -59,7 +59,12 @@ PushTAgentEnv(with_velocity, with_target, render_size, shape, color, agent_color
 PointMazeAgentEnv(maze, reward_type, reset_target, with_target, render_size, density_scale, damping_scale)   —
 TwoRoomAgentEnv(render_size, img_size, wall_location, door_location, device)                    wall_location, door_location
 ManiSkillAgentEnv(task, image_size, action_repeat, max_episode_steps)                           —
-# all four judge success against the bound goal; ManiSkill keeps its task objects (make_env, build_state, restore, eval, goal_from_init)
+OGBenchAgentEnv(task, image_size, action_repeat, max_episode_steps)                             —
+RopeAgentEnv(image_size, device, rope_model, settle_frames_on_reset, start_settle_frames, ...)   —
+# all six judge success against the bound goal; ManiSkill and OGBench keep their task objects
+# (make_env, build_state, restore, eval, goal_from_init; OGBench also read_proprio, render)
+# RopeAgentEnv is `newton_rope` (envs/newton/rope): no per-episode params -- rope_model is a
+# construction knob, not a reset one. RopeVectorAgentEnv puts N envs in one Newton model as N worlds.
 ```
 
 ```python
@@ -95,12 +100,13 @@ AsyncVectorAgentEnv(env_fns)     # gymnasium AsyncVectorEnv; the worker shim sli
 # agents/episode.py — the seam and the record (docs/design/agents.md)
 class BatchEpisode:
     def __init__(self, env: VectorAgentEnv, obs_0, action_spec, *, tasks, budget_replans, n_taken_fs_actions,
-                 keep_env_stride_frames=False)              # tasks: one per episode, held here, never shown to the agent
+                 keep_env_stride_frames=False, success_check=SuccessCheck.BLOCK_END)   # tasks: one per episode, held here, never shown to the agent
     def step(self, actions: (n, k, A_fs), episode_idx=None) -> Feedback:
         full = scatter into (B, k, A_fs); finished episodes get the no-op
         obses, states = self.env.step(self.action_spec.to_env(full))
         verdicts = self.env.evaluate(states, self.tasks)                 # the one place a task and a live state meet
-        record actions, frames (fs stride; env stride if kept), metrics, sticky done, reach step
+        record actions, frames (fs stride; env stride if kept), metrics, sticky done (success counted where
+                                                                 success_check says: the block end, or any env step), reach step
         return Feedback(obs=prepend(last_obs, obses)[idx], success[idx], executed=actions, episode_idx=idx)
 
 # planning (planning/tasks.py)
@@ -110,6 +116,7 @@ data:      dset[i] -> (obs, act, state, params)                            # the
 task sources (TASK_SOURCES; a new suite = one new entry)
   replay (dset, random_action, segments):  env.reset(seeds, state_0, params); obses, states = env.step(actions); state_g = the last state, goal = ObsGoal(the last frame)
   random_state:  state_0 = env.sample_random_start_state(seeds, params); state_g = env.sample_random_goal_state(seeds, state_0, params); goal = ObsGoal(env.reset(...))
+  dset_final:    state_0 = an episode's first state; state_g = its last real state (get_seq_length); goal = ObsGoal(env.reset(seeds, state_g, params)) — the env's own end state is the goal
   file:          TaskSpec.load(task_spec_path, env_name)
 session:   obs_0 = env.reset(seeds, state_0, params); run_episode(agent, env, obs_0, goal, action_spec, tasks=state_g)   # tasks = [None] * B if state_g is None
            per-sample: the same three calls on SyncVectorAgentEnv([lambda: env.sub_env(i)]), one episode per sample
@@ -124,8 +131,9 @@ What the contract assumes, and nothing more:
 
 - **A flat state vector** that, with the episode's params, determines the frame.
   Every env here has one.
-- **The criterion is a function of one state and one task.** Envs whose sim
-  computes the verdict carry it in the state vector and ignore the task.
+- **The criterion is a function of one state and one task**, judged against
+  the bound task — never against a goal the env carries in its own state, so
+  the verdict cannot disagree with the goal the agent was shown.
 - **Actions are `(T, A)` arrays applied incrementally** to a live sim.
 - **Observations are a dict of arrays** with env-defined keys.
 
@@ -179,7 +187,7 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   identical arguments to every worker, so the shim slices the batched seeds,
   states, params, and actions down to its own row — without it every worker
   would run env 0's episode (guarded by the Async == Sync equivalence test).
-  Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill) set
+  Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill, OGBench) set
   `env.sync_only` and vectorize in process.
 - Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`; runtime MJCF
   generation uses `mujoco.MjSpec` (the dynamics knobs live there).

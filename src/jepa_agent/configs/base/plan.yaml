@@ -16,9 +16,10 @@ frameskip: null # null -> read from the checkpoint meta
 
 seed: 100
 n_evals: 50
-task_source: dset # dset | random_action | random_state | file | segments (planning/tasks.py)
+task_source: dset # dset | dset_final | random_action | random_state | file | segments (planning/tasks.py)
 goal_H: 25
 max_replans: 20 # replan budget per episode (1 = open-loop)
+success_check: block_end # block_end: judge the state each executed block ends in (DINO-WM) | every_env_step: any env step of the block counts
 n_plot_samples: 10
 decode_for_viz: true
 save_latents: true # dump per-eval latent trajectories (.npz); false skips the extra encoder passes

@@ -66,10 +66,11 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   code rather than in a setting
 - **reporting must be off**: `n_plot_samples=0 decode_for_viz=false save_latents=false`.
   Left on, a run measures video encoding -- 25.468 GB against 0.468 GB on one cell
-- **what is NOT reproducible from a published branch**: the arm branches are local, and
-  the timed runs went through a profiling wrapper that is also unpublished. The wrapper
-  only wraps the same `run_planning` the command above calls, adding timing, so the
-  command reproduces the run; recreating an arm means applying that one change to the
+- **this is a rerun recipe, not a reproduction**: the arm branches are local and the
+  timed runs went through an unpublished profiling wrapper. The wrapper only wraps the
+  same `run_planning` the command above calls, so the recipe re-creates the *run*, but
+  it cannot re-create the *timings* -- instrumentation affects synchronisation, and the
+  arm code is not published. Re-creating an arm means applying that one change to the
   pooled baseline, which for each change is the diff of its own pull request
 
 ## Noise floor

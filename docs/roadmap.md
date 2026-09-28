@@ -27,6 +27,18 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       [state layouts, restore and success criteria transcribed from ManiSkill
       3.0.1 / mmbench2 and verified by a bitwise expert-replay test;
       docs/envs/maniskill.md]
+- [x] Port Meta-World MT50 (all 50 v3 tasks) as evaluation envs on the `AgentEnv`
+      contract; one `MetaworldTask` over the uniform obs, success = the task's own
+      native `info["success"]` flag carried in the state; `[envs-metaworld]` extra;
+      docs/envs/metaworld.md. Data collector (`data/envs/metaworld_collect.py`,
+      sim-backed scripted-oracle) and sim-free loader (`data/envs/metaworld.py`) are
+      included, split like ManiSkill; migrating them onto the shared collection layout
+      (`data/collection.py`, #35) is the follow-up.
+- [x] OGBench evaluation envs: the five mmbench2 point mazes (arena, medium,
+      bottleneck, circle, spiral) and cube-single, with the mmbench2 and LeWM
+      collection converters; `[envs-ogbench]` extra
+      [maze variants as a subclass over OGBench's MazeEnv; cube frames match
+      LeWM's collection; docs/envs/ogbench.md]
 - [x] Replace the vendored tianshou vector env (~1k LOC) with
       `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
@@ -42,6 +54,10 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       out; validated instead by a fresh training + planning reproduction —
       [projects/adajepa/reproduction.md](../projects/adajepa/reproduction.md)]
 - [x] Preserve upstream MIT notices on ported files (DINO-WM lineage)
+- [x] Add DM Control `reacher/hard`, `cartpole/swingup`, and
+      `ball_in_cup/catch` as visual-state-goal environments, with clean
+      qpos/qvel state, deterministic collection, and an `[envs-dmc]` extra
+      ([docs/envs/dmc.md](envs/dmc.md))
 
 Out of scope: the wall env (upstream release is broken — missing data module;
 recover from PLDM only when someone needs it) and the deformable/FleX env
@@ -49,6 +65,15 @@ recover from PLDM only when someone needs it) and the deformable/FleX env
 paper need).
 [update: the wall (two-room) env was since recovered complete from DINO-WM
 upstream and ported — `envs-tworoom` extra]
+[update: the deformable rope env was since ported onto NVIDIA Newton instead of
+FleX, which removes the custom-build blocker entirely — Newton is
+pip-installable and ships both a Cosserat rod model and the Franka asset.
+Franka FR3 + stick tool, `envs-rope` extra, docs/envs/rope.md, registry name
+`newton_rope`. The engine, arm, IK and cameras live in `envs/newton/` and the
+rope is one object plugged into them, so the next scene on this arm reuses the
+plumbing. **Next: the granular env (#37)** — per-step arm actions with the arm
+in the state, built on the same `NewtonScene`. The cloth FleX scene remains
+unported.]
 
 ## Phase 2 — Models and data
 

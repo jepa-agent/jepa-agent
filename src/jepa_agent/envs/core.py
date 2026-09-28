@@ -45,9 +45,10 @@ class Feedback:
     INCLUDING the frame acted on."""
 
     success: np.ndarray
-    """(n, T) per-env-step verdicts, so first reach counts even if the block
-    passes through the goal region and leaves again, and the exact reach step
-    is known. The episode owns stickiness across blocks."""
+    """(n, T) the env's verdict at every env step of the block, as evaluated.
+    Which of them count as a reach is the episode's ``success_check`` (the
+    block end by default, or every step); the episode owns that and the
+    stickiness across blocks."""
 
     executed: Any
     """(n, T_fs, action_dim) ``torch.Tensor`` of the frameskip actions that ran

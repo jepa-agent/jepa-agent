@@ -14,6 +14,7 @@ pytest.importorskip("hydra")
 import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
+from jepa_agent.agents.episode import SuccessCheck  # noqa: E402
 from jepa_agent.envs.corruption import CorruptionWrapper  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
@@ -93,6 +94,7 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
     assert isinstance(session.planner, GDPlanner)
     assert session.planner.horizon_fs_actions == 3  # horizon_env_steps null -> goal_H
     assert session.agent.n_taken_fs_actions == 3  # n_taken null -> full horizon
+    assert session.success_check is SuccessCheck.BLOCK_END  # the DINO-WM protocol, by default
     assert session.eval_seed == [1, 4]  # seed * n + 1
     assert (tmp_path / "task_spec.npz").exists()  # saved although the loader's params are tensors
     assert all(isinstance(p["wall_location"], int) for p in session.task_spec.params)
@@ -116,6 +118,7 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
         max_replans=3,
         planner=copy.deepcopy(SCRIPTED_CFG),
         agent={**copy.deepcopy(FROZEN_AGENT_CFG), "n_taken_env_steps": 2},
+        success_check="every_env_step",
     )
     cfg_before = copy.deepcopy(cfg)
     session = PlanningSession(
@@ -133,6 +136,7 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
     assert session.agent.n_taken_fs_actions == 1  # 2 env steps / frameskip
     assert session.agent.planner is session.planner  # no adapter in between
     assert session.max_replans == 3
+    assert session.success_check is SuccessCheck.EVERY_ENV_STEP  # the config spelling parses
     assert not session.per_sample and session.adaptation is None
     # pure optimizer: the planner has no env access; the frozen arm gets blue
     assert not hasattr(session.planner, "evaluator")

@@ -8,12 +8,13 @@ from #16 is the starting point; nothing else here is built.
 
 ## Why now
 
-Five loaders under `data/envs/` (`pusht`, `tworoom`, `point_maze`, and the
-ManiSkill and Meta-World ones in #16 and #18) each re-implement the same
-methods: `get_seq_length`, `get_all_actions`, `get_frames`,
-`load_visual_frames`, padding-aware statistics, the per-frame-file variant.
-About 170 lines each, differing in file names and in conventions that are
-recorded nowhere:
+Seven loaders under `data/envs/` (`pusht`, `tworoom`, `point_maze`, DMC, the
+ManiSkill and OGBench ones over the shared collection layout of
+`data/collection.py`, and the Meta-World one in #18) re-implement the same
+methods: `get_seq_length`,
+`get_all_actions`, `get_frames`, `load_visual_frames`, padding-aware statistics,
+the per-frame-file variant. About 170 lines each, differing in file names and
+in conventions that are recorded nowhere:
 
 | env | low-dim files | frames | proprio | manifest |
 |---|---|---|---|---|
@@ -21,7 +22,9 @@ recorded nowhere:
 | tworoom | `states.pth`, `actions.pth`, `door_locations.pth`, `wall_locations.pth` | `obses/episode_XXX.pth` | = state | none |
 | point_maze | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth` or one file per frame | = state | none |
 | maniskill (#16) | `states.pth`, `actions.pth`, `proprio.pth`, `rewards.pth`, `seq_lengths.pth`, padded to 128/16 wide | `obses/episode_XXX.pth` | zeros(1) | `manifest.json` schema 2 |
+| ogbench (mazes from mmbench2, cube from LeWM) | the maniskill layout (`data/collection.py`); cube at its real 41/5 widths | `obses/episode_XXX.pth` | zeros(1) mazes; 19-dim cube (`proprio_dims_real`) | `manifest.json` schema 2 |
 | metaworld (#18) | `states.pth`, `actions.pth`, `proprios.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth`, optional `obses_<cam>/`, `depths_<cam>/` | separate file | none |
+| DMC tasks | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXXXXX.pth` | = state | `manifest.json` DMC v1 |
 
 The conventions that differ silently: whether `action[t]` is the action taken
 from frame `t` or into it; what the last real step holds; how many control
@@ -57,6 +60,10 @@ rewards          (N,)            float32   optional
 frames           (N, H, W, 3)    uint8     absent when frames are in a video file
 episode_offsets  (E + 1,)        int64     episode e is rows [offsets[e], offsets[e+1])
 ```
+
+The state dtype is declared by the manifest. Float32 is the default, but a
+simulator replay master may stay float64 when downcasting would change the
+restored trajectory; model-facing proprioception remains float32.
 
 Flat rows with offsets instead of `(E, T_max, ...)` padding: no padded zeros on
 disk (Meta-World episodes stop on success at anything up to 200 steps), and a
@@ -421,8 +428,8 @@ deleting the code it replaces:
 4. Converters bring point_maze and tworoom (tensor layouts, a manifest and a
    rename) and pusht (video store, statistics into the manifest) to schema 3;
    their loaders and the legacy adapters go.
-5. Converters from today's per-episode `.pth` files to the single
-   safetensors file; new collections write it directly.
+5. Converters from today's per-episode `.pth` files (including DMC v1) to the
+   single safetensors file; new collections write it directly.
 6. Publishing: card generation, `hf://` resolution, one public collection as
    the trial.
 7. LeRobot export, when someone needs it.
