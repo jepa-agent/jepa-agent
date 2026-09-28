@@ -112,6 +112,14 @@ def test_rejects_models_without_the_surface():
         make_planner(wm=ph.LinearWorldModel())
 
 
+def test_rejects_a_missing_discount():
+    """``discount: null`` in the shipped config means "the checkpoint's"; only the
+    runner fills it, so a planner built directly must not defer the failure to the
+    first value estimate."""
+    with pytest.raises(ValueError, match="discount"):
+        make_planner(discount=None)
+
+
 def test_plans_toward_the_goal_within_bounds():
     torch.manual_seed(0)
     starts = [[0.0, 0.0], [1.0, -1.0]]

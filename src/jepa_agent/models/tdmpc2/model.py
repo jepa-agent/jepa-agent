@@ -55,9 +55,10 @@ class TDMPC2(WorldModel):
     a repo :class:`~jepa_agent.models.base.Encoder` over pixels only emitting one
     SimNorm token per frame, ``(B, T, 1, latent_dim)``; the
     dynamics and value heads consume it flattened. The predictor is a one-step
-    :class:`~jepa_agent.models.predictors.MLPPredictor` over that token (raw
-    actions through the identity tokenizer), in the model's normalized latent
-    space; :meth:`next` is its flat per-step form for the trainer and MPPI.
+    :class:`~jepa_agent.models.predictors.MLPPredictor` over that token and one
+    action token (the fs action divided by ``action_scale`` by the identity
+    tokenizer), in the model's normalized latent space; :meth:`next` is its flat
+    per-step form for the trainer and MPPI, taking actions already in model units.
     ``heads``
     are named readouts over the one-token latent view ``encoder.split(z)``; the
     only one shipped is the ``decoder`` probe, a
@@ -125,7 +126,10 @@ class TDMPC2(WorldModel):
             last = head[-1]
             assert isinstance(last, nn.Linear)
             nn.init.zeros_(last.weight)
-        self.target_qs = copy.deepcopy(self.qs).requires_grad_(False)
+        # eval mode from construction: the copy would inherit the online heads' train
+        # mode, and a TD target computed before the first train()/eval() call would see
+        # Q dropout; train() below keeps the invariant afterwards
+        self.target_qs = copy.deepcopy(self.qs).requires_grad_(False).eval()
 
         #: world-model consumer surface: single-frame conditioning
         self.num_hist, self.num_pred = predictor.num_hist, predictor.num_pred
@@ -228,7 +232,8 @@ def build_tdmpc2(config: DictConfig | dict[str, Any], action_dim: int, proprio_d
     derived quantities injected — the encoder receives ``latent_dim`` and
     ``simnorm_dim`` (its trunk recipe carries ``image_size``); the predictor
     receives ``num_tokens``, ``dim`` and ``action_emb_dim`` like every
-    predictor (raw actions: the identity tokenizer keeps the width); ``heads`` nodes
+    predictor (the identity tokenizer keeps the action width, it only rescales
+    by ``action_scale``); ``heads`` nodes
     (``model/head`` recipes by name) go through the shared head factory, which
     sizes a decoder from the encoder's ``emb_dim`` (= ``latent_dim``) — so
     component configs carry only their own hyperparameters. Every remaining key

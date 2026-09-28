@@ -46,8 +46,8 @@ class ProprioceptiveEmbedding(Encoder):
 
 
 class IdentityEmbedding(Encoder):
-    """The raw vector as one token, ``(b, t, dim) -> (b, t, 1, dim)``: the action
-    tokenizer of a model whose predictor consumes raw actions (TD-MPC2).
+    """The vector itself as one token, ``(b, t, dim) -> (b, t, 1, dim)``: the action
+    tokenizer of a model whose predictor consumes the action vector unembedded (TD-MPC2).
     ``emb_dim`` is ``in_chans``; passing another value is an error, not a projection.
     ``scale`` divides the vector first: a model whose internals work in a unit
     range maps the repo's normalized actions onto it here.

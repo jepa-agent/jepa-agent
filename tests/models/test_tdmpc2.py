@@ -345,9 +345,13 @@ def test_target_qs_stay_in_eval_mode_under_train():
     because the zero init makes every logit zero regardless of dropout."""
     torch.manual_seed(0)
     model = make_model(q_dropout=0.5)
+    # from construction, not only after the first train()/eval() call
+    assert not model.target_qs.training
+    assert model.qs.training
     for q in model.target_qs:
         torch.nn.init.normal_(q[-1].weight, 0, 0.1)
-    model.train()
+    model.eval().train()
+    assert model.qs.training and not model.target_qs.training
     z = model.encode(make_obs(b=4, t=1)).flatten(2)[:, 0]
     a = torch.randn(4, ACT)
     first = model.q_logits(z, a, z, target=True)

@@ -50,6 +50,13 @@ class MPPIPlanner(BasePlanner):
             raise TypeError(
                 f"MPPI plans over a TD-MPC2-style model; {type(wm).__name__} lacks {missing}"
             )
+        if discount is None:
+            # the shipped config says `discount: null`, meaning "the checkpoint's training
+            # discount"; only the planning runner (fill_planner_discount) resolves that
+            raise ValueError(
+                "MPPI needs a discount: planner.discount is null, which run_planning fills "
+                "from the checkpoint meta; when building the planner directly pass a number"
+            )
         self.horizon_fs_actions = horizon_fs_actions
         self.num_samples = num_samples
         self.num_elites = num_elites
