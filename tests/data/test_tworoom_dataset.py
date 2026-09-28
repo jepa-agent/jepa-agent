@@ -72,13 +72,15 @@ def test_loader_rejects_unknown_split_mode(dataset_dir):
         load_tworoom_slice_train_val(transform=None, data_path=str(dataset_dir), split_mode="nope")
 
 
-def test_folder_split_from_a_hub_path(dataset_dir, tmp_path, monkeypatch):
+def test_folder_split_from_a_hub_path(dataset_dir, tmp_path_factory, monkeypatch):
     """An hf:// root resolves once, before the train/val split joins."""
     import shutil
 
     import huggingface_hub
 
-    root = tmp_path / "hub_copy"
+    root = tmp_path_factory.mktemp(
+        "hub_copy"
+    )  # dataset_dir is tmp_path: copy out of it, not into it
     for split in ("train", "val"):
         shutil.copytree(dataset_dir, root / split)
     calls = []
