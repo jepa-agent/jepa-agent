@@ -36,6 +36,9 @@ env:
     # the FFmpeg prefix carries no GL or VA library that could shadow the driver's
     ! ls /opt/ffmpeg/lib | grep -iE '^lib(EGL|GL|GLX|GLdispatch|va|drm)'
     nvcc --version | tail -1
+    # the image's ENV, asserted rather than printed: a runner-side expansion would fail here too
+    case ":$PATH:" in *:/opt/ffmpeg/bin:*) ;; *) echo "PATH lacks /opt/ffmpeg/bin: $PATH"; exit 1;; esac
+    case ":$LD_LIBRARY_PATH:" in *:/opt/ffmpeg/lib:*) ;; *) echo "LD_LIBRARY_PATH lacks /opt/ffmpeg/lib: $LD_LIBRARY_PATH"; exit 1;; esac
     echo "PATH=$PATH"
     echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
 

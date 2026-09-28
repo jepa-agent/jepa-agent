@@ -16,6 +16,10 @@
 # libGL and libva, which would sit on LD_LIBRARY_PATH ahead of the driver's
 # and break headless rendering. torchcodec needs only the libav* libraries;
 # encoders come from the imageio-ffmpeg wheel.
+
+# Declared before the first FROM so both stages see it (a later ARG is stage-local).
+ARG BASE=nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
+
 FROM ubuntu:22.04 AS ffmpeg
 ARG FFMPEG_VERSION=7.1.3
 ARG FFMPEG_SHA256=f0bf043299db9e3caacb435a712fc541fbb07df613c4b893e8b77e67baf3adbe
@@ -34,7 +38,6 @@ RUN curl -sSfL -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPE
  && rm -rf /tmp/ffmpeg /tmp/ffmpeg.tar.xz
 
 # Stage 2: the image.
-ARG BASE=nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
 FROM ${BASE}
 
 LABEL org.opencontainers.image.title="jepa-agent base image" \
