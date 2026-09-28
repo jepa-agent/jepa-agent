@@ -32,6 +32,11 @@ env:
   SMOKE: |
     set -eo pipefail
     ffmpeg -version | head -1
+    # the H.264 decoder is built in, and demux, decode and swscale run end to end
+    ffmpeg -hide_banner -decoders | grep -qE '^ V[^ ]* +h264 '
+    ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=64x64:rate=10 -frames:v 8 -c:v mpeg4 -y /tmp/probe.mp4
+    ffmpeg -hide_banner -loglevel error -i /tmp/probe.mp4 -pix_fmt rgb24 -f rawvideo -y /tmp/probe.raw
+    test "$(stat -c %s /tmp/probe.raw)" -eq $((8 * 64 * 64 * 3))
     ls /usr/lib/x86_64-linux-gnu/libjemalloc.so.2 /usr/lib/x86_64-linux-gnu/libOSMesa.so.8 /usr/lib/x86_64-linux-gnu/libEGL.so.1
     # the FFmpeg prefix carries no GL or VA library that could shadow the driver's
     ! ls /opt/ffmpeg/lib | grep -iE '^lib(EGL|GL|GLX|GLdispatch|va|drm)'
@@ -87,8 +92,11 @@ jobs:
           apptainer inspect --labels base.sif
           apptainer exec base.sif bash -c "$SMOKE"
           ls -l base.sif
-          df -h / | tail -1
           { echo '### SIF derived from `${{ env.IMAGE }}:${{ matrix.variant }}`'; echo; echo '```'; sha256sum base.sif; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # the SIF has served its purpose; free its space so a publish that misses the
+          # GHA cache and rebuilds still has room
+          rm -f base.sif
+          df -h / | tail -1
       - uses: docker/login-action@v3
         if: github.ref == 'refs/heads/main'
         with:

@@ -42,8 +42,9 @@ source env.sh
 
 `containers/Dockerfile` is the OS layer and nothing else: a CUDA/cuDNN devel
 base, a minimal FFmpeg 7 built from source under `/opt/ffmpeg` (its libraries
-depend on nothing but libc, so nothing on the library path shadows the
-driver's EGL), jemalloc, the EGL/GL front ends and OSMesa. The OCI image is the artifact. The `build-image` workflow builds one
+depend on nothing outside glibc, so nothing on the library path shadows the
+driver's EGL; no zlib, so H.264 mp4 decodes but PNG codecs do not), jemalloc,
+the EGL/GL front ends and OSMesa. The OCI image is the artifact. The `build-image` workflow builds one
 per variant on every change to the recipe, checks it under Docker and, derived
 into a SIF, under Apptainer, and publishes it as
 `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>`; pull requests
