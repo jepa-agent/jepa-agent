@@ -173,6 +173,11 @@ def test_indented_code_is_not_a_checklist() -> None:
     assert "1 checklist box(es) unticked" in errors("t", nested)
     nested_ok = GOOD.replace("- [x] No binaries", "    - [x] done\n- [x] No binaries")
     assert errors("t", nested_ok) == []
+    tabbed = [("\t" + line if line.startswith("- [x]") else line) for line in GOOD.splitlines()]
+    assert "Checklist lacks a ticked box about secrets" in errors("t", "\n".join(tabbed) + "\n")
+    fence_in_item = "    ```text\n    example\n    ```\n    - [ ] pending\n- [x] No binaries"
+    with_fence = GOOD.replace("- [x] No binaries", fence_in_item)
+    assert "1 checklist box(es) unticked" in errors("t", with_fence)
 
 
 def test_body_starts_with_summary() -> None:

@@ -8,7 +8,10 @@ Checks the shape only: title, the sections and their order, ticked checklist
 boxes, leftover comments, length, and a Results section when the changed files
 touch projects/ or a configs/*.yaml file (the file list comes from --files or
 from gh). Fenced code is content, never structure. Exit 1 on any error;
-warnings do not fail. It cannot judge the prose.
+warnings do not fail. It cannot judge the prose. Markdown is parsed approximately: a fence closes on
+a matching delimiter, four spaces open a code block unless the line continues a
+list, tabs count as four spaces, and code indented inside a list item is read
+as part of the list.
 """
 
 from __future__ import annotations
@@ -67,6 +70,7 @@ def mask_fences(lines: list[str]) -> list[str]:
     out: list[str] = []
     fence: tuple[str, int] | None = None
     for line in lines:
+        indent = len(line) - len(line.lstrip(" "))
         m = FENCE.match(line)
         if fence is None:
             if m:
@@ -79,9 +83,9 @@ def mask_fences(lines: list[str]) -> list[str]:
                 fence = None
                 out.append("")
             else:
-                out.append(MASK)
+                out.append(" " * indent + MASK)
         else:
-            out.append(MASK if line.strip() else "")
+            out.append(" " * indent + MASK if line.strip() else "")
     return out
 
 
@@ -129,7 +133,7 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
     if re.search(r"\bwip\b", title, re.I):
         errors.append("title says WIP")
 
-    raw = body.splitlines()
+    raw = [line.expandtabs(4) for line in body.splitlines()]
     nonblank = [line for line in raw if line.strip()]
     lines = mask_fences(raw)  # headings and boxes inside a code example do not count
     if len(nonblank) > MAX_LINES:
