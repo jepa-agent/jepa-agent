@@ -27,6 +27,7 @@
 
 set -euo pipefail
 : "${SIF:?set SIF to the container image path}"
+mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}"
 : "${MANIFEST:?set MANIFEST to the command-manifest path}"
 
 cmd=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$MANIFEST")
@@ -34,4 +35,4 @@ cmd=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$MANIFEST")
 
 cd "${SLURM_SUBMIT_DIR:?}"
 echo "job=${SLURM_JOB_ID} array=${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID} node=$(hostname) cmd: $cmd"
-exec singularity exec --nv "$SIF" bash -c "$cmd"
+exec singularity exec --nv --home "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" "$SIF" bash -c "$cmd"

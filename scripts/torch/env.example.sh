@@ -27,3 +27,22 @@ export SINGULARITYENV_LD_PRELOAD=/scratch/$USER/.cache/jemalloc-env/lib/libjemal
 # on CPU-only nodes without a working EGL (the image provides libOSMesa).
 export MUJOCO_GL=egl
 export PYOPENGL_PLATFORM=egl
+
+# Caches and scratch: never on $HOME. The NYU cluster's home is 50 GB and 30k
+# files, and a full home breaks logins and installs; scratch is 5 TB, purged 60
+# days after last access, which is what a cache is for. Everything below
+# propagates into jobs and into the container. Check with `myquota`, never `du`.
+export CACHE_ROOT=/scratch/$USER/.cache
+export UV_CACHE_DIR=$CACHE_ROOT/uv               # uv's package cache
+export UV_PYTHON_INSTALL_DIR=$CACHE_ROOT/uv-python
+export UV_PYTHON_PREFERENCE=only-managed          # a host-symlinked python breaks inside the container
+export HF_HOME=$CACHE_ROOT/huggingface            # Hub downloads, hf:// data paths, fetched collections' cache
+export TORCH_HOME=$CACHE_ROOT/torch               # torch.hub weights (DINOv2)
+export TRITON_CACHE_DIR=$CACHE_ROOT/triton        # compiled kernels
+export XDG_CACHE_HOME=$CACHE_ROOT                 # everything else that honors XDG (pip, matplotlib, ...)
+export APPTAINER_CACHEDIR=$CACHE_ROOT/apptainer   # pulled layers
+export APPTAINER_TMPDIR=/scratch/$USER/.apptainer-tmp
+export WANDB_DIR=/scratch/$USER/wandb
+export WANDB_CACHE_DIR=$CACHE_ROOT/wandb
+# The container's home: the launchers pass --home so nothing inside writes to $HOME.
+export APPTAINER_HOME=/scratch/$USER/apptainer-home

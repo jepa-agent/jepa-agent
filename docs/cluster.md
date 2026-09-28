@@ -15,13 +15,14 @@ image rebuild.
 ## One-time setup
 
 ```bash
-# 1. Keep uv's caches off $HOME if it has a quota — user-level, on the same
-#    filesystem as your checkouts (they are shared across projects; the .venv
-#    itself stays in the repo). only-managed makes the venv use a uv-managed
-#    interpreter (a host-symlinked python breaks inside the container).
-export UV_CACHE_DIR=/scratch/$USER/.cache/uv
-export UV_PYTHON_INSTALL_DIR=/scratch/$USER/.cache/uv-python
-export UV_PYTHON_PREFERENCE=only-managed
+# 1. Personal environment first: copy the template, fill in the paths, source
+#    it. It puts every cache on scratch ("Nothing on $HOME" below), which the
+#    next step needs. env.sh is git-ignored.
+cp scripts/torch/env.example.sh env.sh
+$EDITOR env.sh
+source env.sh
+
+#    Checkouts and their .venv live on scratch too, never under $HOME.
 #    envs-metaworld and envs-rope cannot share a resolution (mujoco==3.3.0 vs
 #    >=3.12); drop whichever the job does not need.
 uv sync --all-extras --no-extra envs-rope
@@ -31,11 +32,30 @@ uv sync --all-extras --no-extra envs-rope
 #    /share/apps/images/ (pre-filled in the env.sh template); elsewhere:
 #    singularity pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04
 
-# 3. Personal environment: copy the template, fill in paths, source it.
-cp scripts/torch/env.example.sh env.sh   # env.sh is git-ignored
-$EDITOR env.sh
-source env.sh
 ```
+
+## Nothing on $HOME
+
+On the NYU cluster `$HOME` is 50 GB and 30k files, and a full home breaks
+logins and installs. So the rule is categorical: checkouts, virtual
+environments, caches, job output and the container's home all live on
+`/scratch/$USER`. `env.sh` sets every cache once and the setting propagates
+into jobs and into the container:
+
+| variable | what it moves |
+| --- | --- |
+| `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR` | uv's packages and interpreters |
+| `HF_HOME` | Hub downloads, `hf://` data paths, fetched collections' cache |
+| `TORCH_HOME` | torch.hub weights (DINOv2) |
+| `TRITON_CACHE_DIR` | compiled kernels |
+| `XDG_CACHE_HOME` | everything else that honors XDG (pip, matplotlib, ...) |
+| `APPTAINER_CACHEDIR`, `APPTAINER_TMPDIR` | pulled layers, build scratch |
+| `WANDB_DIR`, `WANDB_CACHE_DIR` | run files and artifacts |
+| `APPTAINER_HOME` | the container's home; the launchers pass it as `--home` |
+
+Check usage with `myquota`, never with `du` on home. Scratch is purged 60 days
+after last access, which is what a cache is for; anything that must survive
+goes to the project space or the Hub.
 
 ## Submitting jobs
 
@@ -66,6 +86,7 @@ repo-relative or `$DATASET_DIR`-based:
 | variable | why | symptom when missing |
 | --- | --- | --- |
 | `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
+| `APPTAINER_HOME` | the container's home, on scratch (`--home`) | job dies in 1 s: `APPTAINER_HOME: set APPTAINER_HOME` |
 | `DATASET_DIR` | dataset root for configs | hydra/dataset errors about `data/<name>` not existing |
 | `SINGULARITYENV_LD_PRELOAD` | jemalloc in the container | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |

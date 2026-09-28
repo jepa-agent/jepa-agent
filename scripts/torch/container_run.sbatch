@@ -20,7 +20,8 @@
 
 set -euo pipefail
 : "${SIF:?set SIF to the container image path}"
+mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}"
 
 cd "${SLURM_SUBMIT_DIR:?}"
 echo "job=${SLURM_JOB_ID} node=$(hostname) cmd: $*"
-exec singularity exec --nv "$SIF" "$@"
+exec singularity exec --nv --home "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" "$SIF" "$@"
