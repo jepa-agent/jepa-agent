@@ -1,18 +1,24 @@
 """jepa_agent.hub: Hub references, local passthrough, checksums, and the CLI over a fake Hub."""
 
+import json
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
 from jepa_agent import hub
 from jepa_agent.hub import (
     CHECKSUMS,
+    FETCH_RECORD,
     HubRef,
     resolve_data_path,
     verify_checksums,
     write_checksums,
 )
+
+# -- references and local passthrough ----------------------------------------------
 
 
 def test_hub_ref_parses_org_name_and_optional_revision():
@@ -24,15 +30,22 @@ def test_hub_ref_parses_org_name_and_optional_revision():
             HubRef.parse(bad)
 
 
+def test_hub_ref_rejects_an_empty_or_trailing_slash_revision():
+    for bad in ("hf://org/name@", "hf://org/name@v1/"):
+        with pytest.raises(ValueError, match="revision"):
+            HubRef.parse(bad)
+
+
 def test_local_paths_pass_through_untouched(tmp_path):
     assert resolve_data_path(tmp_path / "pusht") == tmp_path / "pusht"
     assert resolve_data_path("data/pusht") == Path("data/pusht")
+    assert resolve_data_path("hf:/not/a/hub/path") == Path("hf:/not/a/hub/path")
 
 
 def test_hub_path_resolves_through_snapshot_download(tmp_path, monkeypatch):
     calls = []
 
-    def fake_snapshot_download(repo_id, repo_type, revision):
+    def fake_snapshot_download(repo_id, *, repo_type, revision):
         calls.append((repo_id, repo_type, revision))
         return str(tmp_path / "snap")
 
@@ -41,6 +54,9 @@ def test_hub_path_resolves_through_snapshot_download(tmp_path, monkeypatch):
     monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
     assert resolve_data_path("hf://org/coll@v2") == tmp_path / "snap"
     assert calls == [("org/coll", "dataset", "v2")]
+
+
+# -- checksums ------------------------------------------------------------------
 
 
 def _collection(root: Path) -> None:
@@ -69,15 +85,21 @@ def test_checksums_round_trip_and_detect_changes(tmp_path):
     assert verify_checksums(tmp_path) == ["missing: states/a.bin"]
 
 
-def test_checksums_refuse_an_empty_directory_and_malformed_lines(tmp_path):
+def test_checksums_refuse_empty_input_and_malformed_or_empty_lists(tmp_path):
     with pytest.raises(ValueError):
         write_checksums(tmp_path)
     (tmp_path / CHECKSUMS).write_text("nonsense\n")
     with pytest.raises(ValueError):
         hub.read_checksums(tmp_path)
+    (tmp_path / CHECKSUMS).write_text("\n")
+    assert verify_checksums(tmp_path) == [f"{CHECKSUMS} lists no files"]
+
+
+# -- fetch ------------------------------------------------------------------------
 
 
 def _publish(src: Path) -> None:
+    src.mkdir(parents=True, exist_ok=True)
     (src / "manifest.json").write_text('{"schema_version": 2, "env_name": "pusht"}')
     (src / "obses.bin").write_bytes(b"frames")
     write_checksums(src)
@@ -85,22 +107,24 @@ def _publish(src: Path) -> None:
 
 @pytest.fixture
 def fake_hub(tmp_path, monkeypatch):
-    """snapshot_download copies a prepared repo into local_dir; records its calls."""
-    import shutil
-
+    """A remote repo: snapshot_download copies it into local_dir, dataset_info names its commit."""
     import huggingface_hub
 
     repo = tmp_path / "remote"
-    repo.mkdir()
     _publish(repo)
     calls = []
 
-    def snapshot_download(repo_id, repo_type, revision, local_dir):
+    def snapshot_download(repo_id, *, repo_type, revision, local_dir):
         calls.append((repo_id, repo_type, revision, Path(local_dir)))
         shutil.copytree(repo, local_dir, dirs_exist_ok=True)
         return str(local_dir)
 
+    class Api:
+        def dataset_info(self, repo_id, *, revision=None):
+            return SimpleNamespace(private=True, sha="c0ffee")
+
     monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
     return SimpleNamespace(repo=repo, calls=calls)
 
 
@@ -108,78 +132,132 @@ def test_repo_naming():
     assert hub.repo_id("pushobj") == "agentic-learning-ai-lab/jepa-agent-pushobj"
 
 
-def test_fetch_downloads_into_dest_name_and_verifies(tmp_path, fake_hub):
+def test_fetch_downloads_into_dest_name_verifies_and_records_the_commit(tmp_path, fake_hub):
     dest = tmp_path / "datasets"
     got = hub.fetch("pushobj", dest, revision="v1")
     assert got == dest / "pushobj"
-    assert fake_hub.calls == [("agentic-learning-ai-lab/jepa-agent-pushobj", "dataset", "v1", got)]
+    rid = "agentic-learning-ai-lab/jepa-agent-pushobj"
+    assert fake_hub.calls == [(rid, "dataset", "v1", dest / ".pushobj.partial")]
     assert verify_checksums(got) == []
+    record = json.loads((got / FETCH_RECORD).read_text())
+    assert (record["repo"], record["revision"], record["commit"]) == (rid, "v1", "c0ffee")
+    assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]  # no staging leftovers
 
 
-def test_fetch_fails_loudly_on_a_corrupt_download(tmp_path, fake_hub):
+def test_fetch_replaces_an_older_copy_and_drops_its_stale_files(tmp_path, fake_hub):
+    dest = tmp_path / "datasets"
+    old = dest / "pushobj"
+    old.mkdir(parents=True)
+    (old / "shapes.pkl").write_bytes(b"from v1")
+    (old / "obses.bin").write_bytes(b"old frames")
+    hub.fetch("pushobj", dest)
+    assert (old / "obses.bin").read_bytes() == b"frames"
+    assert not (old / "shapes.pkl").exists()
+    assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]
+
+
+def test_fetch_fails_loudly_and_keeps_the_old_copy_on_a_corrupt_download(tmp_path, fake_hub):
+    dest = tmp_path / "datasets"
+    old = dest / "pushobj"
+    old.mkdir(parents=True)
+    (old / "obses.bin").write_bytes(b"old frames")
     (fake_hub.repo / "obses.bin").write_bytes(
         b"not the frames"
-    )  # the checksum file still lists the original
+    )  # the list still names the original
     with pytest.raises(RuntimeError, match=r"altered: obses\.bin"):
-        hub.fetch("pushobj", tmp_path / "datasets")
+        hub.fetch("pushobj", dest)
+    assert (old / "obses.bin").read_bytes() == b"old frames"
+    assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]
 
 
-def test_fetch_without_checksums_only_warns(tmp_path, fake_hub, caplog):
+def test_fetch_refuses_a_repo_without_checksums_unless_allowed(tmp_path, fake_hub, caplog):
     (fake_hub.repo / CHECKSUMS).unlink()
-    with caplog.at_level("WARNING"):
+    with pytest.raises(RuntimeError, match="allow-unverified"):
         hub.fetch("pushobj", tmp_path / "datasets")
-    assert any("nothing to verify" in r.message for r in caplog.records)
+    assert not (tmp_path / "datasets" / "pushobj").exists()
+    with caplog.at_level("WARNING"):
+        got = hub.fetch("pushobj", tmp_path / "datasets", require_checksums=False)
+    assert got.is_dir() and any("nothing to verify" in r.message for r in caplog.records)
 
 
-def test_push_writes_checksums_and_card_then_uploads(tmp_path, monkeypatch):
+# -- push -------------------------------------------------------------------------
+
+
+class _FakeApi:
+    """Records calls; ``existing`` is what dataset_info reports (None = not found)."""
+
+    existing: ClassVar[SimpleNamespace | None] = None
+    calls: ClassVar[list] = []
+
+    def dataset_info(self, repo_id, *, revision=None):
+        from unittest.mock import MagicMock
+
+        from huggingface_hub.errors import RepositoryNotFoundError
+
+        if self.existing is None:
+            raise RepositoryNotFoundError("nope", response=MagicMock(status_code=404))
+        return self.existing
+
+    def create_repo(self, repo_id, *, repo_type, private):
+        self.calls.append(("create", repo_id, repo_type, private))
+
+    def upload_folder(self, *, folder_path, repo_id, repo_type, commit_message):
+        self.calls.append(("upload", Path(folder_path), repo_id, repo_type, commit_message))
+        return SimpleNamespace(oid="abc123")
+
+
+@pytest.fixture
+def fake_api(monkeypatch):
+    import huggingface_hub
+
+    _FakeApi.existing = None
+    _FakeApi.calls = []
+    monkeypatch.setattr(huggingface_hub, "HfApi", _FakeApi)
+    return _FakeApi
+
+
+def test_push_writes_checksums_and_card_then_creates_and_uploads(tmp_path, fake_api):
     src = tmp_path / "pushobj"
     src.mkdir()
     (src / "manifest.json").write_text('{"schema_version": 2, "env_name": "pushobj"}')
     (src / "obses.bin").write_bytes(b"frames")
-    uploads = []
-
-    class FakeApi:
-        def create_repo(self, repo_id, repo_type, private, exist_ok):
-            uploads.append(("create", repo_id, repo_type, private, exist_ok))
-
-        def upload_folder(self, folder_path, repo_id, repo_type, commit_message):
-            uploads.append(("upload", Path(folder_path), repo_id, repo_type, commit_message))
-            return SimpleNamespace(oid="abc123")
-
-    import huggingface_hub
-
-    monkeypatch.setattr(huggingface_hub, "HfApi", FakeApi)
     assert hub.push(src, "pushobj", "cc-by-4.0") == "abc123"
     assert verify_checksums(src) == []
     card = (src / "README.md").read_text()
+    rid = "agentic-learning-ai-lab/jepa-agent-pushobj"
     assert card.startswith("---\nlicense: cc-by-4.0\n")
-    assert (
-        "Environment: `pushobj`." in card
-        and "hf://agentic-learning-ai-lab/jepa-agent-pushobj@" in card
-    )
-    assert uploads == [
-        ("create", "agentic-learning-ai-lab/jepa-agent-pushobj", "dataset", True, True),
-        ("upload", src, "agentic-learning-ai-lab/jepa-agent-pushobj", "dataset", "pushobj: upload"),
+    assert "Environment: `pushobj`." in card and f"hf://{rid}@" in card
+    assert "fetch pushobj`" in card  # the default repo needs no --repo
+    assert fake_api.calls == [
+        ("create", rid, "dataset", True),
+        ("upload", src, rid, "dataset", "pushobj: upload"),
     ]
 
 
-def test_push_keeps_an_existing_card(tmp_path, monkeypatch):
+def test_push_card_names_a_custom_repo_and_keeps_an_existing_card(tmp_path, fake_api):
     src = tmp_path / "coll"
     src.mkdir()
     (src / "obses.bin").write_bytes(b"frames")
+    assert "--repo me/coll" in hub.dataset_card("coll", "mit", "me/coll", None)
     (src / "README.md").write_text("---\nlicense: mit\n---\nhand-written\n")
-    import huggingface_hub
-
-    monkeypatch.setattr(
-        huggingface_hub,
-        "HfApi",
-        lambda: SimpleNamespace(
-            create_repo=lambda *a, **kw: None,
-            upload_folder=lambda *a, **kw: SimpleNamespace(oid="o"),
-        ),
-    )
     hub.push(src, "coll", "cc-by-4.0", repo="me/coll", private=False)
     assert (src / "README.md").read_text().endswith("hand-written\n")
+    assert fake_api.calls[0] == ("create", "me/coll", "dataset", False)
+
+
+def test_push_refuses_an_existing_public_repo_unless_public_is_intended(tmp_path, fake_api):
+    src = tmp_path / "coll"
+    src.mkdir()
+    (src / "obses.bin").write_bytes(b"frames")
+    fake_api.existing = SimpleNamespace(private=False, sha="s")
+    with pytest.raises(RuntimeError, match="public"):
+        hub.push(src, "coll", "mit")
+    assert fake_api.calls == []
+    hub.push(src, "coll", "mit", private=False)
+    assert [c[0] for c in fake_api.calls] == ["upload"]  # exists: no create
+
+
+# -- CLI --------------------------------------------------------------------------
 
 
 def test_cli_fetch_needs_a_destination(monkeypatch):

@@ -9,7 +9,7 @@ names its data exactly (docs/design/datasets.md, "Hugging Face Hub").
 
 A collection ``<name>`` is the dataset repo
 ``agentic-learning-ai-lab/jepa-agent-<name>`` (``--repo`` overrides).
-``checksums.sha256`` travels with it: one ``sha256sum`` line per file,
+``checksums.sha256`` travels with it: one ``sha256sum`` line per data file,
 written by ``push`` before upload and verified by ``fetch`` after download.
 The CLI is ``python -m jepa_agent.hub`` (``scripts/fetch_data.py`` wraps it).
 This module imports no torch, so it works from a core install.
@@ -20,8 +20,10 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import sys
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -30,6 +32,7 @@ log = logging.getLogger(__name__)
 
 HF_PREFIX = "hf://"
 CHECKSUMS = "checksums.sha256"
+FETCH_RECORD = ".jepa-agent-fetch.json"
 _CHUNK = 1 << 20
 
 
@@ -45,9 +48,11 @@ class HubRef:
         if not path.startswith(HF_PREFIX):
             raise ValueError(f"not a Hub path: {path!r}")
         body = path[len(HF_PREFIX) :]
-        repo_id, _, revision = body.partition("@")
+        repo_id, at, revision = body.partition("@")
         if repo_id.count("/") != 1 or not all(repo_id.split("/")):
             raise ValueError(f"expected hf://<org>/<name>[@<revision>], got {path!r}")
+        if at and (not revision or revision.endswith("/")):
+            raise ValueError(f"empty or malformed revision in {path!r}")
         return cls(repo_id, revision or None)
 
     def __str__(self) -> str:
@@ -59,7 +64,8 @@ def is_hub_path(path: str | Path) -> bool:
 
 
 def resolve_data_path(path: str | Path) -> Path:
-    """A local directory for ``path``: itself, or the Hub snapshot it names."""
+    """A local directory for ``path``: itself, or the Hub snapshot it names.
+    Loaders call this once on the root before joining split subdirectories."""
     if not is_hub_path(path):
         return Path(path)
     ref = HubRef.parse(str(path))
@@ -84,11 +90,8 @@ def _listed_files(root: Path) -> list[Path]:
     files = []
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root)
-        if (
-            p.is_file()
-            and not any(part.startswith(".") for part in rel.parts)
-            and rel.name != CHECKSUMS
-        ):
+        hidden = any(part.startswith(".") for part in rel.parts)
+        if p.is_file() and not hidden and rel.name != CHECKSUMS:
             files.append(rel)
     return files
 
@@ -119,12 +122,16 @@ def read_checksums(root: Path) -> dict[str, str]:
 
 
 def verify_checksums(root: Path) -> list[str]:
-    """Problems with the files ``checksums.sha256`` lists under ``root``: missing
-    or altered files, as messages. Empty means every listed file matches. Files
-    the list does not mention (the dataset card, cache entries) are not errors."""
+    """Problems with the files ``checksums.sha256`` lists under ``root``: an empty
+    list, missing or altered files, as messages. Empty means every listed file
+    matches. Files the list does not mention (the dataset card, cache entries,
+    the fetch record) are not errors."""
     root = Path(root)
+    entries = read_checksums(root)
+    if not entries:
+        return [f"{CHECKSUMS} lists no files"]
     problems = []
-    for rel, digest in read_checksums(root).items():
+    for rel, digest in entries.items():
         path = root / rel
         if not path.is_file():
             problems.append(f"missing: {rel}")
@@ -143,31 +150,79 @@ def repo_id(name: str, org: str = ORG) -> str:
     return f"{org}/{PREFIX}{name}"
 
 
-def fetch(name: str, dest: Path, revision: str | None = None, repo: str | None = None) -> Path:
-    """Download the collection into ``dest/<name>`` and verify its checksums."""
+def _commit_of(rid: str, revision: str | None) -> str | None:
+    """The commit the revision names, or None when the Hub cannot be asked."""
+    from huggingface_hub import HfApi
+
+    try:
+        return str(HfApi().dataset_info(rid, revision=revision).sha)
+    except Exception as err:  # offline or no access: the fetch itself still verified
+        log.warning("Could not record the commit of %s: %s", rid, err)
+        return None
+
+
+def fetch(
+    name: str,
+    dest: Path,
+    revision: str | None = None,
+    repo: str | None = None,
+    *,
+    require_checksums: bool = True,
+) -> Path:
+    """Download the collection into ``dest/<name>``, verified, replacing any copy there.
+
+    The download lands in a staging directory next to the destination and is
+    verified against its ``checksums.sha256`` before it replaces the old copy,
+    so an interrupted or corrupt download never leaves a half-updated
+    collection, and files the new revision dropped do not linger. The
+    revision's commit is recorded in ``.jepa-agent-fetch.json``."""
     from huggingface_hub import snapshot_download
 
-    target = Path(dest) / name
+    dest = Path(dest)
+    target = dest / name
+    stage = dest / f".{name}.partial"
     rid = repo or repo_id(name)
-    snapshot_download(rid, repo_type="dataset", revision=revision, local_dir=target)
-    if not (target / CHECKSUMS).is_file():
-        log.warning("%s has no %s; nothing to verify", rid, CHECKSUMS)
-        return target
-    problems = verify_checksums(target)
-    if problems:
-        raise RuntimeError(f"{rid} at {target} failed verification:\n  " + "\n  ".join(problems))
-    log.info("Fetched %s to %s, checksums verified", rid, target)
+    if stage.exists():
+        shutil.rmtree(stage)
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        snapshot_download(rid, repo_type="dataset", revision=revision, local_dir=stage)
+        if (stage / CHECKSUMS).is_file():
+            problems = verify_checksums(stage)
+            if problems:
+                raise RuntimeError(f"{rid} failed verification:\n  " + "\n  ".join(problems))
+        elif require_checksums:
+            raise RuntimeError(
+                f"{rid} has no {CHECKSUMS}; pass --allow-unverified to fetch it anyway"
+            )
+        else:
+            log.warning("%s has no %s; nothing to verify", rid, CHECKSUMS)
+        record = {
+            "repo": rid,
+            "revision": revision,
+            "commit": _commit_of(rid, revision),
+            "fetched": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        (stage / FETCH_RECORD).write_text(json.dumps(record, indent=2) + "\n")
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    replaced = dest / f".{name}.replaced"
+    if replaced.exists():
+        shutil.rmtree(replaced)
+    if target.exists():
+        target.rename(replaced)
+    stage.rename(target)
+    shutil.rmtree(replaced, ignore_errors=True)
+    log.info("Fetched %s to %s (commit %s)", rid, target, record["commit"])
     return target
 
 
 def dataset_card(name: str, license_id: str, rid: str, manifest: dict | None) -> str:
     """The card the Hub shows: front matter it indexes, then what a reader needs."""
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
-    body = [
-        f"# {name}",
-        "",
-        "A [jepa-agent](https://github.com/agentic-learning-ai-lab/jepa-agent) collection.",
-    ]
+    repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
+    body = [f"# {name}", "", f"A [jepa-agent]({repo_url}) collection."]
     if manifest:
         env = manifest.get("env_name")
         schema = manifest.get("schema_version")
@@ -175,11 +230,14 @@ def dataset_card(name: str, license_id: str, rid: str, manifest: dict | None) ->
             body.append(f"Environment: `{env}`.")
         if schema is not None:
             body.append(f"Layout: collection schema {schema} (`manifest.json` describes it).")
+    fetch_cmd = f"python -m jepa_agent.hub fetch {name}"
+    if rid != repo_id(name):
+        fetch_cmd += f" --repo {rid}"
     body += [
         "",
-        "Load it by setting `data_path: hf://" + rid + "@<revision>` in a dataset config, or fetch",
-        f"a local copy with `python -m jepa_agent.hub fetch {name}`. `{CHECKSUMS}` lists",
-        "every file; fetch verifies it.",
+        f"Load it by setting `data_path: hf://{rid}@<revision>` in a dataset config, or fetch",
+        f"a local copy with `{fetch_cmd}`. `{CHECKSUMS}` lists every data file; fetch",
+        "verifies it.",
         "",
     ]
     return front + "\n".join(body)
@@ -193,21 +251,32 @@ def push(
     private: bool = True,
     message: str | None = None,
 ) -> str:
-    """Checksum, card, and upload ``src`` as the collection ``name``; returns the commit."""
+    """Checksum, card, and upload ``src`` as the collection ``name``; returns the commit.
+
+    A repo that already exists keeps its visibility, so a public one is refused
+    unless ``private=False`` says that is intended."""
     from huggingface_hub import HfApi
+    from huggingface_hub.errors import RepositoryNotFoundError
 
     src = Path(src)
     if not src.is_dir():
         raise FileNotFoundError(src)
     rid = repo or repo_id(name)
+    api = HfApi()
+    try:
+        existing = api.dataset_info(rid)
+    except RepositoryNotFoundError:
+        existing = None
+    if existing is not None and private and getattr(existing, "private", None) is False:
+        raise RuntimeError(f"{rid} exists and is public; pass --public to upload to it")
     write_checksums(src)
     card = src / "README.md"
     if not card.exists():
         manifest_path = src / "manifest.json"
         manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else None
         card.write_text(dataset_card(name, license_id, rid, manifest))
-    api = HfApi()
-    api.create_repo(rid, repo_type="dataset", private=private, exist_ok=True)
+    if existing is None:
+        api.create_repo(rid, repo_type="dataset", private=private)
     info = api.upload_folder(
         folder_path=str(src),
         repo_id=rid,
@@ -222,11 +291,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jepa_agent.hub", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("fetch", help="download collections into $DATASET_DIR/<name> and verify")
+    p = sub.add_parser("fetch", help="download collections into $DATASET_DIR/<name>, verified")
     p.add_argument("names", nargs="+")
     p.add_argument("--dest", type=Path, default=None, help="defaults to $DATASET_DIR")
     p.add_argument("--revision", default=None, help="tag or commit; default is the latest")
     p.add_argument("--repo", default=None, help="repo id, when it is not <org>/jepa-agent-<name>")
+    p.add_argument(
+        "--allow-unverified", action="store_true", help=f"accept a repo without {CHECKSUMS}"
+    )
 
     p = sub.add_parser("verify", help="check a local collection against its checksums")
     p.add_argument("dir", type=Path)
@@ -239,21 +311,26 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--name", required=True)
     p.add_argument("--license", required=True, dest="license_id", help="SPDX id, e.g. cc-by-4.0")
     p.add_argument("--repo", default=None)
-    p.add_argument("--public", action="store_true", help="create the repo public (default private)")
+    p.add_argument("--public", action="store_true", help="a public repo (default: private)")
     p.add_argument("--message", default=None)
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.command == "fetch":
-        dest = args.dest or (
-            Path(os.environ["DATASET_DIR"]) if os.environ.get("DATASET_DIR") else None
-        )
+        env_dir = os.environ.get("DATASET_DIR")
+        dest = args.dest or (Path(env_dir) if env_dir else None)
         if dest is None:
             parser.error("set DATASET_DIR or pass --dest")
         if args.repo and len(args.names) != 1:
             parser.error("--repo applies to exactly one name")
         for name in args.names:
-            fetch(name, dest, revision=args.revision, repo=args.repo)
+            fetch(
+                name,
+                dest,
+                revision=args.revision,
+                repo=args.repo,
+                require_checksums=not args.allow_unverified,
+            )
         return 0
     if args.command == "verify":
         problems = verify_checksums(args.dir)

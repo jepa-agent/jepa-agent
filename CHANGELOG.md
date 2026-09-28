@@ -15,7 +15,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `agentic-learning-ai-lab/jepa-agent-<name>` into `$DATASET_DIR/<name>` and
   verifies its `checksums.sha256`; `push` writes the checksums and a dataset
   card and uploads a local collection (also `python -m jepa_agent.hub`;
-  the module imports no torch, so it works from a core install). `huggingface-hub` is a core dependency.
+  the module imports no torch, so it works from a core install). `fetch` stages the download and verifies it before replacing an older copy, and
+  refuses a repo without checksums unless told otherwise. `huggingface-hub` is a
+  core dependency.
 
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
