@@ -9,15 +9,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 ### Added
 
 - **Cluster base image** (`containers/Dockerfile`, workflow `build-image.yml`):
-  the OS layer for containerized jobs, CUDA/cuDNN plus FFmpeg 7, OSMesa/EGL and
-  jemalloc, with no Python environment inside. CI builds one OCI image per CUDA
+  the OS layer for containerized jobs, CUDA/cuDNN plus a minimal FFmpeg 7 built
+  from source (no GL or VA-API dependencies, so nothing shadows the driver's
+  EGL), OSMesa/EGL and jemalloc, with no Python environment inside. CI builds one OCI image per CUDA
   variant (`cuda12.8`, `cuda13.0`) on every change to the recipe, checks it
   under Docker and, derived into a SIF, under Apptainer, and publishes it as
   `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>` (plus dated and
   commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
   `docs/cluster.md` and `scripts/torch/env.example.sh` say how. jemalloc is
-  preloaded from the image's own `/opt/env/lib`, so `env.sh` needs no per-user
-  library.
+  preloaded from the image's own `/usr/lib/x86_64-linux-gnu`, so `env.sh` needs
+  no per-user library.
 
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),

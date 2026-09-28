@@ -16,7 +16,7 @@ export DATASET_DIR=/path/to/datasets
 # jemalloc, preloaded inside the container; the image ships it. Without it
 # glibc's malloc retains video-decode buffers and long dataloader runs creep
 # toward the job's memory limit.
-export SINGULARITYENV_LD_PRELOAD=/opt/env/lib/libjemalloc.so.2
+export SINGULARITYENV_LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2
 
 # Headless mujoco rendering (mujoco envs only). On GPU nodes use EGL: it renders
 # on the GPU (~5 ms/frame), while osmesa is software rendering ~200x slower —

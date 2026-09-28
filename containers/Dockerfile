@@ -1,14 +1,39 @@
 # The jepa-agent cluster base image: the OS layer for containerized jobs
-# (docs/cluster.md). A CUDA/cuDNN devel base, FFmpeg 7 and jemalloc under
-# /opt/env, the EGL/GL front ends and OSMesa. No Python environment: jobs run
-# the checkout's own uv .venv inside it, so a dependency change never rebuilds
-# the image. Two variants differ only in the base, chosen by the node driver.
+# (docs/cluster.md). A CUDA/cuDNN devel base, a minimal FFmpeg 7 built from
+# source, jemalloc, the EGL/GL front ends and OSMesa. No Python environment:
+# jobs run the checkout's own uv .venv inside it, so a dependency change never
+# rebuilds the image. Two variants differ only in the base, chosen by the node
+# driver.
 #
 # The OCI image is the artifact: .github/workflows/build-image.yml builds it,
 # checks it under both Docker and Apptainer, and publishes it as
 #   ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>
 # Clusters derive the SIF from it (apptainer pull docker://...); Docker users
 # run it as is.
+
+# Stage 1: FFmpeg 7 with no external libraries, so its shared libraries pull
+# in nothing but libc. A distribution or conda build brings its own libEGL,
+# libGL and libva, which would sit on LD_LIBRARY_PATH ahead of the driver's
+# and break headless rendering. torchcodec needs only the libav* libraries;
+# encoders come from the imageio-ffmpeg wheel.
+FROM ubuntu:22.04 AS ffmpeg
+ARG FFMPEG_VERSION=7.1.3
+ARG FFMPEG_SHA256=f0bf043299db9e3caacb435a712fc541fbb07df613c4b893e8b77e67baf3adbe
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl xz-utils build-essential nasm pkg-config \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -sSfL -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz" \
+ && echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c - \
+ && mkdir -p /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
+ && cd /tmp/ffmpeg \
+ && ./configure --prefix=/opt/ffmpeg --enable-shared --disable-static --enable-pic \
+      --disable-doc --disable-ffplay --disable-sdl2 --disable-xlib --disable-libxcb \
+      --disable-vaapi --disable-vdpau --disable-opengl --disable-alsa \
+ && make -j"$(nproc)" && make install \
+ && rm -rf /tmp/ffmpeg /tmp/ffmpeg.tar.xz
+
+# Stage 2: the image.
 ARG BASE=nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
 FROM ${BASE}
 
@@ -25,24 +50,22 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 
 # EGL and GL front ends for headless MuJoCo (the driver's EGL arrives through
-# --nv or --gpus), OSMesa for CPU-only nodes, and what git and uv need to run.
+# --nv or --gpus), OSMesa for CPU-only nodes, jemalloc, and what git and uv need.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git bzip2 \
-      libegl1 libgl1 libgles2 libglvnd0 libosmesa6 \
+      ca-certificates curl git \
+      libjemalloc2 libegl1 libgl1 libgles2 libglvnd0 libosmesa6 \
  && rm -rf /var/lib/apt/lists/*
 
-# FFmpeg 7 (torchcodec decodes are verified against it) and jemalloc from
-# conda-forge, in a prefix that holds only these two and their libraries.
-RUN curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
-      | tar -xj -C /tmp bin/micromamba \
- && MAMBA_ROOT_PREFIX=/tmp/mamba-root /tmp/bin/micromamba create -y -p /opt/env -c conda-forge 'ffmpeg=7' jemalloc \
- && rm -rf /tmp/mamba-root /tmp/bin \
- && /opt/env/bin/ffmpeg -version | head -1 \
- && test -f /opt/env/lib/libjemalloc.so.2
+COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
+# The FFmpeg libraries depend on nothing outside libc: no GL, no VA-API.
+RUN deps="$(ldd /opt/ffmpeg/lib/libavcodec.so.* | grep '=>' | grep -vE 'libc\.so|libm\.so|libpthread|libdl|librt|/opt/ffmpeg/' || true)" \
+ && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
+ && /opt/ffmpeg/bin/ffmpeg -version | head -1 \
+ && test -f /usr/lib/x86_64-linux-gnu/libjemalloc.so.2
 
-# Appended, not prepended: the image ships no other FFmpeg, and torch's bundled
-# CUDA libraries resolve through their own rpaths. Apptainer imports these ENV
-# values when it derives the SIF.
-ENV PATH=/opt/env/bin:${PATH} \
-    LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/opt/env/lib
+# Appended, not prepended: /opt/ffmpeg/lib holds only the libav* libraries, and
+# torch's bundled CUDA libraries resolve through their own rpaths. Apptainer
+# imports these ENV values when it derives the SIF.
+ENV PATH=/opt/ffmpeg/bin:${PATH} \
+    LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/opt/ffmpeg/lib

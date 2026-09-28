@@ -41,8 +41,9 @@ source env.sh
 ## The image
 
 `containers/Dockerfile` is the OS layer and nothing else: a CUDA/cuDNN devel
-base, FFmpeg 7 and jemalloc under `/opt/env`, the EGL/GL front ends and
-OSMesa. The OCI image is the artifact. The `build-image` workflow builds one
+base, a minimal FFmpeg 7 built from source under `/opt/ffmpeg` (its libraries
+depend on nothing but libc, so nothing on the library path shadows the
+driver's EGL), jemalloc, the EGL/GL front ends and OSMesa. The OCI image is the artifact. The `build-image` workflow builds one
 per variant on every change to the recipe, checks it under Docker and, derived
 into a SIF, under Apptainer, and publishes it as
 `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>`; pull requests
@@ -103,7 +104,7 @@ repo-relative or `$DATASET_DIR`-based:
 | --- | --- | --- |
 | `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
 | `DATASET_DIR` | dataset root for configs | hydra/dataset errors about `data/<name>` not existing |
-| `SINGULARITYENV_LD_PRELOAD` | jemalloc, shipped in the image at `/opt/env/lib/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
+| `SINGULARITYENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
 
 FFmpeg and OSMesa themselves come from the image — decode output is

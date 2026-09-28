@@ -32,7 +32,9 @@ env:
   SMOKE: |
     set -eo pipefail
     ffmpeg -version | head -1
-    ls /opt/env/lib/libjemalloc.so.2 /usr/lib/x86_64-linux-gnu/libOSMesa.so.8 /usr/lib/x86_64-linux-gnu/libEGL.so.1
+    ls /usr/lib/x86_64-linux-gnu/libjemalloc.so.2 /usr/lib/x86_64-linux-gnu/libOSMesa.so.8 /usr/lib/x86_64-linux-gnu/libEGL.so.1
+    # the FFmpeg prefix carries no GL or VA library that could shadow the driver's
+    ! ls /opt/ffmpeg/lib | grep -iE '^lib(EGL|GL|GLX|GLdispatch|va|drm)'
     nvcc --version | tail -1
     echo "PATH=$PATH"
     echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"

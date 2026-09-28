@@ -1,7 +1,8 @@
 # containers
 
 `Dockerfile` is the recipe for the image cluster jobs run in: the OS layer only
-(CUDA/cuDNN, FFmpeg 7, OSMesa/EGL, jemalloc), no Python environment. The OCI
+(CUDA/cuDNN, a minimal FFmpeg 7 built from source, OSMesa/EGL, jemalloc), no
+Python environment. The OCI
 image is the artifact. The `build-image` workflow builds one per CUDA variant on
 every change to this directory and on manual dispatch, checks each under Docker
 and, derived into a SIF, under Apptainer, and publishes it as
