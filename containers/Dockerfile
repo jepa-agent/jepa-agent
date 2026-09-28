@@ -61,16 +61,17 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
-# The FFmpeg libraries depend on nothing outside libc: no GL, no VA-API.
-# ldd with the prefix on the path, so the libav* siblings resolve to it and
-# only a foreign library (or a missing one) is reported.
-RUN deps="$(LD_LIBRARY_PATH=/opt/ffmpeg/lib ldd /opt/ffmpeg/lib/libavcodec.so.* | grep '=>' | grep -vE 'libc\.so|libm\.so|libpthread|libdl|librt|/opt/ffmpeg/' || true)" \
- && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
- && /opt/ffmpeg/bin/ffmpeg -version | head -1 \
- && test -f /usr/lib/x86_64-linux-gnu/libjemalloc.so.2
 
 # Appended, not prepended: /opt/ffmpeg/lib holds only the libav* libraries, and
 # torch's bundled CUDA libraries resolve through their own rpaths. Apptainer
-# imports these ENV values when it derives the SIF.
+# imports these ENV values when it derives the SIF. Set before the check below,
+# which needs them to run the binary and resolve its libraries.
 ENV PATH=/opt/ffmpeg/bin:${PATH} \
     LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/opt/ffmpeg/lib
+
+# The FFmpeg libraries depend on nothing outside libc: no GL, no VA-API. Only a
+# foreign library, or a missing one, is reported.
+RUN deps="$(ldd /opt/ffmpeg/lib/libavcodec.so.* | grep '=>' | grep -vE 'libc\.so|libm\.so|libpthread|libdl|librt|/opt/ffmpeg/' || true)" \
+ && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
+ && ffmpeg -version | head -1 \
+ && test -f /usr/lib/x86_64-linux-gnu/libjemalloc.so.2
