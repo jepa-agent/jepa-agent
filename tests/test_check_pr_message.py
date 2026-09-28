@@ -138,6 +138,15 @@ def test_experiment_diff_wants_a_results_section() -> None:
     assert check("t", with_results, ["projects/x/run.py"]) == ([], [])
 
 
+def test_headings_inside_a_code_example_do_not_count() -> None:
+    warning = "the diff touches projects/ or a config: add a Results section, or say why not"
+    example = "````markdown\n## Results\n\nNot run yet.\n````\n\n## Test plan"
+    fenced = GOOD.replace("## Test plan", example)
+    assert check("t", fenced, ["projects/x/run.py"]) == ([], [warning])
+    fenced_checklist = GOOD.replace("## Checklist", "```\n## Checklist\n```\n\n## Checklist")
+    assert errors("t", fenced_checklist) == []
+
+
 def test_body_starts_with_summary() -> None:
     assert "body must start with '## Summary', nothing before it" in errors("t", "intro\n\n" + GOOD)
 

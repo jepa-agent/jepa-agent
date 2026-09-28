@@ -10,7 +10,7 @@
 
 ## Results
 
-<!-- Only when the PR adds or changes an experiment, a config or a reported number: what ran (config, seeds, hardware, wall time), the numbers in a table against the baseline, links to the runs and artifacts, and the command that reproduces them. Not run yet: say so. Delete the section otherwise. -->
+<!-- Only when the PR adds or changes an experiment, a config or a reported number: what ran (config, seeds, hardware, wall time), the numbers in a table against the baseline, links to the runs and artifacts, and the command that reproduces them. Not run yet: say so and what is pending. Delete the section otherwise. -->
 
 ## Test plan
 

@@ -94,8 +94,9 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
     if re.search(r"\bwip\b", title, re.I):
         errors.append("title says WIP")
 
-    lines = body.splitlines()
-    nonblank = [line for line in lines if line.strip()]
+    raw = body.splitlines()
+    nonblank = [line for line in raw if line.strip()]
+    lines = outside_fences(raw)  # headings and boxes inside a code example do not count
     if len(nonblank) > MAX_LINES:
         errors.append(f"body has {len(nonblank)} non-blank lines, max {MAX_LINES}")
     elif len(nonblank) > TARGET_LINES:
@@ -132,7 +133,7 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
         if not body_of(lines, heads, head):
             errors.append(f"section '## {head}' is empty; fill it or drop it")
     if "Summary" in names:
-        summary = outside_fences(body_of(lines, heads, "Summary"))
+        summary = body_of(lines, heads, "Summary")
         bullets = [line for line in summary if BULLET.match(line)]
         prose = [line for line in summary if not BULLET.match(line) and not NOT_PROSE.match(line)]
         if not bullets or not prose:

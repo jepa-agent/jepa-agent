@@ -51,11 +51,17 @@ diff changes, edit the message. Review discussion stays in comments.
   Under about 40 non-blank lines; the checker warns past 40 and refuses more
   than 60.
 
-`python scripts/check_pr_message.py --title "..." --body-file body.md` checks
-the shape (sections, order, ticked boxes, title length) before the PR opens;
-`--pr N` checks an open one. A missing issue link, a body past 40 lines, and a
-missing Results section on a diff that touches `projects/` or a config are
-warnings; everything else is an error. It cannot judge the prose.
+```bash
+python scripts/check_pr_message.py --title "..." --body-file body.md \
+    --files $(git diff --name-only origin/main...HEAD)
+```
+
+checks the shape (sections, order, ticked boxes, title length, a Results
+section when the changed files call for one) before the PR opens; `--pr N`
+checks an open one and reads its file list itself. A missing issue link, a body
+past 40 lines, and a missing Results section on a diff that touches `projects/`
+or a config are warnings; everything else is an error. Without `--files` the
+Results check is skipped. It cannot judge the prose.
 
 ## Style
 
