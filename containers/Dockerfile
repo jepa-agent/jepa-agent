@@ -76,14 +76,15 @@ ENV PATH=/opt/ffmpeg/bin:${PATH} \
 # Every FFmpeg library depends on nothing outside glibc and the prefix itself: no
 # GL, no VA-API, no zlib (so PNG codecs and compressed MOV atoms are out; the
 # datasets are H.264 mp4). The allowlist is anchored on the resolved path, so a
-# name that merely contains "librt" or "libm" is not waved through. The check
+# name that merely contains "librt" or "libm" is not waved through (grep's exit 1,
+# no match, is the good case; exit 2, a broken pattern, fails the build). The check
 # then decodes a real H.264 clip through swscale to RGB and checks the frame bytes,
 # and round-trips the built-in MPEG-4 encoder.
 RUN test -e /opt/ffmpeg/lib/libavcodec.so.61 \
  && all="$(ldd /opt/ffmpeg/lib/lib*.so.[0-9]*)" \
  && test -n "$all" \
  && deps="$(printf '%s\n' "$all" | grep '=>' \
-      | grep -vE '=> /lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt|gcc_s)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/' || true)" \
+      | { grep -vE 'linux-vdso|=> /lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt|gcc_s)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/'; test $? -le 1; })" \
  && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
  && ffmpeg -version | sed -n 1p \
  && ffmpeg -hide_banner -loglevel error -i /opt/ffmpeg/share/probe-h264.mp4 -pix_fmt rgb24 -f rawvideo -y /tmp/probe.raw \
