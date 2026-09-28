@@ -11,8 +11,9 @@
 # Clusters derive the SIF from it (apptainer pull docker://...); Docker users
 # run it as is.
 
-# Stage 1: FFmpeg 7 with no external libraries, so its shared libraries pull
-# in nothing but libc. A distribution or conda build brings its own libEGL,
+# Stage 1: FFmpeg 7 with no external libraries (--disable-autodetect turns off
+# every library configure would otherwise pick up from installed headers), so
+# its shared libraries pull in nothing but libc. A distribution or conda build brings its own libEGL,
 # libGL and libva, which would sit on LD_LIBRARY_PATH ahead of the driver's
 # and break headless rendering. torchcodec needs only the libav* libraries;
 # encoders come from the imageio-ffmpeg wheel.
@@ -32,6 +33,7 @@ RUN curl -sSfL -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPE
  && mkdir -p /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1 \
  && cd /tmp/ffmpeg \
  && ./configure --prefix=/opt/ffmpeg --enable-shared --disable-static --enable-pic \
+      --disable-autodetect \
       --disable-doc --disable-ffplay --disable-sdl2 --disable-xlib --disable-libxcb \
       --disable-vaapi --disable-vdpau --disable-opengl --disable-alsa \
  && make -j"$(nproc)" && make install \
@@ -69,9 +71,9 @@ COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
 ENV PATH=/opt/ffmpeg/bin:${PATH} \
     LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/opt/ffmpeg/lib
 
-# The FFmpeg libraries depend on nothing outside libc: no GL, no VA-API. Only a
+# Every FFmpeg library depends on nothing outside libc: no GL, no VA-API. Only a
 # foreign library, or a missing one, is reported.
-RUN deps="$(ldd /opt/ffmpeg/lib/libavcodec.so.* | grep '=>' | grep -vE 'libc\.so|libm\.so|libpthread|libdl|librt|/opt/ffmpeg/' || true)" \
+RUN deps="$(ldd /opt/ffmpeg/lib/*.so | grep '=>' | grep -vE 'libc\.so|libm\.so|libpthread|libdl|librt|/opt/ffmpeg/' || true)" \
  && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
  && ffmpeg -version | head -1 \
  && test -f /usr/lib/x86_64-linux-gnu/libjemalloc.so.2

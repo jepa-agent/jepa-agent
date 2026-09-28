@@ -57,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The CUDA devel bases are 4-5 GB, the loaded image and its SIF another 6 GB
-      # each, and the runner starts with ~20 GB free: drop its preinstalled toolchains.
+      # each, and the runner starts with ~15 GB free: drop its preinstalled toolchains.
       - name: Free disk
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/.ghcup \
