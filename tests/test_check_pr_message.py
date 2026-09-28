@@ -121,6 +121,23 @@ def test_fenced_code_is_not_a_paragraph() -> None:
     assert "Summary needs a paragraph and at least one bullet" in errors("t", body)
 
 
+def test_fence_closes_only_on_a_compatible_delimiter() -> None:
+    nested = "````markdown\n```python\nprint(42)\n```\n````"
+    body = GOOD.replace("The problem and the outcome.", nested).replace("Part of #1.\n", "")
+    assert "Summary needs a paragraph and at least one bullet" in errors("t", body)
+    example = "The problem and the outcome.\n\n````\n```\nunclosed inner fence\n````"
+    assert check("t", GOOD.replace("The problem and the outcome.", example)) == ([], [])
+
+
+def test_experiment_diff_wants_a_results_section() -> None:
+    warning = "the diff touches projects/ or a config: add a Results section, or say why not"
+    assert check("t", GOOD, ["projects/x/run.py"])[1] == [warning]
+    assert check("t", GOOD, ["src/jepa_agent/configs/train.yaml"])[1] == [warning]
+    assert check("t", GOOD, ["src/jepa_agent/hub.py"])[1] == []
+    with_results = GOOD.replace("## Test plan", "## Results\n\nNot run yet.\n\n## Test plan")
+    assert check("t", with_results, ["projects/x/run.py"]) == ([], [])
+
+
 def test_body_starts_with_summary() -> None:
     assert "body must start with '## Summary', nothing before it" in errors("t", "intro\n\n" + GOOD)
 

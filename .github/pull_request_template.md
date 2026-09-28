@@ -1,4 +1,4 @@
-<!-- Rules: CONTRIBUTING.md, "The PR message". Delete every comment before opening; the checker rejects them. A missing issue link and more than 40 non-blank lines are warnings, everything else it reports is an error. -->
+<!-- Rules: CONTRIBUTING.md, "The PR message". Delete every comment before opening; the checker rejects them. A missing issue link, more than 40 non-blank lines, and a missing Results section on an experiment diff are warnings, everything else it reports is an error. -->
 
 ## Summary
 
@@ -7,6 +7,10 @@
 ## Choices to check
 
 <!-- Optional: decisions a reviewer may weigh differently, one bullet each with the reason. Delete the section if empty. -->
+
+## Results
+
+<!-- Only when the PR adds or changes an experiment, a config or a reported number: what ran (config, seeds, hardware, wall time), the numbers in a table against the baseline, links to the runs and artifacts, and the command that reproduces them. Not run yet: say so. Delete the section otherwise. -->
 
 ## Test plan
 

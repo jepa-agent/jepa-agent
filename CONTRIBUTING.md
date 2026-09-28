@@ -38,11 +38,14 @@ diff changes, edit the message. Review discussion stays in comments.
   `Closes #N` or `Part of #N` when there is an issue.
 - **Choices to check** (optional): decisions a reviewer may weigh differently,
   one bullet each with the reason.
+- **Results** (when the PR adds or changes an experiment, a config or a reported
+  number): what ran (config, seeds, hardware, wall time), the numbers in a table
+  against the baseline they are compared with, links to the runs and artifacts,
+  and the command that reproduces them. Not run yet: say so and what is pending.
 - **Test plan**: what ran beyond CI, where, and the result. Commands in code
   formatting, cluster jobs by ID. If CI covers everything, say so.
 - **Checklist**: the template's four boxes, ticked; a box may carry a note.
-- Other sections, such as Results for an experiment PR, go between Summary and
-  Test plan. No review history, no changelog copy, no title repeated as a
+- Other sections go between Summary and Test plan. No review history, no changelog copy, no title repeated as a
   heading, no people or dates ("the launchers now require", not who asked or
   when). Delete the template's comments; the checker rejects any HTML comment.
   Under about 40 non-blank lines; the checker warns past 40 and refuses more
@@ -50,7 +53,8 @@ diff changes, edit the message. Review discussion stays in comments.
 
 `python scripts/check_pr_message.py --title "..." --body-file body.md` checks
 the shape (sections, order, ticked boxes, title length) before the PR opens;
-`--pr N` checks an open one. A missing issue link and a body past 40 lines are
+`--pr N` checks an open one. A missing issue link, a body past 40 lines, and a
+missing Results section on a diff that touches `projects/` or a config are
 warnings; everything else is an error. It cannot judge the prose.
 
 ## Style

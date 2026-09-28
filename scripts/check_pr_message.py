@@ -27,6 +27,8 @@ LIST = r"(?:[-*+]|\d+[.)])"
 BOX = re.compile(rf"^\s*{LIST}\s+\[([ xX])\]\s*(.*)$")
 BULLET = re.compile(rf"^\s*{LIST}\s")
 NOT_PROSE = re.compile(r"^\s*(#|\||```)")
+EXPERIMENT_PATH = re.compile(r"^projects/|(^|/)configs/.*\.ya?ml$")
+NO_RESULTS = "the diff touches projects/ or a config: add a Results section, or say why not"
 CHECKLIST_TOPICS = {
     "secrets": r"secrets",
     "500 KB": r"500\s*kb",
@@ -44,13 +46,27 @@ def sections(lines: list[str]) -> list[tuple[int, str]]:
     return heads
 
 
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+
+
 def outside_fences(lines: list[str]) -> list[str]:
-    out, in_fence = [], False
+    """Drop fenced blocks: a fence closes only on the same character, at least as long."""
+    out: list[str] = []
+    fence: tuple[str, int] | None = None
     for line in lines:
-        if re.match(r"^\s*(```|~~~)", line):
-            in_fence = not in_fence
-        elif not in_fence:
-            out.append(line)
+        m = FENCE.match(line)
+        if fence is None:
+            if m:
+                fence = (m.group(1)[0], len(m.group(1)))
+            else:
+                out.append(line)
+        elif (
+            m
+            and m.group(1)[0] == fence[0]
+            and len(m.group(1)) >= fence[1]
+            and not m.group(2).strip()
+        ):
+            fence = None
     return out
 
 
@@ -62,7 +78,7 @@ def body_of(lines: list[str], heads: list[tuple[int, str]], name: str) -> list[s
     return []
 
 
-def check(title: str, body: str) -> tuple[list[str], list[str]]:
+def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
     if not title.strip():
@@ -125,6 +141,8 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
             warnings.append(
                 "no issue reference in Summary (Closes #N or Part of #N, when there is one)"
             )
+    if "Results" not in names and any(EXPERIMENT_PATH.search(f) for f in files or []):
+        warnings.append(NO_RESULTS)
     if "Checklist" in names:
         boxes = [m for line in body_of(lines, heads, "Checklist") if (m := BOX.match(line))]
         unticked = [m for m in boxes if m.group(1) == " "]
@@ -150,17 +168,20 @@ def main() -> int:
     parser.add_argument("--pr", help="check an open pull request through gh")
     parser.add_argument("--title")
     parser.add_argument("--body-file")
+    parser.add_argument("--files", nargs="*", help="changed paths, for the Results check")
     args = parser.parse_args()
     if args.pr:
-        out = subprocess.check_output(["gh", "pr", "view", args.pr, "--json", "title,body"])
+        out = subprocess.check_output(["gh", "pr", "view", args.pr, "--json", "title,body,files"])
         data = json.loads(out)
         title, body = data["title"], data["body"] or ""
+        files = [f["path"] for f in data["files"]]
     elif args.title is not None and args.body_file:
         with open(args.body_file, encoding="utf-8") as f:
             title, body = args.title, f.read()
+        files = args.files or []
     else:
         parser.error("give --pr N, or --title and --body-file")
-    errors, warnings = check(title, body)
+    errors, warnings = check(title, body, files)
     for error in errors:
         print(f"error: {error}")
     for warning in warnings:
