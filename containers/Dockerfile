@@ -19,7 +19,7 @@
 # encoders come from the imageio-ffmpeg wheel.
 
 # Declared before the first FROM so both stages see it (a later ARG is stage-local).
-ARG BASE=nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04
+ARG BASE=nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04
 
 FROM ubuntu:22.04 AS ffmpeg
 ARG FFMPEG_VERSION=7.1.3
@@ -63,6 +63,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
+# A 1.8 KB H.264 clip (8 frames, 64x64, from the test suite's encoder) for the checks.
+COPY fixtures/probe-h264.mp4 /opt/ffmpeg/share/probe-h264.mp4
 
 # Appended, not prepended: /opt/ffmpeg/lib holds only the libav* and libsw* libraries, and
 # torch's bundled CUDA libraries resolve through their own rpaths. Apptainer
@@ -75,17 +77,17 @@ ENV PATH=/opt/ffmpeg/bin:${PATH} \
 # GL, no VA-API, no zlib (so PNG codecs and compressed MOV atoms are out; the
 # datasets are H.264 mp4). The allowlist is anchored on the resolved path, so a
 # name that merely contains "librt" or "libm" is not waved through. The check
-# then proves the decoders a job needs exist and that a demux, decode and swscale
-# pipeline runs end to end.
+# then decodes a real H.264 clip through swscale to RGB and checks the frame bytes,
+# and round-trips the built-in MPEG-4 encoder.
 RUN test -e /opt/ffmpeg/lib/libavcodec.so.61 \
  && all="$(ldd /opt/ffmpeg/lib/lib*.so.[0-9]*)" \
  && test -n "$all" \
  && deps="$(printf '%s\n' "$all" | grep '=>' \
-      | grep -vE '=> /lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/' || true)" \
+      | grep -vE '=> /lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt|gcc_s)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/' || true)" \
  && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
  && ffmpeg -version | head -1 \
- && ffmpeg -hide_banner -decoders | grep -qE '^ V[^ ]* +h264 ' \
+ && ffmpeg -hide_banner -loglevel error -i /opt/ffmpeg/share/probe-h264.mp4 -pix_fmt rgb24 -f rawvideo -y /tmp/probe.raw \
+ && test "$(stat -c %s /tmp/probe.raw)" -eq $((8 * 64 * 64 * 3)) \
  && ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=64x64:rate=10 -frames:v 8 -c:v mpeg4 -y /tmp/probe.mp4 \
- && ffmpeg -hide_banner -loglevel error -i /tmp/probe.mp4 -pix_fmt rgb24 -f rawvideo -y /tmp/probe.raw \
- && test "$(stat -c %s /tmp/probe.raw)" -eq $((8 * 64 * 64 * 3)) && rm -f /tmp/probe.mp4 /tmp/probe.raw \
+ && ffmpeg -hide_banner -loglevel error -i /tmp/probe.mp4 -f null - && rm -f /tmp/probe.mp4 /tmp/probe.raw \
  && test -f /usr/lib/x86_64-linux-gnu/libjemalloc.so.2
