@@ -133,6 +133,7 @@ def test_experiment_diff_wants_a_results_section() -> None:
     warning = "the diff touches projects/ or a config: add a Results section, or say why not"
     assert check("t", GOOD, ["projects/x/run.py"])[1] == [warning]
     assert check("t", GOOD, ["src/jepa_agent/configs/train.yaml"])[1] == [warning]
+    assert check("t", GOOD, ["src/jepa_agent/configs/train.yml"])[1] == []
     assert check("t", GOOD, ["src/jepa_agent/hub.py"])[1] == []
     with_results = GOOD.replace("## Test plan", "## Results\n\nNot run yet.\n\n## Test plan")
     assert check("t", with_results, ["projects/x/run.py"]) == ([], [])
@@ -145,6 +146,11 @@ def test_headings_inside_a_code_example_do_not_count() -> None:
     assert check("t", fenced, ["projects/x/run.py"]) == ([], [warning])
     fenced_checklist = GOOD.replace("## Checklist", "```\n## Checklist\n```\n\n## Checklist")
     assert errors("t", fenced_checklist) == []
+
+
+def test_a_section_of_only_fenced_code_is_not_empty() -> None:
+    fenced_plan = GOOD.replace("- `uv run pytest` passes.", "```\nuv run pytest\n```")
+    assert check("t", fenced_plan) == ([], [])
 
 
 def test_body_starts_with_summary() -> None:

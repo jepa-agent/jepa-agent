@@ -1,10 +1,13 @@
 """Check a pull request message against CONTRIBUTING.md, "The PR message".
 
-    python scripts/check_pr_message.py --title "..." --body-file body.md
+    python scripts/check_pr_message.py --title "..." --body-file body.md \\
+        --files $(git diff --name-only origin/main...HEAD)
     python scripts/check_pr_message.py --pr 67
 
-Checks the shape only: title length, the sections and their order, ticked
-checklist boxes, leftover template comments, length. Exit 1 on any error;
+Checks the shape only: title, the sections and their order, ticked checklist
+boxes, leftover comments, length, and a Results section when the changed files
+touch projects/ or a configs/*.yaml file (the file list comes from --files or
+from gh). Fenced code is content, never structure. Exit 1 on any error;
 warnings do not fail. It cannot judge the prose.
 """
 
@@ -26,8 +29,8 @@ MAX_LINES = 60
 LIST = r"(?:[-*+]|\d+[.)])"
 BOX = re.compile(rf"^\s*{LIST}\s+\[([ xX])\]\s*(.*)$")
 BULLET = re.compile(rf"^\s*{LIST}\s")
-NOT_PROSE = re.compile(r"^\s*(#|\||```)")
-EXPERIMENT_PATH = re.compile(r"^projects/|(^|/)configs/.*\.ya?ml$")
+NOT_PROSE = re.compile(r"^\s*(#|\||\x00)")
+EXPERIMENT_PATH = re.compile(r"^projects/|(^|/)configs/.*\.yaml$")
 NO_RESULTS = "the diff touches projects/ or a config: add a Results section, or say why not"
 CHECKLIST_TOPICS = {
     "secrets": r"secrets",
@@ -49,8 +52,14 @@ def sections(lines: list[str]) -> list[tuple[int, str]]:
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
 
-def outside_fences(lines: list[str]) -> list[str]:
-    """Drop fenced blocks: a fence closes only on the same character, at least as long."""
+MASK = "\x00"
+
+
+def mask_fences(lines: list[str]) -> list[str]:
+    """Replace the lines of fenced blocks with a marker: they are content, never structure.
+
+    A fence closes only on the same character, at least as long, alone on its line.
+    """
     out: list[str] = []
     fence: tuple[str, int] | None = None
     for line in lines:
@@ -58,15 +67,15 @@ def outside_fences(lines: list[str]) -> list[str]:
         if fence is None:
             if m:
                 fence = (m.group(1)[0], len(m.group(1)))
+                out.append(MASK)
             else:
                 out.append(line)
-        elif (
-            m
-            and m.group(1)[0] == fence[0]
-            and len(m.group(1)) >= fence[1]
-            and not m.group(2).strip()
-        ):
-            fence = None
+        else:
+            if m is not None and not m.group(2).strip():
+                same, longer = m.group(1)[0] == fence[0], len(m.group(1)) >= fence[1]
+                if same and longer:
+                    fence = None
+            out.append(MASK)
     return out
 
 
@@ -96,7 +105,7 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
 
     raw = body.splitlines()
     nonblank = [line for line in raw if line.strip()]
-    lines = outside_fences(raw)  # headings and boxes inside a code example do not count
+    lines = mask_fences(raw)  # headings and boxes inside a code example do not count
     if len(nonblank) > MAX_LINES:
         errors.append(f"body has {len(nonblank)} non-blank lines, max {MAX_LINES}")
     elif len(nonblank) > TARGET_LINES:
@@ -169,7 +178,7 @@ def main() -> int:
     parser.add_argument("--pr", help="check an open pull request through gh")
     parser.add_argument("--title")
     parser.add_argument("--body-file")
-    parser.add_argument("--files", nargs="*", help="changed paths, for the Results check")
+    parser.add_argument("--files", nargs="+", help="changed paths, for the Results check")
     args = parser.parse_args()
     if args.pr:
         out = subprocess.check_output(["gh", "pr", "view", args.pr, "--json", "title,body,files"])

@@ -60,8 +60,9 @@ checks the shape (sections, order, ticked boxes, title length, a Results
 section when the changed files call for one) before the PR opens; `--pr N`
 checks an open one and reads its file list itself. A missing issue link, a body
 past 40 lines, and a missing Results section on a diff that touches `projects/`
-or a config are warnings; everything else is an error. Without `--files` the
-Results check is skipped. It cannot judge the prose.
+or a `configs/*.yaml` file are warnings; everything else is an error. Without
+`--files` the Results check is skipped, and it only sees paths: a reported
+number elsewhere is yours to notice. It cannot judge the prose.
 
 ## Style
 

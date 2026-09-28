@@ -1,4 +1,4 @@
-<!-- Rules: CONTRIBUTING.md, "The PR message". Delete every comment before opening; the checker rejects them. A missing issue link, more than 40 non-blank lines, and a missing Results section on an experiment diff are warnings, everything else it reports is an error. -->
+<!-- Rules: CONTRIBUTING.md, "The PR message". Delete every comment before opening; the checker rejects them. A missing issue link, more than 40 non-blank lines, and a missing Results section on a diff that touches `projects/` or a config are warnings, everything else it reports is an error. -->
 
 ## Summary
 
