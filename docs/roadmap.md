@@ -144,6 +144,10 @@ unported.]
 
 - [ ] Hub-hosted datasets and checkpoints with `snapshot_download` loaders;
       retire manual Drive links
+      [loaders resolve `hf://<org>/<name>@<rev>` paths, and
+      `scripts/fetch_data.py` fetches or publishes a collection with a checksum
+      file (`jepa_agent/hub.py`); the collections themselves are
+      still to publish — #66]
 
 ## Ongoing
 

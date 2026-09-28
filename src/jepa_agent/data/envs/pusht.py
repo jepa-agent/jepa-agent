@@ -8,7 +8,6 @@ the full dataset.
 import logging
 import pickle
 from collections.abc import Callable
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,6 +16,7 @@ from einops import rearrange
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.data.video_io import read_frames
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ class PushTDataset(TrajDataset):
         action_scale: float = 100.0,
         with_velocity: bool = True,  # agent's velocity
     ) -> None:
-        self.data_path = Path(data_path)
+        self.data_path = resolve_data_path(data_path)
         self.transform = transform
         self.relative = relative
         self.normalize_action = normalize_action

@@ -400,6 +400,14 @@ a local directory. Configs pin the revision; a training run's config then
 names its data exactly. Unreleased collections live in private repos with the
 same mechanism; nothing in the loader distinguishes public from private.
 
+What exists today: `jepa_agent/hub.py` resolves `hf://` paths for every loader,
+carries the `checksums.sha256` format (one `sha256sum` line per file), and is
+the CLI (`python -m jepa_agent.hub`, wrapped by `scripts/fetch_data.py`): `fetch <name>` into `$DATASET_DIR/<name>` with
+verification, `push <dir> --name <name> --license <spdx>` with the checksum
+file and a card. Collections are named `jepa-agent-<name>` under the lab
+organization. The card is a minimal one until the manifest carries the
+license and provenance fields this note asks for.
+
 Two things deliberately not adopted as the canonical format:
 
 - The `datasets` library's Arrow tables. Useful for streaming tabular data;

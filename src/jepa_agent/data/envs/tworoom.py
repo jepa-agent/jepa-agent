@@ -6,11 +6,11 @@ Layout: ``states.pth``, ``actions.pth``, ``door_locations.pth``,
 
 import logging
 from collections.abc import Callable
-from pathlib import Path
 
 import torch
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset, get_train_val_sliced
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +24,7 @@ class TwoRoomDataset(TrajDataset):
         normalize_action: bool = False,
         action_scale: float = 1.0,
     ) -> None:
-        self.data_path = Path(data_path)
+        self.data_path = resolve_data_path(data_path)
         self.transform = transform
         log.info("Loading two-room dataset from %s ...", self.data_path)
         self.states = torch.load(self.data_path / "states.pth", weights_only=True)
