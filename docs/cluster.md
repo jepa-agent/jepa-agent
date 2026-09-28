@@ -18,7 +18,7 @@ image rebuild.
 # 1. Personal environment first: copy the template, fill in the paths, source
 #    it. It puts every cache on scratch ("Nothing on $HOME" below), which the
 #    next step needs. env.sh is git-ignored.
-cp scripts/torch/env.example.sh env.sh
+cp scripts/torch/env.example.sh env.sh && chmod 600 env.sh   # it may hold a W&B key
 $EDITOR env.sh
 source env.sh
 
@@ -39,11 +39,13 @@ uv sync --all-extras --no-extra envs-rope
 On the NYU cluster `$HOME` is 50 GB and 30k files, and a full home breaks
 logins and installs. So the rule is categorical: checkouts, virtual
 environments, caches, job output and the container's home all live on
-`/scratch/$USER`. `env.sh` sets the caches and configuration homes of every
-tool the stack uses, creates the directories, and the settings propagate into
+`/scratch/$USER`. `env.sh` points each tool the stack uses at scratch by that
+tool's own variable, creates the directories, and the settings propagate into
 jobs (the submission environment) and into the container (Apptainer passes the
 host environment through; an image's own `ENV` can still override a host
-export, which is why the launchers also give the container a scratch home):
+export, which is why the launchers also give the container a scratch home).
+The XDG config and data homes are deliberately not moved: relocating them hides
+existing git and uv configuration.
 
 | variable | what it moves |
 | --- | --- |
@@ -54,8 +56,9 @@ export, which is why the launchers also give the container a scratch home):
 | `XDG_CACHE_HOME` | everything else that honors XDG (pip, matplotlib, ...) |
 | `APPTAINER_CACHEDIR`, `APPTAINER_TMPDIR` | pulled layers, build scratch |
 | `TORCHINDUCTOR_CACHE_DIR` | torch.compile generated code |
-| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` | configuration and data of anything that honors XDG (matplotlib, W&B settings and staging) |
-| `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | run files, artifacts, settings, staging |
+| `MPLCONFIGDIR` | matplotlib's font cache and settings |
+| `APPTAINER_CONFIGDIR` | Apptainer's per-user configuration and remotes |
+| `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | run files, artifacts, settings, staging (credentials go in `env.sh` as `WANDB_API_KEY`, never `wandb login`) |
 | `APPTAINER_HOME` | the container's home; the launchers pass it as `--home` |
 
 Check usage with `myquota`, never with `du` on home. Scratch is purged 60 days

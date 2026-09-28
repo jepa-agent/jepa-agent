@@ -112,12 +112,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
-- **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now puts
-  the caches and configuration homes of the tools the stack uses on scratch (uv,
-  Hugging Face, torch.hub, triton, inductor, the XDG cache, config, data and
-  state homes, apptainer, W&B), creates the directories, and sets
-  `APPTAINER_HOME`, which the container launchers pass as `--home`, so the home
-  a containerized job sees is on scratch too.
+- **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now points
+  each tool the stack uses at scratch by its own variable (uv, Hugging Face,
+  torch.hub, triton, inductor, the XDG cache home, matplotlib, apptainer's cache,
+  temp and config dirs, W&B's run, cache, settings and staging dirs), creates the
+  directories, and sets `APPTAINER_HOME`, which the container launchers pass as
+  `--home`, so the home a containerized job sees is on scratch too. The XDG
+  config and data homes are left alone on purpose.
   `docs/cluster.md` states the rule ("Nothing on $HOME") and the one-time
   setup sources `env.sh` before the first `uv sync`.
 - **Success is judged at the end of each executed block by default** — the

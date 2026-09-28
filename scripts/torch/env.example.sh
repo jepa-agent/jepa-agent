@@ -28,10 +28,12 @@ export SINGULARITYENV_LD_PRELOAD=/scratch/$USER/.cache/jemalloc-env/lib/libjemal
 export MUJOCO_GL=egl
 export PYOPENGL_PLATFORM=egl
 
-# Caches, configuration and scratch: never on $HOME. The NYU cluster's home is 50 GB and 30k
+# Caches and scratch: never on $HOME. The NYU cluster's home is 50 GB and 30k
 # files, and a full home breaks logins and installs; scratch is 5 TB, purged 60
 # days after last access, which is what a cache is for. Everything below
-# propagates into jobs and into the container. Check with `myquota`, never `du`.
+# propagates into jobs and into the container. Each tool is pointed at scratch by
+# its own variable; the XDG config and data homes are left alone on purpose, since
+# moving them hides existing git and uv configuration. Check with `myquota`, never `du`.
 export CACHE_ROOT=/scratch/$USER/.cache
 export UV_CACHE_DIR=$CACHE_ROOT/uv               # uv's package cache
 export UV_PYTHON_INSTALL_DIR=$CACHE_ROOT/uv-python
@@ -39,21 +41,21 @@ export UV_PYTHON_PREFERENCE=only-managed          # a host-symlinked python brea
 export HF_HOME=$CACHE_ROOT/huggingface            # Hub downloads, hf:// data paths, fetched collections' cache
 export TORCH_HOME=$CACHE_ROOT/torch               # torch.hub weights (DINOv2)
 export TRITON_CACHE_DIR=$CACHE_ROOT/triton        # compiled kernels
+export TORCHINDUCTOR_CACHE_DIR=$CACHE_ROOT/torchinductor  # torch.compile generated code
 export XDG_CACHE_HOME=$CACHE_ROOT                 # everything else that honors XDG (pip, matplotlib, ...)
+export MPLCONFIGDIR=$CACHE_ROOT/matplotlib        # matplotlib's font cache and settings
 export APPTAINER_CACHEDIR=$CACHE_ROOT/apptainer   # pulled layers
 export APPTAINER_TMPDIR=/scratch/$USER/.apptainer-tmp
-export TORCHINDUCTOR_CACHE_DIR=$CACHE_ROOT/torchinductor  # torch.compile generated code
-export XDG_CONFIG_HOME=/scratch/$USER/.config       # matplotlib, W&B settings, ...
-export XDG_DATA_HOME=/scratch/$USER/.local/share    # W&B staging, ...
-export XDG_STATE_HOME=/scratch/$USER/.local/state
-export WANDB_DIR=/scratch/$USER/wandb
-export WANDB_CACHE_DIR=$CACHE_ROOT/wandb
-export WANDB_CONFIG_DIR=$XDG_CONFIG_HOME/wandb
-export WANDB_DATA_DIR=$XDG_DATA_HOME/wandb
-# W&B credentials: set WANDB_API_KEY here (env.sh is git-ignored, SECURITY.md) rather
-# than running `wandb login`, which writes ~/.netrc on the real home.
+export APPTAINER_CONFIGDIR=/scratch/$USER/.apptainer  # its per-user configuration and remotes
+export WANDB_DIR=/scratch/$USER/wandb             # run files
+export WANDB_CACHE_DIR=$CACHE_ROOT/wandb          # artifacts
+export WANDB_CONFIG_DIR=/scratch/$USER/.config/wandb  # settings
+export WANDB_DATA_DIR=/scratch/$USER/.local/share/wandb  # upload staging
+# W&B credentials: set WANDB_API_KEY here (env.sh is git-ignored and should be
+# mode 0600, SECURITY.md) rather than running `wandb login`, which writes ~/.netrc.
 # export WANDB_API_KEY=
 # The container's home: the launchers pass --home, so the home a job sees is on scratch.
 export APPTAINER_HOME=/scratch/$USER/apptainer-home
-mkdir -p "$CACHE_ROOT" "$APPTAINER_TMPDIR" "$APPTAINER_HOME" "$WANDB_DIR" \
-    "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"
+mkdir -p "$CACHE_ROOT" "$APPTAINER_TMPDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME" "$WANDB_DIR" \
+    "$WANDB_CONFIG_DIR" "$WANDB_DATA_DIR" 2>/dev/null \
+    || echo "env.sh: could not create the scratch directories; is /scratch/$USER available?" >&2
