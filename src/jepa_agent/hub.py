@@ -117,6 +117,9 @@ def read_checksums(root: Path) -> dict[str, str]:
         digest, _, rel = line.partition("  ")
         if len(digest) != 64 or not rel:
             raise ValueError(f"malformed checksum line: {line!r}")
+        parts = rel.replace("\\", "/").split("/")
+        if rel.startswith("/") or ".." in parts or "" in parts:
+            raise ValueError(f"checksum path escapes the collection: {rel!r}")
         entries[rel] = digest
     return entries
 
@@ -131,8 +134,11 @@ def verify_checksums(root: Path) -> list[str]:
     if not entries:
         return [f"{CHECKSUMS} lists no files"]
     problems = []
+    inside = root.resolve()
     for rel, digest in entries.items():
         path = root / rel
+        if path.exists() and not path.resolve().is_relative_to(inside):
+            raise ValueError(f"checksum path escapes the collection: {rel!r}")
         if not path.is_file():
             problems.append(f"missing: {rel}")
         elif sha256_file(path) != digest:
@@ -185,8 +191,11 @@ def fetch(
     if stage.exists():
         shutil.rmtree(stage)
     dest.mkdir(parents=True, exist_ok=True)
+    commit = _commit_of(rid, revision)
     try:
-        snapshot_download(rid, repo_type="dataset", revision=revision, local_dir=stage)
+        # download the commit the revision named at this moment, so the record and the
+        # files agree even when an unpinned revision advances meanwhile
+        snapshot_download(rid, repo_type="dataset", revision=commit or revision, local_dir=stage)
         if (stage / CHECKSUMS).is_file():
             problems = verify_checksums(stage)
             if problems:
@@ -200,7 +209,7 @@ def fetch(
         record = {
             "repo": rid,
             "revision": revision,
-            "commit": _commit_of(rid, revision),
+            "commit": commit,
             "fetched": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         (stage / FETCH_RECORD).write_text(json.dumps(record, indent=2) + "\n")

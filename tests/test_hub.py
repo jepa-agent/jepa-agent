@@ -128,6 +128,35 @@ def fake_hub(tmp_path, monkeypatch):
     return SimpleNamespace(repo=repo, calls=calls)
 
 
+def test_fetch_downloads_the_named_revision_when_the_hub_cannot_be_asked(
+    tmp_path, fake_hub, monkeypatch
+):
+    import huggingface_hub
+
+    class Offline:
+        def dataset_info(self, repo_id, *, revision=None):
+            raise OSError("offline")
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Offline)
+    got = hub.fetch("pushobj", tmp_path / "datasets", revision="v1")
+    assert fake_hub.calls[0][2] == "v1"
+    assert json.loads((got / FETCH_RECORD).read_text())["commit"] is None
+
+
+def test_checksum_paths_cannot_leave_the_collection(tmp_path):
+    root = tmp_path / "c"
+    root.mkdir()
+    (tmp_path / "secret").write_text("s")
+    for rel in ("../secret", "/etc/passwd", "a/../../secret", "a//b"):
+        (root / CHECKSUMS).write_text(f"{'0' * 64}  {rel}\n")
+        with pytest.raises(ValueError, match="escapes the collection"):
+            verify_checksums(root)
+    (root / "link").symlink_to(tmp_path / "secret")
+    (root / CHECKSUMS).write_text(f"{hub.sha256_file(tmp_path / 'secret')}  link\n")
+    with pytest.raises(ValueError, match="escapes the collection"):
+        verify_checksums(root)
+
+
 def test_repo_naming():
     assert hub.repo_id("pushobj") == "agentic-learning-ai-lab/jepa-agent-pushobj"
 
@@ -137,7 +166,8 @@ def test_fetch_downloads_into_dest_name_verifies_and_records_the_commit(tmp_path
     got = hub.fetch("pushobj", dest, revision="v1")
     assert got == dest / "pushobj"
     rid = "agentic-learning-ai-lab/jepa-agent-pushobj"
-    assert fake_hub.calls == [(rid, "dataset", "v1", dest / ".pushobj.partial")]
+    # the download names the commit the tag resolved to, so files and record agree
+    assert fake_hub.calls == [(rid, "dataset", "c0ffee", dest / ".pushobj.partial")]
     assert verify_checksums(got) == []
     record = json.loads((got / FETCH_RECORD).read_text())
     assert (record["repo"], record["revision"], record["commit"]) == (rid, "v1", "c0ffee")
