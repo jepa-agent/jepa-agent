@@ -36,7 +36,7 @@ diff changes, edit the message. Review discussion stays in comments.
 - **Summary**: two or three sentences on the problem and the outcome, then one
   bullet per change naming the file or component and what it does now, then
   `Closes #N` or `Part of #N` when there is an issue.
-- **Choices to check** (optional): decisions a reviewer may weigh differently,
+- **Decisions** (optional): decisions a reviewer may weigh differently,
   one bullet each with the reason.
 - **Results** (when the PR adds or changes an experiment, a config or a reported
   number): what ran (config, seeds, hardware, wall time), the numbers in a table

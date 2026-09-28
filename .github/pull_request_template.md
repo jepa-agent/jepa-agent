@@ -4,7 +4,7 @@
 
 <!-- The problem and the outcome in two or three sentences, then one bullet per change naming the file or component and what it does now. End with `Closes #N` or `Part of #N` when there is an issue. Describe the diff as it is, not how it got there (CONTRIBUTING.md, "The PR message"). -->
 
-## Choices to check
+## Decisions
 
 <!-- Optional: decisions a reviewer may weigh differently, one bullet each with the reason. Delete the section if empty. -->
 

@@ -68,8 +68,8 @@ def test_empty_body_fails_without_crashing() -> None:
 
 
 def test_empty_optional_section_fails() -> None:
-    body = GOOD.replace("## Test plan", "## Choices to check\n\n## Test plan")
-    assert "section '## Choices to check' is empty; fill it or drop it" in errors("t", body)
+    body = GOOD.replace("## Test plan", "## Decisions\n\n## Test plan")
+    assert "section '## Decisions' is empty; fill it or drop it" in errors("t", body)
 
 
 def test_title_length_boundary() -> None:
