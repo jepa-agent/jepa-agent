@@ -78,9 +78,8 @@ def test_folder_split_from_a_hub_path(dataset_dir, tmp_path_factory, monkeypatch
 
     import huggingface_hub
 
-    root = tmp_path_factory.mktemp(
-        "hub_copy"
-    )  # dataset_dir is tmp_path: copy out of it, not into it
+    # dataset_dir is tmp_path itself: copy out of it, never into it
+    root = tmp_path_factory.mktemp("hub_copy")
     for split in ("train", "val"):
         shutil.copytree(dataset_dir, root / split)
     calls = []
