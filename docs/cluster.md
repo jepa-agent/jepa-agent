@@ -29,8 +29,8 @@ uv sync --all-extras --no-extra envs-rope
 # 2. Container image: the lab's base image, built by CI from
 #    containers/Dockerfile and published on GHCR ("The image" below). Derive
 #    the SIF once, to a site-shared location or your own, and point SIF at it.
-apptainer pull jepa-agent-base_cuda12.8.sif \
-    docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda12.8
+apptainer pull jepa-agent-base_cuda13.0.sif \
+    docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
 
 # 3. Personal environment: copy the template, fill in paths, source it.
 cp scripts/torch/env.example.sh env.sh   # env.sh is git-ignored
@@ -52,8 +52,8 @@ build and check only.
 
 | tag | base | use when |
 | --- | --- | --- |
-| `cuda12.8` | `nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 12.8 (R570+) |
-| `cuda13.0` | `nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 13 (R580+) |
+| `cuda13.0` (default) | `nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 13 (R580+): what the locked torch build needs |
+| `cuda12.8` | `nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04` | an R570 node that cannot run CUDA 13; then torch must come from a CUDA 12 index into the `.venv`, since the locked build will not load |
 
 Each variant also carries `<variant>-YYYYMMDD` and `<variant>-<sha>` tags for
 finding a build; tags move when a build is repeated. To reproduce, pin the
@@ -72,8 +72,9 @@ with a token that has `read:packages`.
 The image's CUDA toolkit matters only for kernels compiled on the node (Warp,
 Newton); the torch wheels in `uv.lock` bundle their own CUDA runtime. What has
 to match is the node **driver** against that bundled runtime: the current lock
-carries torch's CUDA 13 build, so nodes need a CUDA 13 capable driver, or
-install torch from a CUDA 12 index into the `.venv`.
+carries torch's CUDA 13 build, so the default image is `cuda13.0` and nodes
+need a CUDA 13 capable driver. On an older node, the `cuda12.8` image alone
+does not help; torch itself must be installed from a CUDA 12 index.
 
 ## Submitting jobs
 
