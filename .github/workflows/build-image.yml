@@ -31,7 +31,7 @@ env:
   # the same check under both runtimes: what a job relies on being in the image
   SMOKE: |
     set -eo pipefail
-    ffmpeg -version | head -1
+    ffmpeg -version | sed -n 1p   # sed drains its input; head would close the pipe early
     # a real H.264 clip decodes through swscale to RGB with the expected frame bytes
     ffmpeg -hide_banner -loglevel error -i /opt/ffmpeg/share/probe-h264.mp4 -pix_fmt rgb24 -f rawvideo -y /tmp/probe.raw
     test "$(stat -c %s /tmp/probe.raw)" -eq $((8 * 64 * 64 * 3))
@@ -92,8 +92,7 @@ jobs:
           apptainer exec base.sif bash -c "$SMOKE"
           ls -l base.sif
           { echo '### SIF derived from `${{ env.IMAGE }}:${{ matrix.variant }}`'; echo; echo '```'; sha256sum base.sif; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          # the SIF has served its purpose; free its space so a publish that misses the
-          # GHA cache and rebuilds still has room
+          # the SIF has served its purpose; free its space
           rm -f base.sif
           df -h / | tail -1
       - uses: docker/login-action@v3
@@ -113,9 +112,12 @@ jobs:
             type=raw,value=${{ matrix.variant }}-{{sha}}
       - name: Publish the tested image
         if: github.ref == 'refs/heads/main'
+        env:
+          # one tag per line; through the environment, never interpolated into the script
+          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
           # push the very image the checks ran on, never a rebuild that a cache miss could change
-          for tag in ${{ steps.meta.outputs.tags }}; do
+          for tag in $TAGS; do
             docker tag "${{ env.IMAGE }}:${{ matrix.variant }}" "$tag"
             docker push "$tag"
           done
