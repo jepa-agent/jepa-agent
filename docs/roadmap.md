@@ -137,6 +137,8 @@ unported.]
       [`container_run.sbatch`, the array variant, `env.example.sh` /
       `job.example.sbatch` templates; contract in
       [docs/cluster.md](cluster.md)]
+- [x] The cluster base image built by CI and published on GHCR
+      (`docker/Dockerfile`, `image.yml`; docs/cluster.md "The image")
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 

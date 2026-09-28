@@ -26,16 +26,46 @@ export UV_PYTHON_PREFERENCE=only-managed
 #    >=3.12); drop whichever the job does not need.
 uv sync --all-extras --no-extra envs-rope
 
-# 2. Container image: any CUDA devel image matching the torch build in uv.lock
-#    (currently cuda12.2 / Ubuntu 22.04). The NYU cluster provides one at
-#    /share/apps/images/ (pre-filled in the env.sh template); elsewhere:
-#    singularity pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04
+# 2. Container image: the lab's base image, built by CI from docker/Dockerfile
+#    and published on GHCR ("The image" below). Pull it once, to a site-shared
+#    location or your own, and point SIF at the file.
+apptainer pull jepa-agent-base_cuda12.8.sif \
+    docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda12.8
 
 # 3. Personal environment: copy the template, fill in paths, source it.
 cp scripts/torch/env.example.sh env.sh   # env.sh is git-ignored
 $EDITOR env.sh
 source env.sh
 ```
+
+## The image
+
+`docker/Dockerfile` is the OS layer and nothing else: a CUDA/cuDNN devel base,
+FFmpeg 7 and jemalloc under `/opt/env`, the EGL/GL front ends and OSMesa. CI
+builds it on every change to `docker/` and publishes it as
+`ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>`. Pull requests
+only build and smoke-test; merges to main push.
+
+| tag | base | use when |
+| --- | --- | --- |
+| `cuda12.8` | `nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 12.8 (R570+) |
+| `cuda13.0` | `nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 13 (R580+) |
+
+Each variant also has `<variant>-YYYYMMDD` and `<variant>-<sha>` tags. Pin a
+dated tag in `env.sh` for a run you intend to reproduce, and record it with
+the run.
+
+The image's CUDA toolkit matters only for kernels compiled on the node (Warp,
+Newton); the torch wheels in `uv.lock` bundle their own CUDA runtime. What has
+to match is the node **driver** against that bundled runtime: the current lock
+carries torch's CUDA 13 build, so nodes need a CUDA 13 capable driver, or
+install torch from a CUDA 12 index into the `.venv`.
+
+Until the repository is public the package is private: `apptainer registry
+login --username <github-user> docker://ghcr.io` once, with a token that has
+`read:packages`. A site can keep one shared copy of the `.sif` for everyone
+(on the NYU cluster the lab's project space holds one; ask in the lab channel
+for the path) so nobody pulls 5 GB twice.
 
 ## Submitting jobs
 
@@ -67,7 +97,7 @@ repo-relative or `$DATASET_DIR`-based:
 | --- | --- | --- |
 | `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
 | `DATASET_DIR` | dataset root for configs | hydra/dataset errors about `data/<name>` not existing |
-| `SINGULARITYENV_LD_PRELOAD` | jemalloc in the container | dataloader RSS creeps up over hours → job OOM-killed |
+| `SINGULARITYENV_LD_PRELOAD` | jemalloc, shipped in the image at `/opt/env/lib/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
 
 FFmpeg and OSMesa themselves come from the image — decode output is

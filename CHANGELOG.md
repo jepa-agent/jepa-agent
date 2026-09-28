@@ -8,6 +8,14 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Cluster base image** (`docker/Dockerfile`, workflow `image.yml`): the OS
+  layer for containerized jobs, CUDA/cuDNN plus FFmpeg 7, OSMesa/EGL and
+  jemalloc, with no Python environment inside. CI builds it on every change
+  and publishes `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda12.8`
+  and `:cuda13.0` (plus dated and commit tags). `docs/cluster.md` and
+  `scripts/torch/env.example.sh` point at it; jemalloc is now preloaded from
+  the image's own `/opt/env/lib`, so `env.sh` needs no per-user library.
+
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
   with the engine plumbing separate from the task. `NewtonScene` owns the model,
