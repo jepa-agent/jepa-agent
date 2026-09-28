@@ -56,9 +56,11 @@ MASK = "\x00"
 
 
 def mask_fences(lines: list[str]) -> list[str]:
-    """Replace the lines of fenced blocks with a marker: they are content, never structure.
+    """Mask fenced blocks in place: their text is content, never structure.
 
-    A fence closes only on the same character, at least as long, alone on its line.
+    Delimiter lines and blank lines inside a fence become blank, so an empty
+    fence is empty; other fenced lines become a marker. A fence closes only on
+    the same character, at least as long, alone on its line.
     """
     out: list[str] = []
     fence: tuple[str, int] | None = None
@@ -67,15 +69,17 @@ def mask_fences(lines: list[str]) -> list[str]:
         if fence is None:
             if m:
                 fence = (m.group(1)[0], len(m.group(1)))
-                out.append(MASK)
+                out.append("")
             else:
                 out.append(line)
+        elif m is not None and not m.group(2).strip() and m.group(1)[0] == fence[0]:
+            if len(m.group(1)) >= fence[1]:
+                fence = None
+                out.append("")
+            else:
+                out.append(MASK)
         else:
-            if m is not None and not m.group(2).strip():
-                same, longer = m.group(1)[0] == fence[0], len(m.group(1)) >= fence[1]
-                if same and longer:
-                    fence = None
-            out.append(MASK)
+            out.append(MASK if line.strip() else "")
     return out
 
 

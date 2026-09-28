@@ -151,6 +151,9 @@ def test_headings_inside_a_code_example_do_not_count() -> None:
 def test_a_section_of_only_fenced_code_is_not_empty() -> None:
     fenced_plan = GOOD.replace("- `uv run pytest` passes.", "```\nuv run pytest\n```")
     assert check("t", fenced_plan) == ([], [])
+    for empty in ("```\n```", "```\n   \n```", "~~~\n\n~~~"):
+        body = GOOD.replace("- `uv run pytest` passes.", empty)
+        assert "section '## Test plan' is empty; fill it or drop it" in errors("t", body)
 
 
 def test_body_starts_with_summary() -> None:
