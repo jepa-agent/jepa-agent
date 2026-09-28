@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bare-host sibling of container_run_array.sbatch, for clusters without
-# Singularity (FFmpeg/OSMesa/jemalloc come from micromamba prefixes on
+# Apptainer (FFmpeg/OSMesa/jemalloc come from micromamba prefixes on
 # LD_LIBRARY_PATH — docs/cluster.md "Running on the host"). One manifest
 # line per array task.
 #

@@ -589,7 +589,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
   scikit-image PSNR/SSIM. Requires the `[eval]` extra.
 
-- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv
+- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Apptainer/uv
   contract — setup, single/array submit examples, required variables with
   failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
   to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.
