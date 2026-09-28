@@ -169,6 +169,10 @@ def test_indented_code_is_not_a_checklist() -> None:
     indented = "\n".join(lines)
     assert "Checklist lacks a ticked box about secrets" in errors("t", indented + "\n")
     assert errors("t", GOOD.replace("- [x] No binaries", "  - [x] No binaries")) == []
+    nested = GOOD.replace("- [x] No binaries", "    - [ ] pending\n- [x] No binaries")
+    assert "1 checklist box(es) unticked" in errors("t", nested)
+    nested_ok = GOOD.replace("- [x] No binaries", "    - [x] done\n- [x] No binaries")
+    assert errors("t", nested_ok) == []
 
 
 def test_body_starts_with_summary() -> None:

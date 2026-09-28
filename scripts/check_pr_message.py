@@ -27,7 +27,8 @@ MAX_TITLE = 72
 TARGET_LINES = 40
 MAX_LINES = 60
 LIST = r"(?:[-*+]|\d+[.)])"
-BOX = re.compile(rf"^ {{0,3}}{LIST}\s+\[([ xX])\]\s*(.*)$")  # four spaces is a code block
+BOX = re.compile(rf"^\s*{LIST}\s+\[([ xX])\]\s*(.*)$")
+ITEM = re.compile(rf"^\s*{LIST}\s")
 BULLET = re.compile(rf"^ {{0,3}}{LIST}\s")
 NOT_PROSE = re.compile(r"^\s*(#|\||\x00)|^ {4,}")
 ISSUE_ONLY = re.compile(r"^\s*(?:(?:Closes|Part of)\s+#\d+|and|[,.\s])+$")
@@ -81,6 +82,26 @@ def mask_fences(lines: list[str]) -> list[str]:
                 out.append(MASK)
         else:
             out.append(MASK if line.strip() else "")
+    return out
+
+
+def boxes_in(lines: list[str]) -> list[re.Match[str]]:
+    """Task boxes in a section: at up to three spaces, or nested under a list item.
+
+    Four or more spaces of indentation open an indented code block, unless the
+    line continues a list.
+    """
+    out: list[re.Match[str]] = []
+    in_list = False
+    for line in lines:
+        indent = len(line) - len(line.lstrip(" "))
+        item = ITEM.match(line) is not None
+        if item and (indent <= 3 or in_list):
+            if m := BOX.match(line):
+                out.append(m)
+            in_list = True
+        else:
+            in_list = in_list and indent > 0
     return out
 
 
@@ -163,7 +184,7 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
     if "Results" not in names and any(EXPERIMENT_PATH.search(f) for f in files or []):
         warnings.append(NO_RESULTS)
     if "Checklist" in names:
-        boxes = [m for line in body_of(lines, heads, "Checklist") if (m := BOX.match(line))]
+        boxes = boxes_in(body_of(lines, heads, "Checklist"))
         unticked = [m for m in boxes if m.group(1) == " "]
         if unticked:
             errors.append(f"{len(unticked)} checklist box(es) unticked")
