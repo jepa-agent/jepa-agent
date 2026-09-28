@@ -50,6 +50,9 @@ export WANDB_DIR=/scratch/$USER/wandb
 export WANDB_CACHE_DIR=$CACHE_ROOT/wandb
 export WANDB_CONFIG_DIR=$XDG_CONFIG_HOME/wandb
 export WANDB_DATA_DIR=$XDG_DATA_HOME/wandb
+# W&B credentials: set WANDB_API_KEY here (env.sh is git-ignored, SECURITY.md) rather
+# than running `wandb login`, which writes ~/.netrc on the real home.
+# export WANDB_API_KEY=
 # The container's home: the launchers pass --home, so the home a job sees is on scratch.
 export APPTAINER_HOME=/scratch/$USER/apptainer-home
 mkdir -p "$CACHE_ROOT" "$APPTAINER_TMPDIR" "$APPTAINER_HOME" "$WANDB_DIR" \
