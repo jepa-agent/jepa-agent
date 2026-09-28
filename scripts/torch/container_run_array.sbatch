@@ -1,6 +1,6 @@
 #!/bin/bash
-# Run one line of a command manifest per array task inside a Singularity/
-# Apptainer container on a GPU node. Array sibling of container_run.sbatch —
+# Run one line of a command manifest per array task inside an Apptainer
+# container on a GPU node. Array sibling of container_run.sbatch —
 # use it to launch N similar jobs (eval sweeps, per-shard processing) with a
 # single sbatch call instead of N submissions.
 #
@@ -40,4 +40,4 @@ mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on 
 cmd=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$MANIFEST")
 [ -n "$cmd" ] || { echo "no manifest line for task ${SLURM_ARRAY_TASK_ID}" >&2; exit 1; }
 echo "job=${SLURM_JOB_ID} array=${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID} node=$(hostname) cmd: $cmd"
-exec singularity exec --nv --home "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" "$SIF" bash -c "$cmd"
+exec apptainer exec --nv --home "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" "$SIF" bash -c "$cmd"

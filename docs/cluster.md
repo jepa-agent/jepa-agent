@@ -1,11 +1,11 @@
-# Running on a cluster (SLURM + Singularity + uv)
+# Running on a cluster (SLURM + Apptainer + uv)
 
 Three layers, each owning one thing:
 
 | layer | owns | reproducibility unit |
 | --- | --- | --- |
 | **uv** | Python interpreter + packages | `uv.lock` |
-| **Singularity** | OS userland (glibc, CUDA, FFmpeg, OSMesa) | the SIF image |
+| **Apptainer** | OS userland (glibc, CUDA, FFmpeg, OSMesa) | the SIF image |
 | **SLURM** | scheduling | the sbatch launchers in `scripts/torch/` |
 
 The container is generic — no Python env baked in. Jobs run the repo's own
@@ -31,7 +31,7 @@ uv sync --all-extras --no-extra envs-rope
 #    (currently cuda12.2 / Ubuntu 22.04). The NYU cluster provides one at
 #    /share/apps/images/ (pre-filled in the env.sh template); elsewhere:
 #    mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR"   # env.sh names them
-#    singularity pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04
+#    apptainer pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04
 
 ```
 
@@ -43,7 +43,10 @@ environments, caches, job output and the container's home all live on
 `/scratch/$USER`. `env.sh` points each tool the stack uses at scratch by that
 tool's own variable, and only sets variables; the launchers require the four
 Apptainer variables and create their directories, since an unset one would send
-Apptainer back to `$HOME`; every other tool creates its own. The settings propagate into
+Apptainer back to `$HOME`; every other tool creates its own. The runtime is
+Apptainer, which the launchers call by name (on the NYU cluster `singularity` is
+its compatibility alias); SingularityCE reads `SINGULARITY_*` variables instead
+and is not covered. The settings propagate into
 jobs (the submission environment) and into the container (Apptainer passes the
 host environment through; an image's own `ENV` can still override a host
 export, which is why the launchers also give the container a scratch home).
@@ -99,6 +102,7 @@ repo-relative or `$DATASET_DIR`-based:
 | --- | --- | --- |
 | `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
 | `APPTAINER_HOME` | the container's home, on scratch (`--home`) | job dies in 1 s: `APPTAINER_HOME: set APPTAINER_HOME` |
+| `APPTAINER_TMPDIR`, `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's build scratch, layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_TMPDIR: set APPTAINER_TMPDIR (env.sh): on scratch` (likewise the other two) |
 | `DATASET_DIR` | dataset root for configs | hydra/dataset errors about `data/<name>` not existing |
 | `SINGULARITYENV_LD_PRELOAD` | jemalloc in the container | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
@@ -111,7 +115,7 @@ bitwise-identical to FFmpeg 7 (verified on the PushT mp4s), so no
 
 Compute/login nodes typically lack FFmpeg and GL entirely, so `.venv` Python
 on the bare host cannot decode video or render. For interactive debugging
-either run inside the container (`singularity exec $SIF .venv/bin/python ...`)
+either run inside the container (`apptainer exec $SIF .venv/bin/python ...`)
 or provide the libraries once via conda-forge (with `env.sh` sourced, so
 micromamba's package cache lands on scratch):
 

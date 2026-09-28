@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run an arbitrary command inside a Singularity/Apptainer container on a GPU node.
+# Run an arbitrary command inside an Apptainer container on a GPU node.
 #
 # Usage (all cluster-/user-specific values are env vars — never commit paths;
 # source an env.sh created from scripts/torch/env.example.sh, see docs/cluster.md):
@@ -27,4 +27,4 @@ mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on 
   "${APPTAINER_CACHEDIR:?set APPTAINER_CACHEDIR (env.sh): on scratch}" \
   "${APPTAINER_CONFIGDIR:?set APPTAINER_CONFIGDIR (env.sh): on scratch}"
 echo "job=${SLURM_JOB_ID} node=$(hostname) cmd: $*"
-exec singularity exec --nv --home "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" "$SIF" "$@"
+exec apptainer exec --nv --home "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" "$SIF" "$@"

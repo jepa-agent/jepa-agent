@@ -1,4 +1,4 @@
-# Cluster environment for containerized runs (SLURM + Singularity).
+# Cluster environment for containerized runs (SLURM + Apptainer).
 # Copy to the repo root as env.sh (git-ignored), fill in the paths, then
 # `source env.sh` once per shell before submitting jobs.
 # docs/cluster.md explains each entry and the failure mode when it is missing.
@@ -8,7 +8,7 @@
 # ships FFmpeg's libraries (torchcodec) and OSMesa (headless mujoco) — no
 # extra library paths are needed inside the container. The path below is the
 # NYU cluster's shared copy; elsewhere, point at your own image
-# (e.g. singularity pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04).
+# (e.g. apptainer pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04).
 export SIF=/share/apps/images/cuda12.2.2-cudnn8.9.4-devel-ubuntu22.04.3.sif
 
 # Dataset root: dataset configs resolve ${oc.env:DATASET_DIR}/<dataset>.
