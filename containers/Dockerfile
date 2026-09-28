@@ -18,6 +18,11 @@ LABEL org.opencontainers.image.title="jepa-agent base image" \
       org.opencontainers.image.licenses="MIT"
 
 ENV DEBIAN_FRONTEND=noninteractive
+# A pipeline in a RUN step fails when any stage fails, not only the last one.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# EGL through --gpus needs the graphics capability; the CUDA base asks for
+# compute and utility only. Apptainer's --nv ignores this and is unaffected.
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
 
 # EGL and GL front ends for headless MuJoCo (the driver's EGL arrives through
 # --nv or --gpus), OSMesa for CPU-only nodes, and what git and uv need to run.
@@ -30,15 +35,14 @@ RUN apt-get update \
 # FFmpeg 7 (torchcodec decodes are verified against it) and jemalloc from
 # conda-forge, in a prefix that holds only these two and their libraries.
 RUN curl -Ls https://micro.mamba.pm/api/micromamba/linux-64/latest \
-      | tar -xj -C /usr/local bin/micromamba \
- && /usr/local/bin/micromamba create -y -p /opt/env -c conda-forge 'ffmpeg=7' jemalloc \
- && /usr/local/bin/micromamba clean -a -y \
- && rm -rf /root/.mamba \
+      | tar -xj -C /tmp bin/micromamba \
+ && MAMBA_ROOT_PREFIX=/tmp/mamba-root /tmp/bin/micromamba create -y -p /opt/env -c conda-forge 'ffmpeg=7' jemalloc \
+ && rm -rf /tmp/mamba-root /tmp/bin \
  && /opt/env/bin/ffmpeg -version | head -1 \
  && test -f /opt/env/lib/libjemalloc.so.2
 
 # Appended, not prepended: the image ships no other FFmpeg, and torch's bundled
 # CUDA libraries resolve through their own rpaths. Apptainer imports these ENV
-# values when it derives the SIF, so the two runtimes see the same environment.
+# values when it derives the SIF.
 ENV PATH=/opt/env/bin:${PATH} \
     LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/opt/env/lib

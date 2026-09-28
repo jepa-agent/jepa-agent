@@ -30,7 +30,7 @@ env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/jepa-agent-base
   # the same check under both runtimes: what a job relies on being in the image
   SMOKE: |
-    set -e
+    set -eo pipefail
     ffmpeg -version | head -1
     ls /opt/env/lib/libjemalloc.so.2 /usr/lib/x86_64-linux-gnu/libOSMesa.so.8 /usr/lib/x86_64-linux-gnu/libEGL.so.1
     nvcc --version | tail -1
@@ -68,10 +68,12 @@ jobs:
         run: docker run --rm ${{ env.IMAGE }}:${{ matrix.variant }} bash -c "$SMOKE"
       - name: Derive the SIF and check under Apptainer
         run: |
+          df -h / | tail -1
           sudo -E apptainer build --force base.sif docker-daemon://${{ env.IMAGE }}:${{ matrix.variant }}
           apptainer inspect --labels base.sif
           apptainer exec base.sif bash -c "$SMOKE"
           ls -l base.sif
+          df -h / | tail -1
           { echo '### SIF derived from `${{ env.IMAGE }}:${{ matrix.variant }}`'; echo; echo '```'; sha256sum base.sif; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: docker/login-action@v3
         if: github.ref == 'refs/heads/main'
@@ -89,6 +91,7 @@ jobs:
             type=raw,value=${{ matrix.variant }}-{{date 'YYYYMMDD'}}
             type=raw,value=${{ matrix.variant }}-{{sha}}
       - name: Publish
+        id: publish
         if: github.ref == 'refs/heads/main'
         uses: docker/build-push-action@v6
         with:
@@ -98,3 +101,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.variant }}
+      - name: Record the digest
+        if: github.ref == 'refs/heads/main'
+        run: |
+          { echo '### Published `${{ env.IMAGE }}:${{ matrix.variant }}`'; echo; echo 'Pin this digest to reproduce; tags move.'; echo; echo '```'; echo '${{ env.IMAGE }}@${{ steps.publish.outputs.digest }}'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

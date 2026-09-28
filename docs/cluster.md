@@ -53,8 +53,10 @@ build and check only.
 | `cuda12.8` | `nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 12.8 (R570+) |
 | `cuda13.0` | `nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 13 (R580+) |
 
-Each variant also carries `<variant>-YYYYMMDD` and `<variant>-<sha>` tags.
-Pin a dated tag when deriving a SIF you intend to reproduce with, and record
+Each variant also carries `<variant>-YYYYMMDD` and `<variant>-<sha>` tags for
+finding a build; tags move when a build is repeated. To reproduce, pin the
+image digest the publish job prints in its summary
+(`apptainer pull <name>.sif docker://ghcr.io/...@sha256:<digest>`), and record
 the SIF's sha256 with the run.
 
 Clusters run the SIF: `apptainer pull <name>.sif docker://ghcr.io/...:<tag>`
