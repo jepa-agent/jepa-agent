@@ -105,6 +105,38 @@ Distinct from the planning figures below, and easy to confuse with them.
   reduced precision
 - both are recorded in `CHANGELOG.md` and that test's docstring
 
+### And does that kernel error reach planning?
+
+A numerical difference at the kernel says nothing about whether plans get worse,
+so it was measured. Both arms ran on one branch carrying this change AND reduced
+precision, so precision is the only thing that differs between them; comparing
+against a branch without reduced precision would confound precision with the
+code difference between two branches. Closed loop, 50 episodes, paired within
+seed. A test asserts bf16 reaches the fused kernel rather than the math
+fallback, so these rows are about the fused path.
+
+| planner | full precision | reduced precision | paired change |
+| --- | --- | --- | --- |
+| sampling | 0.94 / 0.94 / 0.88 | 0.94 / 0.98 / 0.88 | **+0.013** |
+| gradient | 0.78 / 0.72 / 0.70 | 0.66 / 0.68 / 0.66 | **-0.067** |
+
+Success rate at seeds 100 / 101 / 102.
+
+- **the sampling planner shows no degradation**: identical at two seeds, four
+  points higher at the third
+- **the gradient planner is lower in all three seed pairs**, by 12, 4 and 4
+  points, a paired mean of **-6.7**
+- **consistent but unresolved**: the estimand is that paired mean, not the
+  individual deltas. Three pairs all falling the same way is suggestive and no
+  more -- a two-sided sign test on three pairs gives 0.25 whatever the sizes --
+  and no episode-level paired analysis was run, which would need matching
+  episode identities first
+- **it is not independent of the reduced-precision write-up**, which reports the
+  same direction for the gradient planner on its own. This shows the kernel
+  change does not rescue that, not that the kernel change causes it
+- **speed, for context**: sampling 99 -> 25 min and gradient 16 -> 5 min per run,
+  so the reduced-precision speedup survives the kernel change
+
 ## Does it change planner outputs?
 
 Relative difference in mean final `state_dist` versus `main`:
