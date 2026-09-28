@@ -26,19 +26,18 @@
 #SBATCH --mem=100G
 
 set -euo pipefail
+cd "${SLURM_SUBMIT_DIR:?}"
 : "${SIF:?set SIF to the container image path}"
 : "${MANIFEST:?set MANIFEST to the command-manifest path}"
 [ -r "$MANIFEST" ] || { echo "manifest not readable: $MANIFEST"; exit 1; }
-# directories only after the required variables are checked
-mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}"
-# the Apptainer directories env.sh names (each only if set); other tools create their own
-for d in "${APPTAINER_TMPDIR:-}" "${APPTAINER_CONFIGDIR:-}" "${APPTAINER_CACHEDIR:-}"; do
-  if [ -n "$d" ]; then mkdir -p "$d"; fi
-done
+# directories only after the required variables are checked; the Apptainer ones are
+# all required, since an unset one sends Apptainer back to $HOME
+mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" \
+  "${APPTAINER_TMPDIR:?set APPTAINER_TMPDIR (env.sh): on scratch}" \
+  "${APPTAINER_CACHEDIR:?set APPTAINER_CACHEDIR (env.sh): on scratch}" \
+  "${APPTAINER_CONFIGDIR:?set APPTAINER_CONFIGDIR (env.sh): on scratch}"
 
 cmd=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$MANIFEST")
 [ -n "$cmd" ] || { echo "no manifest line for task ${SLURM_ARRAY_TASK_ID}"; exit 1; }
-
-cd "${SLURM_SUBMIT_DIR:?}"
 echo "job=${SLURM_JOB_ID} array=${SLURM_ARRAY_JOB_ID}_${SLURM_ARRAY_TASK_ID} node=$(hostname) cmd: $cmd"
 exec singularity exec --nv --home "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" "$SIF" bash -c "$cmd"

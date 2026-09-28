@@ -46,7 +46,7 @@ export WANDB_DATA_DIR=/scratch/$USER/.local/share/wandb  # upload staging
 # export HF_TOKEN=
 # The container's home: the launchers pass --home, so the home a job sees is on scratch.
 export APPTAINER_HOME=/scratch/$USER/apptainer-home
-# The launchers create the Apptainer directories; every other tool creates its own.
+# The launchers require the Apptainer variables and create their directories; every other tool creates its own.
 
 # jemalloc, preloaded inside the container (the image does not ship it).
 # Without it glibc's malloc retains video-decode buffers and long dataloader
