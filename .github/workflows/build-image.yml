@@ -39,7 +39,8 @@ env:
     test "$(stat -c %s /tmp/probe.raw)" -eq $((8 * 64 * 64 * 3))
     ls /usr/lib/x86_64-linux-gnu/libjemalloc.so.2 /usr/lib/x86_64-linux-gnu/libOSMesa.so.8 /usr/lib/x86_64-linux-gnu/libEGL.so.1
     # the FFmpeg prefix carries no GL or VA library that could shadow the driver's
-    ! ls /opt/ffmpeg/lib | grep -iE '^lib(EGL|GL|GLX|GLdispatch|va|drm)'
+    # (an if, not a negated pipeline: set -e ignores the status of a negated command)
+    if ls /opt/ffmpeg/lib | grep -iE '^lib(EGL|GL|GLX|GLdispatch|va|drm)'; then echo "GL or VA library in the FFmpeg prefix"; exit 1; fi
     nvcc --version | tail -1
     # the image's ENV, asserted rather than printed: a runner-side expansion would fail here too
     case ":$PATH:" in *:/opt/ffmpeg/bin:*) ;; *) echo "PATH lacks /opt/ffmpeg/bin: $PATH"; exit 1;; esac
@@ -112,18 +113,13 @@ jobs:
             type=raw,value=${{ matrix.variant }}
             type=raw,value=${{ matrix.variant }}-{{date 'YYYYMMDD'}}
             type=raw,value=${{ matrix.variant }}-{{sha}}
-      - name: Publish
-        id: publish
-        if: github.ref == 'refs/heads/main'
-        uses: docker/build-push-action@v6
-        with:
-          context: containers
-          build-args: BASE=${{ matrix.base }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.variant }}
-      - name: Record the digest
+      - name: Publish the tested image
         if: github.ref == 'refs/heads/main'
         run: |
-          { echo '### Published `${{ env.IMAGE }}:${{ matrix.variant }}`'; echo; echo 'Pin this digest to reproduce; tags move.'; echo; echo '```'; echo '${{ env.IMAGE }}@${{ steps.publish.outputs.digest }}'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # push the very image the checks ran on, never a rebuild that a cache miss could change
+          for tag in ${{ steps.meta.outputs.tags }}; do
+            docker tag "${{ env.IMAGE }}:${{ matrix.variant }}" "$tag"
+            docker push "$tag"
+          done
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "${{ env.IMAGE }}:${{ matrix.variant }}")
+          { echo '### Published `${{ env.IMAGE }}:${{ matrix.variant }}`'; echo; echo 'Pin this digest to reproduce; tags move.'; echo; echo '```'; echo "$digest"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -13,7 +13,7 @@
 
 # Stage 1: FFmpeg 7 with no external libraries (--disable-autodetect turns off
 # every library configure would otherwise pick up from installed headers), so
-# its shared libraries pull in nothing but libc. A distribution or conda build brings its own libEGL,
+# its shared libraries pull in nothing outside glibc. A distribution or conda build brings its own libEGL,
 # libGL and libva, which would sit on LD_LIBRARY_PATH ahead of the driver's
 # and break headless rendering. torchcodec needs only the libav* libraries;
 # encoders come from the imageio-ffmpeg wheel.
@@ -64,7 +64,7 @@ RUN apt-get update \
 
 COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
 
-# Appended, not prepended: /opt/ffmpeg/lib holds only the libav* libraries, and
+# Appended, not prepended: /opt/ffmpeg/lib holds only the libav* and libsw* libraries, and
 # torch's bundled CUDA libraries resolve through their own rpaths. Apptainer
 # imports these ENV values when it derives the SIF. Set before the check below,
 # which needs them to run the binary and resolve its libraries.
@@ -78,7 +78,9 @@ ENV PATH=/opt/ffmpeg/bin:${PATH} \
 # then proves the decoders a job needs exist and that a demux, decode and swscale
 # pipeline runs end to end.
 RUN test -e /opt/ffmpeg/lib/libavcodec.so.61 \
- && deps="$(ldd /opt/ffmpeg/lib/lib*.so.[0-9]* | grep '=>' \
+ && all="$(ldd /opt/ffmpeg/lib/lib*.so.[0-9]*)" \
+ && test -n "$all" \
+ && deps="$(printf '%s\n' "$all" | grep '=>' \
       | grep -vE '=> /lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/' || true)" \
  && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
  && ffmpeg -version | head -1 \

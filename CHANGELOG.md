@@ -16,9 +16,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   under Docker and, derived into a SIF, under Apptainer, and publishes it as
   `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>` (plus dated and
   commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
-  `docs/cluster.md` and `scripts/torch/env.example.sh` say how. jemalloc is
-  preloaded from the image's own `/usr/lib/x86_64-linux-gnu`, so `env.sh` needs
-  no per-user library.
+  `docs/cluster.md` and `scripts/torch/env.example.sh` say how. jemalloc ships in
+  the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`, which `env.sh`
+  preloads, so no per-user library is needed.
 
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
