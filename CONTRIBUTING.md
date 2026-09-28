@@ -30,24 +30,26 @@ The message is the record of the change for someone who did not watch it
 happen. It describes the diff as it is now, not how it got there; when the
 diff changes, edit the message. Review discussion stays in comments.
 
-- **Title**: one line under 72 characters saying what changes. No period, no
-  issue number, no "WIP".
+- **Title**: one line, at most 72 characters, saying what changes. No period,
+  no issue number, no "WIP".
 - **Summary**: two or three sentences on the problem and the outcome, then one
   bullet per change naming the file or component and what it does now, then
-  `Closes #N` or `Part of #N`.
+  `Closes #N` or `Part of #N` when there is an issue.
 - **Choices to check** (optional): decisions a reviewer may weigh differently,
   one bullet each with the reason.
 - **Test plan**: what ran beyond CI, where, and the result. Commands in code
-  formatting, cluster jobs by ID.
-- **Checklist**: the template's boxes, ticked.
+  formatting, cluster jobs by ID. If CI covers everything, say so.
+- **Checklist**: the template's four boxes, ticked; a box may carry a note.
 - Other sections, such as Results for an experiment PR, go between Summary and
-  Test plan. No review history, no changelog copy, no people or dates ("the
-  launchers now require", not who asked or when). Under about 40 lines; the
-  checker refuses more than 60.
+  Test plan. No review history, no changelog copy, no title repeated as a
+  heading, no people or dates ("the launchers now require", not who asked or
+  when). Delete the template's comments. Under about 40 non-blank lines; the
+  checker warns past 40 and refuses more than 60.
 
 `python scripts/check_pr_message.py --title "..." --body-file body.md` checks
 the shape (sections, order, ticked boxes, title length) before the PR opens;
-`--pr N` checks an open one. It cannot judge the prose.
+`--pr N` checks an open one. A missing issue link is a warning, everything else
+an error. It cannot judge the prose.
 
 ## Style
 

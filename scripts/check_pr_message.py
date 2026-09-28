@@ -20,7 +20,10 @@ REQUIRED = ["Summary", "Test plan", "Checklist"]
 FORBIDDEN = re.compile(r"review history|changelog", re.I)
 ISSUE_REF = re.compile(r"\b(Closes|Fixes|Resolves|Part of)\s+#\d+")
 MAX_TITLE = 72
+TARGET_LINES = 40
 MAX_LINES = 60
+BOX = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s*(.*)$")
+CHECKLIST_TOPICS = ["secrets", "500 KB", "uv.lock", "CHANGELOG"]
 
 
 def sections(lines: list[str]) -> list[tuple[int, str]]:
@@ -43,19 +46,25 @@ def body_of(lines: list[str], heads: list[tuple[int, str]], name: str) -> list[s
 def check(title: str, body: str) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
+    if not title.strip():
+        errors.append("title is empty")
+    if "\n" in title.strip():
+        errors.append("title must be one line")
     if len(title) > MAX_TITLE:
         errors.append(f"title is {len(title)} characters, max {MAX_TITLE}")
     if title.rstrip().endswith("."):
         errors.append("title ends with a period")
     if re.search(r"#\d+", title):
         errors.append("title carries an issue number; put it in the body")
-    if re.match(r"(?i)(wip|draft)\b", title):
-        errors.append("title starts with WIP or draft")
+    if re.search(r"\bWIP\b", title):
+        errors.append("title says WIP")
 
     lines = body.splitlines()
     nonblank = [line for line in lines if line.strip()]
     if len(nonblank) > MAX_LINES:
         errors.append(f"body has {len(nonblank)} non-blank lines, max {MAX_LINES}")
+    elif len(nonblank) > TARGET_LINES:
+        warnings.append(f"body has {len(nonblank)} non-blank lines; aim under {TARGET_LINES}")
     if lines and lines[0].startswith("# "):
         errors.append("body starts with a top-level heading (the title repeated)")
     if "<!--" in body:
@@ -63,6 +72,10 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
 
     heads = sections(lines)
     names = [head for _, head in heads]
+    for name in sorted({n for n in names if names.count(n) > 1}):
+        errors.append(f"section '## {name}' appears more than once")
+    if len(set(names)) != len(names):
+        return errors, warnings
     for required in REQUIRED:
         if required not in names:
             errors.append(f"missing section '## {required}'")
@@ -79,13 +92,21 @@ def check(title: str, body: str) -> tuple[list[str], list[str]]:
     for head in names:
         if not body_of(lines, heads, head):
             errors.append(f"section '## {head}' is empty; fill it or drop it")
-    if "Summary" in names and len(body_of(lines, heads, "Summary")) < 2:
-        errors.append("Summary needs a paragraph and at least one bullet")
+    if "Summary" in names:
+        summary = body_of(lines, heads, "Summary")
+        if not any(re.match(r"^\s*[-*]\s", line) for line in summary) or not any(
+            not re.match(r"^\s*[-*]\s", line) for line in summary
+        ):
+            errors.append("Summary needs a paragraph and at least one bullet")
     if "Checklist" in names:
-        boxes = body_of(lines, heads, "Checklist")
-        unticked = [box for box in boxes if box.lstrip().startswith("- [ ]")]
+        boxes = [m for line in body_of(lines, heads, "Checklist") if (m := BOX.match(line))]
+        unticked = [m for m in boxes if m.group(1) == " "]
         if unticked:
             errors.append(f"{len(unticked)} checklist box(es) unticked")
+        ticked_text = " ".join(m.group(2) for m in boxes if m.group(1) != " ")
+        for topic in CHECKLIST_TOPICS:
+            if topic.lower() not in ticked_text.lower():
+                errors.append(f"Checklist lacks a ticked box about {topic}")
     if not ISSUE_REF.search(body):
         warnings.append("no issue reference (Closes #N or Part of #N)")
     return errors, warnings
@@ -112,7 +133,8 @@ def main() -> int:
     for warning in warnings:
         print(f"warning: {warning}")
     verdict = "FAIL" if errors else "ok"
-    print(f"PR message: {verdict} ({len(body.splitlines())} lines, title {len(title)} chars)")
+    nonblank = sum(1 for line in body.splitlines() if line.strip())
+    print(f"PR message: {verdict} ({nonblank} non-blank lines, title {len(title)} chars)")
     return 1 if errors else 0
 
 

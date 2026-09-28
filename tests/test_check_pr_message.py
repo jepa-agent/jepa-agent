@@ -25,8 +25,10 @@ Part of #1.
 
 ## Checklist
 
-- [x] one
-- [x] two
+- [x] No secrets, credentials, or cluster-specific personal paths
+- [x] No binaries or files >500 KB
+- [x] `uv.lock` unchanged: no dependency change
+- [x] CHANGELOG.md updated under [Unreleased]
 """
 
 
@@ -57,7 +59,7 @@ def test_subheading_inside_summary_is_not_a_section() -> None:
 
 
 def test_unticked_indented_box_fails() -> None:
-    body = GOOD.replace("- [x] two", "- [x] two\n  - [ ] sub")
+    body = GOOD.replace("- [x] No binaries", "- [ ] extra\n- [x] No binaries")
     assert "1 checklist box(es) unticked" in errors("t", body)
 
 
@@ -78,7 +80,45 @@ def test_title_length_boundary() -> None:
 def test_title_rules() -> None:
     assert "title ends with a period" in errors("Add a thing.", GOOD)
     assert "title carries an issue number; put it in the body" in errors("Fix #12", GOOD)
-    assert "title starts with WIP or draft" in errors("WIP: thing", GOOD)
+    assert "title says WIP" in errors("Add a thing (WIP)", GOOD)
+    assert "title is empty" in errors("  ", GOOD)
+    assert "title must be one line" in errors("a\nb", GOOD)
+
+
+def test_duplicate_sections_fail_before_order_checks() -> None:
+    body = GOOD + "\n## Checklist\n\n- [x] again\n"
+    assert errors("t", body) == ["section '## Checklist' appears more than once"]
+
+
+def test_checklist_topics_and_bullet_styles() -> None:
+    assert "Checklist lacks a ticked box about uv.lock" in errors(
+        "t", GOOD.replace("- [x] `uv.lock` unchanged: no dependency change\n", "")
+    )
+    assert "1 checklist box(es) unticked" in errors(
+        "t", GOOD.replace("- [x] No binaries", "* [ ] No binaries")
+    )
+    assert errors("t", GOOD.replace("- [x] No binaries", "* [X] No binaries")) == []
+
+
+def test_summary_needs_a_paragraph_and_a_bullet() -> None:
+    assert "Summary needs a paragraph and at least one bullet" in errors(
+        "t", GOOD.replace("- `a.py`: does this now.\n", "Another sentence.\n")
+    )
+
+
+def padded(bullets: int) -> tuple[str, int]:
+    padding = "".join(f"- bullet {i}\n" for i in range(bullets))
+    body = GOOD.replace("Part of #1.", padding + "Part of #1.")
+    return body, sum(1 for line in body.splitlines() if line.strip())
+
+
+def test_long_body_warns_then_fails() -> None:
+    body, n = padded(40)
+    assert 40 < n <= 60
+    assert check("t", body) == ([], [f"body has {n} non-blank lines; aim under 40"])
+    body, n = padded(60)
+    assert n > 60
+    assert errors("t", body) == [f"body has {n} non-blank lines, max 60"]
 
 
 def test_history_section_and_template_comment_fail() -> None:
