@@ -28,6 +28,7 @@
 set -euo pipefail
 : "${SIF:?set SIF to the container image path}"
 : "${MANIFEST:?set MANIFEST to the command-manifest path}"
+[ -r "$MANIFEST" ] || { echo "manifest not readable: $MANIFEST"; exit 1; }
 # directories only after the required variables are checked
 mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}"
 # the Apptainer directories env.sh names (each only if set); other tools create their own
