@@ -52,9 +52,11 @@ export WANDB_DIR=/scratch/$USER/wandb             # run files
 export WANDB_CACHE_DIR=$CACHE_ROOT/wandb          # artifacts
 export WANDB_CONFIG_DIR=/scratch/$USER/.config/wandb  # settings
 export WANDB_DATA_DIR=/scratch/$USER/.local/share/wandb  # upload staging
-# W&B credentials: set WANDB_API_KEY here (env.sh is git-ignored and should be
+# Credentials: set WANDB_API_KEY here (env.sh is git-ignored and should be
 # mode 0600, SECURITY.md) rather than running `wandb login`, which writes ~/.netrc.
 # export WANDB_API_KEY=
+# Hub credentials for gated or private collections, the same way (never `hf auth login`).
+# export HF_TOKEN=
 # The container's home: the launchers pass --home, so the home a job sees is on scratch.
 export APPTAINER_HOME=/scratch/$USER/apptainer-home
 # The launchers create the Apptainer directories; every other tool creates its own.
