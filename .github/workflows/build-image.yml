@@ -3,8 +3,8 @@ name: build-image
 # Builds the cluster base image from containers/Dockerfile, one OCI image per
 # CUDA variant, checks it under Docker and, derived into a SIF, under
 # Apptainer, and publishes it to GHCR. Runs on every change to the recipe on
-# main, and by hand; a pull request that touches the recipe builds and checks
-# without publishing.
+# main, and by hand; only a run on main publishes, so a pull request or a manual
+# dispatch from any other branch builds and checks without pushing tags.
 on:
   workflow_dispatch:
   push:
@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
   packages: write
+
+# A newer push to the same branch supersedes a running build.
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   IMAGE: ghcr.io/${{ github.repository_owner }}/jepa-agent-base
@@ -69,13 +74,13 @@ jobs:
           ls -l base.sif
           { echo '### SIF derived from `${{ env.IMAGE }}:${{ matrix.variant }}`'; echo; echo '```'; sha256sum base.sif; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: docker/login-action@v3
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: meta
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.IMAGE }}
@@ -84,7 +89,7 @@ jobs:
             type=raw,value=${{ matrix.variant }}-{{date 'YYYYMMDD'}}
             type=raw,value=${{ matrix.variant }}-{{sha}}
       - name: Publish
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         uses: docker/build-push-action@v6
         with:
           context: containers
