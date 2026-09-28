@@ -156,6 +156,21 @@ def test_a_section_of_only_fenced_code_is_not_empty() -> None:
         assert "section '## Test plan' is empty; fill it or drop it" in errors("t", body)
 
 
+def test_issue_reference_alone_is_not_a_paragraph() -> None:
+    message = "Summary needs a paragraph and at least one bullet"
+    assert message in errors("t", GOOD.replace("The problem and the outcome.\n\n", ""))
+    fenced = GOOD.replace("The problem and the outcome.", "```\ncode\n```")
+    assert message in errors("t", fenced)
+    assert errors("t", GOOD.replace("Part of #1.", "Part of #1 and #2, closes #3.")) == []
+
+
+def test_indented_code_is_not_a_checklist() -> None:
+    lines = [("    " + line if line.startswith("- [x]") else line) for line in GOOD.splitlines()]
+    indented = "\n".join(lines)
+    assert "Checklist lacks a ticked box about secrets" in errors("t", indented + "\n")
+    assert errors("t", GOOD.replace("- [x] No binaries", "  - [x] No binaries")) == []
+
+
 def test_body_starts_with_summary() -> None:
     assert "body must start with '## Summary', nothing before it" in errors("t", "intro\n\n" + GOOD)
 

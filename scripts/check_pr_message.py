@@ -27,9 +27,10 @@ MAX_TITLE = 72
 TARGET_LINES = 40
 MAX_LINES = 60
 LIST = r"(?:[-*+]|\d+[.)])"
-BOX = re.compile(rf"^\s*{LIST}\s+\[([ xX])\]\s*(.*)$")
-BULLET = re.compile(rf"^\s*{LIST}\s")
-NOT_PROSE = re.compile(r"^\s*(#|\||\x00)")
+BOX = re.compile(rf"^ {{0,3}}{LIST}\s+\[([ xX])\]\s*(.*)$")  # four spaces is a code block
+BULLET = re.compile(rf"^ {{0,3}}{LIST}\s")
+NOT_PROSE = re.compile(r"^\s*(#|\||\x00)|^ {4,}")
+ISSUE_ONLY = re.compile(r"^\s*(?:(?:Closes|Part of)\s+#\d+|and|[,.\s])+$")
 EXPERIMENT_PATH = re.compile(r"^projects/|(^|/)configs/.*\.yaml$")
 NO_RESULTS = "the diff touches projects/ or configs/*.yaml: add a Results section, or say why not"
 CHECKLIST_TOPICS = {
@@ -148,7 +149,11 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
     if "Summary" in names:
         summary = body_of(lines, heads, "Summary")
         bullets = [line for line in summary if BULLET.match(line)]
-        prose = [line for line in summary if not BULLET.match(line) and not NOT_PROSE.match(line)]
+        prose = [
+            line
+            for line in summary
+            if not BULLET.match(line) and not NOT_PROSE.match(line) and not ISSUE_ONLY.match(line)
+        ]
         if not bullets or not prose:
             errors.append("Summary needs a paragraph and at least one bullet")
         if not ISSUE_REF.search("\n".join(summary)):
