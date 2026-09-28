@@ -180,6 +180,11 @@ def test_indented_code_is_not_a_checklist() -> None:
     assert "1 checklist box(es) unticked" in errors("t", with_fence)
 
 
+def test_an_indented_fence_is_code_not_a_fence() -> None:
+    literal = "The problem and the outcome.\n\n    ```\n    a literal fence in a code block"
+    assert check("t", GOOD.replace("The problem and the outcome.", literal)) == ([], [])
+
+
 def test_body_starts_with_summary() -> None:
     assert "body must start with '## Summary', nothing before it" in errors("t", "intro\n\n" + GOOD)
 

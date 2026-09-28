@@ -8,10 +8,12 @@ Checks the shape only: title, the sections and their order, ticked checklist
 boxes, leftover comments, length, and a Results section when the changed files
 touch projects/ or a configs/*.yaml file (the file list comes from --files or
 from gh). Fenced code is content, never structure. Exit 1 on any error;
-warnings do not fail. It cannot judge the prose. Markdown is parsed approximately: a fence closes on
-a matching delimiter, four spaces open a code block unless the line continues a
-list, tabs count as four spaces, and code indented inside a list item is read
-as part of the list.
+warnings do not fail. It cannot judge the prose.
+
+Markdown is parsed approximately: a fence is indented at most three spaces and
+closes on a matching delimiter; four spaces open a code block unless the line
+continues a list; tabs count as four spaces; code indented inside a list item
+is read as part of the list.
 """
 
 from __future__ import annotations
@@ -54,7 +56,7 @@ def sections(lines: list[str]) -> list[tuple[int, str]]:
     return heads
 
 
-FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")  # deeper than three spaces is code, not a fence
 
 
 MASK = "\x00"
