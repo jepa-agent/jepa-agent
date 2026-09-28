@@ -13,7 +13,7 @@
 
 # Stage 1: FFmpeg 7 with no external libraries (--disable-autodetect turns off
 # every library configure would otherwise pick up from installed headers), so
-# its shared libraries pull in nothing outside glibc. A distribution or conda build brings its own libEGL,
+# its shared libraries pull in nothing outside glibc and libgcc_s. A distribution or conda build brings its own libEGL,
 # libGL and libva, which would sit on LD_LIBRARY_PATH ahead of the driver's
 # and break headless rendering. torchcodec needs only the libav* libraries;
 # encoders come from the imageio-ffmpeg wheel.
@@ -73,7 +73,7 @@ COPY fixtures/probe-h264.mp4 /opt/ffmpeg/share/probe-h264.mp4
 ENV PATH=/opt/ffmpeg/bin:${PATH} \
     LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/opt/ffmpeg/lib
 
-# Every FFmpeg library depends on nothing outside glibc and the prefix itself: no
+# Every FFmpeg library depends on nothing outside glibc, libgcc_s and the prefix itself: no
 # GL, no VA-API, no zlib (so PNG codecs and compressed MOV atoms are out; the
 # datasets are H.264 mp4). The allowlist is anchored on the resolved path, so a
 # name that merely contains "librt" or "libm" is not waved through (grep's exit 1,
@@ -84,7 +84,7 @@ RUN test -e /opt/ffmpeg/lib/libavcodec.so.61 \
  && all="$(ldd /opt/ffmpeg/lib/lib*.so.[0-9]*)" \
  && test -n "$all" \
  && deps="$(printf '%s\n' "$all" | grep '=>' \
-      | { grep -vE 'linux-vdso|=> /lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt|gcc_s)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/'; test $? -le 1; })" \
+      | { grep -vE '^[[:space:]]*linux-vdso\.so\.[0-9]+ =>[[:space:]]*\(0x[0-9a-f]+\)$|=> /lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt|gcc_s)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/'; test $? -le 1; })" \
  && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
  && ffmpeg -version | sed -n 1p \
  && ffmpeg -hide_banner -loglevel error -i /opt/ffmpeg/share/probe-h264.mp4 -pix_fmt rgb24 -f rawvideo -y /tmp/probe.raw \
