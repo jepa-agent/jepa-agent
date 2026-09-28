@@ -5,10 +5,10 @@
 
 # Container image: the lab's base image (docs/cluster.md, "The image"). Derive
 # the SIF once and point SIF at the file:
-#   apptainer pull jepa-agent-base_cuda12.8.sif \
-#       docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda12.8
+#   apptainer pull jepa-agent-base_cuda13.0.sif \
+#       docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
 # Sites may keep one shared copy; use that path here instead of your own.
-export SIF=/path/to/jepa-agent-base_cuda12.8.sif
+export SIF=/path/to/jepa-agent-base_cuda13.0.sif
 
 # Dataset root: dataset configs resolve ${oc.env:DATASET_DIR}/<dataset>.
 export DATASET_DIR=/path/to/datasets

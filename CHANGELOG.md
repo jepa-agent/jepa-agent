@@ -12,7 +12,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   the OS layer for containerized jobs, CUDA/cuDNN plus a minimal FFmpeg 7 built
   from source (no GL or VA-API dependencies, so nothing shadows the driver's
   EGL), OSMesa/EGL and jemalloc, with no Python environment inside. CI builds one OCI image per CUDA
-  variant (`cuda12.8`, `cuda13.0`) on every change to the recipe, checks it
+  variant (`cuda13.0`, the default, matching the locked torch build; `cuda12.8`) on every change to the recipe, checks it
   under Docker and, derived into a SIF, under Apptainer, and publishes it as
   `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>` (plus dated and
   commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
