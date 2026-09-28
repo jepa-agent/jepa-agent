@@ -42,7 +42,7 @@ source env.sh
 
 `containers/Dockerfile` is the OS layer and nothing else: a CUDA/cuDNN devel
 base, a minimal FFmpeg 7 built from source under `/opt/ffmpeg` (its libraries
-depend on nothing outside glibc, so nothing on the library path shadows the
+depend on nothing outside glibc and libgcc_s, so nothing on the library path shadows the
 driver's EGL; no zlib, so H.264 mp4 decodes but PNG codecs and mp4 files with a
 compressed `moov` atom do not), jemalloc, the EGL/GL front ends and OSMesa. The OCI image is the artifact. The `build-image` workflow builds one
 per variant on every change to the recipe, checks it under Docker and, derived
