@@ -146,7 +146,7 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
         errors.append("body starts with a top-level heading (the title repeated)")
     elif nonblank and not nonblank[0].startswith("## "):
         errors.append("body must start with '## Summary', nothing before it")
-    if "<!--" in body:
+    if any("<!--" in line for line in lines):  # a comment shown inside a fence is content
         errors.append("HTML comments left in the body (the template's, or any other)")
 
     heads = sections(lines)

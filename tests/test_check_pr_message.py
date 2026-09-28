@@ -185,6 +185,11 @@ def test_an_indented_fence_is_code_not_a_fence() -> None:
     assert check("t", GOOD.replace("The problem and the outcome.", literal)) == ([], [])
 
 
+def test_a_comment_shown_inside_a_fence_is_content() -> None:
+    example = "The problem and the outcome.\n\n```html\n<!-- an example comment -->\n```"
+    assert check("t", GOOD.replace("The problem and the outcome.", example)) == ([], [])
+
+
 def test_body_starts_with_summary() -> None:
     assert "body must start with '## Summary', nothing before it" in errors("t", "intro\n\n" + GOOD)
 
