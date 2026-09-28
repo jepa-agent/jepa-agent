@@ -28,7 +28,7 @@ export SINGULARITYENV_LD_PRELOAD=/scratch/$USER/.cache/jemalloc-env/lib/libjemal
 export MUJOCO_GL=egl
 export PYOPENGL_PLATFORM=egl
 
-# Caches and scratch: never on $HOME. The NYU cluster's home is 50 GB and 30k
+# Caches, configuration and scratch: never on $HOME. The NYU cluster's home is 50 GB and 30k
 # files, and a full home breaks logins and installs; scratch is 5 TB, purged 60
 # days after last access, which is what a cache is for. Everything below
 # propagates into jobs and into the container. Check with `myquota`, never `du`.
@@ -42,7 +42,15 @@ export TRITON_CACHE_DIR=$CACHE_ROOT/triton        # compiled kernels
 export XDG_CACHE_HOME=$CACHE_ROOT                 # everything else that honors XDG (pip, matplotlib, ...)
 export APPTAINER_CACHEDIR=$CACHE_ROOT/apptainer   # pulled layers
 export APPTAINER_TMPDIR=/scratch/$USER/.apptainer-tmp
+export TORCHINDUCTOR_CACHE_DIR=$CACHE_ROOT/torchinductor  # torch.compile generated code
+export XDG_CONFIG_HOME=/scratch/$USER/.config       # matplotlib, W&B settings, ...
+export XDG_DATA_HOME=/scratch/$USER/.local/share    # W&B staging, ...
+export XDG_STATE_HOME=/scratch/$USER/.local/state
 export WANDB_DIR=/scratch/$USER/wandb
 export WANDB_CACHE_DIR=$CACHE_ROOT/wandb
-# The container's home: the launchers pass --home so nothing inside writes to $HOME.
+export WANDB_CONFIG_DIR=$XDG_CONFIG_HOME/wandb
+export WANDB_DATA_DIR=$XDG_DATA_HOME/wandb
+# The container's home: the launchers pass --home, so the home a job sees is on scratch.
 export APPTAINER_HOME=/scratch/$USER/apptainer-home
+mkdir -p "$CACHE_ROOT" "$APPTAINER_TMPDIR" "$APPTAINER_HOME" "$WANDB_DIR" \
+    "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME"

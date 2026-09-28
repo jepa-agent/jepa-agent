@@ -40,5 +40,6 @@ sweeps use `container_run_array.sbatch` with a manifest, never `sbatch` loops
   then regenerate with `uv lock` (the `lock` CI check enforces this).
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
 - W&B settings are config-driven (`wandb.*` keys); never hardcode project names.
-- On the cluster, nothing goes under `$HOME`: checkouts, venvs, caches, job output and
-  the container's home live on `/scratch/$USER`; `env.sh` sets every cache (`docs/cluster.md`).
+- On the cluster, nothing goes under `$HOME`: checkouts, venvs, caches, configuration,
+  job output and the container's home live on `/scratch/$USER`; `env.sh` sets them
+  (`docs/cluster.md`, "Nothing on $HOME").
