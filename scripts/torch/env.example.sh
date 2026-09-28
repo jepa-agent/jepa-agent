@@ -33,7 +33,8 @@ export PYOPENGL_PLATFORM=egl
 # days after last access, which is what a cache is for. Everything below
 # propagates into jobs and into the container. Each tool is pointed at scratch by
 # its own variable; the XDG config and data homes are left alone on purpose, since
-# moving them hides existing git and uv configuration. Check with `myquota`, never `du`.
+# moving them hides existing git and uv configuration. This file only sets variables.
+# Check with `myquota`, never `du`.
 export CACHE_ROOT=/scratch/$USER/.cache
 export UV_CACHE_DIR=$CACHE_ROOT/uv               # uv's package cache
 export UV_PYTHON_INSTALL_DIR=$CACHE_ROOT/uv-python
@@ -56,6 +57,4 @@ export WANDB_DATA_DIR=/scratch/$USER/.local/share/wandb  # upload staging
 # export WANDB_API_KEY=
 # The container's home: the launchers pass --home, so the home a job sees is on scratch.
 export APPTAINER_HOME=/scratch/$USER/apptainer-home
-mkdir -p "$CACHE_ROOT" "$APPTAINER_TMPDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME" "$WANDB_DIR" \
-    "$WANDB_CONFIG_DIR" "$WANDB_DATA_DIR" 2>/dev/null \
-    || echo "env.sh: could not create the scratch directories; is /scratch/$USER available?" >&2
+# The launchers create the Apptainer directories; every other tool creates its own.

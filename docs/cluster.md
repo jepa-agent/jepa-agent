@@ -40,7 +40,8 @@ On the NYU cluster `$HOME` is 50 GB and 30k files, and a full home breaks
 logins and installs. So the rule is categorical: checkouts, virtual
 environments, caches, job output and the container's home all live on
 `/scratch/$USER`. `env.sh` points each tool the stack uses at scratch by that
-tool's own variable, creates the directories, and the settings propagate into
+tool's own variable and does nothing else; the launchers create the Apptainer
+directories and every other tool creates its own. The settings propagate into
 jobs (the submission environment) and into the container (Apptainer passes the
 host environment through; an image's own `ENV` can still override a host
 export, which is why the launchers also give the container a scratch home).

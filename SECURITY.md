@@ -8,6 +8,9 @@ only defense — hence gitleaks in pre-commit and CI, and the 500 KB file blocke
 
 - Credentials of any kind: API keys (W&B, HF, OpenAI/Anthropic), SSH keys, tokens,
   `.netrc`, `.env` files.
+  Local credentials go in the git-ignored `env.sh`, mode 0600, as environment
+  variables (`WANDB_API_KEY`, `HF_TOKEN`); never `wandb login`, which writes
+  `~/.netrc` on the cluster home.
 - Personal cluster paths or usernames (`/scratch/<netid>`, `/home/<netid>`) — use
   config values or environment variables.
 - Data containing PII or human-subject content (IRB-covered material).

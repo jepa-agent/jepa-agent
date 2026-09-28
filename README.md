@@ -25,8 +25,9 @@ uv run pytest                # unit tests (slow/gpu tiers excluded by default)
 ```
 
 Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatically.
-On the cluster, clone under `/scratch/$USER` and source `env.sh` **before** the
-first `uv sync`, so nothing lands under `$HOME` ([docs/cluster.md](docs/cluster.md)).
+On the cluster, clone under `/scratch/$USER`, keep `env.sh` at mode 0600 (it may
+hold a W&B key), and source it **before** the first `uv sync`, so nothing lands
+under `$HOME` ([docs/cluster.md](docs/cluster.md)).
 
 ## Layout
 
