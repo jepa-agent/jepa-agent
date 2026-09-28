@@ -56,8 +56,15 @@ jobs:
             base: nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04
     steps:
       - uses: actions/checkout@v4
-      # The CUDA devel bases are 4-5 GB; the runner's preinstalled toolchains are not needed.
-      - run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/.ghcup
+      # The CUDA devel bases are 4-5 GB, the loaded image and its SIF another 6 GB
+      # each, and the runner starts with ~20 GB free: drop its preinstalled toolchains.
+      - name: Free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/.ghcup \
+            /usr/share/swift /usr/local/share/boost /opt/hostedtoolcache /usr/lib/jvm \
+            /opt/microsoft /usr/share/miniconda /opt/az /usr/local/share/powershell
+          docker system prune -af > /dev/null
+          df -h / | tail -1
       - uses: docker/setup-buildx-action@v3
       - uses: eWaterCycle/setup-apptainer@v2
       - name: Build
@@ -73,6 +80,8 @@ jobs:
         run: docker run --rm ${{ env.IMAGE }}:${{ matrix.variant }} bash -c "$SMOKE"
       - name: Derive the SIF and check under Apptainer
         run: |
+          # the build cache is in the GHA cache for the publish step; the local copy is not
+          docker buildx prune -af > /dev/null
           df -h / | tail -1
           sudo -E apptainer build --force base.sif docker-daemon://${{ env.IMAGE }}:${{ matrix.variant }}
           apptainer inspect --labels base.sif
