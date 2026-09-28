@@ -30,7 +30,7 @@ uv sync --all-extras --no-extra envs-rope
 # 2. Container image: any CUDA devel image matching the torch build in uv.lock
 #    (currently cuda12.2 / Ubuntu 22.04). The NYU cluster provides one at
 #    /share/apps/images/ (pre-filled in the env.sh template); elsewhere:
-#    mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR"   # env.sh names them; a pull needs them
+#    mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR"   # env.sh names them
 #    singularity pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04
 
 ```
@@ -55,7 +55,7 @@ existing git and uv configuration.
 | `HF_HOME` | Hub downloads, `hf://` data paths, fetched collections' cache |
 | `TORCH_HOME` | torch.hub weights (DINOv2) |
 | `TRITON_CACHE_DIR` | compiled kernels |
-| `XDG_CACHE_HOME` | everything else that honors XDG (pip, matplotlib, ...) |
+| `XDG_CACHE_HOME` | everything else that honors XDG (pip, ...) |
 | `APPTAINER_CACHEDIR`, `APPTAINER_TMPDIR` | pulled layers, build scratch |
 | `TORCHINDUCTOR_CACHE_DIR` | torch.compile generated code |
 | `MPLCONFIGDIR` | matplotlib's font cache and settings |

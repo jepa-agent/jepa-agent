@@ -16,9 +16,7 @@ JEPA world models, planners, and environments for embodied agents.
 
 ## Quickstart
 
-On the cluster, first clone under `/scratch/$USER`, copy `scripts/torch/env.example.sh`
-to `env.sh` (mode 0600, it may hold a W&B key), edit it, and `source env.sh`, so
-that nothing below lands under `$HOME` ([docs/cluster.md](docs/cluster.md)). Then:
+On a laptop or workstation:
 
 ```bash
 git clone git@github.com:agentic-learning-ai-lab/jepa-agent.git
@@ -43,11 +41,16 @@ Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatica
 
 ## Running on a cluster
 
-Everything above runs anywhere uv does. GPU jobs on SLURM run the same `.venv`
-inside a generic CUDA container:
+On the cluster the sequence differs at the start: the clone goes under
+`/scratch/$USER` and `env.sh` is sourced before the first sync, so nothing lands
+under `$HOME` ([docs/cluster.md](docs/cluster.md)). GPU jobs on SLURM run the same
+`.venv` inside a generic CUDA container:
 
 ```bash
-cp scripts/torch/env.example.sh env.sh && chmod 600 env.sh   # once; git-ignored
+cd /scratch/$USER && git clone git@github.com:agentic-learning-ai-lab/jepa-agent.git && cd jepa-agent
+cp scripts/torch/env.example.sh env.sh && chmod 600 env.sh   # once; git-ignored; may hold a W&B key
+$EDITOR env.sh && source env.sh                              # every cache on scratch, before the first sync
+uv sync --all-extras --no-extra envs-rope
 cp scripts/torch/job.example.sbatch my_run.sbatch && $EDITOR my_run.sbatch
 sbatch my_run.sbatch
 ```
