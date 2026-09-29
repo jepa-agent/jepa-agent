@@ -105,7 +105,7 @@ def _check_name(name: str) -> None:
 
 
 def _listed_files(root: Path) -> list[Path]:
-    """Every regular file under ``root``, hidden entries and the checksum file excluded.
+    """Every regular file under ``root``, hidden entries and the root checksum file excluded.
     A file that resolves outside ``root`` through a symlink, or whose name the checksum
     format cannot carry, is an error rather than a silent omission."""
     files = []
@@ -113,7 +113,7 @@ def _listed_files(root: Path) -> list[Path]:
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root)
         hidden = any(part.startswith(".") for part in rel.parts)
-        if p.is_file() and not hidden and rel.name != CHECKSUMS:
+        if p.is_file() and not hidden and rel != Path(CHECKSUMS):  # only the root list itself
             _check_rel(rel.as_posix())
             try:
                 resolved = p.resolve()

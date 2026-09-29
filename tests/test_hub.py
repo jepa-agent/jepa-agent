@@ -175,6 +175,16 @@ def test_fetch_refuses_a_name_that_is_not_one_path_segment(tmp_path, fake_hub):
     assert not (tmp_path / "datasets").exists()
 
 
+def test_a_nested_file_named_like_the_list_is_checked(tmp_path):
+    _collection(tmp_path)
+    nested = tmp_path / "states" / CHECKSUMS
+    nested.write_text("looks like a list but is data\n")
+    write_checksums(tmp_path)
+    assert f"states/{CHECKSUMS}" in hub.read_checksums(tmp_path)
+    nested.write_text("altered\n")
+    assert verify_checksums(tmp_path) == [f"altered: states/{CHECKSUMS}"]
+
+
 def test_a_duplicate_checksum_entry_is_refused(tmp_path):
     (tmp_path / "f").write_text("x")
     good = hub.sha256_file(tmp_path / "f")
