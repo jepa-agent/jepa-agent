@@ -339,6 +339,14 @@ def test_push_card_names_a_custom_repo_and_keeps_an_existing_card(tmp_path, fake
     assert fake_api.calls[0] == ("create", "me/coll", "dataset", False)
 
 
+def test_push_checks_the_license_even_when_a_card_exists(tmp_path, fake_api):
+    _publish(tmp_path / "src")
+    (tmp_path / "src" / "README.md").write_text("---\nlicense: mit\n---\nexisting card\n")
+    with pytest.raises(ValueError, match="SPDX identifier"):
+        hub.push(tmp_path / "src", "pushobj", "MIT OR Apache-2.0")
+    assert fake_api.calls == []
+
+
 def test_push_refuses_an_existing_public_repo_unless_public_is_intended(tmp_path, fake_api):
     src = tmp_path / "coll"
     src.mkdir()

@@ -307,6 +307,7 @@ def push(
 
     A repo that already exists keeps its visibility, so a public one is refused
     unless ``private=False`` says that is intended."""
+    _check_license(license_id)  # before any upload, card or not
     from huggingface_hub import HfApi
     from huggingface_hub.errors import RepositoryNotFoundError
 
