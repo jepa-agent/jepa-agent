@@ -8,6 +8,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **PR message format**: CONTRIBUTING.md "The PR message" and the PR template
+  fix the sections (Summary, optional Decisions, Results when an experiment,
+  a config or a reported number changes, Test plan, Checklist)
+  and what goes in each; `scripts/check_pr_message.py` checks a draft's shape.
+  `AGENTS.md` points every coding agent at `CLAUDE.md`.
 - **Cluster base image** (`containers/Dockerfile`, workflow `build-image.yml`):
   the OS layer for containerized jobs, CUDA/cuDNN plus a minimal FFmpeg 7 built
   from source (no GL or VA-API dependencies, so nothing shadows the driver's
