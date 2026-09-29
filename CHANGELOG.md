@@ -18,6 +18,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   the module imports no torch, so it works from a core install). `fetch` stages the download and verifies it before replacing an older copy, and
   refuses a repo without checksums unless told otherwise. `huggingface-hub` is a
   core dependency.
+- **PR message format**: CONTRIBUTING.md "The PR message" and the PR template
+  fix the sections (Summary, optional Decisions, Results when an experiment,
+  a config or a reported number changes, Test plan, Checklist)
+  and what goes in each; `scripts/check_pr_message.py` checks a draft's shape.
+  `AGENTS.md` points every coding agent at `CLAUDE.md`.
 - **Cluster base image** (`containers/Dockerfile`, workflow `build-image.yml`):
   the OS layer for containerized jobs, CUDA/cuDNN plus a minimal FFmpeg 7 built
   from source (no GL or VA-API dependencies, so nothing shadows the driver's
@@ -137,6 +142,17 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now points
+  each tool the stack uses at scratch by its own variable (uv, Hugging Face,
+  torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache,
+  temp and config dirs, W&B's run, cache, settings and staging dirs) and sets
+  `APPTAINER_HOME`, which the container launchers pass as `--home`, so the home a
+  containerized job sees is on scratch too; the launchers call `apptainer` by
+  name, require its four variables and create their directories, and refuse a
+  job submitted from a checkout under `$HOME`, which `--home` leaves unmounted. The XDG config and data homes are left
+  alone on purpose.
+  `docs/cluster.md` states the rule ("Nothing on $HOME") and the one-time
+  setup sources `env.sh` before the first `uv sync`.
 - **Success is judged at the end of each executed block by default** — the
   DINO-WM protocol. The episode used to OR the env's verdict at every env
   step of a block, so a trajectory that crossed the goal region mid-block
@@ -604,7 +620,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
   scikit-image PSNR/SSIM. Requires the `[eval]` extra.
 
-- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv
+- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Apptainer/uv
   contract — setup, single/array submit examples, required variables with
   failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
   to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.

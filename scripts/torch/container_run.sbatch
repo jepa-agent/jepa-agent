@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run an arbitrary command inside a Singularity/Apptainer container on a GPU node.
+# Run an arbitrary command inside an Apptainer container on a GPU node.
 #
 # Usage (all cluster-/user-specific values are env vars — never commit paths;
 # source an env.sh created from scripts/torch/env.example.sh, see docs/cluster.md):
@@ -19,8 +19,21 @@
 #SBATCH --mem=100G
 
 set -euo pipefail
-: "${SIF:?set SIF to the container image path}"
-
 cd "${SLURM_SUBMIT_DIR:?}"
+: "${SIF:?set SIF to the container image path}"
+case "${SLURM_SUBMIT_DIR:?}" in "${HOME:-/nonexistent}" | "${HOME:-/nonexistent}"/*)
+  echo "submit from a checkout on scratch: \$HOME is not mounted in the container (--home)" >&2; exit 1;;
+esac
+# the Apptainer directories env.sh names, all required and all on scratch: an unset
+# one sends Apptainer back to $HOME, and one placed under $HOME fills it
+for d in "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" \
+  "${APPTAINER_TMPDIR:?set APPTAINER_TMPDIR (env.sh): on scratch}" \
+  "${APPTAINER_CACHEDIR:?set APPTAINER_CACHEDIR (env.sh): on scratch}" \
+  "${APPTAINER_CONFIGDIR:?set APPTAINER_CONFIGDIR (env.sh): on scratch}"; do
+  case "$d" in "${HOME:-/nonexistent}" | "${HOME:-/nonexistent}"/*)
+    echo "Apptainer directory under \$HOME: $d (env.sh puts them on scratch)" >&2; exit 1;;
+  esac
+  mkdir -p "$d"
+done
 echo "job=${SLURM_JOB_ID} node=$(hostname) cmd: $*"
-exec singularity exec --nv "$SIF" "$@"
+exec apptainer exec --nv --home "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" "$SIF" "$@"
