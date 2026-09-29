@@ -311,8 +311,15 @@ class _FakeApi:
     def create_repo(self, repo_id, *, repo_type, private):
         self.calls.append(("create", repo_id, repo_type, private))
 
-    def upload_folder(self, *, folder_path, repo_id, repo_type, commit_message):
+    remote_files: ClassVar[list[str]] = []
+    upload_kwargs: ClassVar[dict] = {}
+
+    def list_repo_files(self, repo_id, *, repo_type):
+        return list(self.remote_files)
+
+    def upload_folder(self, *, folder_path, repo_id, repo_type, commit_message, **kw):
         self.calls.append(("upload", Path(folder_path), repo_id, repo_type, commit_message))
+        type(self).upload_kwargs = kw
         return SimpleNamespace(oid="abc123")
 
 
@@ -322,6 +329,7 @@ def fake_api(monkeypatch):
 
     _FakeApi.existing = None
     _FakeApi.calls = []
+    _FakeApi.remote_files = []
     monkeypatch.setattr(huggingface_hub, "HfApi", _FakeApi)
     return _FakeApi
 
@@ -375,6 +383,20 @@ def test_push_checks_the_license_even_when_a_card_exists(tmp_path, fake_api):
     with pytest.raises(ValueError, match="SPDX identifier"):
         hub.push(tmp_path / "src", "pushobj", "MIT OR Apache-2.0")
     assert fake_api.calls == []
+
+
+def test_push_skips_hidden_files_and_deletes_stale_remote_files(tmp_path, fake_api):
+    src = tmp_path / "src"
+    _publish(src)
+    (src / ".env").write_text("secret")
+    fake_api.existing = SimpleNamespace(private=True, sha="s")
+    remote = ["obses.bin", "old.bin", "README.md", ".gitattributes", "checksums.sha256"]
+    fake_api.remote_files = remote
+    hub.push(src, "pushobj", "mit")
+    kw = fake_api.upload_kwargs
+    assert kw["ignore_patterns"] == [".*", "**/.*"]
+    assert kw["delete_patterns"] == ["old.bin"]
+    assert ".env" not in hub.read_checksums(src)
 
 
 def test_push_refuses_an_existing_public_repo_unless_public_is_intended(tmp_path, fake_api):

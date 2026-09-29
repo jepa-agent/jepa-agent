@@ -342,11 +342,19 @@ def push(
         card.write_text(dataset_card(name, license_id, rid, manifest))
     if existing is None:
         api.create_repo(rid, repo_type="dataset", private=private)
+    # what the collection holds now, as the fetch will verify it: the listed files, the
+    # list and the card. Hidden entries are never uploaded, and a remote file that is
+    # no longer here is deleted, or the next fetch would refuse it as unlisted.
+    keep = {rel.as_posix() for rel in _listed_files(src)} | {CHECKSUMS, CARD}
+    remote = set() if existing is None else set(api.list_repo_files(rid, repo_type="dataset"))
+    stale = sorted(f for f in remote if f not in keep and not f.startswith("."))
     info = api.upload_folder(
         folder_path=str(src),
         repo_id=rid,
         repo_type="dataset",
         commit_message=message or f"{name}: upload",
+        ignore_patterns=[".*", "**/.*"],
+        delete_patterns=stale or None,
     )
     log.info("Pushed %s to %s (%s)", src, rid, info.oid)
     return str(info.oid)
