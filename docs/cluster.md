@@ -21,6 +21,9 @@ image rebuild.
 cp scripts/torch/env.example.sh env.sh && chmod 600 env.sh   # it may hold a W&B key
 $EDITOR env.sh
 source env.sh
+#    The Apptainer directories env.sh names, for interactive use before the first
+#    job (the launchers create them for jobs):
+mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME"
 
 #    Checkouts and their .venv live on scratch too, never under $HOME.
 #    envs-metaworld and envs-rope cannot share a resolution (mujoco==3.3.0 vs
@@ -30,7 +33,6 @@ uv sync --all-extras --no-extra envs-rope
 # 2. Container image: any CUDA devel image matching the torch build in uv.lock
 #    (currently cuda12.2 / Ubuntu 22.04). The NYU cluster provides one at
 #    /share/apps/images/ (pre-filled in the env.sh template); elsewhere:
-#    mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME"   # env.sh names them
 #    apptainer pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04
 
 ```
@@ -43,7 +45,7 @@ environments, caches, job output and the container's home all live on
 `/scratch/$USER`. `env.sh` points each tool the stack uses at scratch by that
 tool's own variable, and only sets variables; the launchers require the four
 Apptainer variables and create their directories, since an unset one would send
-Apptainer back to `$HOME`; every other tool creates its own. The setup above
+Apptainer back to `$HOME`; every other tool creates its own. The one-time setup
 creates them once for interactive use, since a missing `APPTAINER_HOME` makes
 Apptainer fall back to its session home. The runtime is
 Apptainer, which the launchers call by name (on the NYU cluster `singularity` is
