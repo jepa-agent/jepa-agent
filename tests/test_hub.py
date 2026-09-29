@@ -160,6 +160,7 @@ def test_checksum_paths_cannot_leave_the_collection(tmp_path):
 
 def test_the_writer_refuses_what_the_reader_would(tmp_path):
     root = tmp_path / "c"
+    root.mkdir()
     _collection(root)
     (tmp_path / "outside").write_text("o")
     (root / "states" / "link").symlink_to(tmp_path / "outside")
