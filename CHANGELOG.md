@@ -9,7 +9,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 ### Added
 
 - **PR message format**: CONTRIBUTING.md "The PR message" and the PR template
-  fix the sections (Summary, optional Decisions, Test plan, Checklist)
+  fix the sections (Summary, optional Decisions, Results when an experiment,
+  a config or a reported number changes, Test plan, Checklist)
   and what goes in each; `scripts/check_pr_message.py` checks a draft's shape.
   `AGENTS.md` points every coding agent at `CLAUDE.md`.
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
