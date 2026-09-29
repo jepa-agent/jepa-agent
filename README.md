@@ -55,8 +55,8 @@ cp scripts/torch/job.example.sbatch my_run.sbatch && $EDITOR my_run.sbatch
 sbatch my_run.sbatch
 ```
 
-**`env.sh` is the only file you put machine-specific paths in** — container
-image (pre-filled with the cluster's shared copy), dataset root, and jemalloc;
+**`env.sh` is the only file you put machine-specific paths in** — the
+container image (a site's shared copy of the SIF) and the dataset root;
 everything else is repo-relative or `$DATASET_DIR`-based.
 Details: [docs/cluster.md](docs/cluster.md).
 
