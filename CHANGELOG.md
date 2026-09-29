@@ -18,6 +18,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   the module imports no torch, so it works from a core install). `fetch` stages the download and verifies it before replacing an older copy, and
   refuses a repo without checksums unless told otherwise. `huggingface-hub` is a
   core dependency.
+- **Cluster base image** (`containers/Dockerfile`, workflow `build-image.yml`):
+  the OS layer for containerized jobs, CUDA/cuDNN plus a minimal FFmpeg 7 built
+  from source (no GL or VA-API dependencies, so nothing shadows the driver's
+  EGL), OSMesa/EGL and jemalloc, with no Python environment inside. CI builds one OCI image per CUDA
+  variant (`cuda13.0`, the default, matching the locked torch build; `cuda12.8`) on every change to the recipe, checks it
+  under Docker and, derived into a SIF, under Apptainer, and publishes it as
+  `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>` (plus dated and
+  commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
+  `docs/cluster.md` and `scripts/torch/env.example.sh` say how. jemalloc ships in
+  the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`, which `env.sh`
+  preloads, so no per-user library is needed. Under Apptainer `--nv` the image's
+  own glvnd front ends lead `LD_LIBRARY_PATH` and the bundled NVIDIA EGL vendor
+  file lets glvnd reach the driver's `libEGL_nvidia`, so `MUJOCO_GL=egl` renders
+  on the GPU inside the image.
 
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
