@@ -175,6 +175,14 @@ def test_fetch_refuses_a_name_that_is_not_one_path_segment(tmp_path, fake_hub):
     assert not (tmp_path / "datasets").exists()
 
 
+def test_a_duplicate_checksum_entry_is_refused(tmp_path):
+    (tmp_path / "f").write_text("x")
+    good = hub.sha256_file(tmp_path / "f")
+    (tmp_path / CHECKSUMS).write_text(f"{'0' * 64}  f\n{good}  f\n")
+    with pytest.raises(ValueError, match="duplicate checksum entry"):
+        verify_checksums(tmp_path)
+
+
 def test_the_writer_refuses_a_line_break_in_a_filename(tmp_path):
     _collection(tmp_path)
     (tmp_path / "states" / "a\nb").write_text("x")

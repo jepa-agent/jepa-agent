@@ -147,6 +147,8 @@ def read_checksums(root: Path) -> dict[str, str]:
         if len(digest) != 64 or not rel:
             raise ValueError(f"malformed checksum line: {line!r}")
         _check_rel(rel)
+        if rel in entries:  # sha256sum -c would check both lines; one digest per file
+            raise ValueError(f"duplicate checksum entry: {rel!r}")
         entries[rel] = digest
     return entries
 
