@@ -107,7 +107,11 @@ def _listed_files(root: Path) -> list[Path]:
         hidden = any(part.startswith(".") for part in rel.parts)
         if p.is_file() and not hidden and rel.name != CHECKSUMS:
             _check_rel(rel.as_posix())
-            if not p.resolve().is_relative_to(inside):
+            try:
+                resolved = p.resolve()
+            except (OSError, RuntimeError) as err:  # a symlink loop, an unreadable parent
+                raise ValueError(f"unresolvable file: {rel.as_posix()!r} ({err})") from err
+            if not resolved.is_relative_to(inside):
                 raise ValueError(f"symlink leaves the collection: {rel.as_posix()!r}")
             files.append(rel)
     return files
@@ -152,7 +156,12 @@ def verify_checksums(root: Path) -> list[str]:
     inside = root.resolve()
     for rel, digest in entries.items():
         path = root / rel
-        if not path.resolve().is_relative_to(inside):  # a symlink out, or a dangling one
+        try:
+            resolved = path.resolve()
+        except (OSError, RuntimeError) as err:  # a symlink loop, an unreadable parent
+            problems.append(f"unresolvable: {rel} ({getattr(err, 'strerror', None) or err})")
+            continue
+        if not resolved.is_relative_to(inside):  # a symlink out, or a dangling one
             raise ValueError(f"checksum path escapes the collection: {rel!r}")
         if not path.is_file():
             problems.append(f"missing: {rel}")

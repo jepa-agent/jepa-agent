@@ -158,6 +158,15 @@ def test_checksum_paths_cannot_leave_the_collection(tmp_path):
         verify_checksums(root)
 
 
+def test_a_symlink_loop_is_reported_not_raised(tmp_path):
+    (tmp_path / "loop").symlink_to(tmp_path / "loop")
+    (tmp_path / CHECKSUMS).write_text(f"{'0' * 64}  loop\n")
+    # resolve() reports a loop on some platforms and returns the path on others; either
+    # way the entry is a problem message, never an exception
+    problems = verify_checksums(tmp_path)
+    assert len(problems) == 1 and problems[0].split(":")[0] in ("unresolvable", "missing")
+
+
 def test_the_writer_refuses_what_the_reader_would(tmp_path):
     root = tmp_path / "c"
     root.mkdir()
