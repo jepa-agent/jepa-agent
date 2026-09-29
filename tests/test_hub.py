@@ -147,7 +147,8 @@ def test_checksum_paths_cannot_leave_the_collection(tmp_path):
     root = tmp_path / "c"
     root.mkdir()
     (tmp_path / "secret").write_text("s")
-    for rel in ("../secret", "/etc/passwd", "a/../../secret", "a//b"):
+    bad = ("../secret", "/etc/passwd", "a/../../secret", "a//b", "C:secret", "a\\b", "../gone")
+    for rel in bad:
         (root / CHECKSUMS).write_text(f"{'0' * 64}  {rel}\n")
         with pytest.raises(ValueError, match="escapes the collection"):
             verify_checksums(root)
@@ -155,6 +156,19 @@ def test_checksum_paths_cannot_leave_the_collection(tmp_path):
     (root / CHECKSUMS).write_text(f"{hub.sha256_file(tmp_path / 'secret')}  link\n")
     with pytest.raises(ValueError, match="escapes the collection"):
         verify_checksums(root)
+
+
+def test_the_writer_refuses_what_the_reader_would(tmp_path):
+    root = tmp_path / "c"
+    _collection(root)
+    (tmp_path / "outside").write_text("o")
+    (root / "states" / "link").symlink_to(tmp_path / "outside")
+    with pytest.raises(ValueError, match="leaves the collection"):
+        write_checksums(root)
+    (root / "states" / "link").unlink()
+    (root / "states" / "a\\b").write_text("x")
+    with pytest.raises(ValueError, match="escapes the collection"):
+        write_checksums(root)
 
 
 def test_repo_naming():

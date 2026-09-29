@@ -401,7 +401,9 @@ names its data exactly. Unreleased collections live in private repos with the
 same mechanism; nothing in the loader distinguishes public from private.
 
 What exists today: `jepa_agent/hub.py` resolves `hf://` paths for every loader,
-carries the `checksums.sha256` format (one `sha256sum` line per file), and is
+carries the `checksums.sha256` format (one `sha256sum` line per file; paths are
+relative POSIX paths inside the collection, and a file that leaves it through a
+symlink is refused by the writer and the verifier alike), and is
 the CLI (`python -m jepa_agent.hub`, wrapped by `scripts/fetch_data.py`): `fetch <name>` into `$DATASET_DIR/<name>` with
 verification, `push <dir> --name <name> --license <spdx>` with the checksum
 file and a card. Collections are named `jepa-agent-<name>` under the lab

@@ -20,6 +20,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sys
 from dataclasses import dataclass
@@ -85,13 +86,29 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _check_rel(rel: str) -> None:
+    """A checksum entry names a POSIX path inside the collection: relative, no parent or
+    empty segment, no backslash, no drive letter. The writer and the reader both apply
+    this, so a list the writer produces is one the reader accepts."""
+    parts = rel.split("/")
+    rooted = rel.startswith("/") or re.match(r"[A-Za-z]:", rel) is not None
+    if "\\" in rel or rooted or ".." in parts or "" in parts:
+        raise ValueError(f"checksum path escapes the collection: {rel!r}")
+
+
 def _listed_files(root: Path) -> list[Path]:
-    """Every regular file under ``root``, hidden entries and the checksum file excluded."""
+    """Every regular file under ``root``, hidden entries and the checksum file excluded.
+    A file that resolves outside ``root`` through a symlink, or whose name the checksum
+    format cannot carry, is an error rather than a silent omission."""
     files = []
+    inside = root.resolve()
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root)
         hidden = any(part.startswith(".") for part in rel.parts)
         if p.is_file() and not hidden and rel.name != CHECKSUMS:
+            _check_rel(rel.as_posix())
+            if not p.resolve().is_relative_to(inside):
+                raise ValueError(f"symlink leaves the collection: {rel.as_posix()!r}")
             files.append(rel)
     return files
 
@@ -117,9 +134,7 @@ def read_checksums(root: Path) -> dict[str, str]:
         digest, _, rel = line.partition("  ")
         if len(digest) != 64 or not rel:
             raise ValueError(f"malformed checksum line: {line!r}")
-        parts = rel.replace("\\", "/").split("/")
-        if rel.startswith("/") or ".." in parts or "" in parts:
-            raise ValueError(f"checksum path escapes the collection: {rel!r}")
+        _check_rel(rel)
         entries[rel] = digest
     return entries
 
@@ -137,7 +152,7 @@ def verify_checksums(root: Path) -> list[str]:
     inside = root.resolve()
     for rel, digest in entries.items():
         path = root / rel
-        if path.exists() and not path.resolve().is_relative_to(inside):
+        if not path.resolve().is_relative_to(inside):  # a symlink out, or a dangling one
             raise ValueError(f"checksum path escapes the collection: {rel!r}")
         if not path.is_file():
             problems.append(f"missing: {rel}")
