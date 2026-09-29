@@ -100,6 +100,13 @@ class JEPAWorldModel(nn.Module):
         frames -> (b, t, p, d) latents ``num_pred`` frames ahead (causal)."""
         return self.predictor(z, self.action_encoder(act))
 
+    def _require_single_step_prediction(self) -> None:
+        if self.num_pred != 1:
+            raise NotImplementedError(
+                f"rollout appends each prediction as the next frame; num_pred={self.num_pred} "
+                "predicts further ahead"
+            )
+
     def rollout(self, obs_0: Mapping[str, torch.Tensor], act: torch.Tensor) -> torch.Tensor:
         """Autoregressive latent rollout.
 
@@ -108,12 +115,23 @@ class JEPAWorldModel(nn.Module):
         latents followed by one predicted frame per action. Each prediction is
         appended as the next frame, so the predictor's horizon must be one.
         """
-        if self.num_pred != 1:
-            raise NotImplementedError(
-                f"rollout appends each prediction as the next frame; num_pred={self.num_pred} "
-                "predicts further ahead"
-            )
-        z = self.encode(obs_0)
+        # Guard BEFORE encoding: an unsupported config used to fail without
+        # touching the observations, and should keep doing so.
+        self._require_single_step_prediction()
+        return self.rollout_from_z(self.encode(obs_0), act)
+
+    def rollout_from_z(self, z: torch.Tensor, act: torch.Tensor) -> torch.Tensor:
+        """``rollout`` starting from latents that are already encoded.
+
+        z: (b, n, p, d) seed latents; act: (b, n + T, action_dim). Same contract
+        and same result as ``rollout``, which is now a thin wrapper around this.
+
+        Planners call this directly. A planner scores many action sequences
+        against ONE starting frame, so encoding that frame once and repeating
+        the latent replaces repeating the pixels and re-encoding them for every
+        candidate.
+        """
+        self._require_single_step_prediction()
         num_init = z.shape[1]
         for k in range(num_init, act.shape[1] + 1):
             z_hist = z[:, -self.num_hist :]

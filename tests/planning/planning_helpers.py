@@ -106,7 +106,12 @@ class LinearWorldModel(nn.Module):
         return obs["proprio"].unsqueeze(2)  # (b, t, 1, STATE_DIM)
 
     def rollout(self, obs_0, act):
-        p0 = obs_0["proprio"][:, -1]  # (b, 2)
+        return self.rollout_from_z(self.encode(obs_0), act)
+
+    def rollout_from_z(self, z, act):
+        # Split the same way the real world model does, so this stand-in
+        # exercises the interface the planners actually call.
+        p0 = z[:, -1, 0]  # (b, 2)
         steps = torch.cumsum(act, dim=1)
         traj = torch.cat([p0.unsqueeze(1), p0.unsqueeze(1) + steps], dim=1)  # (b, T+1, 2)
         return traj.unsqueeze(2)
