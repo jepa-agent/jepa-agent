@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 
 HF_PREFIX = "hf://"
 CHECKSUMS = "checksums.sha256"
+CARD = "README.md"  # the dataset card, edited on the Hub, so never checksummed
 FETCH_RECORD = ".jepa-agent-fetch.json"
 _CHUNK = 1 << 20
 
@@ -105,15 +106,19 @@ def _check_name(name: str) -> None:
 
 
 def _listed_files(root: Path) -> list[Path]:
-    """Every regular file under ``root``, hidden entries and the root checksum file excluded.
-    A file that resolves outside ``root`` through a symlink, or whose name the checksum
-    format cannot carry, is an error rather than a silent omission."""
+    """Every regular file under ``root``, hidden entries, the root checksum file and the
+    root card excluded (the card is edited on the Hub). A file that resolves outside
+    ``root`` through a symlink, a symlinked directory (which neither this walk nor the
+    upload descends into), or a name the checksum format cannot carry is an error rather
+    than a silent omission."""
     files = []
     inside = root.resolve()
     for p in sorted(root.rglob("*")):
         rel = p.relative_to(root)
+        if p.is_symlink() and p.is_dir():
+            raise ValueError(f"symlinked directory in the collection: {rel.as_posix()!r}")
         hidden = any(part.startswith(".") for part in rel.parts)
-        if p.is_file() and not hidden and rel != Path(CHECKSUMS):  # only the root list itself
+        if p.is_file() and not hidden and rel not in (Path(CHECKSUMS), Path(CARD)):
             _check_rel(rel.as_posix())
             try:
                 resolved = p.resolve()
@@ -324,7 +329,7 @@ def push(
     if existing is not None and private and getattr(existing, "private", None) is False:
         raise RuntimeError(f"{rid} exists and is public; pass --public to upload to it")
     write_checksums(src)
-    card = src / "README.md"
+    card = src / CARD
     if not card.exists():
         manifest_path = src / "manifest.json"
         manifest = json.loads(manifest_path.read_text()) if manifest_path.is_file() else None
@@ -347,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("fetch", help="download collections into $DATASET_DIR/<name>, verified")
     p.add_argument("names", nargs="+")
-    p.add_argument("--dest", type=Path, default=None, help="defaults to $DATASET_DIR")
+    p.add_argument("--dest", type=Path, default=None, help="defaults to $DATASET_DIR, else data/")
     p.add_argument("--revision", default=None, help="tag or commit; default is the latest")
     p.add_argument("--repo", default=None, help="repo id, when it is not <org>/jepa-agent-<name>")
     p.add_argument(
@@ -371,10 +376,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.command == "fetch":
-        env_dir = os.environ.get("DATASET_DIR")
-        dest = args.dest or (Path(env_dir) if env_dir else None)
-        if dest is None:
-            parser.error("set DATASET_DIR or pass --dest")
+        # the configs read ${oc.env:DATASET_DIR,data}, so the fetch lands where they look
+        dest = args.dest or Path(os.environ.get("DATASET_DIR", "data"))
         if args.repo and len(args.names) != 1:
             parser.error("--repo applies to exactly one name")
         for name in args.names:
