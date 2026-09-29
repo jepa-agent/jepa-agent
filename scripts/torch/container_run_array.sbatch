@@ -33,12 +33,17 @@ case "${SLURM_SUBMIT_DIR:?}" in "${HOME:-/nonexistent}" | "${HOME:-/nonexistent}
 esac
 : "${MANIFEST:?set MANIFEST to the command-manifest path}"
 [ -f "$MANIFEST" ] && [ -r "$MANIFEST" ] || { echo "manifest is not a readable file: $MANIFEST" >&2; exit 1; }
-# directories only after the required variables are checked; the Apptainer ones are
-# all required, since an unset one sends Apptainer back to $HOME
-mkdir -p "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" \
+# the Apptainer directories env.sh names, all required and all on scratch: an unset
+# one sends Apptainer back to $HOME, and one placed under $HOME fills it
+for d in "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" \
   "${APPTAINER_TMPDIR:?set APPTAINER_TMPDIR (env.sh): on scratch}" \
   "${APPTAINER_CACHEDIR:?set APPTAINER_CACHEDIR (env.sh): on scratch}" \
-  "${APPTAINER_CONFIGDIR:?set APPTAINER_CONFIGDIR (env.sh): on scratch}"
+  "${APPTAINER_CONFIGDIR:?set APPTAINER_CONFIGDIR (env.sh): on scratch}"; do
+  case "$d" in "${HOME:-/nonexistent}" | "${HOME:-/nonexistent}"/*)
+    echo "Apptainer directory under \$HOME: $d (env.sh puts them on scratch)" >&2; exit 1;;
+  esac
+  mkdir -p "$d"
+done
 
 cmd=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$MANIFEST")
 [ -n "$cmd" ] || { echo "no manifest line for task ${SLURM_ARRAY_TASK_ID}" >&2; exit 1; }
