@@ -43,3 +43,6 @@ sweeps use `container_run_array.sbatch` with a manifest, never `sbatch` loops
   file, run `scripts/check_pr_message.py` on it, describe the final diff (no
   review history), and edit it when the diff changes.
 - W&B settings are config-driven (`wandb.*` keys); never hardcode project names.
+- On the cluster, nothing goes under `$HOME`: put checkouts, venvs and job output on
+  `/scratch/$USER`; `env.sh` points every cache and the container's home there
+  (`docs/cluster.md`, "Nothing on $HOME").

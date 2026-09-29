@@ -132,6 +132,17 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now points
+  each tool the stack uses at scratch by its own variable (uv, Hugging Face,
+  torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache,
+  temp and config dirs, W&B's run, cache, settings and staging dirs) and sets
+  `APPTAINER_HOME`, which the container launchers pass as `--home`, so the home a
+  containerized job sees is on scratch too; the launchers call `apptainer` by
+  name, require its four variables and create their directories, and refuse a
+  job submitted from a checkout under `$HOME`, which `--home` leaves unmounted. The XDG config and data homes are left
+  alone on purpose.
+  `docs/cluster.md` states the rule ("Nothing on $HOME") and the one-time
+  setup sources `env.sh` before the first `uv sync`.
 - **Success is judged at the end of each executed block by default** — the
   DINO-WM protocol. The episode used to OR the env's verdict at every env
   step of a block, so a trajectory that crossed the goal region mid-block
@@ -599,7 +610,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
   scikit-image PSNR/SSIM. Requires the `[eval]` extra.
 
-- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv
+- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Apptainer/uv
   contract — setup, single/array submit examples, required variables with
   failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
   to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.
