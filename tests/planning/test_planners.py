@@ -1,6 +1,8 @@
 """Flat planners behind BasePlanner: pure optimizers over one
 plan — Context/Goal in, actions out; no loop, no env, no evaluator."""
 
+from typing import Any
+
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -167,3 +169,97 @@ def test_planners_freeze_the_world_model():
     planner = make_gd()
     assert not planner.wm.training
     assert all(not p.requires_grad for p in planner.wm.parameters())
+
+
+def _planner_for_hoist(kind):
+    common = dict(
+        wm=ph.LinearWorldModel(),
+        objective_fn=create_objective_fn(alpha=1.0, base=1.0, mode="last"),
+        preprocessor=ph.make_preprocessor(),
+        action_spec=ph.make_action_spec(),
+        horizon_fs_actions=3,
+        opt_steps=3,
+    )
+    if kind == "cem":
+        return CEMPlanner(topk=2, num_samples=8, var_scale=1.0, **common)
+    return GDPlanner(action_noise=0.0, sample_type="randn", lr=0.2, **common)
+
+
+@pytest.mark.parametrize("kind", ["cem", "gd"])
+def test_planner_encodes_the_start_once_per_plan(kind, monkeypatch):
+    """The point of the hoist: one encode of the start per plan, not one per
+    candidate per round. Counts calls rather than timing, so it holds anywhere."""
+    planner = _planner_for_hoist(kind)
+    calls = {"n": 0}
+    real_encode = planner.wm.encode
+
+    def counting_encode(obs):
+        calls["n"] += 1
+        return real_encode(obs)
+
+    monkeypatch.setattr(planner.wm, "encode", counting_encode)
+    planner.plan(make_context([[0.0, 0.0]]), ObsGoal(make_obs([[0.5, 0.5]])))
+
+    # exactly two: the starting frames and the goal
+    assert calls["n"] == 2, f"expected 2 encodes per plan, saw {calls['n']}"
+
+
+@pytest.mark.parametrize("kind", ["cem", "gd"])
+def test_planner_re_encodes_on_the_next_plan(kind, monkeypatch):
+    """A latent cached beyond its plan would make every replan after the first
+    start from a stale frame.
+
+    Counts encodes across two plans. Comparing the two plans would prove
+    nothing: the search samples fresh actions each call, so the plans differ
+    whether or not the latent went stale.
+    """
+    planner = _planner_for_hoist(kind)
+    seen = []
+    real_encode = planner.wm.encode
+
+    def recording_encode(obs):
+        z = real_encode(obs)
+        seen.append(z)
+        return z
+
+    monkeypatch.setattr(planner.wm, "encode", recording_encode)
+    goal = ObsGoal(make_obs([[0.5, 0.5]]))
+    planner.plan(make_context([[0.0, 0.0]]), goal)
+    planner.plan(make_context([[-0.6, 0.3]]), goal)
+
+    # Two encodes per plan, in order: goal, then start. Both plans share a goal,
+    # so seen[0] == seen[2]; the starts differ, so seen[1] must differ from seen[3].
+    assert len(seen) == 4, f"expected 4 encodes over two plans, saw {len(seen)}"
+    assert torch.allclose(seen[0], seen[2]), "goal encode order changed; fix the indices below"
+    assert not torch.allclose(seen[1], seen[3]), "second plan reused the first plan's start latent"
+
+
+@pytest.mark.parametrize("kind", ["cem", "gd"])
+def test_planner_repeats_the_latent_on_the_batch_axis(kind, monkeypatch):
+    """Intercept what the planner actually hands the rollout.
+
+    Checking a copied einops expression proves nothing about the planner; this
+    fails if the planner ever repeats time or patches instead of candidates.
+    """
+    planner = _planner_for_hoist(kind)
+    captured: dict[str, Any] = {}
+    real_rollout = planner.wm.rollout_from_z
+
+    def capturing_rollout(z, act):
+        captured.setdefault("z", z)
+        return real_rollout(z=z, act=act)
+
+    monkeypatch.setattr(planner.wm, "rollout_from_z", capturing_rollout)
+    ctx = make_context([[0.0, 0.0]])
+    with torch.no_grad():
+        z_start = planner.wm.encode(planner.preprocessor.transform_obs(planner._context_obs(ctx)))
+    planner.plan(ctx, ObsGoal(make_obs([[0.5, 0.5]])))
+
+    z_seen = captured["z"]
+    expected_batch = planner.num_samples if kind == "cem" else z_start.shape[0]
+    assert z_seen.shape == (expected_batch, *z_start.shape[1:]), (
+        f"latent handed to the rollout is {tuple(z_seen.shape)}, "
+        f"expected batch {expected_batch} with time/patch dims {tuple(z_start.shape[1:])}"
+    )
+    for i in range(expected_batch):
+        assert torch.allclose(z_seen[i], z_start[0], atol=1e-6)

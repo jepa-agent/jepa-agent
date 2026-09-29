@@ -277,3 +277,46 @@ def test_num_pred_is_the_prediction_horizon():
     assert torch.allclose(out.logs["pred_mse"], expected)
     with pytest.raises(NotImplementedError, match="num_pred=2"):
         wm.rollout({k: v[:, :1] for k, v in obs.items()}, act[:, :3])
+
+
+def test_rollout_from_z_matches_an_independent_reference():
+    """Compare against a rollout written out by hand, not against the wrapper.
+
+    Comparing rollout to rollout_from_z is tautological -- rollout calls it.
+    This recomputes the autoregressive loop independently, so a broken history
+    window, a shifted action or a dropped seed frame fails here.
+    """
+    wm = make_world_model(num_pred=1)
+    obs, act = make_batch()
+    with torch.no_grad():
+        got = wm.rollout_from_z(z=wm.encode(obs), act=act)
+
+        z = wm.encode(obs)
+        num_init = z.shape[1]
+        for k in range(num_init, act.shape[1] + 1):
+            z_hist = z[:, -wm.num_hist :]
+            a_hist = act[:, :k][:, -z_hist.shape[1] :]
+            z = torch.cat([z, wm.predict(z_hist, a_hist)[:, -1:]], dim=1)
+
+    assert got.shape == z.shape
+    assert torch.allclose(got, z, atol=1e-6)
+
+
+def test_rollout_guard_fires_before_encoding(monkeypatch):
+    """An unsupported horizon must fail without touching the observations."""
+    wm = make_world_model(num_pred=2)
+    obs, act = make_batch()
+    calls = 0
+    real_encode = wm.encode
+
+    def counting_encode(o):
+        nonlocal calls
+        calls += 1
+        return real_encode(o)
+
+    monkeypatch.setattr(wm, "encode", counting_encode)
+    with pytest.raises(NotImplementedError, match="num_pred"):
+        wm.rollout(obs_0=obs, act=act)
+    assert calls == 0, "rollout encoded before checking the horizon"
+    with pytest.raises(NotImplementedError, match="num_pred"):
+        wm.rollout_from_z(z=real_encode(obs), act=act)
