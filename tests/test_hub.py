@@ -167,6 +167,21 @@ def test_a_symlink_loop_is_reported_not_raised(tmp_path):
     assert len(problems) == 1 and problems[0].split(":")[0] in ("unresolvable", "missing")
 
 
+def test_fetch_refuses_a_name_that_is_not_one_path_segment(tmp_path, fake_hub):
+    for name in ("../escaped", "a/b", ".hidden", "", " x", "a\\b"):
+        with pytest.raises(ValueError, match="single path segment"):
+            hub.fetch(name, tmp_path / "datasets", repo="org/repo")
+    assert fake_hub.calls == []
+    assert not (tmp_path / "datasets").exists()
+
+
+def test_the_writer_refuses_a_line_break_in_a_filename(tmp_path):
+    _collection(tmp_path)
+    (tmp_path / "states" / "a\nb").write_text("x")
+    with pytest.raises(ValueError, match="control character"):
+        write_checksums(tmp_path)
+
+
 def test_the_writer_refuses_what_the_reader_would(tmp_path):
     root = tmp_path / "c"
     root.mkdir()

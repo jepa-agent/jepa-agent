@@ -94,6 +94,14 @@ def _check_rel(rel: str) -> None:
     rooted = rel.startswith("/") or re.match(r"[A-Za-z]:", rel) is not None
     if "\\" in rel or rooted or ".." in parts or "" in parts:
         raise ValueError(f"checksum path escapes the collection: {rel!r}")
+    if any(ch in rel for ch in "\n\r\0"):  # one line per file, so a line break cannot be in a name
+        raise ValueError(f"checksum path has a control character: {rel!r}")
+
+
+def _check_name(name: str) -> None:
+    """A collection name is one path segment: it names ``dest/<name>`` and the repo."""
+    if not name or name != name.strip() or name.startswith(".") or "/" in name or "\\" in name:
+        raise ValueError(f"collection name must be a single path segment, got {name!r}")
 
 
 def _listed_files(root: Path) -> list[Path]:
@@ -208,6 +216,7 @@ def fetch(
     revision's commit is recorded in ``.jepa-agent-fetch.json``."""
     from huggingface_hub import snapshot_download
 
+    _check_name(name)
     dest = Path(dest)
     target = dest / name
     stage = dest / f".{name}.partial"
