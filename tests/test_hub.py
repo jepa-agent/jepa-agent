@@ -293,6 +293,13 @@ def fake_api(monkeypatch):
     return _FakeApi
 
 
+def test_the_card_refuses_a_license_that_is_not_one_spdx_token():
+    for bad in ("mit\nprivate: true", "MIT OR Apache-2.0", "", " mit", "-x"):
+        with pytest.raises(ValueError, match="SPDX identifier"):
+            hub.dataset_card("pushobj", bad, "org/repo", None)
+    assert "license: cc-by-4.0" in hub.dataset_card("pushobj", "cc-by-4.0", "org/repo", None)
+
+
 def test_push_writes_checksums_and_card_then_creates_and_uploads(tmp_path, fake_api):
     src = tmp_path / "pushobj"
     src.mkdir()

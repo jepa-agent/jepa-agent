@@ -262,8 +262,16 @@ def fetch(
     return target
 
 
+def _check_license(license_id: str) -> None:
+    """An SPDX identifier goes into the card's YAML front matter verbatim, so it must
+    be one token of identifier characters (``mit``, ``cc-by-4.0``, ``apache-2.0``)."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", license_id):
+        raise ValueError(f"license must be an SPDX identifier, got {license_id!r}")
+
+
 def dataset_card(name: str, license_id: str, rid: str, manifest: dict | None) -> str:
     """The card the Hub shows: front matter it indexes, then what a reader needs."""
+    _check_license(license_id)
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
     repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
     body = [f"# {name}", "", f"A [jepa-agent]({repo_url}) collection."]
