@@ -27,6 +27,7 @@ export UV_PYTHON_PREFERENCE=only-managed          # a host-symlinked python brea
 export HF_HOME=$CACHE_ROOT/huggingface            # Hub downloads, hf:// data paths, fetched collections' cache
 export TORCH_HOME=$CACHE_ROOT/torch               # torch.hub weights (DINOv2)
 export TRITON_CACHE_DIR=$CACHE_ROOT/triton        # compiled kernels
+export CUDA_CACHE_PATH=$CACHE_ROOT/nv             # CUDA's JIT cache (host GPU jobs; default ~/.nv)
 export TORCHINDUCTOR_CACHE_DIR=$CACHE_ROOT/torchinductor  # torch.compile generated code
 export XDG_CACHE_HOME=$CACHE_ROOT                 # everything else that honors XDG (pip, ...)
 export MPLCONFIGDIR=$CACHE_ROOT/matplotlib        # matplotlib's font cache and settings

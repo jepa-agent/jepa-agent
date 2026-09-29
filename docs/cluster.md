@@ -110,6 +110,7 @@ existing git and uv configuration.
 | `HF_HOME` | Hub downloads, `hf://` data paths, fetched collections' cache |
 | `TORCH_HOME` | torch.hub weights (DINOv2) |
 | `TRITON_CACHE_DIR` | compiled kernels |
+| `CUDA_CACHE_PATH` | CUDA's JIT kernel cache, which host GPU jobs would otherwise put under `~/.nv` |
 | `XDG_CACHE_HOME` | everything else that honors XDG (pip, ...) |
 | `APPTAINER_CACHEDIR`, `APPTAINER_TMPDIR` | pulled layers, build scratch |
 | `TORCHINDUCTOR_CACHE_DIR` | torch.compile generated code |

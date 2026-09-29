@@ -21,7 +21,7 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?}"
 : "${SIF:?set SIF to the container image path}"
-case "${SLURM_SUBMIT_DIR:?}" in "${HOME:-/nonexistent}"/*)
+case "${SLURM_SUBMIT_DIR:?}" in "${HOME:-/nonexistent}" | "${HOME:-/nonexistent}"/*)
   echo "submit from a checkout on scratch: \$HOME is not mounted in the container (--home)" >&2; exit 1;;
 esac
 # the Apptainer directories env.sh names, all required: an unset one sends Apptainer back to $HOME
