@@ -118,7 +118,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   temp and config dirs, W&B's run, cache, settings and staging dirs) and sets
   `APPTAINER_HOME`, which the container launchers pass as `--home`, so the home a
   containerized job sees is on scratch too; the launchers call `apptainer` by
-  name, require its four variables and create their directories. The XDG config and data homes are left
+  name, require its four variables and create their directories, and refuse a
+  job submitted from a checkout under `$HOME`, which `--home` leaves unmounted. The XDG config and data homes are left
   alone on purpose.
   `docs/cluster.md` states the rule ("Nothing on $HOME") and the one-time
   setup sources `env.sh` before the first `uv sync`.

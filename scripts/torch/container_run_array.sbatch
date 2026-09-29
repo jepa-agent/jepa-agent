@@ -28,6 +28,9 @@
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?}"
 : "${SIF:?set SIF to the container image path}"
+case "${SLURM_SUBMIT_DIR:?}" in "${HOME:-/nonexistent}"/*)
+  echo "submit from a checkout on scratch: \$HOME is not mounted in the container (--home)" >&2; exit 1;;
+esac
 : "${MANIFEST:?set MANIFEST to the command-manifest path}"
 [ -f "$MANIFEST" ] && [ -r "$MANIFEST" ] || { echo "manifest is not a readable file: $MANIFEST" >&2; exit 1; }
 # directories only after the required variables are checked; the Apptainer ones are

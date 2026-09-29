@@ -66,7 +66,7 @@ existing git and uv configuration.
 | `APPTAINER_CONFIGDIR` | Apptainer's per-user configuration and remotes |
 | `MAMBA_ROOT_PREFIX` | micromamba's package cache, for the host-side library recipes below |
 | `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | run files, artifacts, settings, staging (credentials go in `env.sh` as `WANDB_API_KEY`, never `wandb login`) |
-| `APPTAINER_HOME` | the container's home; the launchers pass it as `--home` |
+| `APPTAINER_HOME` | the container's home: Apptainer reads it as the `--home` spec itself, so every `apptainer` call with `env.sh` sourced gets the scratch home, the interactive example included; the launchers' explicit `--home` repeats it |
 
 Check usage with `myquota`, never with `du` on home. Scratch is purged 60 days
 after last access, which is what a cache is for; anything that must survive
@@ -102,6 +102,7 @@ repo-relative or `$DATASET_DIR`-based:
 | --- | --- | --- |
 | `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
 | `APPTAINER_HOME` | the container's home, on scratch (`--home`) | job dies in 1 s: `APPTAINER_HOME: set APPTAINER_HOME (env.sh): the container home, on scratch` |
+| a checkout on scratch, not under `$HOME` | with `--home` on scratch the real `$HOME` is not mounted in the container | job dies in 1 s: `submit from a checkout on scratch: $HOME is not mounted in the container (--home)` |
 | `APPTAINER_TMPDIR`, `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's build scratch, layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_TMPDIR: set APPTAINER_TMPDIR (env.sh): on scratch` (likewise the other two) |
 | `DATASET_DIR` | dataset root for configs | hydra/dataset errors about `data/<name>` not existing |
 | `SINGULARITYENV_LD_PRELOAD` | jemalloc in the container | dataloader RSS creeps up over hours → job OOM-killed |
