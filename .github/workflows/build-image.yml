@@ -36,7 +36,7 @@ env:
     ffmpeg -hide_banner -loglevel error -i /opt/ffmpeg/share/probe-h264.mp4 -pix_fmt rgb24 -f rawvideo -y /tmp/probe.raw
     test "$(stat -c %s /tmp/probe.raw)" -eq $((8 * 64 * 64 * 3))
     ls /usr/lib/x86_64-linux-gnu/libjemalloc.so.2 /usr/lib/x86_64-linux-gnu/libOSMesa.so.8 /usr/lib/x86_64-linux-gnu/libEGL.so.1
-    test -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json   # glvnd finds the driver's EGL under Apptainer --nv
+    test -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json   # glvnd finds the driver's EGL; --nv does not provide it
     # the FFmpeg prefix holds FFmpeg's own libraries and nothing else, so no GL or VA
     # library can shadow the driver's; a missing prefix fails the ls and the check
     extra="$(ls /opt/ffmpeg/lib | { grep -vE '^(lib(av(codec|device|filter|format|util)|sw(resample|scale))\.so(\.[0-9]+)*|pkgconfig)$'; test $? -le 1; })"

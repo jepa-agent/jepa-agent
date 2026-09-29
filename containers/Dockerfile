@@ -66,15 +66,17 @@ COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
 # A 1.8 KB H.264 clip (8 frames, 64x64, from the test suite's encoder) for the checks.
 COPY fixtures/probe-h264.mp4 /opt/ffmpeg/share/probe-h264.mp4
 
-# Appended, not prepended: /opt/ffmpeg/lib holds only the libav* and libsw* libraries, and
-# torch's bundled CUDA libraries resolve through their own rpaths. Apptainer
-# imports these ENV values when it derives the SIF. Set before the check below,
-# which needs them to run the binary and resolve its libraries.
+# The FFmpeg prefix is appended: it holds only the libav* and libsw* libraries, and
+# torch's bundled CUDA libraries resolve through their own rpaths. The system library
+# directory is prepended, see the glvnd note below. Apptainer imports these ENV values
+# when it derives the SIF. Set before the check below, which needs them to run the
+# binary and resolve its libraries.
 # Apptainer's --nv binds the node's glvnd front ends (libEGL.so.1, libGLdispatch.so.0)
 # into /.singularity.d/libs next to the driver libraries, built against the node's
 # glibc, which may be newer than the image's; the image's own front ends must win, so
 # the system library directory leads LD_LIBRARY_PATH. glvnd then finds the driver's EGL
-# through this vendor file, which --nv does not provide (the NVIDIA container toolkit does).
+# through this vendor file, which --nv does not provide; under Docker the NVIDIA container
+# toolkit mounts its own copy over it.
 RUN mkdir -p /usr/share/glvnd/egl_vendor.d \
  && printf '{"file_format_version":"1.0.0","ICD":{"library_path":"libEGL_nvidia.so.0"}}\n' \
       > /usr/share/glvnd/egl_vendor.d/10_nvidia.json

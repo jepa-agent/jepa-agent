@@ -18,7 +18,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
   `docs/cluster.md` and `scripts/torch/env.example.sh` say how. jemalloc ships in
   the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`, which `env.sh`
-  preloads, so no per-user library is needed.
+  preloads, so no per-user library is needed. Under Apptainer `--nv` the image's
+  own glvnd front ends lead `LD_LIBRARY_PATH` and the bundled NVIDIA EGL vendor
+  file lets glvnd reach the driver's `libEGL_nvidia`, so `MUJOCO_GL=egl` renders
+  on the GPU inside the image.
 
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
