@@ -78,6 +78,9 @@ def test_checksums_round_trip_and_detect_changes(tmp_path):
 
     (tmp_path / "README.md").write_text("a card added after upload is not an error")
     assert verify_checksums(tmp_path) == []
+    (tmp_path / "extra.bin").write_bytes(b"not in the list")
+    assert verify_checksums(tmp_path) == ["unlisted: extra.bin"]
+    (tmp_path / "extra.bin").unlink()
 
     (tmp_path / "states" / "a.bin").write_bytes(b"\x01" * 3000)
     assert verify_checksums(tmp_path) == ["altered: states/a.bin"]

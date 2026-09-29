@@ -159,10 +159,10 @@ def read_checksums(root: Path) -> dict[str, str]:
 
 
 def verify_checksums(root: Path) -> list[str]:
-    """Problems with the files ``checksums.sha256`` lists under ``root``: an empty
-    list, missing or altered files, as messages. Empty means every listed file
-    matches. Files the list does not mention (the dataset card, cache entries,
-    the fetch record) are not errors."""
+    """Problems with the collection under ``root`` against its ``checksums.sha256``:
+    an empty list, missing, altered or unlisted files, as messages. Empty means every
+    listed file matches and nothing else is there. The dataset card, the fetch record
+    and hidden entries (cache directories) are not listed and not errors."""
     root = Path(root)
     entries = read_checksums(root)
     if not entries:
@@ -182,6 +182,12 @@ def verify_checksums(root: Path) -> list[str]:
             problems.append(f"missing: {rel}")
         elif sha256_file(path) != digest:
             problems.append(f"altered: {rel}")
+    for p in sorted(root.rglob("*")):
+        rel_path = p.relative_to(root)
+        hidden = any(part.startswith(".") for part in rel_path.parts)
+        skip = hidden or rel_path in (Path(CHECKSUMS), Path(CARD), Path(FETCH_RECORD))
+        if p.is_file() and not skip and rel_path.as_posix() not in entries:
+            problems.append(f"unlisted: {rel_path.as_posix()}")
     return problems
 
 
