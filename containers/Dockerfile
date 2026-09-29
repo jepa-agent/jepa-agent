@@ -92,7 +92,7 @@ RUN test -e /opt/ffmpeg/lib/libavcodec.so.61 \
  && all="$(ldd /opt/ffmpeg/lib/lib*.so.[0-9]*)" \
  && test -n "$all" \
  && deps="$(printf '%s\n' "$all" | grep '=>' \
-      | { grep -vE '=> /lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt|gcc_s)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/'; test $? -le 1; })" \
+      | { grep -vE '=> /(usr/)?lib/x86_64-linux-gnu/lib(c|m|pthread|dl|rt|gcc_s)\.so\.[0-9]+ |=> /opt/ffmpeg/lib/'; test $? -le 1; })" \
  && { test -z "$deps" || { echo "unexpected FFmpeg dependencies:"; echo "$deps"; exit 1; }; } \
  && ffmpeg -version | sed -n 1p \
  && ffmpeg -hide_banner -loglevel error -i /opt/ffmpeg/share/probe-h264.mp4 -pix_fmt rgb24 -f rawvideo -y /tmp/probe.raw \
