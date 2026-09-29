@@ -184,6 +184,9 @@ def verify_checksums(root: Path) -> list[str]:
             problems.append(f"altered: {rel}")
     for p in sorted(root.rglob("*")):
         rel_path = p.relative_to(root)
+        if p.is_symlink() and p.is_dir():  # a door out of the collection no list covers
+            problems.append(f"symlinked directory: {rel_path.as_posix()}")
+            continue
         hidden = any(part.startswith(".") for part in rel_path.parts)
         skip = hidden or rel_path in (Path(CHECKSUMS), Path(CARD), Path(FETCH_RECORD))
         if p.is_file() and not skip and rel_path.as_posix() not in entries:

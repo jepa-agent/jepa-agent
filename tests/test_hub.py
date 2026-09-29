@@ -203,6 +203,10 @@ def test_the_writer_refuses_a_symlinked_directory(tmp_path):
     (tmp_path / "frames").symlink_to(tmp_path / "shared", target_is_directory=True)
     with pytest.raises(ValueError, match="symlinked directory"):
         write_checksums(tmp_path)
+    (tmp_path / "frames").unlink()
+    write_checksums(tmp_path)
+    (tmp_path / "frames").symlink_to(tmp_path / "shared", target_is_directory=True)
+    assert verify_checksums(tmp_path) == ["symlinked directory: frames"]
 
 
 def test_the_root_card_is_not_listed_but_a_nested_readme_is(tmp_path):
