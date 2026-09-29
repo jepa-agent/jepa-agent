@@ -50,6 +50,14 @@ into a SIF, under Apptainer, and publishes it as
 `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>`; pull requests
 build and check only.
 
+Under Apptainer, `--nv` binds the node's glvnd front ends (`libEGL.so.1`,
+`libGLdispatch.so.0`) into the container beside the driver libraries. On the
+NYU cluster they are built against a newer glibc than the image's, so the image
+puts its own system library directory first on `LD_LIBRARY_PATH` and carries the
+NVIDIA EGL vendor file (`/usr/share/glvnd/egl_vendor.d/10_nvidia.json`) that lets
+glvnd reach the driver's `libEGL_nvidia`, which `--nv` does bind. With that,
+`MUJOCO_GL=egl` renders on the GPU inside the image (verified on an L40S node).
+
 | tag | base | use when |
 | --- | --- | --- |
 | `cuda13.0` (default) | `nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 13 (R580+): what the locked torch build needs |

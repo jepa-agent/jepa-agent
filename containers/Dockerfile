@@ -70,8 +70,16 @@ COPY fixtures/probe-h264.mp4 /opt/ffmpeg/share/probe-h264.mp4
 # torch's bundled CUDA libraries resolve through their own rpaths. Apptainer
 # imports these ENV values when it derives the SIF. Set before the check below,
 # which needs them to run the binary and resolve its libraries.
+# Apptainer's --nv binds the node's glvnd front ends (libEGL.so.1, libGLdispatch.so.0)
+# into /.singularity.d/libs next to the driver libraries, built against the node's
+# glibc, which may be newer than the image's; the image's own front ends must win, so
+# the system library directory leads LD_LIBRARY_PATH. glvnd then finds the driver's EGL
+# through this vendor file, which --nv does not provide (the NVIDIA container toolkit does).
+RUN mkdir -p /usr/share/glvnd/egl_vendor.d \
+ && printf '{"file_format_version":"1.0.0","ICD":{"library_path":"libEGL_nvidia.so.0"}}\n' \
+      > /usr/share/glvnd/egl_vendor.d/10_nvidia.json
 ENV PATH=/opt/ffmpeg/bin:${PATH} \
-    LD_LIBRARY_PATH=${LD_LIBRARY_PATH:+${LD_LIBRARY_PATH}:}/opt/ffmpeg/lib
+    LD_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}:/opt/ffmpeg/lib
 
 # Every FFmpeg library depends on nothing outside glibc, libgcc_s and the prefix itself: no
 # GL, no VA-API, no zlib (so PNG codecs and compressed MOV atoms are out; the
