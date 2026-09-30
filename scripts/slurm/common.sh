@@ -65,28 +65,32 @@ check_stamp() {
 }
 container_env() {
   mkdir -p "$APPTAINER_HOME" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR"
-  local name path source checkout bind existing
-  local -a binds entries
+  local name path source checkout bind dest
+  local -a binds entries dests
   checkout=$(realpath "$PWD")
-  binds=()
+  binds=() dests=()
   IFS=, read -r -a entries <<< "${APPTAINER_BIND:-}"
   for name in UV_PYTHON_INSTALL_DIR SIF_DIR "${STORAGE_VARS[@]}" PWD; do
     path=${!name:-}
     [[ -n $path ]] || continue
-    [[ -d $path ]] || mkdir -p "$path" 2>/dev/null || continue
+    [[ -d $path ]] || mkdir -p "$path" 2>/dev/null || fail "cannot create $name=$path"
     source=$(realpath "$path")
+    # A path inside the checkout is already visible through the checkout's bind.
     if [[ $name != PWD ]]; then
-      case "$source" in "$checkout"|"$checkout"/*) continue;; esac
+      case "$path" in "$PWD"|"$PWD"/*|"$checkout"|"$checkout"/*) continue;; esac
     fi
     # The job uses the configured path; bind the resolved directory there.
     if [[ $source = "$path" ]]; then entries+=("$path"); else entries+=("$source:$path"); fi
   done
+  # One bind per container destination; the first (the user's APPTAINER_BIND) wins.
   for bind in "${entries[@]}"; do
     [[ -n $bind ]] || continue
-    for existing in "${binds[@]}"; do
-      [[ $existing != "$bind" ]] || continue 2
+    dest=${bind#*:}; dest=${dest%%:*}
+    [[ $bind = *:* ]] || dest=$bind
+    for existing in "${dests[@]}"; do
+      [[ $existing != "$dest" ]] || continue 2
     done
-    binds+=("$bind")
+    binds+=("$bind") dests+=("$dest")
   done
   APPTAINER_BIND=$(IFS=,; printf '%s' "${binds[*]}")
   export APPTAINER_BIND

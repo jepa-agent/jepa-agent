@@ -403,23 +403,20 @@ def test_prep_does_not_inherit_the_gpu_partition(cluster):
     assert len(calls) == 2 and partitions == ["-", "gpu"]
 
 
-def test_symlinked_storage_binds_at_its_configured_path(cluster):
+def run_job(cluster, **extra):
+    """Run run.sbatch with a fake apptainer that records APPTAINER_BIND."""
     checkout, env, image = cluster
-    real = checkout.parent / "real-datasets"
-    real.mkdir()
-    link = checkout.parent / "datasets"
-    link.symlink_to(real, target_is_directory=True)
     (checkout / ".venv/bin").mkdir(exist_ok=True)
     (checkout / ".venv/bin/python").touch(mode=0o755)
     expected = stamp(checkout)
     (checkout / ".venv/.jepa-sync-stamp").write_text(expected + "\n")
     env.update(
-        DATASET_DIR=str(link),
         SIF=str(image),
         SLURM_SUBMIT_DIR=str(checkout),
         SLURM_JOB_ID="1",
         JEPA_EXPECTED_STAMP=expected,
         RUNTIME_LOG=str(checkout / "runtime.log"),
+        **extra,
     )
     fake = Path(env["SBATCH_LOG"]).parent / "bin/apptainer"
     fake.write_text('#!/bin/bash\nprintf \'%s\\n\' "$APPTAINER_BIND" >> "$RUNTIME_LOG"\n')
@@ -431,9 +428,37 @@ def test_symlinked_storage_binds_at_its_configured_path(cluster):
         text=True,
         capture_output=True,
     )
+    log = checkout / "runtime.log"
+    return result, log.read_text().strip().split(",") if log.exists() else []
+
+
+def test_symlinked_storage_binds_at_its_configured_path(cluster):
+    checkout = cluster[0]
+    real = checkout.parent / "real-datasets"
+    real.mkdir()
+    link = checkout.parent / "datasets"
+    link.symlink_to(real, target_is_directory=True)
+    result, binds = run_job(cluster, DATASET_DIR=str(link))
     assert result.returncode == 0, result.stderr
-    binds = (checkout / "runtime.log").read_text().strip().split(",")
     assert f"{real.resolve()}:{link}" in binds
+
+
+def test_an_uncreatable_storage_path_fails_the_job(cluster):
+    checkout = cluster[0]
+    blocker = checkout.parent / "a-file"
+    blocker.write_text("")
+    result, binds = run_job(cluster, DATASET_DIR=str(blocker / "datasets"))
+    assert result.returncode != 0 and "cannot create DATASET_DIR" in result.stderr
+    assert not binds
+
+
+def test_a_user_bind_keeps_its_destination(cluster):
+    checkout = cluster[0]
+    data = checkout.parent / "data"
+    data.mkdir()
+    result, binds = run_job(cluster, DATASET_DIR=str(data), APPTAINER_BIND=f"/elsewhere:{data}")
+    assert result.returncode == 0, result.stderr
+    assert f"/elsewhere:{data}" in binds and str(data) not in binds
 
 
 @pytest.mark.parametrize("script", ["run.sbatch", "prep.sbatch"])

@@ -23,7 +23,7 @@ In `env.sh`, set at least:
 - `SBATCH_ACCOUNT`: your Slurm account, if the cluster requires one.
 - `SBATCH_PARTITION`: your GPU partition.
 - `JEPA_PREP_SBATCH_ARGS`: the CPU partition for prep jobs, e.g.
-  `--partition=cpu_short --time=00:30:00`.
+  `--partition=cpu_short`.
 - `SIF_DIR`: where images live. A lab can share one directory; on the NYU
   cluster use the lab's (ask in the lab channel).
 - `DATASET_DIR`: the dataset root the configs read.
@@ -103,7 +103,8 @@ newer glibc than the image has.
 
 ## Nothing on $HOME
 
-Home directories on clusters are small (50 GB and 30k files on the NYU cluster), and a full home breaks logins. The checkout, venv, images, logs, caches and the container's home
+Cluster home directories are small (50 GB and 30k files at NYU), and a full
+home breaks logins. The checkout, venv, images, logs, caches and the container's home
 all live on scratch. `env.sh` sets one variable per tool:
 
 | variable | holds |
@@ -117,11 +118,16 @@ all live on scratch. `env.sh` sets one variable per tool:
 | `APPTAINER_HOME` | the container's home (`--home`) |
 | `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | W&B runs, artifacts, settings |
 
-`submit` refuses a checkout or any of these paths under `$HOME`. Keep
-credentials in `env.sh` as `WANDB_API_KEY` and `HF_TOKEN`, never
-`wandb login` or `hf auth login`, which write under `$HOME`. Leave
-`APPTAINER_TMPDIR` unset and `TMPDIR` off scratch: unpacking an image on NFSv4
-scratch fails. On the NYU cluster, scratch deletes files unused for 60 days; caches refill, and anything that must last belongs in the project space or on the Hub.
+`submit` refuses a checkout or any of these paths under `$HOME`.
+
+Keep credentials in `env.sh` as `WANDB_API_KEY` and `HF_TOKEN`, never
+`wandb login` or `hf auth login`, which write under `$HOME`.
+
+Leave `APPTAINER_TMPDIR` unset and `TMPDIR` off scratch: unpacking an image on
+NFSv4 scratch fails.
+
+On the NYU cluster, scratch deletes files unused for 60 days. Caches refill;
+anything that must last belongs in the project space or on the Hub.
 
 ## Troubleshooting
 
