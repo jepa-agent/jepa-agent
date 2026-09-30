@@ -4,7 +4,7 @@ set -euo pipefail
 rows=("")
 for token in "$@"; do
   values=()
-  if [[ $token =~ ^\+?\+?[A-Za-z_][A-Za-z0-9_./]*= ]]; then
+  if [[ $token =~ ^(\+\+?|~)?[A-Za-z_][A-Za-z0-9_@/.-]*= ]]; then
     key=${token%%=*}=
     value=${token#*=}
     part='' quote='' depth=0 escaped=0

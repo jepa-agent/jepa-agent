@@ -37,6 +37,11 @@ check_env() {
     [[ -n ${!name:-} ]] || fail "source env.sh: set $name on scratch"
     outside_home "${!name}"
   done
+  for name in UV_CACHE_DIR HF_HOME TORCH_HOME TRITON_CACHE_DIR TORCHINDUCTOR_CACHE_DIR \
+    CUDA_CACHE_PATH XDG_CACHE_HOME MPLCONFIGDIR WANDB_DIR WANDB_CACHE_DIR \
+    WANDB_CONFIG_DIR WANDB_DATA_DIR DATASET_DIR; do
+    [[ -z ${!name:-} ]] || outside_home "${!name}"
+  done
   [[ -f uv.lock && -f pyproject.toml ]] || fail "run from the checkout root"
   export JEPA_SYNC_ARGS=${JEPA_SYNC_ARGS-'--all-extras --no-extra envs-rope'}
 }
@@ -46,17 +51,42 @@ stamp() {
   {
     sha256sum < uv.lock
     sha256sum < pyproject.toml
+    if [[ -f .python-version ]]; then sha256sum < .python-version; fi
     printf '%s\0' --frozen "${args[@]}"
   } | sha256sum | cut -d ' ' -f 1
 }
 check_stamp() {
   [[ $(stamp) = "${JEPA_EXPECTED_STAMP:?submit this job with scripts/slurm/submit}" &&
-     -f .venv/.jepa-sync-stamp &&
+     -x .venv/bin/python && -f .venv/.jepa-sync-stamp &&
      $(cat .venv/.jepa-sync-stamp) = "$JEPA_EXPECTED_STAMP" ]] ||
     fail "venv stamp changed or missing; resubmit with scripts/slurm/submit"
 }
 container_env() {
   mkdir -p "$APPTAINER_HOME" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR"
+  local name path checkout bind existing
+  local -a binds entries
+  checkout=$(realpath "$PWD")
+  binds=()
+  IFS=, read -r -a entries <<< "${APPTAINER_BIND:-}"
+  for name in UV_PYTHON_INSTALL_DIR UV_CACHE_DIR DATASET_DIR CACHE_ROOT SIF_DIR WANDB_DIR PWD; do
+    path=${!name:-}
+    [[ -n $path ]] || continue
+    [[ -d $path ]] || mkdir -p "$path" 2>/dev/null || continue
+    path=$(realpath "$path")
+    if [[ $name != PWD ]]; then
+      case "$path" in "$checkout"|"$checkout"/*) continue;; esac
+    fi
+    entries+=("$path")
+  done
+  for bind in "${entries[@]}"; do
+    [[ -n $bind ]] || continue
+    for existing in "${binds[@]}"; do
+      [[ $existing != "$bind" ]] || continue 2
+    done
+    binds+=("$bind")
+  done
+  APPTAINER_BIND=$(IFS=,; printf '%s' "${binds[*]}")
+  export APPTAINER_BIND
   export APPTAINERENV_PREPEND_PATH="$PWD/.venv/bin"
   export APPTAINERENV_VIRTUAL_ENV="$PWD/.venv"
 }

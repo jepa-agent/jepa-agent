@@ -44,9 +44,10 @@ Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatica
 Clone under `/scratch/$USER`, then:
 
 ```bash
-cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once; edit the account and paths
+cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once
+$EDITOR env.sh
 source env.sh
-scripts/slurm/submit -p <gpu partition> --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
+scripts/slurm/submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 ```
 
 `submit` pulls the image and builds the `.venv` in a short CPU job when they are

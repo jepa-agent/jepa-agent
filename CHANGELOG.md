@@ -8,14 +8,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
-- **One command for cluster jobs**: `scripts/slurm/submit [sbatch options] -- python ...`
-  runs a job, a `--sweep` (Hydra comma lists expanded into one array) or a
-  `--commands` file. When the venv or the image pinned in `containers/IMAGE` is
-  missing or stale, it first submits a CPU job that pulls the image and runs
-  `uv sync`, so nothing is built by hand or on the login node. `python` in a job
-  is the checkout's `.venv`. The launchers move from `scripts/torch/` to
-  `scripts/slurm/` and work on any Slurm cluster with Apptainer; the image gains
-  uv 0.12.21.
+- **`scripts/slurm/submit`** runs a job, a `--sweep` or a `--commands` file; when the venv or the image pinned in `containers/IMAGE` is stale, a CPU prep job pulls the image and runs `uv sync` first, so nothing is built by hand or on the login node. The launchers move from `scripts/torch/` to `scripts/slurm/`; the image gains uv 0.12.21.
 
 - **Collections from the Hub**: every dataset config's `data_path` also
   accepts `hf://<org>/<name>@<revision>`, resolved through

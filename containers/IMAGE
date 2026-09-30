@@ -1,2 +1,2 @@
-# cuda13.0; follow-up after publication pins the image containing uv.
+# cuda13.0. Bump to the published image that contains uv (see docs/cluster.md).
 ghcr.io/agentic-learning-ai-lab/jepa-agent-base@sha256:8f4b7a5c2887c5a8276a97a521d0783bc4f011a1b52d9188e09c2ff55f9e7e2e

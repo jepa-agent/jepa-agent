@@ -10,7 +10,7 @@ and, derived into a SIF, under Apptainer, and publishes it as
 publishes: a pull request, or a manual dispatch from any other branch, builds
 and checks without pushing tags; what is pushed is the image the checks ran on.
 
-Cluster jobs get the image through `scripts/slurm/submit`, which pulls the pinned digest in `containers/IMAGE`.
+For cluster jobs, `scripts/slurm/submit` pulls the image pinned in `containers/IMAGE`.
 
 The image is public; no login is needed to pull it.
 
@@ -22,7 +22,7 @@ apptainer pull jepa-agent-base_cuda13.0.sif \
 docker pull ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
 ```
 
-To reproduce a run, pull by the digest the publish job prints
+To reproduce a run, pull the digest the publish job prints
 (`...jepa-agent-base@sha256:<digest>`); tags are overwritten on rebuild. The
 image has no Python environment; jobs run a checkout's `.venv` inside it.
 `docs/cluster.md` ("The image") covers the variants and the driver requirement.

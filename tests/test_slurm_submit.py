@@ -17,7 +17,8 @@ DEFAULT_ARGS = ["--all-extras", "--no-extra", "envs-rope"]
 def stamp(checkout, args=DEFAULT_ARGS):
     data = b"".join(
         hashlib.sha256((checkout / name).read_bytes()).hexdigest().encode() + b"  -\n"
-        for name in ("uv.lock", "pyproject.toml")
+        for name in ("uv.lock", "pyproject.toml", ".python-version")
+        if (checkout / name).exists()
     )
     data += b"".join(arg.encode() + b"\0" for arg in ["--frozen", *args])
     return hashlib.sha256(data).hexdigest()
@@ -32,7 +33,10 @@ def cluster(tmp_path):
     shutil.copy(ROOT / "containers/IMAGE", checkout / "containers/IMAGE")
     (checkout / "uv.lock").write_text("lock\n")
     (checkout / "pyproject.toml").write_text("project\n")
-    (checkout / ".venv").mkdir()
+    (checkout / ".venv/bin").mkdir(parents=True)
+    python = checkout / ".venv/bin/python"
+    python.write_text("#!/bin/bash\nexit 0\n")
+    python.chmod(0o755)
     (checkout / ".venv/.jepa-sync-stamp").write_text(stamp(checkout) + "\n")
     env = os.environ.copy()
     for name in list(env):
@@ -90,7 +94,9 @@ def submit(cluster, *args, ok=True):
     return result, calls
 
 
-@pytest.mark.parametrize("stale", [None, "venv", "image", "lock", "args"])
+@pytest.mark.parametrize(
+    "stale", [None, "venv", "image", "lock", "args", "python-version", "interpreter"]
+)
 @pytest.mark.parametrize("dry", [False, True])
 def test_prep_and_dry_run(cluster, stale, dry):
     checkout, env, image = cluster
@@ -100,6 +106,10 @@ def test_prep_and_dry_run(cluster, stale, dry):
         image.unlink()
     elif stale == "lock":
         (checkout / "uv.lock").write_text("changed\n")
+    elif stale == "python-version":
+        (checkout / ".python-version").write_text("3.12\n")
+    elif stale == "interpreter":
+        (checkout / ".venv/bin/python").chmod(0o644)
     elif stale == "args":
         env["JEPA_SYNC_ARGS"] = "--extra train"
     env["JEPA_PREP_SBATCH_ARGS"] = "--account=lab --partition=cpu --time=00:45:00"
@@ -189,7 +199,9 @@ def test_commands(cluster):
     assert "--array=0-1%16" in calls[0]
 
 
-@pytest.mark.parametrize("location", ["checkout", "APPTAINER_HOME", "SIF_DIR", "symlink"])
+@pytest.mark.parametrize(
+    "location", ["checkout", "APPTAINER_HOME", "SIF_DIR", "HF_HOME", "symlink"]
+)
 def test_home_refusal(cluster, location):
     checkout, env, _ = cluster
     if location == "checkout":
@@ -319,3 +331,130 @@ def test_existing_dependency_is_preserved(cluster):
     (checkout / ".venv/.jepa-sync-stamp").unlink()
     _, calls = submit(cluster, "--dependency=afterok:42", "--", "true")
     assert "--dependency=afterok:12345,afterok:42" in calls[-1]
+
+
+@pytest.mark.parametrize("output", ["logs/%j/run.out", "logs/%x/run.out"])
+def test_output_directory_patterns(cluster, output):
+    result, calls = submit(cluster, "--output", output, "--", "true", ok=False)
+    assert "put %-patterns in the file name, not the directory" in result.stderr
+    assert not calls
+
+
+def test_prep_log_directory(cluster):
+    checkout, _, image = cluster
+    image.unlink()
+    _, calls = submit(cluster, "--output=custom/%j.out", "--", "true")
+    assert f"--output={checkout}/outputs/slurm/prep-%j.out" in calls[0]
+    assert (checkout / "outputs/slurm").is_dir()
+    assert "--output=custom/%j.out" in calls[1]
+
+
+@pytest.mark.parametrize("prefix", ["", "+", "++", "~"])
+def test_hydra_group_sweep(cluster, prefix):
+    checkout, _, _ = cluster
+    key = prefix + "model/regularizer@model.regularizers.vicreg"
+    submit(cluster, "--sweep", "--", "python", "train.py", f"{key}=vicreg,sigreg", "a-b=1,2")
+    commands = next((checkout / "outputs/slurm").glob("commands.*")).read_text().splitlines()
+    assert [shlex.split(line)[2:] for line in commands] == [
+        [f"{key}={value}", f"a-b={number}"] for value in ("vicreg", "sigreg") for number in (1, 2)
+    ]
+
+
+def test_other_registry_image(cluster):
+    checkout, env, _ = cluster
+    digest = "A1" * 32
+    (checkout / "containers/IMAGE").write_text(
+        f"registry.example:5000/team/other@sha256:{digest}\n"
+    )
+    image = Path(env["SIF_DIR"]) / f"other@sha256-{digest}.sif"
+    image.touch()
+    _, calls = submit(cluster, "--", "true")
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("script", ["run.sbatch", "prep.sbatch"])
+@pytest.mark.parametrize("state", ["fresh", "missing", "nonexecutable", "version-changed"])
+def test_runtime_binds_and_freshness(cluster, script, state):
+    checkout, env, image = cluster
+    (checkout / ".python-version").write_text("3.12\n")
+    expected = stamp(checkout)
+    (checkout / ".venv/.jepa-sync-stamp").write_text(expected + "\n")
+    python = checkout / ".venv/bin/python"
+    if state == "missing":
+        python.unlink()
+    elif state == "nonexecutable":
+        python.chmod(0o644)
+    elif state == "version-changed":
+        (checkout / ".python-version").write_text("3.13\n")
+    storage = checkout.parent / "storage"
+    storage.mkdir()
+    env.update(
+        UV_CACHE_DIR=str(storage / "uv"),
+        DATASET_DIR=str(storage / "datasets"),
+        CACHE_ROOT=str(storage),
+        WANDB_DIR=str(checkout / "wandb"),
+        APPTAINER_BIND=f"{storage},{storage}",
+        SIF=str(image),
+        SLURM_SUBMIT_DIR=str(checkout),
+        SLURM_JOB_ID="12345",
+        JEPA_EXPECTED_STAMP=expected,
+        JEPA_IMAGE="registry.example/team/base@sha256:" + "a" * 64,
+        RUNTIME_LOG=str(checkout / "runtime.jsonl"),
+    )
+    fake = Path(env["SBATCH_LOG"]).parent / "bin/apptainer"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import json, os, sys\n"
+        "with open(os.environ['RUNTIME_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps([sys.argv[1:], os.environ['APPTAINER_BIND']]) + '\\n')\n"
+    )
+    fake.chmod(0o755)
+    result = subprocess.run(
+        ["bash", f"scripts/slurm/{script}"],
+        cwd=checkout,
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+    rejected = state == "version-changed" or (script == "run.sbatch" and state != "fresh")
+    assert (result.returncode != 0) == rejected, result.stderr
+    log = Path(env["RUNTIME_LOG"])
+    if rejected:
+        assert not log.exists()
+        return
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    expected_binds = {
+        str(Path(env[name]).resolve())
+        for name in (
+            "UV_CACHE_DIR",
+            "UV_PYTHON_INSTALL_DIR",
+            "DATASET_DIR",
+            "CACHE_ROOT",
+            "SIF_DIR",
+        )
+    } | {str(checkout.resolve())}
+    for _, binds in calls:
+        assert set(binds.split(",")) == expected_binds
+        assert len(binds.split(",")) == len(expected_binds)
+    if script == "prep.sbatch":
+        assert any("sync" in args for args, _ in calls) == (state != "fresh")
+
+
+def test_example_slurm_defaults():
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "source scripts/slurm/env.example.sh; "
+            'printf "%s\\n" "$SBATCH_PARTITION" "$JEPA_PREP_SBATCH_ARGS"',
+        ],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert result.stdout.splitlines() == [
+        "GPU_PARTITION",
+        "--partition=CPU_PARTITION --time=00:30:00",
+    ]
+    assert "# export SBATCH_ACCOUNT=ACCOUNT" in (ROOT / "scripts/slurm/env.example.sh").read_text()

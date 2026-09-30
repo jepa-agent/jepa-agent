@@ -42,7 +42,7 @@ fi
   [[ $(stamp) = "$JEPA_EXPECTED_STAMP" ]] || fail "lock/config changed since submission; resubmit"
   apptainer exec --home "$APPTAINER_HOME" "$SIF" /usr/local/bin/uv --version ||
     fail "image has no working uv at /usr/local/bin/uv; select an image with uv (no host fallback)"
-  if [[ ! -f .venv/.jepa-sync-stamp || $(cat .venv/.jepa-sync-stamp) != "$JEPA_EXPECTED_STAMP" ]]; then
+  if [[ ! -x .venv/bin/python || ! -f .venv/.jepa-sync-stamp || $(cat .venv/.jepa-sync-stamp) != "$JEPA_EXPECTED_STAMP" ]]; then
     read -r -a sync_args <<< "$JEPA_SYNC_ARGS"
     rm -f .venv/.jepa-sync-stamp
     export APPTAINERENV_UV_PROJECT_ENVIRONMENT="$PWD/.venv"

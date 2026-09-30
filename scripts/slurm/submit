@@ -36,10 +36,12 @@ export JEPA_EXPECTED_STAMP
 JEPA_EXPECTED_STAMP=$(stamp)
 export JEPA_IMAGE
 JEPA_IMAGE=$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' containers/IMAGE)
-[[ $JEPA_IMAGE =~ ^ghcr.io/agentic-learning-ai-lab/jepa-agent-base@sha256:[a-f0-9]{64}$ ]] ||
+[[ $JEPA_IMAGE =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*/[A-Za-z0-9_./-]+@sha256:[a-fA-F0-9]{64}$ ]] ||
   fail "invalid containers/IMAGE"
 [[ -z ${SIF:-} || -f $SIF ]] || fail "SIF override does not exist: $SIF"
-export SIF=${SIF:-"$SIF_DIR/jepa-agent-base@sha256-${JEPA_IMAGE##*:}.sif"}
+image_name=${JEPA_IMAGE%@sha256:*}
+image_name=${image_name##*/}
+export SIF=${SIF:-"$SIF_DIR/$image_name@sha256-${JEPA_IMAGE##*:}.sif"}
 outside_home "$SIF"
 array=0
 [[ $sweep = 1 || -n $commands ]] && array=1
@@ -49,6 +51,7 @@ if [[ -z $output ]]; then
 fi
 outdir=$(dirname "$output")
 [[ $outdir = /* ]] || outdir="$PWD/$outdir"
+[[ $outdir != *%* ]] || fail "put %-patterns in the file name, not the directory"
 outside_home "$outdir"
 mkdir -p "$outdir"
 script=scripts/slurm/run.sbatch
@@ -71,7 +74,7 @@ if ((array)); then
 fi
 print_submission() { printf 'sbatch'; printf ' %q' "$@"; printf '\n'; }
 stale=0
-[[ -f $SIF && -f .venv/.jepa-sync-stamp &&
+[[ -f $SIF && -x .venv/bin/python && -f .venv/.jepa-sync-stamp &&
    $(cat .venv/.jepa-sync-stamp) = "$JEPA_EXPECTED_STAMP" ]] || stale=1
 if ((stale)); then
   # A separate dependency option would override the user's. Combine with AND.
@@ -90,7 +93,9 @@ if ((stale)); then
   done
   # Whitespace-separated sbatch arguments, without shell evaluation.
   read -r -a prep_opts <<< "${JEPA_PREP_SBATCH_ARGS:-}"
-  prep=(--parsable --time=00:30:00 "--output=$outdir/prep-%j.out" "${prep_opts[@]}" scripts/slurm/prep.sbatch)
+  outside_home "$PWD/outputs/slurm"
+  mkdir -p "$PWD/outputs/slurm"
+  prep=(--parsable --time=00:30:00 "--output=$PWD/outputs/slurm/prep-%j.out" "${prep_opts[@]}" scripts/slurm/prep.sbatch)
   print_submission "${prep[@]}"
   if ((dry)); then
     prep_id=PREP_JOB_ID

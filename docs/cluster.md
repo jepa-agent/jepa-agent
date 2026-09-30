@@ -1,8 +1,7 @@
 # Running on a cluster
 
 Jobs run the checkout's `.venv` inside the lab's container image, submitted with
-one command, `scripts/slurm/submit`. It needs Slurm and Apptainer on the
-cluster and Bash, `flock` and `sha256sum` on the login node; no Python or uv.
+one command, `scripts/slurm/submit`. `submit` needs Bash, `realpath` and `sha256sum` on the login node; compute nodes need Apptainer and `flock`. It needs no Python or uv.
 You never build the venv or pull the image yourself: when either is missing or
 out of date, `submit` does it in a short CPU job before yours starts.
 
@@ -19,6 +18,7 @@ $EDITOR env.sh
 In `env.sh`, set at least:
 
 - `SBATCH_ACCOUNT`: your Slurm account, if the cluster requires one.
+- `SBATCH_PARTITION`: your GPU partition.
 - `JEPA_PREP_SBATCH_ARGS`: the CPU partition for prep jobs, e.g.
   `--partition=cpu_short --time=00:30:00`.
 - `SIF_DIR`: where images live. A lab can share one directory; on the NYU
@@ -29,26 +29,27 @@ Everything else in the template already points at `/scratch/$USER`.
 
 ## Submitting
 
-In each new shell, `source env.sh` first. Everything before `--` is passed to
-`sbatch`.
+In each new shell, `source env.sh` first. Slurm options go before `--` and the
+command after it. `submit`'s own options are `--sweep`, `--commands FILE`,
+`--max-parallel N` and `--dry-run`.
 
 ```bash
 # one job
-scripts/slurm/submit -p <gpu partition> --gres=gpu:1 -t 4:00:00 -- \
+scripts/slurm/submit --gres=gpu:1 -t 4:00:00 -- \
     python projects/adajepa/train.py
 
 # a sweep: comma lists expand into every combination, one array task each
-scripts/slurm/submit --sweep -p <gpu partition> --gres=gpu:1 -t 2:00:00 -- \
+scripts/slurm/submit --sweep --gres=gpu:1 -t 2:00:00 -- \
     python projects/adajepa/train.py seed=0,1,2 training.batch_size=32,64
 
 # commands from a file, one per line
-scripts/slurm/submit --commands commands.txt -p <gpu partition> --gres=gpu:1
+scripts/slurm/submit --commands commands.txt --gres=gpu:1
 
 # print the sbatch calls without submitting
 scripts/slurm/submit --dry-run -- python projects/adajepa/train.py
 ```
 
-- `python`, `pytest` and other console scripts are the checkout's `.venv`.
+- `python`, `pytest` and other console scripts come from the checkout's `.venv`.
 - Logs go to `outputs/slurm/%x-%j.out` (`%x-%A_%a.out` for arrays) unless you
   pass `--output`.
 - Sweeps and command files run as one Slurm array, at most 16 tasks at a time
@@ -58,19 +59,15 @@ scripts/slurm/submit --dry-run -- python projects/adajepa/train.py
 
 ## What submit does
 
-1. On the login node, it compares a hash of `uv.lock`, `pyproject.toml` and
+1. On the login node, it compares a hash of `uv.lock`, `pyproject.toml`, `.python-version` and
    `JEPA_SYNC_ARGS` with the stamp in `.venv/`, and looks for the image pinned
    in `containers/IMAGE` under `SIF_DIR`.
-2. If either is stale, it submits a CPU prep job and makes your job depend on
-   it. The prep job pulls the image (unpacking in node-local `/tmp`, about
-   2.5 minutes) and runs `uv sync --frozen` inside the image, then writes the
-   stamp. A warm uv cache makes a re-sync take seconds.
+2. If either is stale, it submits a CPU prep job and makes your job depend on it. Prep pulls a missing image (140 s on Torch, unpacking in node-local `/tmp`) and runs `uv sync --frozen` inside the image for a stale venv.
 3. Your job checks the stamp again and runs your command in the image with
    `--nv` when it has GPUs.
 
 A running job holds a shared lock on the venv, so a prep job for the same
-checkout waits until those jobs finish before it changes the venv. To run a new
-lock while old jobs are still going, use a second checkout.
+checkout waits until those jobs finish before it changes the venv. To use a new lock while old jobs still run, work in a second checkout.
 
 `JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-rope`; the
 metaworld and rope extras pin different mujoco versions, so a checkout uses one
@@ -79,11 +76,10 @@ or the other.
 ## The image
 
 `ghcr.io/agentic-learning-ai-lab/jepa-agent-base` holds the OS layer only:
-CUDA/cuDNN, FFmpeg 7, the EGL/GL front ends, OSMesa, jemalloc and uv. Python
-packages come from the checkout's `.venv`, so a dependency change never needs a
-new image. `containers/IMAGE` pins its digest; an image update is a PR that
+CUDA/cuDNN, FFmpeg 7, the EGL/GL front ends, OSMesa, jemalloc and uv. Python dependencies live in `.venv`; only a system-library change needs a new image. `containers/IMAGE` pins its digest; an image update is a PR that
 changes that line, and the next `submit` pulls it. Set `SIF` in `env.sh` to use
 a specific image file instead.
+Until the image with uv is published and pinned, prep stops with a message saying so.
 
 | variant | use when |
 | --- | --- |
@@ -99,8 +95,7 @@ newer glibc than the image has.
 
 ## Nothing on $HOME
 
-The home directory on the NYU cluster is 50 GB and 30k files, and a full home
-breaks logins. The checkout, venv, images, logs, caches and the container's home
+Home directories on clusters are small (50 GB and 30k files on the NYU cluster), and a full home breaks logins. The checkout, venv, images, logs, caches and the container's home
 all live on scratch. `env.sh` sets one variable per tool:
 
 | variable | holds |
@@ -118,29 +113,20 @@ all live on scratch. `env.sh` sets one variable per tool:
 credentials in `env.sh` as `WANDB_API_KEY` and `HF_TOKEN`, never
 `wandb login` or `hf auth login`, which write under `$HOME`. Leave
 `APPTAINER_TMPDIR` unset and `TMPDIR` off scratch: unpacking an image on NFSv4
-scratch fails. Scratch deletes files unused for 60 days; caches refill, and
-anything that must last belongs in the project space or on the Hub.
+scratch fails. On the NYU cluster, scratch deletes files unused for 60 days; caches refill, and anything that must last belongs in the project space or on the Hub.
 
 ## Troubleshooting
 
-| message or symptom | cause |
+| message or symptom | check |
 | --- | --- |
 | `source env.sh: set <NAME> on scratch` | `env.sh` not sourced in this shell, or a variable missing |
 | `path under $HOME: ...` | the checkout or a path in `env.sh` is under `$HOME` |
-| `venv stamp changed or missing; resubmit` | `uv.lock` changed after submitting; submit again |
+| `venv stamp changed or missing; resubmit` | `uv.lock`, `pyproject.toml`, `.python-version` or `JEPA_SYNC_ARGS` changed after submitting; submit again |
+| `put %-patterns in the file name` | `--output` has a `%` pattern in its directory |
 | prep job fails on a missing `uv` | the pinned image predates uv; update `containers/IMAGE` |
 | dataloader memory grows until the job is killed | `APPTAINERENV_LD_PRELOAD` (jemalloc) removed from `env.sh` |
 | GL context errors from mujoco | `MUJOCO_GL` not `egl` on a GPU node (use `osmesa` only on CPU nodes) |
 
 ## Running on the host
 
-`scripts/slurm/host_run.sbatch` and `host_run_array.sbatch` run without the
-container, for sites that provide their own libraries. The bare host usually
-lacks FFmpeg and GL, so video decoding and rendering need them from conda-forge
-(with `env.sh` sourced, so micromamba's cache lands on scratch):
-
-```bash
-micromamba create -p <prefix>/ffmpeg-env -c conda-forge 'ffmpeg=7' jemalloc
-micromamba create -p <prefix>/osmesa-env -c conda-forge 'mesalib=21'
-export LD_LIBRARY_PATH=<prefix>/ffmpeg-env/lib:<prefix>/osmesa-env/lib
-```
+`scripts/slurm/host_run.sbatch` and `host_run_array.sbatch` run a host `.venv` without the container, for sites without Apptainer; you then provide Python, FFmpeg and GL yourself (see the scripts' headers). `submit` does not use them.

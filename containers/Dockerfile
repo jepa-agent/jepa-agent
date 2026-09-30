@@ -18,7 +18,7 @@
 # and break headless rendering. torchcodec needs only the libav* libraries;
 # encoders come from the imageio-ffmpeg wheel.
 
-# Declared before the first FROM so both stages see it (a later ARG is stage-local).
+# Declared before the first FROM so the image stage can use BASE in its FROM.
 ARG BASE=nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04
 
 FROM ubuntu:22.04 AS ffmpeg

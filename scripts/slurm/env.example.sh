@@ -10,9 +10,11 @@ export SIF_DIR=/scratch/$USER/images
 # export SIF=/path/to/custom.sif
 # A lab can share one read-only SIF_DIR; the first pull of a new image needs a writer.
 # Slurm reads these for every sbatch call, prep jobs included:
-# export SBATCH_ACCOUNT=<account>
+# replace the uppercase placeholders with your site's names
+# export SBATCH_ACCOUNT=ACCOUNT
+export SBATCH_PARTITION=GPU_PARTITION
 # CPU partition for the short prep job (pull and venv sync):
-export JEPA_PREP_SBATCH_ARGS="--time=00:30:00"   # e.g. "--partition=<cpu partition> --time=00:30:00"
+export JEPA_PREP_SBATCH_ARGS="--partition=CPU_PARTITION --time=00:30:00"
 # Whitespace-separated arguments, without shell quoting or expansion.
 export JEPA_SYNC_ARGS="--all-extras --no-extra envs-rope"
 
