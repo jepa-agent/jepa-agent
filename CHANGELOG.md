@@ -8,6 +8,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Collections from the Hub**: every dataset config's `data_path` also
+  accepts `hf://<org>/<name>@<revision>`, resolved through
+  `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it
+  resolved to is logged. `scripts/fetch_data.py fetch <name>` downloads
+  `agentic-learning-ai-lab/jepa-agent-<name>` into `$DATASET_DIR/<name>` and
+  verifies its `checksums.sha256`; `push` writes the checksums and a dataset
+  card and uploads a local collection (also `python -m jepa_agent.hub`;
+  the module imports no torch, so it works from a core install). `fetch` stages the download and verifies it before replacing an older copy, and
+  refuses a repo without checksums unless told otherwise. `huggingface-hub` is a
+  core dependency.
 - **PR message format**: CONTRIBUTING.md "The PR message" and the PR template
   fix the sections (Summary, optional Decisions, Results when an experiment,
   a config or a reported number changes, Test plan, Checklist)

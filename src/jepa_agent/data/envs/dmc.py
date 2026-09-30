@@ -12,7 +12,6 @@ Layout::
 import json
 import logging
 from collections.abc import Callable, Sequence
-from pathlib import Path
 from typing import Any
 
 import torch
@@ -20,6 +19,7 @@ from einops import rearrange
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset, get_train_val_sliced
 from jepa_agent.envs.dmc.spec import get_task_spec
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class DMControlDataset(TrajDataset):
         action_repeat: int = 2,
         env_name: str | None = None,
     ) -> None:
-        self.data_path = Path(data_path)
+        self.data_path = resolve_data_path(data_path)
         self.transform = transform
         manifest_path = self.data_path / "manifest.json"
         if not manifest_path.exists():
