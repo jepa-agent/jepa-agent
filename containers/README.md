@@ -20,11 +20,10 @@ apptainer pull jepa-agent-base_cuda13.0.sif \
 docker pull ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
 ```
 
-For a run you want to reproduce, pull by the digest the publish job prints
-(`...jepa-agent-base@sha256:<digest>`) instead of the tag, since tags move with
-each build. The image holds no Python: jobs run a jepa-agent checkout's `.venv`
-inside it. `docs/cluster.md` ("The image") covers the variants and the cluster
-setup.
+To reproduce a run, pull by the digest the publish job prints
+(`...jepa-agent-base@sha256:<digest>`); tags are overwritten on rebuild. The
+image has no Python environment; jobs run a checkout's `.venv` inside it.
+`docs/cluster.md` ("The image") covers the variants and cluster setup.
 
 `fixtures/probe-h264.mp4` is a 1.8 KB H.264 clip (8 frames, 64x64, encoded with
 the test suite's encoder) that the image's build-time check and the CI smoke

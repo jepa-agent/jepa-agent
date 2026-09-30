@@ -45,7 +45,7 @@ FROM ${BASE}
 LABEL org.opencontainers.image.title="jepa-agent-base" \
       org.opencontainers.image.source="https://github.com/agentic-learning-ai-lab/jepa-agent" \
       org.opencontainers.image.documentation="https://github.com/agentic-learning-ai-lab/jepa-agent/blob/main/containers/README.md" \
-      org.opencontainers.image.description="OS layer for jepa-agent jobs: CUDA/cuDNN, FFmpeg 7, EGL/OSMesa and jemalloc, no Python. Run a jepa-agent checkout's .venv inside it; containers/README.md in the repository says how." \
+      org.opencontainers.image.description="OS layer for jepa-agent jobs: CUDA/cuDNN, FFmpeg 7, EGL/OSMesa and jemalloc. No Python environment; jobs run a jepa-agent checkout's .venv inside it." \
       org.opencontainers.image.licenses="MIT"
 
 ENV DEBIAN_FRONTEND=noninteractive

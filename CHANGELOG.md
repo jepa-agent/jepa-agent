@@ -6,16 +6,6 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
-### Changed
-
-- **The base image is public**: `ghcr.io/agentic-learning-ai-lab/jepa-agent-base`
-  pulls without a login; `containers/README.md` gives the pull commands, and the
-  image's title and description labels say what it is and how to use it. The
-  env template and launchers use `APPTAINERENV_*` (the `SINGULARITYENV_*`
-  spelling still works but Apptainer warns on every job). `APPTAINER_TMPDIR` is
-  no longer set (remove it from an existing `env.sh`): an image pull unpacks in
-  node-local `/tmp`, because Torch's NFSv4 scratch refuses the unpack.
-
 ### Added
 
 - **Collections from the Hub**: every dataset config's `data_path` also
@@ -152,6 +142,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Public base image**: `ghcr.io/agentic-learning-ai-lab/jepa-agent-base` pulls
+  without a login; `containers/README.md` gives the commands, and the image's
+  labels describe it and link its docs. The env template and launchers use
+  `APPTAINERENV_*` (Apptainer warns on every `SINGULARITYENV_*` variable).
+  `APPTAINER_TMPDIR` is no longer set; remove it from an existing `env.sh`, since
+  pulls must unpack on node-local disk (`docs/cluster.md`).
 - **`JEPAWorldModel.rollout_from_z(z, act)`** (`models/jepa_wm.py`, design:
   `docs/design/world-model.md`): rolls out from already-encoded seed latents;
   `rollout(obs_0, act)` is now a wrapper that encodes and calls it. Planners use
