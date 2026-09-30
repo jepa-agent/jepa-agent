@@ -45,7 +45,7 @@ Clone under `/scratch/$USER`, then:
 
 ```bash
 cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once
-$EDITOR env.sh
+$EDITOR env.sh     # account, GPU and CPU partitions, image and dataset directories
 source env.sh
 scripts/slurm/submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 ```

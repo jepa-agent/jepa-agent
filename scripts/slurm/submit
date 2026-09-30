@@ -36,11 +36,12 @@ export JEPA_EXPECTED_STAMP
 JEPA_EXPECTED_STAMP=$(stamp)
 export JEPA_IMAGE
 JEPA_IMAGE=$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' containers/IMAGE)
-[[ $JEPA_IMAGE =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*/[A-Za-z0-9_./-]+@sha256:[a-fA-F0-9]{64}$ ]] ||
-  fail "invalid containers/IMAGE"
+[[ $JEPA_IMAGE =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*/[A-Za-z0-9_./-]+(:[A-Za-z0-9_.-]+)?@sha256:[a-fA-F0-9]{64}$ ]] ||
+  fail "invalid containers/IMAGE: expected <registry>/<name>[:tag]@sha256:<digest>"
 [[ -z ${SIF:-} || -f $SIF ]] || fail "SIF override does not exist: $SIF"
 image_name=${JEPA_IMAGE%@sha256:*}
 image_name=${image_name##*/}
+image_name=${image_name%%:*}
 export SIF=${SIF:-"$SIF_DIR/$image_name@sha256-${JEPA_IMAGE##*:}.sif"}
 outside_home "$SIF"
 array=0
@@ -100,7 +101,8 @@ if ((stale)); then
   if ((dry)); then
     prep_id=PREP_JOB_ID
   else
-    prep_id=$(sbatch "${prep[@]}")
+    # SBATCH_PARTITION names the GPU partition; prep uses JEPA_PREP_SBATCH_ARGS or the default.
+    prep_id=$(env -u SBATCH_PARTITION sbatch "${prep[@]}")
     prep_id=${prep_id%%;*}
     [[ $prep_id =~ ^[0-9]+$ ]] || fail "invalid prep job id: $prep_id"
   fi

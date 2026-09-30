@@ -22,6 +22,10 @@ canonical() {
   printf '%s\n' "${path:-/}"
 }
 fail() { echo "slurm: $*" >&2; exit 1; }
+# Optional storage paths from env.sh: checked against $HOME and bound into the container.
+STORAGE_VARS=(CACHE_ROOT UV_CACHE_DIR HF_HOME TORCH_HOME TRITON_CACHE_DIR
+  TORCHINDUCTOR_CACHE_DIR CUDA_CACHE_PATH XDG_CACHE_HOME MPLCONFIGDIR MAMBA_ROOT_PREFIX
+  WANDB_DIR WANDB_CACHE_DIR WANDB_CONFIG_DIR WANDB_DATA_DIR DATASET_DIR)
 outside_home() {
   local resolved home
   [[ $1 = /* ]] || fail "use an absolute path: $1"
@@ -37,9 +41,7 @@ check_env() {
     [[ -n ${!name:-} ]] || fail "source env.sh: set $name on scratch"
     outside_home "${!name}"
   done
-  for name in UV_CACHE_DIR HF_HOME TORCH_HOME TRITON_CACHE_DIR TORCHINDUCTOR_CACHE_DIR \
-    CUDA_CACHE_PATH XDG_CACHE_HOME MPLCONFIGDIR WANDB_DIR WANDB_CACHE_DIR \
-    WANDB_CONFIG_DIR WANDB_DATA_DIR DATASET_DIR; do
+  for name in "${STORAGE_VARS[@]}"; do
     [[ -z ${!name:-} ]] || outside_home "${!name}"
   done
   [[ -f uv.lock && -f pyproject.toml ]] || fail "run from the checkout root"
@@ -63,20 +65,21 @@ check_stamp() {
 }
 container_env() {
   mkdir -p "$APPTAINER_HOME" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR"
-  local name path checkout bind existing
+  local name path source checkout bind existing
   local -a binds entries
   checkout=$(realpath "$PWD")
   binds=()
   IFS=, read -r -a entries <<< "${APPTAINER_BIND:-}"
-  for name in UV_PYTHON_INSTALL_DIR UV_CACHE_DIR DATASET_DIR CACHE_ROOT SIF_DIR WANDB_DIR PWD; do
+  for name in UV_PYTHON_INSTALL_DIR SIF_DIR "${STORAGE_VARS[@]}" PWD; do
     path=${!name:-}
     [[ -n $path ]] || continue
     [[ -d $path ]] || mkdir -p "$path" 2>/dev/null || continue
-    path=$(realpath "$path")
+    source=$(realpath "$path")
     if [[ $name != PWD ]]; then
-      case "$path" in "$checkout"|"$checkout"/*) continue;; esac
+      case "$source" in "$checkout"|"$checkout"/*) continue;; esac
     fi
-    entries+=("$path")
+    # The job uses the configured path; bind the resolved directory there.
+    if [[ $source = "$path" ]]; then entries+=("$path"); else entries+=("$source:$path"); fi
   done
   for bind in "${entries[@]}"; do
     [[ -n $bind ]] || continue

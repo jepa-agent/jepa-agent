@@ -1,9 +1,12 @@
 # Running on a cluster
 
 Jobs run the checkout's `.venv` inside the lab's container image, submitted with
-one command, `scripts/slurm/submit`. `submit` needs Bash, `realpath` and `sha256sum` on the login node; compute nodes need Apptainer and `flock`. It needs no Python or uv.
-You never build the venv or pull the image yourself: when either is missing or
-out of date, `submit` does it in a short CPU job before yours starts.
+one command, `scripts/slurm/submit`. You never build the venv or pull the image
+yourself: when either is missing or out of date, `submit` does it in a short CPU
+job before yours starts.
+
+Requirements: a Slurm cluster with Apptainer; Bash, `realpath` and `sha256sum`
+on the login node; `flock` on compute nodes. No Python or uv on the host.
 
 ## Setup, once
 
@@ -51,7 +54,7 @@ scripts/slurm/submit --dry-run -- python projects/adajepa/train.py
 
 - `python`, `pytest` and other console scripts come from the checkout's `.venv`.
 - Logs go to `outputs/slurm/%x-%j.out` (`%x-%A_%a.out` for arrays) unless you
-  pass `--output`.
+  pass `--output`; prep logs to `outputs/slurm/prep-%j.out`.
 - Sweeps and command files run as one Slurm array, at most 16 tasks at a time
   (`--max-parallel N`). Use them instead of calling `sbatch` in a loop.
 - In a sweep, `key=[a,b]` and quoted values such as `'b="x,y"'` are single
@@ -59,15 +62,18 @@ scripts/slurm/submit --dry-run -- python projects/adajepa/train.py
 
 ## What submit does
 
-1. On the login node, it compares a hash of `uv.lock`, `pyproject.toml`, `.python-version` and
-   `JEPA_SYNC_ARGS` with the stamp in `.venv/`, and looks for the image pinned
-   in `containers/IMAGE` under `SIF_DIR`.
-2. If either is stale, it submits a CPU prep job and makes your job depend on it. Prep pulls a missing image (140 s on Torch, unpacking in node-local `/tmp`) and runs `uv sync --frozen` inside the image for a stale venv.
-3. Your job checks the stamp again and runs your command in the image with
-   `--nv` when it has GPUs.
+1. On the login node, it compares a hash of `uv.lock`, `pyproject.toml`,
+   `.python-version` and `JEPA_SYNC_ARGS` with the stamp in `.venv/`, and looks
+   for the image pinned in `containers/IMAGE` under `SIF_DIR`.
+2. If either is stale, a CPU prep job pulls the image and syncs the venv
+   (`uv sync --frozen`, inside the image); your job waits for it to succeed.
+   A pull took 140 s on Torch.
+3. Your job checks the stamp again and runs your command in the image, with
+   `--nv` when it has GPUs and the storage paths from `env.sh` bound in.
 
 A running job holds a shared lock on the venv, so a prep job for the same
-checkout waits until those jobs finish before it changes the venv. To use a new lock while old jobs still run, work in a second checkout.
+checkout waits for those jobs to finish. To change dependencies while jobs run,
+use a second checkout.
 
 `JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-rope`; the
 metaworld and rope extras pin different mujoco versions, so a checkout uses one
@@ -76,10 +82,12 @@ or the other.
 ## The image
 
 `ghcr.io/agentic-learning-ai-lab/jepa-agent-base` holds the OS layer only:
-CUDA/cuDNN, FFmpeg 7, the EGL/GL front ends, OSMesa, jemalloc and uv. Python dependencies live in `.venv`; only a system-library change needs a new image. `containers/IMAGE` pins its digest; an image update is a PR that
-changes that line, and the next `submit` pulls it. Set `SIF` in `env.sh` to use
-a specific image file instead.
-Until the image with uv is published and pinned, prep stops with a message saying so.
+CUDA/cuDNN, FFmpeg 7, the EGL/GL front ends, OSMesa, jemalloc and uv. Python
+dependencies live in `.venv`; system libraries and bundled tools live in the
+image. `containers/IMAGE` pins its digest; an image update is a PR that changes
+that line, and the next `submit` pulls it. Set `SIF` in `env.sh` to use a
+specific image file instead. Until an image with uv is published and pinned,
+prep stops with a message saying so.
 
 | variant | use when |
 | --- | --- |

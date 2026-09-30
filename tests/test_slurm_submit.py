@@ -68,6 +68,8 @@ def cluster(tmp_path):
         "import json, os, sys\n"
         "with open(os.environ['SBATCH_LOG'], 'a') as f:\n"
         "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "with open(os.environ['SBATCH_LOG'] + '.partition', 'a') as f:\n"
+        "    f.write(os.environ.get('SBATCH_PARTITION', '-') + '\\n')\n"
         "print('12345;cluster')\n"
     )
     fake.chmod(0o755)
@@ -200,7 +202,16 @@ def test_commands(cluster):
 
 
 @pytest.mark.parametrize(
-    "location", ["checkout", "APPTAINER_HOME", "SIF_DIR", "HF_HOME", "symlink"]
+    "location",
+    [
+        "checkout",
+        "APPTAINER_HOME",
+        "SIF_DIR",
+        "HF_HOME",
+        "CACHE_ROOT",
+        "MAMBA_ROOT_PREFIX",
+        "symlink",
+    ],
 )
 def test_home_refusal(cluster, location):
     checkout, env, _ = cluster
@@ -370,6 +381,59 @@ def test_other_registry_image(cluster):
     image.touch()
     _, calls = submit(cluster, "--", "true")
     assert len(calls) == 1
+
+
+def test_tagged_image_reference(cluster):
+    checkout, env, _ = cluster
+    digest = "b" * 64
+    (checkout / "containers/IMAGE").write_text(
+        f"registry.example:5000/team/other:cuda13.0@sha256:{digest}\n"
+    )
+    (Path(env["SIF_DIR"]) / f"other@sha256-{digest}.sif").touch()
+    _, calls = submit(cluster, "--", "true")
+    assert len(calls) == 1
+
+
+def test_prep_does_not_inherit_the_gpu_partition(cluster):
+    checkout, env, _ = cluster
+    (checkout / ".venv/.jepa-sync-stamp").unlink()
+    env["SBATCH_PARTITION"] = "gpu"
+    _, calls = submit(cluster, "--", "true")
+    partitions = Path(env["SBATCH_LOG"] + ".partition").read_text().split()
+    assert len(calls) == 2 and partitions == ["-", "gpu"]
+
+
+def test_symlinked_storage_binds_at_its_configured_path(cluster):
+    checkout, env, image = cluster
+    real = checkout.parent / "real-datasets"
+    real.mkdir()
+    link = checkout.parent / "datasets"
+    link.symlink_to(real, target_is_directory=True)
+    (checkout / ".venv/bin").mkdir(exist_ok=True)
+    (checkout / ".venv/bin/python").touch(mode=0o755)
+    expected = stamp(checkout)
+    (checkout / ".venv/.jepa-sync-stamp").write_text(expected + "\n")
+    env.update(
+        DATASET_DIR=str(link),
+        SIF=str(image),
+        SLURM_SUBMIT_DIR=str(checkout),
+        SLURM_JOB_ID="1",
+        JEPA_EXPECTED_STAMP=expected,
+        RUNTIME_LOG=str(checkout / "runtime.log"),
+    )
+    fake = Path(env["SBATCH_LOG"]).parent / "bin/apptainer"
+    fake.write_text('#!/bin/bash\nprintf \'%s\\n\' "$APPTAINER_BIND" >> "$RUNTIME_LOG"\n')
+    fake.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "scripts/slurm/run.sbatch", "true"],
+        cwd=checkout,
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    binds = (checkout / "runtime.log").read_text().strip().split(",")
+    assert f"{real.resolve()}:{link}" in binds
 
 
 @pytest.mark.parametrize("script", ["run.sbatch", "prep.sbatch"])
