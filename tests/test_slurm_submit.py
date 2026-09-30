@@ -14,6 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ARGS = ["--all-extras", "--no-extra", "envs-rope"]
 
 
+def _storage_vars():
+    """Return the launcher storage list from scripts/slurm/common.sh."""
+    text = (ROOT / "scripts/slurm/common.sh").read_text()
+    start = text.index("STORAGE_VARS=(") + len("STORAGE_VARS=(")
+    end = text.index(")", start)
+    return text[start:end].split()
+
+
 def stamp(checkout, args=DEFAULT_ARGS):
     data = b"".join(
         hashlib.sha256((checkout / name).read_bytes()).hexdigest().encode() + b"  -\n"
@@ -40,7 +48,12 @@ def cluster(tmp_path):
     (checkout / ".venv/.jepa-sync-stamp").write_text(stamp(checkout) + "\n")
     env = os.environ.copy()
     for name in list(env):
-        if name.startswith(("JEPA_", "APPTAINER", "SLURM_")) or name == "SIF":
+        if (
+            name.startswith(("JEPA_", "APPTAINER", "SLURM_"))
+            or name == "SIF"
+            or name in _storage_vars()
+            or name in ("UV_PYTHON_INSTALL_DIR", "SBATCH_ACCOUNT", "SBATCH_PARTITION")
+        ):
             env.pop(name)
     env["HOME"] = str(tmp_path / "home")
     for name in (
