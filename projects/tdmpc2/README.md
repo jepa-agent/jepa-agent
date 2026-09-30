@@ -148,7 +148,9 @@ filled by the planning runner from the checkpoint meta; a number overrides).
 Unlike GD/CEM it needs no goal-image objective — the reward and value heads
 carry the goal.
 
-## Results: OGBench point mazes
+## Results
+
+### OGBench point mazes
 
 The defaults above (the `[-1, 1]` action range, the discount heuristic, the
 `conv512` encoder, and the target ensemble in eval mode) were chosen on the five
@@ -190,8 +192,31 @@ python projects/tdmpc2/plan.py env=ogbench_point_<maze> dataset=ogbench_point_<m
     ckpt_path=<run>/checkpoints/model_latest.pt task_source=dset_final n_evals=60 seed=100 max_replans=20
 ```
 
-Only the mazes were measured; PushT (the config default) has not been run with
-these defaults yet.
+### PushT
+
+The same defaults on the config's default task, the DINO-WM `pusht_noise`
+dataset (frameskip 5, 5 epochs at batch 256, sparse reward, training seeds 0 and
+1), evaluated with `plan.py` at its PushT defaults: 50 goals taken 25 env steps
+ahead in validation trajectories, 20 replans of 5 env steps, evaluation seed 100.
+Success of each epoch checkpoint, mean over the two seeds:
+
+| configuration | ep 1 | ep 2 | ep 3 | ep 4 | ep 5 |
+|---|---|---|---|---|---|
+| #33 as submitted (its head, no target-ensemble fix) | 0.00 | 0.03 | 0.20 | 0.28 | 0.25 |
+| #33's configuration with the target-ensemble fix | 0.05 | 0.11 | 0.13 | 0.21 | 0.29 |
+| **the defaults** | **0.27** | **0.36** | **0.40** | **0.36** | **0.32** |
+
+The defaults learn faster and are stable across seeds (at or above 0.30 from
+epoch 2 in both seeds, where each #33 row has one seed near zero through epoch 2
+or 3); the target-ensemble fix alone changes nothing measurable. Every row caps
+at 0.3 to 0.45, and a dense reward does not lift that (`training.reward=shaped`
+on the defaults scores 0.32 to 0.44 per checkpoint while bringing the agent much
+closer to the goal on its failures), so the ceiling is the precision of the block
+pose through the latent rather than the sparse objective. With 50 goals a cell is
+noisy to about ±0.07. The #33 rows use `tdmpc2/encoder@model.encoder=conv
+model.action_bound=3.0 model.action_scale=1.0 training.discount=0.99` on this
+code and the #33 head as is; PushT needs no overrides beyond
+`dataset.data_path=<pusht_noise>` and `training.seed=<seed>`.
 
 ## Reference parity (`tests/parity/`)
 
