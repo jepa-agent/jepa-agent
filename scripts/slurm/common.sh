@@ -66,13 +66,11 @@ check_stamp() {
 container_env() {
   mkdir -p "$APPTAINER_HOME" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR"
   local name path source checkout bind dest
-  local -a binds entries dests
+  local -a binds entries dests user_dests
   checkout=$(realpath "$PWD")
-  binds=() dests=()
+  binds=() dests=() user_dests=()
   IFS=, read -r -a entries <<< "${APPTAINER_BIND:-}"
   # Destinations already bound by the user; configured paths matching one are skipped.
-  local -a user_dests
-  user_dests=()
   for bind in "${entries[@]}"; do
     [[ -n $bind ]] || continue
     dest=${bind#*:}; dest=${dest%%:*}
@@ -89,6 +87,7 @@ container_env() {
     done
     [[ -d $path ]] || mkdir -p "$path" 2>/dev/null || fail "cannot create $name=$path"
     source=$(realpath "$path")
+    [[ $source != *:* ]] || fail "$name resolves to a path with ':', which APPTAINER_BIND cannot carry: $source"
     # A path inside the checkout is already visible through the checkout's bind.
     if [[ $name != PWD ]]; then
       case "$path" in "$PWD"|"$PWD"/*|"$checkout"|"$checkout"/*)

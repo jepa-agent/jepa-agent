@@ -489,6 +489,17 @@ def test_colon_in_storage_path_fails(cluster):
     assert not binds
 
 
+def test_colon_in_resolved_storage_target_fails(cluster):
+    checkout = cluster[0]
+    real = checkout.parent / "a:b"
+    real.mkdir()
+    (checkout / "data").symlink_to(real, target_is_directory=True)
+    result, binds = run_job(cluster, DATASET_DIR=str(checkout / "data"))
+    assert result.returncode != 0
+    assert "':'" in result.stderr or "resolves to a path with ':'" in result.stderr
+    assert not binds
+
+
 @pytest.mark.parametrize("script", ["run.sbatch", "prep.sbatch"])
 @pytest.mark.parametrize("state", ["fresh", "missing", "nonexecutable", "version-changed"])
 def test_runtime_binds_and_freshness(cluster, script, state):
