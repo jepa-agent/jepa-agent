@@ -24,7 +24,8 @@ replans with 5 env steps per executed replan; `open loop` is 1 replan, 25 steps.
   seed, and the same per-replan `n_active` sequence
 - **CEM gains more than GD**: CEM scores 200 candidates per replan, so the removed
   repeat-encoding is a bigger share; a GD replan is ~8x cheaper to begin with
-- **+16 MB**: the cached encoding, held for the length of a plan
+- **+16 MB**: most likely the cached encoding, which is held for the length of a plan;
+  the cause is not measured
 
 ![latent-entry rollout, patch encoder](assets/patch_encode_once.png)
 
@@ -139,12 +140,11 @@ Three-seed means. Lower `state_dist` is better.
   matches to three decimals everywhere and `state_dist` matches to two except
   closed loop + CEM, which moves 78.68 → 78.33 — the already-failed episodes whose drift is
   traced above. Matching a rounded table is not exactness
-- **`peak reserved` here is not the `Peak memory` column above, and moves the other
-  way**: the headline table reports +16 MB in every cell, while reserved falls
-  13.79 → 13.71 GB in the CEM cells and is flat in the GD ones. These are different
-  quantities — the doc defines neither — so the two columns are not comparable, and
-  these rounded reserved values cannot validate or refute the exact +16 MB. Read the
-  +16 MB as the memory claim and ignore this column for that purpose
+- **`Peak memory` and `peak reserved` measure different things**: `Peak memory` is the
+  most GPU memory held by live tensors during planning (`torch.cuda.max_memory_allocated()`);
+  `peak reserved` is the most the allocator held, including freed memory it keeps cached
+  (`torch.cuda.max_memory_reserved()`). The +16 MB is the first. The second can fall while
+  the first rises, as in the CEM cells here (13.79 → 13.71 GB)
 
 ### How stable are the timings?
 
