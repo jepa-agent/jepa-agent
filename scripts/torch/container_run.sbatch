@@ -10,7 +10,7 @@
 #
 # Notes:
 # - The submission environment propagates into the job (SLURM default) and into
-#   the container (Apptainer default); use SINGULARITYENV_* for variables the
+#   the container (Apptainer default); use APPTAINERENV_* for variables the
 #   container runtime would otherwise scrub (LD_PRELOAD, LD_LIBRARY_PATH).
 # - The command runs from the submission directory (SLURM_SUBMIT_DIR).
 #SBATCH --nodes=1

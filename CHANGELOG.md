@@ -6,6 +6,14 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Changed
+
+- **The base image is public**: `ghcr.io/agentic-learning-ai-lab/jepa-agent-base`
+  pulls without a login; `containers/README.md` gives the pull commands, and the
+  image's title and description labels say what it is and how to use it. The
+  env template and launchers use `APPTAINERENV_*` (the `SINGULARITYENV_*`
+  spelling still works but Apptainer warns on every job).
+
 ### Added
 
 - **Collections from the Hub**: every dataset config's `data_path` also

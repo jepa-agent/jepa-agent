@@ -73,9 +73,7 @@ Clusters run the SIF: `apptainer pull <name>.sif docker://ghcr.io/...:<tag>`
 derives it from the image, and a site keeps one shared copy so nobody pulls
 5 GB twice (on the NYU cluster the lab's project space holds one; ask in the
 lab channel for the path). Docker users, on a workstation or a cloud queue,
-run the image as is. Until the repository is public the package is private:
-`apptainer registry login --username <github-user> docker://ghcr.io` once,
-with a token that has `read:packages`.
+run the image as is. The package is public, so neither needs a login.
 
 The image's CUDA toolkit matters only for kernels compiled on the node (Warp,
 Newton); the torch wheels in `uv.lock` bundle their own CUDA runtime. What has
@@ -141,7 +139,7 @@ a manifest and submit **one array** via `container_run_array.sbatch`, never a
 `sbatch` loop; failed tasks resubmit by index (`--array=3,17`).
 
 The submission environment propagates into the job and the container;
-`SINGULARITYENV_*` covers what the container runtime scrubs (`LD_PRELOAD`,
+`APPTAINERENV_*` covers what the container runtime scrubs (`LD_PRELOAD`,
 `LD_LIBRARY_PATH`).
 
 ## Required variables
@@ -158,7 +156,7 @@ repo-relative or `$DATASET_DIR`-based:
 | a checkout on scratch, not under `$HOME` | with `--home` on scratch the real `$HOME` is not mounted in the container | job dies in 1 s: `submit from a checkout on scratch: $HOME is not mounted in the container (--home)` |
 | `APPTAINER_TMPDIR`, `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's build scratch, layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_TMPDIR: set APPTAINER_TMPDIR (env.sh): on scratch` (likewise the other two) |
 | `DATASET_DIR` | dataset root for configs; `uv run python scripts/fetch_data.py fetch <name>` fills it from the Hub, and a site may point it at a shared read-only copy | hydra/dataset errors about `data/<name>` not existing |
-| `SINGULARITYENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
+| `APPTAINERENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
 
 FFmpeg and OSMesa come from the image, which sets `PATH` and `LD_LIBRARY_PATH`

@@ -42,9 +42,10 @@ RUN curl -sSfL -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPE
 # Stage 2: the image.
 FROM ${BASE}
 
-LABEL org.opencontainers.image.title="jepa-agent base image" \
+LABEL org.opencontainers.image.title="jepa-agent-base" \
       org.opencontainers.image.source="https://github.com/agentic-learning-ai-lab/jepa-agent" \
-      org.opencontainers.image.description="jepa-agent cluster base: CUDA/cuDNN, FFmpeg 7, OSMesa/EGL, jemalloc; no Python env" \
+      org.opencontainers.image.documentation="https://github.com/agentic-learning-ai-lab/jepa-agent/blob/main/containers/README.md" \
+      org.opencontainers.image.description="OS layer for jepa-agent jobs: CUDA/cuDNN, FFmpeg 7, EGL/OSMesa and jemalloc, no Python. Run a jepa-agent checkout's .venv inside it; containers/README.md in the repository says how." \
       org.opencontainers.image.licenses="MIT"
 
 ENV DEBIAN_FRONTEND=noninteractive

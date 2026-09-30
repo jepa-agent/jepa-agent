@@ -18,7 +18,7 @@
 # - All tasks share the job's walltime/resources; group commands with similar
 #   cost into one manifest and submit heavier groups as a separate array.
 # - The submission environment propagates into the job (SLURM default) and the
-#   container (Apptainer default); use SINGULARITYENV_* for variables the
+#   container (Apptainer default); use APPTAINERENV_* for variables the
 #   container runtime scrubs (LD_LIBRARY_PATH, LD_PRELOAD).
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
