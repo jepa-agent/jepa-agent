@@ -461,6 +461,34 @@ def test_a_user_bind_keeps_its_destination(cluster):
     assert f"/elsewhere:{data}" in binds and str(data) not in binds
 
 
+def test_symlinked_storage_inside_checkout_binds_outside_target(cluster):
+    checkout = cluster[0]
+    real = checkout.parent / "external-datasets"
+    real.mkdir()
+    (checkout / "data").symlink_to(real, target_is_directory=True)
+    result, binds = run_job(cluster, DATASET_DIR=str(checkout / "data"))
+    assert result.returncode == 0, result.stderr
+    assert str(real.resolve()) in binds
+
+
+def test_user_bind_destination_skips_creation(cluster):
+    checkout = cluster[0]
+    blocker = checkout.parent / "a-file"
+    blocker.write_text("")
+    bad_path = str(blocker / "datasets")
+    result, binds = run_job(cluster, DATASET_DIR=bad_path, APPTAINER_BIND=f"/somewhere:{bad_path}")
+    assert result.returncode == 0, result.stderr
+    assert f"/somewhere:{bad_path}" in binds
+
+
+def test_colon_in_storage_path_fails(cluster):
+    checkout = cluster[0]
+    result, binds = run_job(cluster, DATASET_DIR=str(checkout.parent / "a:b"))
+    assert result.returncode != 0
+    assert "contains ':'" in result.stderr
+    assert not binds
+
+
 @pytest.mark.parametrize("script", ["run.sbatch", "prep.sbatch"])
 @pytest.mark.parametrize("state", ["fresh", "missing", "nonexecutable", "version-changed"])
 def test_runtime_binds_and_freshness(cluster, script, state):

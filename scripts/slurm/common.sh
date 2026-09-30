@@ -70,14 +70,37 @@ container_env() {
   checkout=$(realpath "$PWD")
   binds=() dests=()
   IFS=, read -r -a entries <<< "${APPTAINER_BIND:-}"
+  # Destinations already bound by the user; configured paths matching one are skipped.
+  local -a user_dests
+  user_dests=()
+  for bind in "${entries[@]}"; do
+    [[ -n $bind ]] || continue
+    dest=${bind#*:}; dest=${dest%%:*}
+    [[ $bind = *:* ]] || dest=$bind
+    user_dests+=("$dest")
+  done
   for name in UV_PYTHON_INSTALL_DIR SIF_DIR "${STORAGE_VARS[@]}" PWD; do
     path=${!name:-}
     [[ -n $path ]] || continue
+    [[ $path != *:* ]] || fail "$name contains ':', which APPTAINER_BIND cannot carry: $path"
+    # A destination the user already binds is covered by that entry.
+    for dest in "${user_dests[@]}"; do
+      [[ $dest != "$path" ]] || continue 2
+    done
     [[ -d $path ]] || mkdir -p "$path" 2>/dev/null || fail "cannot create $name=$path"
     source=$(realpath "$path")
     # A path inside the checkout is already visible through the checkout's bind.
     if [[ $name != PWD ]]; then
-      case "$path" in "$PWD"|"$PWD"/*|"$checkout"|"$checkout"/*) continue;; esac
+      case "$path" in "$PWD"|"$PWD"/*|"$checkout"|"$checkout"/*)
+        case "$source" in "$PWD"|"$PWD"/*|"$checkout"|"$checkout"/*)
+          continue
+          ;;
+        esac
+        # Symlink out of the checkout: bind the resolved target at its own location.
+        entries+=("$source")
+        continue
+        ;;
+      esac
     fi
     # The job uses the configured path; bind the resolved directory there.
     if [[ $source = "$path" ]]; then entries+=("$path"); else entries+=("$source:$path"); fi
