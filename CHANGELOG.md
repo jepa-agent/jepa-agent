@@ -8,6 +8,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **One command for cluster jobs**: `scripts/slurm/submit [sbatch options] -- python ...`
+  runs a job, a `--sweep` (Hydra comma lists expanded into one array) or a
+  `--commands` file. When the venv or the image pinned in `containers/IMAGE` is
+  missing or stale, it first submits a CPU job that pulls the image and runs
+  `uv sync`, so nothing is built by hand or on the login node. `python` in a job
+  is the checkout's `.venv`. The launchers move from `scripts/torch/` to
+  `scripts/slurm/` and work on any Slurm cluster with Apptainer; the image gains
+  uv 0.12.21.
+
 - **Collections from the Hub**: every dataset config's `data_path` also
   accepts `hf://<org>/<name>@<revision>`, resolved through
   `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it
@@ -31,7 +40,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   under Docker and, derived into a SIF, under Apptainer, and publishes it as
   `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>` (plus dated and
   commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
-  `docs/cluster.md` and `scripts/torch/env.example.sh` say how. jemalloc ships in
+  `docs/cluster.md` and `scripts/slurm/env.example.sh` say how. jemalloc ships in
   the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`, which `env.sh`
   preloads, so no per-user library is needed. Under Apptainer `--nv` the image's
   own glvnd front ends lead `LD_LIBRARY_PATH` and the bundled NVIDIA EGL vendor
@@ -155,7 +164,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   of repeating the pixels and re-encoding them for every candidate -- removing
   `opt_steps x n_evals` encoder passes per plan. The single-step-prediction
   guard still runs before any encoding.
-- **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now points
+- **Nothing on `$HOME` on the cluster**: `scripts/slurm/env.example.sh` now points
   each tool the stack uses at scratch by its own variable (uv, Hugging Face,
   torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache
   and config dirs, W&B's run, cache, settings and staging dirs) and sets
@@ -180,7 +189,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   two settings.
 - Adding `envs-metaworld` pins `mujoco` to 3.3.0 (metaworld's cap; still ≥3.2, in-spec
   for `envs-maze`/`envs-maniskill`).
-- The cluster launch template (`scripts/torch/env.example.sh`) and
+- The cluster launch template (`scripts/slurm/env.example.sh`) and
   `docs/cluster.md` now default MuJoCo rendering to `MUJOCO_GL=egl` on GPU
   nodes, with `osmesa` documented as the CPU-only fallback. osmesa is ~200x
   slower per frame (1183 vs 5.6 ms per step+render on the ogbench maze) and
@@ -633,7 +642,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
   scikit-image PSNR/SSIM. Requires the `[eval]` extra.
 
-- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Apptainer/uv
+- `docs/cluster.md` + `scripts/slurm/env.example.sh`: the SLURM/Apptainer/uv
   contract — setup, single/array submit examples, required variables with
   failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
   to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.

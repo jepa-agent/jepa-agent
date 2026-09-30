@@ -16,9 +16,9 @@ uv run mypy
 uv run pre-commit run --all-files
 ```
 
-SLURM jobs: `source env.sh` first, submit via `scripts/torch/container_run.sbatch`;
-sweeps use `container_run_array.sbatch` with a manifest, never `sbatch` loops
-(`docs/cluster.md`).
+Slurm jobs: `source env.sh`, then `scripts/slurm/submit [sbatch options] -- python ...`;
+sweeps with `--sweep`, never `sbatch` loops. Never build the venv or pull the image by
+hand on the cluster; `submit` does both ([docs/cluster.md](docs/cluster.md)).
 
 ## Layout
 

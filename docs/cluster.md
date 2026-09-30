@@ -1,186 +1,146 @@
-# Running on a cluster (SLURM + Apptainer + uv)
+# Running on a cluster
 
-Three layers, each owning one thing:
+Jobs run the checkout's `.venv` inside the lab's container image, submitted with
+one command, `scripts/slurm/submit`. It needs Slurm and Apptainer on the
+cluster and Bash, `flock` and `sha256sum` on the login node; no Python or uv.
+You never build the venv or pull the image yourself: when either is missing or
+out of date, `submit` does it in a short CPU job before yours starts.
 
-| layer | owns | reproducibility unit |
-| --- | --- | --- |
-| **uv** | Python interpreter + packages | `uv.lock` |
-| **Apptainer** | OS userland (glibc, CUDA, FFmpeg, OSMesa) | the SIF image |
-| **SLURM** | scheduling | the sbatch launchers in `scripts/torch/` |
-
-The container is generic — no Python env baked in. Jobs run the repo's own
-`.venv` inside it, so adding a dependency is `uv lock && uv sync`, never an
-image rebuild.
-
-## One-time setup
+## Setup, once
 
 ```bash
-# 1. Personal environment first: copy the template, fill in the paths, source
-#    it. It puts every cache on scratch ("Nothing on $HOME" below), which the
-#    next step needs. env.sh is git-ignored.
-cp scripts/torch/env.example.sh env.sh && chmod 600 env.sh   # it may hold a W&B key
+cd /scratch/$USER
+git clone https://github.com/agentic-learning-ai-lab/jepa-agent.git
+cd jepa-agent
+cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # git-ignored; may hold keys
 $EDITOR env.sh
-source env.sh
-#    The Apptainer directories env.sh names, for interactive use before the first
-#    job (the launchers create them for jobs):
-mkdir -p "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME"
-
-#    Checkouts and their .venv live on scratch too, never under $HOME.
-#    envs-metaworld and envs-rope cannot share a resolution (mujoco==3.3.0 vs
-#    >=3.12); drop whichever the job does not need.
-uv sync --all-extras --no-extra envs-rope
-
-# 2. Container image: the lab's base image, built by CI from
-#    containers/Dockerfile and published on GHCR ("The image" below). Derive
-#    the SIF once, to a site-shared location or your own, and point SIF at it.
-apptainer pull jepa-agent-base_cuda13.0.sif \
-    docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
-
 ```
+
+In `env.sh`, set at least:
+
+- `SBATCH_ACCOUNT`: your Slurm account, if the cluster requires one.
+- `JEPA_PREP_SBATCH_ARGS`: the CPU partition for prep jobs, e.g.
+  `--partition=cpu_short --time=00:30:00`.
+- `SIF_DIR`: where images live. A lab can share one directory; on the NYU
+  cluster use the lab's (ask in the lab channel).
+- `DATASET_DIR`: the dataset root the configs read.
+
+Everything else in the template already points at `/scratch/$USER`.
+
+## Submitting
+
+In each new shell, `source env.sh` first. Everything before `--` is passed to
+`sbatch`.
+
+```bash
+# one job
+scripts/slurm/submit -p <gpu partition> --gres=gpu:1 -t 4:00:00 -- \
+    python projects/adajepa/train.py
+
+# a sweep: comma lists expand into every combination, one array task each
+scripts/slurm/submit --sweep -p <gpu partition> --gres=gpu:1 -t 2:00:00 -- \
+    python projects/adajepa/train.py seed=0,1,2 training.batch_size=32,64
+
+# commands from a file, one per line
+scripts/slurm/submit --commands commands.txt -p <gpu partition> --gres=gpu:1
+
+# print the sbatch calls without submitting
+scripts/slurm/submit --dry-run -- python projects/adajepa/train.py
+```
+
+- `python`, `pytest` and other console scripts are the checkout's `.venv`.
+- Logs go to `outputs/slurm/%x-%j.out` (`%x-%A_%a.out` for arrays) unless you
+  pass `--output`.
+- Sweeps and command files run as one Slurm array, at most 16 tasks at a time
+  (`--max-parallel N`). Use them instead of calling `sbatch` in a loop.
+- In a sweep, `key=[a,b]` and quoted values such as `'b="x,y"'` are single
+  values, not lists to expand.
+
+## What submit does
+
+1. On the login node, it compares a hash of `uv.lock`, `pyproject.toml` and
+   `JEPA_SYNC_ARGS` with the stamp in `.venv/`, and looks for the image pinned
+   in `containers/IMAGE` under `SIF_DIR`.
+2. If either is stale, it submits a CPU prep job and makes your job depend on
+   it. The prep job pulls the image (unpacking in node-local `/tmp`, about
+   2.5 minutes) and runs `uv sync --frozen` inside the image, then writes the
+   stamp. A warm uv cache makes a re-sync take seconds.
+3. Your job checks the stamp again and runs your command in the image with
+   `--nv` when it has GPUs.
+
+A running job holds a shared lock on the venv, so a prep job for the same
+checkout waits until those jobs finish before it changes the venv. To run a new
+lock while old jobs are still going, use a second checkout.
+
+`JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-rope`; the
+metaworld and rope extras pin different mujoco versions, so a checkout uses one
+or the other.
 
 ## The image
 
-`containers/Dockerfile` is the OS layer and nothing else: a CUDA/cuDNN devel
-base, a minimal FFmpeg 7 built from source under `/opt/ffmpeg` (its libraries
-depend on nothing outside glibc and libgcc_s, so nothing on the library path shadows the
-driver's EGL; no zlib, so H.264 mp4 decodes but PNG codecs and mp4 files with a
-compressed `moov` atom do not), jemalloc, the EGL/GL front ends and OSMesa. The OCI image is the artifact. The `build-image` workflow builds one
-per variant on every change to the recipe, checks it under Docker and, derived
-into a SIF, under Apptainer, and publishes it as
-`ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>`; pull requests
-build and check only.
+`ghcr.io/agentic-learning-ai-lab/jepa-agent-base` holds the OS layer only:
+CUDA/cuDNN, FFmpeg 7, the EGL/GL front ends, OSMesa, jemalloc and uv. Python
+packages come from the checkout's `.venv`, so a dependency change never needs a
+new image. `containers/IMAGE` pins its digest; an image update is a PR that
+changes that line, and the next `submit` pulls it. Set `SIF` in `env.sh` to use
+a specific image file instead.
 
-Under Apptainer, `--nv` binds the node's glvnd front ends (`libEGL.so.1`,
-`libGLdispatch.so.0`) into the container beside the driver libraries. On the
-NYU cluster they are built against a newer glibc than the image's, so the image
-puts its own system library directory first on `LD_LIBRARY_PATH` and carries the
-NVIDIA EGL vendor file (`/usr/share/glvnd/egl_vendor.d/10_nvidia.json`) that lets
-glvnd reach the driver's `libEGL_nvidia`, which `--nv` does bind. With that,
-`MUJOCO_GL=egl` renders on the GPU inside the image (verified on an L40S node).
+| variant | use when |
+| --- | --- |
+| `cuda13.0` (pinned) | the node driver supports CUDA 13 (R580+), which the locked torch build needs |
+| `cuda12.8` | older R570 nodes; torch must then come from a CUDA 12 index as well |
 
-| tag | base | use when |
-| --- | --- | --- |
-| `cuda13.0` (default) | `nvidia/cuda:13.0.1-cudnn-devel-ubuntu22.04` | the node driver supports CUDA 13 (R580+): what the locked torch build needs |
-| `cuda12.8` | `nvidia/cuda:12.8.1-cudnn-devel-ubuntu22.04` | an R570 node that cannot run CUDA 13; then torch must come from a CUDA 12 index into the `.venv`, since the locked build will not load |
+GPU rendering needs `MUJOCO_GL=egl` (set in the template). Under Apptainer
+`--nv`, the image puts its own glvnd libraries first on the library path and
+carries the NVIDIA EGL vendor file, because the node's glvnd libraries need a
+newer glibc than the image has.
 
-Each variant also carries `<variant>-YYYYMMDD` and `<variant>-<sha>` tags for
-finding a build; tags move when a build is repeated. To reproduce, pin the
-image digest the publish job prints in its summary
-(`apptainer pull <name>.sif docker://ghcr.io/...@sha256:<digest>`), and record
-the SIF's sha256 with the run.
-
-Clusters run the SIF: `apptainer pull <name>.sif docker://ghcr.io/...:<tag>`
-derives it from the image, and a site keeps one shared copy so nobody pulls
-5 GB twice (on the NYU cluster the lab's project space holds one; ask in the
-lab channel for the path). Docker users, on a workstation or a cloud queue,
-run the image as is. The image is public, so neither needs a login.
-
-The image's CUDA toolkit matters only for kernels compiled on the node (Warp,
-Newton); the torch wheels in `uv.lock` bundle their own CUDA runtime. What has
-to match is the node **driver** against that bundled runtime: the current lock
-carries torch's CUDA 13 build, so the default image is `cuda13.0` and nodes
-need a CUDA 13 capable driver. On an older node, the `cuda12.8` image alone
-does not help; torch itself must be installed from a CUDA 12 index.
+`containers/README.md` covers building the image and pulling it for Docker.
 
 ## Nothing on $HOME
 
-On the NYU cluster `$HOME` is 50 GB and 30k files, and a full home breaks
-logins and installs. So the rule is categorical: checkouts, virtual
-environments, caches, job output and the container's home all live on
-`/scratch/$USER`. `env.sh` points each tool the stack uses at scratch by that
-tool's own variable, and only sets variables; the launchers require the three
-Apptainer variables and create their directories, since an unset one would send
-Apptainer back to `$HOME`; every other tool creates its own. The one-time setup
-creates them once for interactive use, since a missing `APPTAINER_HOME` makes
-Apptainer fall back to its session home. The runtime is
-Apptainer, which the launchers call by name (on the NYU cluster `singularity` is
-its compatibility alias); SingularityCE reads `SINGULARITY_*` variables instead
-and is not covered. The settings propagate into
-jobs (the submission environment) and into the container (Apptainer passes the
-host environment through; an image's own `ENV` can still override a host
-export, which is why the launchers also give the container a scratch home).
-The XDG config and data homes are deliberately not moved: relocating them hides
-existing git and uv configuration.
+The home directory on the NYU cluster is 50 GB and 30k files, and a full home
+breaks logins. The checkout, venv, images, logs, caches and the container's home
+all live on scratch. `env.sh` sets one variable per tool:
 
-| variable | what it moves |
+| variable | holds |
 | --- | --- |
 | `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR` | uv's packages and interpreters |
-| `HF_HOME` | Hub downloads, `hf://` data paths, fetched collections' cache |
+| `HF_HOME` | Hub downloads and `hf://` data |
 | `TORCH_HOME` | torch.hub weights (DINOv2) |
-| `TRITON_CACHE_DIR` | compiled kernels |
-| `CUDA_CACHE_PATH` | CUDA's JIT kernel cache, which host GPU jobs would otherwise put under `~/.nv` |
-| `XDG_CACHE_HOME` | everything else that honors XDG (pip, ...) |
-| `APPTAINER_CACHEDIR` | pulled layers |
-| `TORCHINDUCTOR_CACHE_DIR` | torch.compile generated code |
-| `MPLCONFIGDIR` | matplotlib's font cache and settings |
-| `APPTAINER_CONFIGDIR` | Apptainer's per-user configuration and remotes |
-| `MAMBA_ROOT_PREFIX` | micromamba's package cache, for the host-side library recipes below |
-| `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | run files, artifacts, settings, staging (credentials go in `env.sh` as `WANDB_API_KEY`, never `wandb login`) |
-| `APPTAINER_HOME` | the container's home: Apptainer reads it as the `--home` spec itself, so every `apptainer` call with `env.sh` sourced gets the scratch home, the interactive example included; the launchers' explicit `--home` repeats it |
+| `TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`, `CUDA_CACHE_PATH` | compiled kernels |
+| `XDG_CACHE_HOME`, `MPLCONFIGDIR` | other caches, matplotlib |
+| `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | pulled layers, Apptainer settings |
+| `APPTAINER_HOME` | the container's home (`--home`) |
+| `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | W&B runs, artifacts, settings |
 
-Pull images in a CPU job. The unpack runs in `APPTAINER_TMPDIR`, else `TMPDIR`,
-else `/tmp`, which must be node-local disk with room for the unpacked image;
-on Torch's NFSv4 scratch it fails. Torch compute nodes have 78 GB of local
-`/tmp`, the login node a 6 GB tmpfs. A pull of the cuda13.0 image took 140 s.
+`submit` refuses a checkout or any of these paths under `$HOME`. Keep
+credentials in `env.sh` as `WANDB_API_KEY` and `HF_TOKEN`, never
+`wandb login` or `hf auth login`, which write under `$HOME`. Leave
+`APPTAINER_TMPDIR` unset and `TMPDIR` off scratch: unpacking an image on NFSv4
+scratch fails. Scratch deletes files unused for 60 days; caches refill, and
+anything that must last belongs in the project space or on the Hub.
 
-Check usage with `myquota`, never with `du` on home. Scratch is purged 60 days
-after last access, which is what a cache is for; anything that must survive
-goes to the project space or the Hub.
+## Troubleshooting
 
-## Submitting jobs
+| message or symptom | cause |
+| --- | --- |
+| `source env.sh: set <NAME> on scratch` | `env.sh` not sourced in this shell, or a variable missing |
+| `path under $HOME: ...` | the checkout or a path in `env.sh` is under `$HOME` |
+| `venv stamp changed or missing; resubmit` | `uv.lock` changed after submitting; submit again |
+| prep job fails on a missing `uv` | the pinned image predates uv; update `containers/IMAGE` |
+| dataloader memory grows until the job is killed | `APPTAINERENV_LD_PRELOAD` (jemalloc) removed from `env.sh` |
+| GL context errors from mujoco | `MUJOCO_GL` not `egl` on a GPU node (use `osmesa` only on CPU nodes) |
 
-Launchers live in `scripts/torch/` (always committed, never gitignored); each
-one's usage is in its header.
+## Running on the host
 
-Single job — copy the template, edit the `#SBATCH` header and the command:
-
-```bash
-cp scripts/torch/job.example.sbatch my_run.sbatch && $EDITOR my_run.sbatch
-sbatch my_run.sbatch
-```
-
-N similar jobs (eval sweeps, per-shard work) — write one command per line to
-a manifest and submit **one array** via `container_run_array.sbatch`, never a
-`sbatch` loop; failed tasks resubmit by index (`--array=3,17`).
-
-The submission environment propagates into the job and the container;
-Use `APPTAINERENV_*` to pass variables the container runtime scrubs
-(`LD_PRELOAD`, `LD_LIBRARY_PATH`).
-
-## Required variables
-
-All live in `env.sh` (from `scripts/torch/env.example.sh`) — **the only file
-with machine-specific paths**; commands, checkpoints, and segment files are
-repo-relative or `$DATASET_DIR`-based:
-
-| variable | why | symptom when missing |
-| --- | --- | --- |
-| `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
-| `APPTAINER_HOME` | the container's home, on scratch (`--home`) | job dies in 1 s: `APPTAINER_HOME: set APPTAINER_HOME (env.sh): the container home, on scratch` |
-| the three Apptainer directories on scratch | the launchers refuse one under `$HOME` | job dies in 1 s: `Apptainer directory under $HOME: ...` |
-| a checkout on scratch, not under `$HOME` | with `--home` on scratch the real `$HOME` is not mounted in the container | job dies in 1 s: `submit from a checkout on scratch: $HOME is not mounted in the container (--home)` |
-| `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_CACHEDIR: set APPTAINER_CACHEDIR (env.sh): on scratch` (likewise the other) |
-| `DATASET_DIR` | dataset root for configs; `uv run python scripts/fetch_data.py fetch <name>` fills it from the Hub, and a site may point it at a shared read-only copy | hydra/dataset errors about `data/<name>` not existing |
-| `APPTAINERENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
-| `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
-
-FFmpeg and OSMesa come from the image, which sets `PATH` and `LD_LIBRARY_PATH`
-for its own FFmpeg prefix, so `env.sh` sets neither for containerized jobs.
-
-## Running on the host (outside the container)
-
-Compute/login nodes typically lack FFmpeg and GL entirely, so `.venv` Python
-on the bare host cannot decode video or render. For interactive debugging
-either run inside the container (`apptainer exec $SIF .venv/bin/python ...`)
-or provide the libraries once via conda-forge (with `env.sh` sourced, so
-micromamba's package cache lands on scratch):
+`scripts/slurm/host_run.sbatch` and `host_run_array.sbatch` run without the
+container, for sites that provide their own libraries. The bare host usually
+lacks FFmpeg and GL, so video decoding and rendering need them from conda-forge
+(with `env.sh` sourced, so micromamba's cache lands on scratch):
 
 ```bash
 micromamba create -p <prefix>/ffmpeg-env -c conda-forge 'ffmpeg=7' jemalloc
 micromamba create -p <prefix>/osmesa-env -c conda-forge 'mesalib=21'
 export LD_LIBRARY_PATH=<prefix>/ffmpeg-env/lib:<prefix>/osmesa-env/lib
 ```
-
-Containerized batch jobs never need this; the host launchers (`host_run.sbatch`,
-`host_run_array.sbatch`) do, and they inherit the cache settings from `env.sh` but
-not the container's scratch home.

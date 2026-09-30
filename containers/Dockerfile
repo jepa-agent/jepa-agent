@@ -39,6 +39,15 @@ RUN curl -sSfL -o /tmp/ffmpeg.tar.xz "https://ffmpeg.org/releases/ffmpeg-${FFMPE
  && make -j"$(nproc)" && make install \
  && rm -rf /tmp/ffmpeg /tmp/ffmpeg.tar.xz
 
+# Static uv binary, pinned independently of the base and Python dependencies.
+FROM ubuntu:22.04 AS uv
+ARG UV_VERSION=0.12.21
+ARG UV_SHA256=d69d543a55ec9cdf9d3d9f2648b0a161847e3dbddc477e3be6b5813a6d46f639
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -sSfL -o /tmp/uv.tar.gz "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-musl.tar.gz" \
+ && echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/uv.tar.gz -C /tmp
+
 # Stage 2: the image.
 FROM ${BASE}
 
@@ -62,6 +71,8 @@ RUN apt-get update \
       ca-certificates curl git \
       libjemalloc2 libegl1 libgl1 libgles2 libglvnd0 libosmesa6 \
  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=uv /tmp/uv-x86_64-unknown-linux-musl/uv /usr/local/bin/uv
 
 COPY --from=ffmpeg /opt/ffmpeg /opt/ffmpeg
 # A 1.8 KB H.264 clip (8 frames, 64x64, from the test suite's encoder) for the checks.
@@ -91,7 +102,8 @@ ENV PATH=/opt/ffmpeg/bin:${PATH} \
 # no match, is the good case; exit 2, a broken pattern, fails the build). The check
 # then decodes a real H.264 clip through swscale to RGB and checks the frame bytes,
 # and round-trips the built-in MPEG-4 encoder.
-RUN test -e /opt/ffmpeg/lib/libavcodec.so.61 \
+RUN uv --version \
+ && test -e /opt/ffmpeg/lib/libavcodec.so.61 \
  && all="$(ldd /opt/ffmpeg/lib/lib*.so.[0-9]*)" \
  && test -n "$all" \
  && deps="$(printf '%s\n' "$all" | grep '=>' \
