@@ -12,7 +12,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   pulls without a login; `containers/README.md` gives the pull commands, and the
   image's title and description labels say what it is and how to use it. The
   env template and launchers use `APPTAINERENV_*` (the `SINGULARITYENV_*`
-  spelling still works but Apptainer warns on every job).
+  spelling still works but Apptainer warns on every job). `APPTAINER_TMPDIR` is
+  no longer set (remove it from an existing `env.sh`): an image pull unpacks in
+  node-local `/tmp`, because Torch's NFSv4 scratch refuses the unpack.
 
 ### Added
 
@@ -159,11 +161,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   guard still runs before any encoding.
 - **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now points
   each tool the stack uses at scratch by its own variable (uv, Hugging Face,
-  torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache,
-  temp and config dirs, W&B's run, cache, settings and staging dirs) and sets
+  torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache
+  and config dirs, W&B's run, cache, settings and staging dirs) and sets
   `APPTAINER_HOME`, which the container launchers pass as `--home`, so the home a
   containerized job sees is on scratch too; the launchers call `apptainer` by
-  name, require its four variables and create their directories, and refuse a
+  name, require its three variables and create their directories, and refuse a
   job submitted from a checkout under `$HOME`, which `--home` leaves unmounted. The XDG config and data homes are left
   alone on purpose.
   `docs/cluster.md` states the rule ("Nothing on $HOME") and the one-time

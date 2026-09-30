@@ -23,7 +23,7 @@ $EDITOR env.sh
 source env.sh
 #    The Apptainer directories env.sh names, for interactive use before the first
 #    job (the launchers create them for jobs):
-mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME"
+mkdir -p "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME"
 
 #    Checkouts and their .venv live on scratch too, never under $HOME.
 #    envs-metaworld and envs-rope cannot share a resolution (mujoco==3.3.0 vs
@@ -88,7 +88,7 @@ On the NYU cluster `$HOME` is 50 GB and 30k files, and a full home breaks
 logins and installs. So the rule is categorical: checkouts, virtual
 environments, caches, job output and the container's home all live on
 `/scratch/$USER`. `env.sh` points each tool the stack uses at scratch by that
-tool's own variable, and only sets variables; the launchers require the four
+tool's own variable, and only sets variables; the launchers require the three
 Apptainer variables and create their directories, since an unset one would send
 Apptainer back to `$HOME`; every other tool creates its own. The one-time setup
 creates them once for interactive use, since a missing `APPTAINER_HOME` makes
@@ -110,7 +110,7 @@ existing git and uv configuration.
 | `TRITON_CACHE_DIR` | compiled kernels |
 | `CUDA_CACHE_PATH` | CUDA's JIT kernel cache, which host GPU jobs would otherwise put under `~/.nv` |
 | `XDG_CACHE_HOME` | everything else that honors XDG (pip, ...) |
-| `APPTAINER_CACHEDIR`, `APPTAINER_TMPDIR` | pulled layers, build scratch |
+| `APPTAINER_CACHEDIR` | pulled layers. The unpack runs in the temp directory (`APPTAINER_TMPDIR`, else `TMPDIR`, else `/tmp`), which must be node-local disk with room for the unpacked image, not NFSv4 scratch: pull in a CPU job, where Torch's `/tmp` is a 78 GB local disk (the login node's is a 6 GB tmpfs); a pull takes about 2.5 minutes |
 | `TORCHINDUCTOR_CACHE_DIR` | torch.compile generated code |
 | `MPLCONFIGDIR` | matplotlib's font cache and settings |
 | `APPTAINER_CONFIGDIR` | Apptainer's per-user configuration and remotes |
@@ -152,9 +152,9 @@ repo-relative or `$DATASET_DIR`-based:
 | --- | --- | --- |
 | `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
 | `APPTAINER_HOME` | the container's home, on scratch (`--home`) | job dies in 1 s: `APPTAINER_HOME: set APPTAINER_HOME (env.sh): the container home, on scratch` |
-| the four Apptainer directories on scratch | the launchers refuse one under `$HOME` | job dies in 1 s: `Apptainer directory under $HOME: ...` |
+| the three Apptainer directories on scratch | the launchers refuse one under `$HOME` | job dies in 1 s: `Apptainer directory under $HOME: ...` |
 | a checkout on scratch, not under `$HOME` | with `--home` on scratch the real `$HOME` is not mounted in the container | job dies in 1 s: `submit from a checkout on scratch: $HOME is not mounted in the container (--home)` |
-| `APPTAINER_TMPDIR`, `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's build scratch, layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_TMPDIR: set APPTAINER_TMPDIR (env.sh): on scratch` (likewise the other two) |
+| `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_CACHEDIR: set APPTAINER_CACHEDIR (env.sh): on scratch` (likewise the other) |
 | `DATASET_DIR` | dataset root for configs; `uv run python scripts/fetch_data.py fetch <name>` fills it from the Hub, and a site may point it at a shared read-only copy | hydra/dataset errors about `data/<name>` not existing |
 | `APPTAINERENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |

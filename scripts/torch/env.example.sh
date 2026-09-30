@@ -32,7 +32,9 @@ export TORCHINDUCTOR_CACHE_DIR=$CACHE_ROOT/torchinductor  # torch.compile genera
 export XDG_CACHE_HOME=$CACHE_ROOT                 # everything else that honors XDG (pip, ...)
 export MPLCONFIGDIR=$CACHE_ROOT/matplotlib        # matplotlib's font cache and settings
 export APPTAINER_CACHEDIR=$CACHE_ROOT/apptainer   # pulled layers
-export APPTAINER_TMPDIR=/scratch/$USER/.apptainer-tmp
+# APPTAINER_TMPDIR stays unset (and TMPDIR must not point at scratch): pulls and
+# builds unpack in node-local /tmp, since an NFSv4 scratch refuses the unpack.
+# If you set it in an older env.sh, remove it.
 export APPTAINER_CONFIGDIR=/scratch/$USER/.apptainer  # its per-user configuration and remotes
 export MAMBA_ROOT_PREFIX=$CACHE_ROOT/micromamba    # micromamba's package cache, for the host-side recipes
 export WANDB_DIR=/scratch/$USER/wandb             # run files
