@@ -8,17 +8,20 @@ canonical() {
     [[ -n $path ]] || path=/
   done
   path=$(realpath "$path")
-  # Resolve dot components in the nonexistent suffix as well.
-  local component
-  local -a components
-  IFS=/ read -r -a components <<< "$tail"
-  for component in "${components[@]}"; do
-    case "$component" in
-      ''|.) ;;
-      ..) path=${path%/*};;
-      *) path="${path%/}/$component";;
-    esac
-  done
+  # Resolve dot components in the nonexistent suffix as well. The loop needs a
+  # suffix: an empty array is unbound under set -u in bash 3.2.
+  if [[ -n $tail ]]; then
+    local component
+    local -a components
+    IFS=/ read -r -a components <<< "$tail"
+    for component in "${components[@]}"; do
+      case "$component" in
+        ''|.) ;;
+        ..) path=${path%/*};;
+        *) path="${path%/}/$component";;
+      esac
+    done
+  fi
   printf '%s\n' "${path:-/}"
 }
 fail() { echo "slurm: $*" >&2; exit 1; }
@@ -26,6 +29,10 @@ fail() { echo "slurm: $*" >&2; exit 1; }
 STORAGE_VARS=(CACHE_ROOT UV_CACHE_DIR HF_HOME TORCH_HOME TRITON_CACHE_DIR
   TORCHINDUCTOR_CACHE_DIR CUDA_CACHE_PATH XDG_CACHE_HOME MPLCONFIGDIR MAMBA_ROOT_PREFIX
   WANDB_DIR WANDB_CACHE_DIR WANDB_CONFIG_DIR WANDB_DATA_DIR DATASET_DIR)
+# Required in the environment (env.sh) before any launcher runs.
+REQUIRED_VARS=(SIF_DIR APPTAINER_HOME APPTAINER_CACHEDIR APPTAINER_CONFIGDIR UV_PYTHON_INSTALL_DIR)
+# The venv sync arguments every prep job uses; env.sh may override them (JEPA_SYNC_ARGS).
+DEFAULT_SYNC_ARGS='--all-extras --no-extra envs-rope'
 outside_home() {
   local resolved home
   [[ $1 = /* ]] || fail "use an absolute path: $1"
@@ -37,7 +44,7 @@ check_env() {
   local name
   outside_home "$PWD"
   outside_home "$PWD/.venv"
-  for name in SIF_DIR APPTAINER_HOME APPTAINER_CACHEDIR APPTAINER_CONFIGDIR UV_PYTHON_INSTALL_DIR; do
+  for name in "${REQUIRED_VARS[@]}"; do
     [[ -n ${!name:-} ]] || fail "source env.sh: set $name on scratch"
     outside_home "${!name}"
   done
@@ -45,11 +52,11 @@ check_env() {
     [[ -z ${!name:-} ]] || outside_home "${!name}"
   done
   [[ -f uv.lock && -f pyproject.toml ]] || fail "run from the checkout root"
-  export JEPA_SYNC_ARGS=${JEPA_SYNC_ARGS-'--all-extras --no-extra envs-rope'}
+  export JEPA_SYNC_ARGS=${JEPA_SYNC_ARGS-$DEFAULT_SYNC_ARGS}
 }
 stamp() {
   local -a args
-  read -r -a args <<< "$JEPA_SYNC_ARGS"
+  read -r -a args <<< "${JEPA_SYNC_ARGS-$DEFAULT_SYNC_ARGS}"
   {
     sha256sum < uv.lock
     sha256sum < pyproject.toml

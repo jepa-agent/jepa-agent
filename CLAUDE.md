@@ -14,9 +14,10 @@ uv run pytest                                    # tests (slow/gpu excluded by d
 uv run ruff check --fix . && uv run ruff format .
 uv run mypy
 uv run pre-commit run --all-files
+bin/ja submit|data|doctor                        # cluster and Hub entry point (docs/cluster.md)
 ```
 
-Slurm jobs: `source env.sh`, then `scripts/slurm/submit [sbatch options] -- python ...`;
+Slurm jobs: `source env.sh`, then `bin/ja submit [sbatch options] -- python ...`;
 sweeps with `--sweep`, never `sbatch` loops. Never build the venv or pull the image by
 hand on the cluster; `submit` does both ([docs/cluster.md](docs/cluster.md)).
 

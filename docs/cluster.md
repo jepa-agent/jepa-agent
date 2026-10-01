@@ -1,7 +1,7 @@
 # Running on a cluster
 
 Jobs run the checkout's `.venv` inside the lab's container image, submitted with
-one command, `scripts/slurm/submit`. You never build the venv or pull the image
+one command, `ja submit`. You never build the venv or pull the image
 yourself: when either is missing or out of date, `submit` does it in a short CPU
 job before yours starts.
 
@@ -32,24 +32,29 @@ Everything else in the template already points at `/scratch/$USER`.
 
 ## Submitting
 
-In each new shell, `source env.sh` first. Slurm options go before `--` and the
-command after it. `submit`'s own options are `--sweep`, `--commands FILE`,
-`--max-parallel N` and `--dry-run`.
+In each new shell, `source env.sh` first. Submit with `ja submit`: `ja` is
+`bin/ja`, works without PATH changes, and finds the checkout itself, so it runs
+from any directory. A symlink — `ln -s "$(pwd)/bin/ja" ~/.local/bin/ja` — puts
+`ja` on PATH. `ja doctor` checks the setup (env.sh, the image, the venv, `$HOME`
+paths) before you submit, and `scripts/slurm/submit` keeps working directly.
+
+Slurm options go before `--` and the command after it. `submit`'s own options
+are `--sweep`, `--commands FILE`, `--max-parallel N` and `--dry-run`.
 
 ```bash
 # one job
-scripts/slurm/submit --gres=gpu:1 -t 4:00:00 -- \
+ja submit --gres=gpu:1 -t 4:00:00 -- \
     python projects/adajepa/train.py
 
 # a sweep: comma lists expand into every combination, one array task each
-scripts/slurm/submit --sweep --gres=gpu:1 -t 2:00:00 -- \
+ja submit --sweep --gres=gpu:1 -t 2:00:00 -- \
     python projects/adajepa/train.py seed=0,1,2 training.batch_size=32,64
 
 # commands from a file, one per line
-scripts/slurm/submit --commands commands.txt --gres=gpu:1
+ja submit --commands commands.txt --gres=gpu:1
 
 # print the sbatch calls without submitting
-scripts/slurm/submit --dry-run -- python projects/adajepa/train.py
+ja submit --dry-run -- python projects/adajepa/train.py
 ```
 
 - `python`, `pytest` and other console scripts come from the checkout's `.venv`.

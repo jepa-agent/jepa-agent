@@ -8,6 +8,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **`bin/ja`**: one entry point instead of script paths. `ja submit` runs the
+  Slurm launcher (and, where there is no Slurm, says to submit from the cluster
+  login node); `ja data` runs `jepa_agent.hub` from the checkout's `.venv`
+  (and says how to get one); `ja doctor` is a read-only check of `env.sh`,
+  `containers/IMAGE`, the SIF for it, the venv and its stamp, `$HOME` paths and
+  `sbatch`, skipping the Slurm-only checks off-cluster. The script finds the
+  checkout from its own real path, so calling `bin/ja` and a PATH symlink both
+  work from any directory; `scripts/slurm/submit` keeps working directly, and
+  `bench` arrives in stage 2 (#76).
+
 - **`scripts/slurm/submit`** runs a job, a `--sweep` or a `--commands` file; when the venv or the image pinned in `containers/IMAGE` is stale, a CPU prep job pulls the image and runs `uv sync` first, so nothing is built by hand or on the login node. The launchers move from `scripts/torch/` to `scripts/slurm/`; the image gains uv 0.12.21.
 
 - **Collections from the Hub**: every dataset config's `data_path` also

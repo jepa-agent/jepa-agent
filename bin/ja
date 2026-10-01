@@ -1,0 +1,205 @@
+#!/bin/bash
+# jepa-agent's one entry point (issue #76, stage 1): submit, data, doctor.
+# Call it as bin/ja or symlink it onto PATH (~/.local/bin/ja) — it finds the
+# checkout from its own real path, then runs everything from the checkout root.
+set -euo pipefail
+
+die() { echo "ja: $*" >&2; exit 1; }
+
+# The checkout root: resolve this script's symlink chain ourselves (macOS has
+# no readlink -f), then take the parent of bin/ja.
+self=$0
+hops=0
+while [[ -L $self ]]; do
+  ((hops++ < 40)) || die "symlink loop resolving $0"
+  target=$(readlink "$self") || die "cannot resolve $0"
+  if [[ $target = /* ]]; then self=$target; else self="$(dirname "$self")/$target"; fi
+done
+root=$(cd -- "$(dirname -- "$self")/.." && pwd -P) || die "cannot find the checkout above $0"
+
+usage() {
+  cat <<'EOF'
+ja — jepa-agent's one entry point; it finds the checkout, so it runs from anywhere.
+
+usage: ja <subcommand> [arguments]
+
+  submit [args...]   submit a Slurm job, sweep or commands file (scripts/slurm/submit)
+  data [args...]     fetch, verify or publish Hub collections (jepa_agent.hub)
+  doctor             check the checkout, venv, image and cluster setup
+  bench [args...]    planning benchmarks — not yet: see #76
+  help               show this help
+EOF
+}
+
+ja_submit() {
+  command -v sbatch >/dev/null 2>&1 ||
+    die "no Slurm here; submit from the cluster login node (docs/cluster.md)"
+  cd "$root"
+  exec bash scripts/slurm/submit "$@"
+}
+
+ja_data() {
+  if [[ ! -x $root/.venv/bin/python ]]; then
+    echo "ja: no venv at $root/.venv — on a Slurm cluster the first ja submit" \
+      "builds it in a prep job; locally: uv sync" >&2
+    exit 2
+  fi
+  cd "$root"
+  exec "$root/.venv/bin/python" -m jepa_agent.hub "$@"
+}
+
+# -- doctor -----------------------------------------------------------------------
+
+_failed=0
+say() { printf '%-7s %s\n' "$1" "$2"; }
+ok() { say ok "$1"; }
+warn() { say warn "$1"; }
+bad() { say fail "$1"; _failed=1; }
+note() { say note "$1"; }
+
+# True when the absolute path $1 resolves under $HOME: on a cluster nothing of
+# ours may live there (docs/cluster.md, "Nothing on $HOME").
+under_home() {
+  local resolved home
+  [[ $1 = /* ]] || return 1
+  resolved=$(canonical "$1") || return 1
+  home=$(canonical "${HOME:?}") || return 1
+  [[ $resolved = "$home" || $resolved = "$home"/* ]]
+}
+
+doctor_env_sh() {
+  if [[ ! -f env.sh ]]; then
+    bad "env.sh missing — cp scripts/slurm/env.example.sh env.sh, then edit it (docs/cluster.md)"
+    return
+  fi
+  local name missing=()
+  for name in "${REQUIRED_VARS[@]}"; do
+    [[ -n ${!name:-} ]] || missing+=("$name")
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    bad "env.sh present but not sourced in this shell — source env.sh (unset: $(IFS=,; printf '%s' "${missing[*]}"))"
+    return
+  fi
+  ok "env.sh present, launcher variables set"
+}
+
+IMAGE_RE='^[A-Za-z0-9][A-Za-z0-9.:-]*/[A-Za-z0-9_./-]+(:[A-Za-z0-9_.-]+)?@sha256:[a-fA-F0-9]{64}$'
+
+# Returns 0 when containers/IMAGE holds one valid pinned reference.
+doctor_image() {
+  local image_ref=$1
+  if [[ -z $image_ref ]]; then
+    bad "containers/IMAGE is missing or empty"
+    return 1
+  fi
+  if [[ ! $image_ref =~ $IMAGE_RE ]]; then
+    bad "invalid containers/IMAGE: expected <registry>/<name>[:tag]@sha256:<digest>"
+    return 1
+  fi
+  ok "containers/IMAGE pins $image_ref"
+}
+
+doctor_sif() {
+  local image_ref=$1 image_name sif
+  if [[ -n ${SIF:-} ]]; then
+    if [[ -f $SIF ]]; then ok "SIF override present ($SIF)"
+    else bad "SIF override does not exist: $SIF"; fi
+    return
+  fi
+  if [[ -z ${SIF_DIR:-} ]]; then
+    note "image SIF: skipped, SIF_DIR unset"
+    return
+  fi
+  image_name=${image_ref%@sha256:*}
+  image_name=${image_name##*/}
+  image_name=${image_name%%:*}
+  sif=$SIF_DIR/$image_name@sha256-${image_ref##*:}.sif
+  if [[ -f $sif ]]; then
+    ok "image SIF present ($sif)"
+  else
+    warn "image SIF missing — the first ja submit pulls it ($sif)"
+  fi
+}
+
+# $1 is 1 on a cluster, where the venv carries the stamp of the prep job that built it.
+doctor_venv() {
+  if [[ ! -x .venv/bin/python ]]; then
+    if [[ -e .venv ]]; then
+      bad ".venv/bin/python is not executable — the next ja submit rebuilds it in a prep job"
+    else
+      bad ".venv missing — the first ja submit builds it in a prep job; locally: uv sync"
+    fi
+    return
+  fi
+  if [[ $1 = 0 ]]; then
+    ok ".venv/bin/python present (the stamp is written by cluster prep jobs)"
+    return
+  fi
+  if ! command -v sha256sum >/dev/null 2>&1; then
+    bad ".venv stamp: no sha256sum — the launcher needs it (docs/cluster.md)"
+    return
+  fi
+  local current='' expected=''
+  if [[ -f .venv/.jepa-sync-stamp ]]; then current=$(cat .venv/.jepa-sync-stamp); fi
+  expected=$(stamp) || expected=
+  if [[ -n $expected && $current = "$expected" ]]; then
+    ok ".venv present, stamp current"
+  else
+    bad ".venv stamp stale or missing — the next ja submit re-syncs it in a prep job"
+  fi
+}
+
+doctor_home() {
+  local name value path offenders=()
+  for path in "$PWD" "$PWD/.venv"; do
+    if under_home "$path"; then offenders+=("$path"); fi
+  done
+  for name in SIF "${REQUIRED_VARS[@]}" "${STORAGE_VARS[@]}"; do
+    value=${!name:-}
+    [[ -n $value ]] || continue
+    if [[ $value != /* ]]; then
+      offenders+=("$name=$value (not absolute)")
+    elif under_home "$value"; then
+      offenders+=("$name=$value")
+    fi
+  done
+  if [[ ${#offenders[@]} -gt 0 ]]; then
+    bad "path under \$HOME: $(IFS=,; printf '%s' "${offenders[*]}") — keep everything on scratch (docs/cluster.md)"
+    return
+  fi
+  ok "no path under \$HOME"
+}
+
+ja_doctor() {
+  cd "$root"
+  # shellcheck source=scripts/slurm/common.sh
+  source scripts/slurm/common.sh
+  local cluster=0 image_ref=
+  if command -v sbatch >/dev/null 2>&1; then cluster=1; fi
+  if [[ -f containers/IMAGE ]]; then
+    image_ref=$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' containers/IMAGE)
+  fi
+  if ((cluster)); then
+    doctor_env_sh
+  else
+    note "no sbatch — off-cluster; skipping env.sh, image SIF, venv stamp and \$HOME checks"
+  fi
+  if doctor_image "$image_ref" && ((cluster)); then
+    doctor_sif "$image_ref"
+  fi
+  doctor_venv "$cluster"
+  if ((cluster)); then
+    doctor_home
+    ok "sbatch available"
+  fi
+  if [[ $_failed = 1 ]]; then exit 1; fi
+}
+
+case ${1:-} in
+  submit) shift; ja_submit "$@";;
+  data) shift; ja_data "$@";;
+  doctor) ja_doctor;;
+  bench) echo "ja: bench is not yet available: see #76" >&2; exit 2;;
+  help|-h|--help|"") usage;;
+  *) usage >&2; exit 2;;
+esac
