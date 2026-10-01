@@ -79,13 +79,17 @@ the planning entry point and config, the dataset (one revision:
 checkpoint (sha256-verified before anything is submitted, and again when each
 task starts) and the eval seeds. The spec must live in the checkout or under the
 bench root. `ja bench run <spec>` copies it into the run root as a snapshot
-whose digest the manifest records, submits one array — a task per seed, each in
-its own run directory under `${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`
-— and writes a `manifest.json` next to them. Each task stamps an execution
-provenance file before its entry starts (the verified digests, `uv.lock`, the
-image the job runs, the commit — best-effort — and the start time), then records
-its `final_eval/*` metrics, resolved config and that provenance to
-`record.json`; a field that cannot be determined is recorded as unavailable,
+whose digest the manifest records, writes the full `manifest.json` before
+submitting — a task the scheduler starts the moment the array exists needs it,
+and the job ids are filled in once submit answers — and submits one array, a
+task per seed, each in its own run directory under
+`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`. Each task stamps an
+execution provenance file before its entry starts (the verified digests,
+`uv.lock`, the image the job runs, the commit — best-effort — and the start
+time) and, right after the entry returns, the end time and the commit its
+dataset revision resolved to, from the Hub cache the entry's own download left;
+it then records its `final_eval/*` metrics, resolved config and that provenance
+to `record.json`; a field that cannot be determined is recorded as unavailable,
 never guessed. `ja bench table <manifest>` prints mean ± sample SD per metric,
 listing missing, duplicate and non-finite runs without averaging them;
 `--baseline` (a previous `--format json` output plus per-metric thresholds,
@@ -94,8 +98,9 @@ adds deltas and regression flags.
 
 `BENCH_DIR` is one of the storage paths `env.sh` sets (the template defaults it
 to `/scratch/$USER/jepa-bench`), so it is checked against `$HOME` and bound into
-the container — the tasks and their records live there. Set it; with only
-`$SCRATCH` the run root is not bound, and every task fails.
+the container — the tasks and their records live there. `bench run` hands the
+launcher the resolved bench root as `BENCH_DIR`, so the runs are bound into the
+container wherever they land, the `$SCRATCH` fallback included.
 
 ## What submit does
 

@@ -13,14 +13,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   to be pinned) names the entry point and config, dataset (one revision, which
   an `hf://` data path gets appended), task file and checkpoint — both
   sha256-verified before anything is submitted — and the evaluation seeds; its
-  `sbatch:` options are resource and scheduling flags only. `ja bench run <spec>`
-  copies the spec into the run root as a snapshot whose digest the manifest
-  records, and submits one array, a task per seed, each in its own run directory
-  under `${BENCH_DIR:-$SCRATCH/jepa-bench}` (a storage path like the others:
-  `$HOME`-checked and bound into the container). Each task re-verifies the
-  pinned files where it runs, stamps an execution provenance file (verified
-  digests, `uv.lock`, the image the job runs, the commit — best-effort — and
-  its start and end times) and then writes a versioned `record.json`: its
+  `sbatch:` options are resource and scheduling flags only, normalized to one
+  `--name=value` token each so a value cannot be read as the launcher's flag.
+  `ja bench run <spec>` copies the spec into the run root as a snapshot whose
+  digest the manifest records, writes the full `manifest.json` before
+  submitting — a task the scheduler starts the moment the array exists needs
+  it, and the job ids are filled in once submit answers — and submits one
+  array, a task per seed, each in its own run directory under
+  `${BENCH_DIR:-$SCRATCH/jepa-bench}`, handing the launcher the resolved root
+  as `BENCH_DIR` so the runs are bound into the container wherever they land.
+  Each task re-verifies the pinned files where it runs, stamps an execution
+  provenance file (verified digests, `uv.lock`, the image the job runs, the
+  commit — best-effort — and its start and end times, plus the commit its
+  dataset revision resolved to, read from the Hub cache the entry's own
+  download left) and then writes a versioned `record.json`: its
   `final_eval/*` metrics, resolved config, and that provenance — only what the
   task itself wrote, so re-recording reproduces it; a field that cannot be
   determined is marked unavailable. `ja bench table <manifest>` aggregates the

@@ -3,7 +3,8 @@
 The submission tests run the real ``scripts/slurm/submit`` against the fake
 sbatch of the cluster fixture (tests/conftest.py); the task tests drive the
 generated task lines by hand; one test runs a whole line end to end through
-``bash -c`` against a tiny hydra entry. No torch is needed anywhere.
+``bash -c`` against a tiny hydra entry, and one runs the first line inside the
+sbatch stub itself, before submit returns. No torch is needed anywhere.
 """
 
 import json
@@ -104,6 +105,14 @@ def write_spec(checkout: Path, **changes) -> Path:
     return dump_spec(checkout, body)
 
 
+def a_tiny_entry(checkout: Path) -> None:
+    """The tiny planning entry and its config, which the specs point at."""
+    (checkout / "projects/dummy/plan.py").write_text(TINY_ENTRY)
+    configs = checkout / "projects/dummy/configs"
+    configs.mkdir()
+    (configs / "plan_cem.yaml").write_text(TINY_CONFIG)
+
+
 def run_cli(*args: str, cwd: Path, env=None, ok: bool = True) -> subprocess.CompletedProcess:
     result = subprocess.run(
         [sys.executable, "-m", "jepa_agent.bench", *args],
@@ -136,7 +145,7 @@ def test_the_example_spec_loads():
     assert spec.config == "plan_cem"
     assert spec.revision is None
     assert spec.eval_seeds == [100, 101, 102]
-    assert spec.sbatch == ["--gres=gpu:1", "-t", "4:00:00"]
+    assert spec.sbatch == ["--gres=gpu:1", "--time=4:00:00"]
 
 
 @pytest.mark.parametrize(
@@ -288,7 +297,32 @@ def test_a_spec_sbatch_list_takes_resource_options(tmp_path):
         "--gres=gpu:1",
     ]
     spec = bench.load_spec(dump_spec(tmp_path, body))
-    assert spec.sbatch == body["sbatch"]
+    assert spec.sbatch == [
+        "--mem=64G",
+        "--partition=cpu",
+        "--cpus-per-task=8",
+        "--time=1:00:00",
+        "--qos=high",
+        "--comment=bench",
+        "--gres=gpu:1",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sbatch", "normalized"),
+    [
+        # submit would read the bare --dry-run as its own flag; one token keeps
+        # the comment a comment
+        (["--comment", "--dry-run"], ["--comment=--dry-run"]),
+        (["-t4:00:00"], ["--time=4:00:00"]),
+        (["--time", "4:00:00"], ["--time=4:00:00"]),
+    ],
+)
+def test_a_spec_sbatch_value_that_looks_like_an_option_stays_a_value(tmp_path, sbatch, normalized):
+    body = spec_body(tmp_path)
+    body["sbatch"] = sbatch
+    spec = bench.load_spec(dump_spec(tmp_path, body))
+    assert spec.sbatch == normalized
 
 
 @pytest.mark.parametrize(
@@ -381,8 +415,7 @@ def test_run_submits_one_array_and_writes_the_manifest(cluster, tmp_path):
             f"{root}/slurm-%A_%a.out",
             "--parsable",
             "--gres=gpu:1",
-            "-t",
-            "4:00:00",
+            "--time=4:00:00",
             "--array=0-2%16",
             "scripts/slurm/run_array.sbatch",
         ]
@@ -638,6 +671,90 @@ def test_run_writes_the_manifest_when_no_job_id_parses(cluster, tmp_path):
     assert str(manifests[0]) in result.stderr
 
 
+def test_run_writes_the_manifest_before_a_task_can_start(cluster, tmp_path):
+    """A task the scheduler starts the moment the array exists must find the
+    manifest its begin needs: this sbatch runs the first task line itself,
+    before submit returns."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, overrides=["n_evals=50"])  # the tiny config takes it
+    a_tiny_entry(checkout)
+    fake = Path(env["PATH"].split(":")[0]) / "sbatch"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import json, os, subprocess, sys\n"
+        "with open(os.environ['SBATCH_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "line = open(os.environ['MANIFEST']).read().splitlines()[0]\n"
+        "task = subprocess.run(['bash', '-c', line])\n"
+        "print('12345;cluster')\n"
+        "sys.exit(task.returncode)\n"
+    )
+    fake.chmod(0o755)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    record = json.loads((root / "seed100" / "record.json").read_text())
+    assert record["seed"] == 100  # begin through record all ran, inside submit
+    assert record["metrics"] == {"final_eval/success_rate": 0.0, "final_eval/mean_dist": 1.5}
+    assert json.loads((root / "manifest.json").read_text())["job_ids"] == ["12345"]
+
+
+def test_run_submits_with_the_resolved_bench_root_as_bench_dir(cluster, tmp_path):
+    """The launcher binds $BENCH_DIR into the container, so submit must receive
+    the resolved root the runs use — the --bench-dir value or the $SCRATCH
+    fallback — not whatever env.sh set or left unset."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    record = tmp_path / "bench_dirs.log"
+    fake = Path(env["PATH"].split(":")[0]) / "sbatch"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import os\n"
+        f"with open({str(record)!r}, 'a') as f:\n"
+        "    f.write(os.environ.get('BENCH_DIR', '') + '\\n')\n"
+        "print('12345;cluster')\n"
+    )
+    fake.chmod(0o755)
+
+    bench_dir = tmp_path / "bench"
+    run_cli("run", str(spec), "--bench-dir", str(bench_dir), cwd=checkout, env=env)
+
+    fallback = dict(env)
+    fallback.pop("BENCH_DIR", None)
+    fallback.pop("SCRATCH", None)
+    fallback["SCRATCH"] = str(tmp_path / "scratch")
+    run_cli("run", str(spec), cwd=checkout, env=fallback)
+
+    assert record.read_text().splitlines() == [
+        str(bench_dir.resolve()),
+        str((tmp_path / "scratch" / "jepa-bench").resolve()),
+    ]
+
+
+def test_run_records_a_failed_submission_in_the_manifest(cluster, tmp_path):
+    """The manifest is written before submit runs, so a submit that fails must
+    not leave it claiming the ids are still pending."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    fake = Path(env["PATH"].split(":")[0]) / "sbatch"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import sys\n"
+        "sys.stderr.write('sbatch: invalid partition\\n')\n"
+        "sys.exit(1)\n"
+    )
+    fake.chmod(0o755)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path), cwd=checkout, env=env, ok=False
+    )
+    assert "submit failed (1)" in result.stderr
+    manifests = list(tmp_path.rglob(bench.MANIFEST_NAME))
+    assert len(manifests) == 1  # the manifest exists, and tells what happened
+    manifest = json.loads(manifests[0].read_text())
+    assert manifest["job_ids"]["unavailable"] == "submit failed (1): no array was submitted"
+
+
 # -- a task: begin and end ----------------------------------------------------------
 
 
@@ -711,7 +828,7 @@ def test_begin_stamps_the_execution_provenance(cluster, tmp_path):
     assert "end" not in provenance  # the entry has not run yet
 
 
-def test_end_stamps_the_time_the_entry_returned(cluster, tmp_path):
+def test_end_stamps_the_time_and_the_dataset_the_entry_left(cluster, tmp_path):
     checkout, root = a_submitted_suite(cluster, tmp_path)
     run_dir = root / "seed100"
     result = run_cli("end", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
@@ -722,6 +839,10 @@ def test_end_stamps_the_time_the_entry_returned(cluster, tmp_path):
     run_cli("end", "--run", str(run_dir), cwd=checkout, env=record_env())
     provenance = json.loads((run_dir / "provenance.json").read_text())
     assert provenance["end"] >= started
+    assert provenance["dataset"] == {  # the spec's dataset, as end resolved it
+        "revision": "v1",
+        "commit": {"unavailable": "local data path: the revision is not verified"},
+    }
 
 
 # -- recording a run ----------------------------------------------------------------
@@ -882,40 +1003,57 @@ def test_record_resolves_a_pinned_revision_to_its_commit(cluster, tmp_path):
     )
     cache = tmp_path / "hf" / "hub" / "datasets--org--name" / "refs"
     cache.mkdir(parents=True)
-    cache.joinpath("v1").write_text("b" * 64 + "\n")  # what the entry's own download left
-    run_dir = run_task(
-        checkout,
-        root / "seed100",
-        final={"success_rate": 0.42},
-        env=record_env(HF_HOME=str(tmp_path / "hf")),
-    )
-    run_cli(
-        "record", "--run", str(run_dir), cwd=checkout, env=record_env(HF_HOME=str(tmp_path / "hf"))
-    )
+    cache.joinpath("v1").write_text("b" * 40 + "\n")  # what the entry's own download left
+    env = record_env(HF_HOME=str(tmp_path / "hf"))
+    run_dir = run_task(checkout, root / "seed100", final={"success_rate": 0.42}, env=env)
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=env)
     record = json.loads((run_dir / "record.json").read_text())
-    assert record["provenance"]["dataset"] == {"revision": "v1", "commit": "b" * 64}
+    assert record["provenance"]["dataset"] == {"revision": "v1", "commit": "b" * 40}
 
-    # nothing local names the commit: the revision is recorded, unverified
+    # the tag can move after the entry ran: what end stamped is what records
+    cache.joinpath("v1").write_text("c" * 40 + "\n")
+    before = (run_dir / "record.json").read_text()
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=env)
+    assert (run_dir / "record.json").read_text() == before
+
+    # nothing local named the commit when the entry ended, so it stays
+    # unverified even once the cache learns one — the revision, never a guess
     missed_env = record_env(HF_HOME=str(tmp_path / "empty"))
     missed = run_task(
         checkout, root / "seed101", seed=101, final={"success_rate": 0.42}, env=missed_env
     )
+    missed_refs = tmp_path / "empty" / "hub" / "datasets--org--name" / "refs"
+    missed_refs.mkdir(parents=True)
+    missed_refs.joinpath("v1").write_text("b" * 40 + "\n")
     run_cli("record", "--run", str(missed), cwd=checkout, env=missed_env)
     dataset = json.loads((missed / "record.json").read_text())["provenance"]["dataset"]
     assert dataset["revision"] == "v1"
     assert dataset["commit"]["unavailable"]
 
 
-def test_record_takes_a_commit_hash_revision_as_the_commit(cluster, tmp_path):
+@pytest.mark.parametrize(
+    ("revision", "commit"),
+    [
+        ("a" * 40, "a" * 40),  # a Hub commit id is its own resolved commit
+        # a file digest's 64 hex characters are not a Hub commit id: the tag is
+        # looked up, and the empty cache holds nothing for it
+        (
+            "a" * 64,
+            {"unavailable": f"the Hub cache holds no commit for hf://org/name@{'a' * 64}"},
+        ),
+    ],
+)
+def test_record_takes_a_commit_hash_revision_as_the_commit(cluster, tmp_path, revision, commit):
     checkout, root = a_submitted_suite(
         cluster,
         tmp_path,
-        spec_changes={"dataset": {"data_path": "hf://org/name", "revision": "a" * 64}},
+        spec_changes={"dataset": {"data_path": "hf://org/name", "revision": revision}},
     )
-    run_dir = run_task(checkout, root / "seed100", final={"success_rate": 0.42})
-    run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env())
+    env = record_env(HF_HOME=str(tmp_path / "empty"))
+    run_dir = run_task(checkout, root / "seed100", final={"success_rate": 0.42}, env=env)
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=env)
     record = json.loads((run_dir / "record.json").read_text())
-    assert record["provenance"]["dataset"] == {"revision": "a" * 64, "commit": "a" * 64}
+    assert record["provenance"]["dataset"] == {"revision": revision, "commit": commit}
 
 
 # -- the table ----------------------------------------------------------------------
@@ -1367,10 +1505,7 @@ def test_a_generated_task_line_runs_end_to_end(cluster, tmp_path):
         checkpoint={"path": "checkpoints/model,latest.pt", "sha256": sha256_file(ckpt)},
         eval_seeds=[100, 101, 102],
     )
-    (checkout / "projects/dummy/plan.py").write_text(TINY_ENTRY)  # the entry, not the stub
-    configs = checkout / "projects/dummy/configs"
-    configs.mkdir()
-    (configs / "plan_cem.yaml").write_text(TINY_CONFIG)
+    a_tiny_entry(checkout)  # the entry, not the stub
     image = "registry.example/team/base@sha256:" + "a" * 64
     task_env = record_env(JEPA_IMAGE=image, SIF="/scratch/image.sif")
     bench_dir = tmp_path / "bench,dir"

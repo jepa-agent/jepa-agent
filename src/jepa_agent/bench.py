@@ -9,7 +9,8 @@ directory, and copies the spec into the run root as a snapshot whose digest
 the manifest records — later edits to the original cannot change what a run
 is judged against. Each task line is :func:`begin` (re-verify the pins where
 the task runs, stamp the execution provenance), the entry, :func:`end` (stamp
-the end time), then :func:`write_record`, which writes a versioned
+the end time and the commit the dataset resolved to, from the Hub cache the
+entry's own download left), then :func:`write_record`, which writes a versioned
 ``record.json`` from the run's ``final_eval/*`` metrics, its resolved config,
 and that provenance — only what the task itself wrote, so re-running it
 reproduces the same record. A field that cannot be determined is recorded as
@@ -47,8 +48,6 @@ from omegaconf import OmegaConf
 
 from jepa_agent.hub import HF_PREFIX, HubRef, is_hub_path, sha256_file
 
-log = logging.getLogger(__name__)
-
 #: the schema version of the manifest, the execution provenance and the
 #: record; bump on incompatible changes
 SCHEMA = 1
@@ -60,8 +59,11 @@ SNAPSHOT_NAME = "spec.yaml"
 #: what a task writes before its entry starts (begin) and after it returns (end)
 PROVENANCE_NAME = "provenance.json"
 #: the Slurm options a spec's `sbatch:` list replaces; planning evals need one GPU
-DEFAULT_SBATCH = ["--gres=gpu:1", "-t", "4:00:00"]
+DEFAULT_SBATCH = ["--gres=gpu:1", "--time=4:00:00"]
+#: a sha256 file digest, as the spec pins and the provenance carry
 _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
+#: a Hub commit id — a git sha1, not a file digest
+_HEX40 = re.compile(r"[0-9a-fA-F]{40}")
 #: overrides bench itself sets from the spec; a spec setting them would fight the pin
 _MANAGED_KEYS = (
     "ckpt_path",
@@ -146,35 +148,48 @@ class SuiteSpec:
     sbatch: list[str] = field(default_factory=lambda: list(DEFAULT_SBATCH))
 
 
-def _check_sbatch(options: list[str]) -> None:
-    """Only resource and scheduling options; a spec must not reach the
-    launcher's own flags or anything else that changes what runs."""
+def _normalized_sbatch(options: list[str]) -> list[str]:
+    """Validate a spec's sbatch options and normalize each to one
+    ``--name=value`` token. Only resource and scheduling options are allowed —
+    a spec must not reach the launcher's own flags or anything else that
+    changes what runs — and a single token per option keeps a value that looks
+    like an option a value: submit would read ``--comment --dry-run`` as its
+    own dry-run flag."""
+    out: list[str] = []
     i = 0
     while i < len(options):
         option = options[i]
-        takes_value = False
         if option.startswith("--"):
-            name, eq, _ = option[2:].partition("=")
+            name, eq, value = option[2:].partition("=")
             if name not in SBATCH_OPTIONS:
                 raise BenchError(
                     f"sbatch option {option!r} is not allowed; a spec sets resource and "
                     f"scheduling options only: {', '.join(sorted(SBATCH_OPTIONS))}"
                 )
-            takes_value = not eq
+            if not eq:
+                i += 1  # the value is not itself an option; take it as it is
+                if i == len(options):
+                    raise BenchError(f"sbatch option {option!r} needs a value")
+                value = options[i]
+            out.append(f"--{name}={value}")
         elif option.startswith("-") and len(option) > 1:
-            if option[1] not in SBATCH_SHORT:
+            letter = option[1]
+            if letter not in SBATCH_SHORT:
                 raise BenchError(
                     f"sbatch option {option!r} is not allowed; a spec sets resource and "
                     f"scheduling options only: {', '.join(sorted(SBATCH_OPTIONS))}"
                 )
-            takes_value = len(option) == 2  # -t 4:00:00; -t4:00:00 carries its own value
+            value = option[2:]  # -t4:00:00 carries its own value
+            if not value:  # -t 4:00:00
+                i += 1
+                if i == len(options):
+                    raise BenchError(f"sbatch option {option!r} needs a value")
+                value = options[i]
+            out.append(f"--{SBATCH_SHORT[letter]}={value}")
         else:
             raise BenchError(f"sbatch option {option!r} is not an option name")
         i += 1
-        if takes_value:
-            if i == len(options):
-                raise BenchError(f"sbatch option {option!r} needs a value")
-            i += 1  # the value is not itself an option; skip it
+    return out
 
 
 def load_spec(path: Path | str) -> SuiteSpec:
@@ -306,7 +321,7 @@ def load_spec(path: Path | str) -> SuiteSpec:
         carryable(f"override {override!r}", override, quoted=False)
     for option in sbatch:
         carryable(f"sbatch option {option!r}", option, quoted=False)
-    _check_sbatch(sbatch)
+    sbatch = _normalized_sbatch(sbatch)
 
     return SuiteSpec(
         suite=suite,
@@ -478,8 +493,13 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
     """Verify the spec's pins, then submit one array, a task per evaluation seed.
 
     Copies the spec into the run root as an immutable snapshot (its digest in
-    the manifest), writes ``commands.txt`` and ``manifest.json`` under
-    ``<bench root>/<suite>/<stamp>/`` and returns the manifest's path."""
+    the manifest) and writes ``commands.txt`` and ``manifest.json`` under
+    ``<bench root>/<suite>/<stamp>/`` — the whole manifest before submitting,
+    so a task the scheduler starts the moment the array exists finds the
+    manifest its begin needs, its job ids filled in by an atomic replace once
+    submit answers. The launcher receives the resolved bench root as
+    ``BENCH_DIR``, so it binds exactly the directory the runs use. Returns the
+    manifest's path."""
     spec = load_spec(spec_path)
     spec_path = spec_path.resolve()
     checkout = Path.cwd()
@@ -497,11 +517,6 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
         )
     if any(ch in str(bench_root) for ch in "\n\r'"):
         raise BenchError(f"the bench root must be one line without single quotes: {bench_root!r}")
-    if bench_dir is None and not os.environ.get("BENCH_DIR") and os.environ.get("SCRATCH"):
-        log.warning(
-            "BENCH_DIR is not set: the runs go under $SCRATCH/jepa-bench, which the "
-            "launcher does not bind into the container; set BENCH_DIR in env.sh"
-        )
 
     root = bench_root / spec.suite
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
@@ -533,8 +548,30 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
         "--parsable",
         *spec.sbatch,
     ]
-    result = subprocess.run(submit, cwd=checkout, text=True, capture_output=True)
+    manifest = {
+        "schema": SCHEMA,
+        "suite": spec.suite,
+        "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        "spec_snapshot": str(snapshot),
+        "spec_sha256": sha256_file(snapshot),
+        "spec": asdict(spec),
+        "expected_seeds": spec.eval_seeds,
+        "runs": [{"seed": seed, "dir": str(dir_)} for seed, dir_ in run_dirs.items()],
+        "job_ids": _unavailable("pending: submit has not returned yet"),
+        "commit": _commit(checkout),
+        "commands": str(commands),
+    }
+    path = run_root / MANIFEST_NAME
+    _write_json(path, manifest)
+    # the launcher binds $BENCH_DIR into the container: hand it the resolved
+    # root these runs use, whatever env.sh set or left unset
+    env = {**os.environ, "BENCH_DIR": str(bench_root)}
+    result = subprocess.run(submit, cwd=checkout, text=True, capture_output=True, env=env)
     if result.returncode != 0:
+        manifest["job_ids"] = _unavailable(
+            f"submit failed ({result.returncode}): no array was submitted"
+        )
+        _write_json(path, manifest)
         raise BenchError(f"submit failed ({result.returncode}):\n{result.stderr}{result.stdout}")
     print(result.stdout, end="")
 
@@ -548,20 +585,7 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
             # the id, rather than losing the manifest too
             job_ids = _unavailable("no job id in submit's output")
             unparsed_id = True
-    manifest = {
-        "schema": SCHEMA,
-        "suite": spec.suite,
-        "created": datetime.now(UTC).isoformat(timespec="seconds"),
-        "spec_snapshot": str(snapshot),
-        "spec_sha256": sha256_file(snapshot),
-        "spec": asdict(spec),
-        "expected_seeds": spec.eval_seeds,
-        "runs": [{"seed": seed, "dir": str(dir_)} for seed, dir_ in run_dirs.items()],
-        "job_ids": job_ids,
-        "commit": _commit(checkout),
-        "commands": str(commands),
-    }
-    path = run_root / MANIFEST_NAME
+    manifest["job_ids"] = job_ids
     _write_json(path, manifest)
     if unparsed_id:
         raise BenchError(
@@ -681,16 +705,55 @@ def begin(run_dir: Path) -> Path:
     return path
 
 
+def _dataset_commit(data_path: str) -> str | dict[str, str]:
+    """The commit the run's data resolved to, when something local names it: an
+    ``hf://`` revision points at the commit the entry's own download left in
+    the Hub cache. Anything else is recorded as unverified, never guessed."""
+    if not is_hub_path(data_path):
+        return _unavailable("local data path: the revision is not verified")
+    ref = HubRef.parse(data_path)
+    if ref.revision is None:
+        return _unavailable("the data path pins no revision")
+    if _HEX40.fullmatch(ref.revision):
+        return ref.revision.lower()  # a commit hash is its own resolved commit
+    cache = os.environ.get("HF_HUB_CACHE") or os.path.join(
+        os.environ.get("HF_HOME", os.path.join("~", ".cache", "huggingface")), "hub"
+    )
+    marker = (
+        Path(cache).expanduser()
+        / f"datasets--{ref.repo_id.replace('/', '--')}"
+        / "refs"
+        / ref.revision
+    )
+    try:
+        commit = marker.read_text().strip()
+    except OSError:
+        return _unavailable(f"the Hub cache holds no commit for {data_path}")
+    if not _HEX40.fullmatch(commit):
+        return _unavailable(f"the Hub cache commit for {data_path} is malformed: {commit!r}")
+    return commit.lower()
+
+
 def end(run_dir: Path) -> Path:
     """Stamp a run's end time, immediately after its entry returned
-    successfully. The wall time a record reports is fixed by these two stamps,
-    not by when the record is written."""
+    successfully, and with it the dataset it ran on — the pinned revision and
+    the commit it resolved to, read from the Hub cache the entry's own download
+    left, before the revision can move. Both go into the record as stamped
+    here, never gathered again at record time."""
     run_dir = Path(run_dir).resolve()
+    manifest, manifest_path = _manifest_for(run_dir)
+    spec = _snapshot_spec(manifest, manifest_path)
     path = run_dir / PROVENANCE_NAME
     provenance = _read_json(path)
     if not isinstance(provenance, dict) or not _is_number(provenance.get("start")):
         raise BenchError(f"{path} has no start time: the run did not begin through bench")
     provenance["end"] = round(time.time(), 3)
+    provenance["dataset"] = {
+        "revision": spec.revision
+        if spec.revision is not None
+        else _unavailable("not pinned in the spec"),
+        "commit": _dataset_commit(spec.data_path),
+    }
     _write_json(path, provenance)
     return path
 
@@ -751,38 +814,12 @@ def _execution_provenance(run_dir: Path, seed: int) -> dict[str, Any]:
         raise BenchError(f"{path} has no start and end time: the entry did not run through bench")
     if ended < start:
         raise BenchError(f"{path} ends before it starts")
+    dataset = provenance.get("dataset")
+    if not isinstance(dataset, dict) or "revision" not in dataset or "commit" not in dataset:
+        raise BenchError(f"{path} stamps no dataset: the run did not end through bench")
     out = dict(provenance)
     out["wall_time_s"] = round(ended - start, 3)
     return out
-
-
-def _dataset_commit(data_path: str) -> str | dict[str, str]:
-    """The commit the run's data resolved to, when something local names it: an
-    ``hf://`` revision points at the commit the entry's own download left in
-    the Hub cache. Anything else is recorded as unverified, never guessed."""
-    if not is_hub_path(data_path):
-        return _unavailable("local data path: the revision is not verified")
-    ref = HubRef.parse(data_path)
-    if ref.revision is None:
-        return _unavailable("the data path pins no revision")
-    if _HEX64.fullmatch(ref.revision):
-        return ref.revision.lower()  # a commit hash is its own resolved commit
-    cache = os.environ.get("HF_HUB_CACHE") or os.path.join(
-        os.environ.get("HF_HOME", os.path.join("~", ".cache", "huggingface")), "hub"
-    )
-    marker = (
-        Path(cache).expanduser()
-        / f"datasets--{ref.repo_id.replace('/', '--')}"
-        / "refs"
-        / ref.revision
-    )
-    try:
-        commit = marker.read_text().strip()
-    except OSError:
-        return _unavailable(f"the Hub cache holds no commit for {data_path}")
-    if not _HEX64.fullmatch(commit):
-        return _unavailable(f"the Hub cache commit for {data_path} is malformed: {commit!r}")
-    return commit.lower()
 
 
 def write_record(run_dir: Path) -> Path:
@@ -816,12 +853,7 @@ def write_record(run_dir: Path) -> Path:
             "commit": provenance["commit"],
             "uv_lock_sha256": provenance["uv_lock_sha256"],
             "image": provenance["image"],
-            "dataset": {
-                "revision": spec.revision
-                if spec.revision is not None
-                else _unavailable("not pinned in the spec"),
-                "commit": _dataset_commit(spec.data_path),
-            },
+            "dataset": provenance["dataset"],
             "task_sha256": provenance["task_sha256"],
             "checkpoint_sha256": provenance["checkpoint_sha256"],
             "eval_seed": seed,
