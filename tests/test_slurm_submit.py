@@ -1,8 +1,11 @@
-"""Exercise the CLI with fake Slurm; no host uv/Apptainer or cluster required."""
+"""Exercise the CLI with fake Slurm; no host uv/Apptainer or cluster required.
+
+The cluster fixture, the venv stamp and the default sync arguments come from
+tests/conftest.py, shared with tests/test_ja.py.
+"""
 
 import hashlib
 import json
-import os
 import shlex
 import shutil
 import subprocess
@@ -11,84 +14,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ARGS = ["--all-extras", "--no-extra", "envs-rope"]
-
-
-def _storage_vars():
-    """Return the launcher storage list from scripts/slurm/common.sh."""
-    text = (ROOT / "scripts/slurm/common.sh").read_text()
-    start = text.index("STORAGE_VARS=(") + len("STORAGE_VARS=(")
-    end = text.index(")", start)
-    return text[start:end].split()
-
-
-def stamp(checkout, args=DEFAULT_ARGS):
-    data = b"".join(
-        hashlib.sha256((checkout / name).read_bytes()).hexdigest().encode() + b"  -\n"
-        for name in ("uv.lock", "pyproject.toml", ".python-version")
-        if (checkout / name).exists()
-    )
-    data += b"".join(arg.encode() + b"\0" for arg in ["--frozen", *args])
-    return hashlib.sha256(data).hexdigest()
-
-
-@pytest.fixture
-def cluster(tmp_path):
-    checkout = tmp_path / "checkout"
-    checkout.mkdir()
-    shutil.copytree(ROOT / "scripts/slurm", checkout / "scripts/slurm")
-    (checkout / "containers").mkdir()
-    shutil.copy(ROOT / "containers/IMAGE", checkout / "containers/IMAGE")
-    (checkout / "uv.lock").write_text("lock\n")
-    (checkout / "pyproject.toml").write_text("project\n")
-    (checkout / ".venv/bin").mkdir(parents=True)
-    python = checkout / ".venv/bin/python"
-    python.write_text("#!/bin/bash\nexit 0\n")
-    python.chmod(0o755)
-    (checkout / ".venv/.jepa-sync-stamp").write_text(stamp(checkout) + "\n")
-    env = os.environ.copy()
-    for name in list(env):
-        if (
-            name.startswith(("JEPA_", "APPTAINER", "SLURM_"))
-            or name == "SIF"
-            or name in _storage_vars()
-            or name in ("UV_PYTHON_INSTALL_DIR", "SBATCH_ACCOUNT", "SBATCH_PARTITION")
-        ):
-            env.pop(name)
-    env["HOME"] = str(tmp_path / "home")
-    for name in (
-        "SIF_DIR",
-        "APPTAINER_HOME",
-        "APPTAINER_CACHEDIR",
-        "APPTAINER_CONFIGDIR",
-        "UV_PYTHON_INSTALL_DIR",
-    ):
-        env[name] = str(tmp_path / name.lower())
-        Path(env[name]).mkdir()
-    digest = (checkout / "containers/IMAGE").read_text().strip().split(":")[-1]
-    image = Path(env["SIF_DIR"]) / f"jepa-agent-base@sha256-{digest}.sif"
-    image.touch()
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    if shutil.which("flock") is None:
-        # macOS has no flock; scheduler/runtime tests only verify its invocation.
-        lock = bin_dir / "flock"
-        lock.write_text("#!/bin/bash\nexit 0\n")
-        lock.chmod(0o755)
-    fake = bin_dir / "sbatch"
-    fake.write_text(
-        f"#!{shutil.which('python3')}\n"
-        "import json, os, sys\n"
-        "with open(os.environ['SBATCH_LOG'], 'a') as f:\n"
-        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-        "with open(os.environ['SBATCH_LOG'] + '.partition', 'a') as f:\n"
-        "    f.write(os.environ.get('SBATCH_PARTITION', '-') + '\\n')\n"
-        "print('12345;cluster')\n"
-    )
-    fake.chmod(0o755)
-    env["PATH"] = f"{bin_dir}:{env['PATH']}"
-    env["SBATCH_LOG"] = str(tmp_path / "sbatch.jsonl")
-    return checkout, env, image
 
 
 def submit(cluster, *args, ok=True):
@@ -251,7 +176,7 @@ def test_missing_environment(cluster):
 
 
 @pytest.mark.parametrize("gpu", [False, True])
-def test_run_environment_and_changed_stamp(cluster, gpu):
+def test_run_environment_and_changed_stamp(cluster, stamp, gpu):
     checkout, env, image = cluster
     fake = Path(env["SBATCH_LOG"]).parent / "bin/apptainer"
     fake.write_text(
@@ -292,7 +217,7 @@ def test_run_environment_and_changed_stamp(cluster, gpu):
 
 
 @pytest.mark.parametrize("failure", [None, "pull", "uv", "sync"])
-def test_prep_container_only_and_cleanup(cluster, failure):
+def test_prep_container_only_and_cleanup(cluster, stamp, default_args, failure):
     checkout, env, image = cluster
     image.unlink()
     (checkout / ".venv/.jepa-sync-stamp").unlink()
@@ -345,7 +270,7 @@ def test_prep_container_only_and_cleanup(cluster, failure):
         )
         assert any("--allow-existing" in args for args, _ in calls)
         sync = next(args for args, _ in calls if "sync" in args)
-        assert sync[-5:] == ["sync", "--frozen", *DEFAULT_ARGS]
+        assert sync[-5:] == ["sync", "--frozen", *default_args]
     if failure == "uv":
         assert "no host fallback" in result.stderr
 
@@ -416,7 +341,7 @@ def test_prep_does_not_inherit_the_gpu_partition(cluster):
     assert len(calls) == 2 and partitions == ["-", "gpu"]
 
 
-def run_job(cluster, **extra):
+def run_job(cluster, stamp, **extra):
     """Run run.sbatch with a fake apptainer that records APPTAINER_BIND."""
     checkout, env, image = cluster
     (checkout / ".venv/bin").mkdir(exist_ok=True)
@@ -445,69 +370,73 @@ def run_job(cluster, **extra):
     return result, log.read_text().strip().split(",") if log.exists() else []
 
 
-def test_symlinked_storage_binds_at_its_configured_path(cluster):
+def test_symlinked_storage_binds_at_its_configured_path(cluster, stamp):
     checkout = cluster[0]
     real = checkout.parent / "real-datasets"
     real.mkdir()
     link = checkout.parent / "datasets"
     link.symlink_to(real, target_is_directory=True)
-    result, binds = run_job(cluster, DATASET_DIR=str(link))
+    result, binds = run_job(cluster, stamp, DATASET_DIR=str(link))
     assert result.returncode == 0, result.stderr
     assert f"{real.resolve()}:{link}" in binds
 
 
-def test_an_uncreatable_storage_path_fails_the_job(cluster):
+def test_an_uncreatable_storage_path_fails_the_job(cluster, stamp):
     checkout = cluster[0]
     blocker = checkout.parent / "a-file"
     blocker.write_text("")
-    result, binds = run_job(cluster, DATASET_DIR=str(blocker / "datasets"))
+    result, binds = run_job(cluster, stamp, DATASET_DIR=str(blocker / "datasets"))
     assert result.returncode != 0 and "cannot create DATASET_DIR" in result.stderr
     assert not binds
 
 
-def test_a_user_bind_keeps_its_destination(cluster):
+def test_a_user_bind_keeps_its_destination(cluster, stamp):
     checkout = cluster[0]
     data = checkout.parent / "data"
     data.mkdir()
-    result, binds = run_job(cluster, DATASET_DIR=str(data), APPTAINER_BIND=f"/elsewhere:{data}")
+    result, binds = run_job(
+        cluster, stamp, DATASET_DIR=str(data), APPTAINER_BIND=f"/elsewhere:{data}"
+    )
     assert result.returncode == 0, result.stderr
     assert f"/elsewhere:{data}" in binds and str(data) not in binds
 
 
-def test_symlinked_storage_inside_checkout_binds_outside_target(cluster):
+def test_symlinked_storage_inside_checkout_binds_outside_target(cluster, stamp):
     checkout = cluster[0]
     real = checkout.parent / "external-datasets"
     real.mkdir()
     (checkout / "data").symlink_to(real, target_is_directory=True)
-    result, binds = run_job(cluster, DATASET_DIR=str(checkout / "data"))
+    result, binds = run_job(cluster, stamp, DATASET_DIR=str(checkout / "data"))
     assert result.returncode == 0, result.stderr
     assert str(real.resolve()) in binds
 
 
-def test_user_bind_destination_skips_creation(cluster):
+def test_user_bind_destination_skips_creation(cluster, stamp):
     checkout = cluster[0]
     blocker = checkout.parent / "a-file"
     blocker.write_text("")
     bad_path = str(blocker / "datasets")
-    result, binds = run_job(cluster, DATASET_DIR=bad_path, APPTAINER_BIND=f"/somewhere:{bad_path}")
+    result, binds = run_job(
+        cluster, stamp, DATASET_DIR=bad_path, APPTAINER_BIND=f"/somewhere:{bad_path}"
+    )
     assert result.returncode == 0, result.stderr
     assert f"/somewhere:{bad_path}" in binds
 
 
-def test_colon_in_storage_path_fails(cluster):
+def test_colon_in_storage_path_fails(cluster, stamp):
     checkout = cluster[0]
-    result, binds = run_job(cluster, DATASET_DIR=str(checkout.parent / "a:b"))
+    result, binds = run_job(cluster, stamp, DATASET_DIR=str(checkout.parent / "a:b"))
     assert result.returncode != 0
     assert "contains ':'" in result.stderr
     assert not binds
 
 
-def test_colon_in_resolved_storage_target_fails(cluster):
+def test_colon_in_resolved_storage_target_fails(cluster, stamp):
     checkout = cluster[0]
     real = checkout.parent / "a:b"
     real.mkdir()
     (checkout / "data").symlink_to(real, target_is_directory=True)
-    result, binds = run_job(cluster, DATASET_DIR=str(checkout / "data"))
+    result, binds = run_job(cluster, stamp, DATASET_DIR=str(checkout / "data"))
     assert result.returncode != 0
     assert "':'" in result.stderr or "resolves to a path with ':'" in result.stderr
     assert not binds
@@ -515,7 +444,7 @@ def test_colon_in_resolved_storage_target_fails(cluster):
 
 @pytest.mark.parametrize("script", ["run.sbatch", "prep.sbatch"])
 @pytest.mark.parametrize("state", ["fresh", "missing", "nonexecutable", "version-changed"])
-def test_runtime_binds_and_freshness(cluster, script, state):
+def test_runtime_binds_and_freshness(cluster, stamp, script, state):
     checkout, env, image = cluster
     (checkout / ".python-version").write_text("3.12\n")
     expected = stamp(checkout)

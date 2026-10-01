@@ -7,7 +7,9 @@ set -euo pipefail
 die() { echo "ja: $*" >&2; exit 1; }
 
 # The checkout root: resolve this script's symlink chain ourselves (macOS has
-# no readlink -f), then take the parent of bin/ja.
+# no readlink -f), then take the parent of bin/ja. CDPATH='' keeps cd from
+# searching $CDPATH and printing the directory it lands in; -P follows a
+# symlinked bin directory to its real parent.
 self=$0
 hops=0
 while [[ -L $self ]]; do
@@ -15,7 +17,7 @@ while [[ -L $self ]]; do
   target=$(readlink "$self") || die "cannot resolve $0"
   if [[ $target = /* ]]; then self=$target; else self="$(dirname "$self")/$target"; fi
 done
-root=$(cd -- "$(dirname -- "$self")/.." && pwd -P) || die "cannot find the checkout above $0"
+root=$(CDPATH='' cd -P -- "$(dirname -- "$self")/.." && pwd -P) || die "cannot find the checkout above $0"
 
 usage() {
   cat <<'EOF'
@@ -51,6 +53,7 @@ ja_data() {
 # -- doctor -----------------------------------------------------------------------
 
 _failed=0
+_sif=
 say() { printf '%-7s %s\n' "$1" "$2"; }
 ok() { say ok "$1"; }
 warn() { say warn "$1"; }
@@ -68,14 +71,18 @@ under_home() {
 }
 
 doctor_env_sh() {
-  if [[ ! -f env.sh ]]; then
-    bad "env.sh missing — cp scripts/slurm/env.example.sh env.sh, then edit it (docs/cluster.md)"
-    return
-  fi
   local name missing=()
   for name in "${REQUIRED_VARS[@]}"; do
     [[ -n ${!name:-} ]] || missing+=("$name")
   done
+  if [[ ! -f env.sh ]]; then
+    if [[ ${#missing[@]} = 0 ]]; then
+      note "no env.sh, but the launcher variables are set in this shell"
+    else
+      bad "env.sh missing and the launcher variables unset — cp scripts/slurm/env.example.sh env.sh, then edit and source it (docs/cluster.md)"
+    fi
+    return
+  fi
   if [[ ${#missing[@]} -gt 0 ]]; then
     bad "env.sh present but not sourced in this shell — source env.sh (unset: $(IFS=,; printf '%s' "${missing[*]}"))"
     return
@@ -83,51 +90,61 @@ doctor_env_sh() {
   ok "env.sh present, launcher variables set"
 }
 
-IMAGE_RE='^[A-Za-z0-9][A-Za-z0-9.:-]*/[A-Za-z0-9_./-]+(:[A-Za-z0-9_.-]+)?@sha256:[a-fA-F0-9]{64}$'
-
-# Returns 0 when containers/IMAGE holds one valid pinned reference.
-doctor_image() {
-  local image_ref=$1
-  if [[ -z $image_ref ]]; then
-    bad "containers/IMAGE is missing or empty"
-    return 1
+# The tools submit needs on the login node (docs/cluster.md, "Requirements").
+doctor_tools() {
+  local tool missing=()
+  for tool in realpath sha256sum; do
+    command -v "$tool" >/dev/null 2>&1 || missing+=("$tool")
+  done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    for tool in "${missing[@]}"; do
+      bad "no $tool on PATH — submit needs it (docs/cluster.md)"
+    done
+  else
+    ok "realpath and sha256sum on PATH"
   fi
-  if [[ ! $image_ref =~ $IMAGE_RE ]]; then
-    bad "invalid containers/IMAGE: expected <registry>/<name>[:tag]@sha256:<digest>"
-    return 1
-  fi
-  ok "containers/IMAGE pins $image_ref"
 }
 
+# Sets _sif to the effective image file (empty when skipped) and checks it.
 doctor_sif() {
-  local image_ref=$1 image_name sif
+  local image_ref=$1
+  _sif=
   if [[ -n ${SIF:-} ]]; then
-    if [[ -f $SIF ]]; then ok "SIF override present ($SIF)"
-    else bad "SIF override does not exist: $SIF"; fi
+    if [[ -f $SIF ]]; then
+      ok "SIF override present ($SIF)"
+    else
+      bad "SIF override does not exist: $SIF"
+    fi
+    _sif=$SIF
     return
   fi
   if [[ -z ${SIF_DIR:-} ]]; then
     note "image SIF: skipped, SIF_DIR unset"
     return
   fi
-  image_name=${image_ref%@sha256:*}
-  image_name=${image_name##*/}
-  image_name=${image_name%%:*}
-  sif=$SIF_DIR/$image_name@sha256-${image_ref##*:}.sif
-  if [[ -f $sif ]]; then
-    ok "image SIF present ($sif)"
+  _sif=$(sif_path "$image_ref")
+  if [[ -f $_sif ]]; then
+    ok "image SIF present ($_sif)"
   else
-    warn "image SIF missing — the first ja submit pulls it ($sif)"
+    warn "image SIF missing — the first ja submit pulls it ($_sif)"
   fi
 }
 
-# $1 is 1 on a cluster, where the venv carries the stamp of the prep job that built it.
+# $1 is 1 on a cluster, where a prep job builds the venv and refreshes its
+# stamp: a missing or stale one there is a warn, like a missing SIF, because
+# the next ja submit fixes it. Off-cluster nothing rebuilds it, so it is a fail.
 doctor_venv() {
   if [[ ! -x .venv/bin/python ]]; then
-    if [[ -e .venv ]]; then
-      bad ".venv/bin/python is not executable — the next ja submit rebuilds it in a prep job"
+    if [[ $1 = 1 ]]; then
+      if [[ -e .venv ]]; then
+        warn ".venv/bin/python is not executable — the next ja submit rebuilds it in a prep job"
+      else
+        warn ".venv missing — the first ja submit builds it in a prep job"
+      fi
+    elif [[ -e .venv ]]; then
+      bad ".venv/bin/python is not executable — rebuild it with uv sync"
     else
-      bad ".venv missing — the first ja submit builds it in a prep job; locally: uv sync"
+      bad ".venv missing — build it with uv sync"
     fi
     return
   fi
@@ -136,7 +153,7 @@ doctor_venv() {
     return
   fi
   if ! command -v sha256sum >/dev/null 2>&1; then
-    bad ".venv stamp: no sha256sum — the launcher needs it (docs/cluster.md)"
+    note ".venv stamp not checked — no sha256sum"
     return
   fi
   local current='' expected=''
@@ -145,29 +162,42 @@ doctor_venv() {
   if [[ -n $expected && $current = "$expected" ]]; then
     ok ".venv present, stamp current"
   else
-    bad ".venv stamp stale or missing — the next ja submit re-syncs it in a prep job"
+    warn ".venv stamp stale or missing — the next ja submit re-syncs it in a prep job"
   fi
 }
 
 doctor_home() {
-  local name value path offenders=()
+  local name value path offenders=() relative=()
+  if ! command -v realpath >/dev/null 2>&1; then
+    note "\$HOME paths not checked — no realpath"
+    return
+  fi
   for path in "$PWD" "$PWD/.venv"; do
     if under_home "$path"; then offenders+=("$path"); fi
   done
+  # Without an SIF override, submit pulls the derived path; a symlink can put
+  # it under $HOME even when SIF_DIR is on scratch.
+  if [[ -z ${SIF:-} && -n ${_sif:-} ]]; then
+    if under_home "$_sif"; then offenders+=("$_sif"); fi
+  fi
   for name in SIF "${REQUIRED_VARS[@]}" "${STORAGE_VARS[@]}"; do
     value=${!name:-}
     [[ -n $value ]] || continue
     if [[ $value != /* ]]; then
-      offenders+=("$name=$value (not absolute)")
+      relative+=("$name=$value")
     elif under_home "$value"; then
       offenders+=("$name=$value")
     fi
   done
+  if [[ ${#relative[@]} -gt 0 ]]; then
+    bad "use an absolute path: $(IFS=,; printf '%s' "${relative[*]}") (docs/cluster.md)"
+  fi
   if [[ ${#offenders[@]} -gt 0 ]]; then
     bad "path under \$HOME: $(IFS=,; printf '%s' "${offenders[*]}") — keep everything on scratch (docs/cluster.md)"
-    return
   fi
-  ok "no path under \$HOME"
+  if [[ ${#relative[@]} = 0 && ${#offenders[@]} = 0 ]]; then
+    ok "no path under \$HOME"
+  fi
 }
 
 ja_doctor() {
@@ -176,16 +206,17 @@ ja_doctor() {
   source scripts/slurm/common.sh
   local cluster=0 image_ref=
   if command -v sbatch >/dev/null 2>&1; then cluster=1; fi
-  if [[ -f containers/IMAGE ]]; then
-    image_ref=$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' containers/IMAGE)
-  fi
   if ((cluster)); then
     doctor_env_sh
+    doctor_tools
   else
-    note "no sbatch — off-cluster; skipping env.sh, image SIF, venv stamp and \$HOME checks"
+    note "no sbatch — off-cluster; skipping env.sh, tools, image SIF, venv stamp and \$HOME checks"
   fi
-  if doctor_image "$image_ref" && ((cluster)); then
-    doctor_sif "$image_ref"
+  if image_ref=$(pinned_image); then
+    ok "containers/IMAGE pins $image_ref"
+    if ((cluster)); then doctor_sif "$image_ref"; fi
+  else
+    bad "invalid containers/IMAGE: expected <registry>/<name>[:tag]@sha256:<digest>"
   fi
   doctor_venv "$cluster"
   if ((cluster)); then
@@ -198,7 +229,7 @@ ja_doctor() {
 case ${1:-} in
   submit) shift; ja_submit "$@";;
   data) shift; ja_data "$@";;
-  doctor) ja_doctor;;
+  doctor) shift; [[ $# = 0 ]] || { usage >&2; exit 2; }; ja_doctor;;
   bench) echo "ja: bench is not yet available: see #76" >&2; exit 2;;
   help|-h|--help|"") usage;;
   *) usage >&2; exit 2;;

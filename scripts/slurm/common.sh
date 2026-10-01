@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared by submit and the batch entry points, from the checkout.
+# Shared by submit, bin/ja's doctor and the batch entry points, from the checkout.
 canonical() {
   local path=$1 tail=
   while [[ ! -e $path ]]; do
@@ -25,6 +25,29 @@ canonical() {
   printf '%s\n' "${path:-/}"
 }
 fail() { echo "slurm: $*" >&2; exit 1; }
+# One image contract: how the pinned reference is read and where its SIF lives.
+IMAGE_RE='^[A-Za-z0-9][A-Za-z0-9.:-]*/[A-Za-z0-9_./-]+(:[A-Za-z0-9_.-]+)?@sha256:[a-fA-F0-9]{64}$'
+# Print the reference pinned in containers/IMAGE; nonzero when the file is
+# missing or holds anything but one valid pinned reference.
+pinned_image() {
+  local ref=
+  if [[ -f containers/IMAGE ]]; then
+    ref=$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' containers/IMAGE)
+  fi
+  if [[ -n $ref && $ref =~ $IMAGE_RE ]]; then
+    printf '%s\n' "$ref"
+  else
+    return 1
+  fi
+}
+# Print the SIF file for the pinned reference $1: $SIF when set, else the
+# $SIF_DIR/<name>@sha256-<digest>.sif the first submit pulls.
+sif_path() {
+  local name=${1%@sha256:*}
+  name=${name##*/}
+  name=${name%%:*}
+  printf '%s\n' "${SIF:-${SIF_DIR:?}/$name@sha256-${1##*:}.sif}"
+}
 # Optional storage paths from env.sh: checked against $HOME and bound into the container.
 STORAGE_VARS=(CACHE_ROOT UV_CACHE_DIR HF_HOME TORCH_HOME TRITON_CACHE_DIR
   TORCHINDUCTOR_CACHE_DIR CUDA_CACHE_PATH XDG_CACHE_HOME MPLCONFIGDIR MAMBA_ROOT_PREFIX

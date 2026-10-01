@@ -32,32 +32,38 @@ Everything else in the template already points at `/scratch/$USER`.
 
 ## Submitting
 
-In each new shell, `source env.sh` first. Submit with `ja submit`: `ja` is
-`bin/ja`, works without PATH changes, and finds the checkout itself, so it runs
-from any directory. A symlink — `ln -s "$(pwd)/bin/ja" ~/.local/bin/ja` — puts
-`ja` on PATH. `ja doctor` checks the setup (env.sh, the image, the venv, `$HOME`
-paths) before you submit, and `scripts/slurm/submit` keeps working directly.
+In each new shell, `source env.sh` first. Submit with `bin/ja submit`: the
+script finds the checkout itself, so it runs from any directory. A symlink —
+`mkdir -p ~/.local/bin && ln -s "$(pwd)/bin/ja" ~/.local/bin/ja` — puts a bare
+`ja` on PATH (`~/.local/bin` must exist and be on it); the examples below
+use `bin/ja`. `scripts/slurm/submit` keeps working directly.
+
+`bin/ja doctor` checks the setup (env.sh, the image, the venv, `$HOME` paths)
+before you submit. `bin/ja data fetch <name>` downloads a published collection
+into `$DATASET_DIR` (also `scripts/fetch_data.py`).
 
 Slurm options go before `--` and the command after it. `submit`'s own options
 are `--sweep`, `--commands FILE`, `--max-parallel N` and `--dry-run`.
 
 ```bash
 # one job
-ja submit --gres=gpu:1 -t 4:00:00 -- \
+bin/ja submit --gres=gpu:1 -t 4:00:00 -- \
     python projects/adajepa/train.py
 
 # a sweep: comma lists expand into every combination, one array task each
-ja submit --sweep --gres=gpu:1 -t 2:00:00 -- \
+bin/ja submit --sweep --gres=gpu:1 -t 2:00:00 -- \
     python projects/adajepa/train.py seed=0,1,2 training.batch_size=32,64
 
 # commands from a file, one per line
-ja submit --commands commands.txt --gres=gpu:1
+bin/ja submit --commands commands.txt --gres=gpu:1
 
 # print the sbatch calls without submitting
-ja submit --dry-run -- python projects/adajepa/train.py
+bin/ja submit --dry-run -- python projects/adajepa/train.py
 ```
 
 - `python`, `pytest` and other console scripts come from the checkout's `.venv`.
+- Relative command and data paths resolve from the checkout, not from the
+  directory `bin/ja` was called in.
 - Logs go to `outputs/slurm/%x-%j.out` (`%x-%A_%a.out` for arrays) unless you
   pass `--output`; prep logs to `outputs/slurm/prep-%j.out`.
 - Sweeps and command files run as one Slurm array, at most 16 tasks at a time
