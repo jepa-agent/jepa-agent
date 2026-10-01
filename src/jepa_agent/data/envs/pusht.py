@@ -17,6 +17,7 @@ from einops import rearrange
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.data.video_io import read_frames
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -34,13 +35,13 @@ class PushTDataset(TrajDataset):
         self,
         n_rollout: int | None = None,
         transform: Callable | None = None,
-        data_path: str = "data/pusht_dataset",
+        data_path: str | Path = "data/pusht_dataset",
         normalize_action: bool = True,
         relative: bool = True,
         action_scale: float = 100.0,
         with_velocity: bool = True,  # agent's velocity
     ) -> None:
-        self.data_path = Path(data_path)
+        self.data_path = resolve_data_path(data_path)
         self.transform = transform
         self.relative = relative
         self.normalize_action = normalize_action
@@ -147,17 +148,18 @@ def load_pusht_slice_train_val(
     with_velocity: bool = True,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PushTDataset]]:
     """Build train/val slicer datasets from the ``<data_path>/{train,val}`` split."""
+    root = resolve_data_path(data_path)  # once, so an hf:// root resolves before the split joins
     train_dset = PushTDataset(
         n_rollout=n_rollout,
         transform=transform,
-        data_path=data_path + "/train",
+        data_path=root / "train",
         normalize_action=normalize_action,
         with_velocity=with_velocity,
     )
     val_dset = PushTDataset(
         n_rollout=n_rollout,
         transform=transform,
-        data_path=data_path + "/val",
+        data_path=root / "val",
         normalize_action=normalize_action,
         with_velocity=with_velocity,
     )

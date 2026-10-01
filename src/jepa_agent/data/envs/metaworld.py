@@ -20,7 +20,6 @@ the GPU is not starved decoding whole trajectories (``TrajSlicerDataset`` contra
 import json
 import logging
 from collections.abc import Callable, Sequence
-from pathlib import Path
 
 import torch
 from einops import rearrange
@@ -32,6 +31,7 @@ from jepa_agent.data.traj_dataset import (
     get_train_val_sliced,
 )
 from jepa_agent.envs.metaworld.state import OBS_DIM
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ class MetaworldDataset(TrajDataset):
         normalize_action: bool = True,
     ) -> None:
         self.env_name = env_name
-        self.data_path = Path(data_path)
+        self.data_path = resolve_data_path(data_path)
         self.transform = transform
 
         manifest = json.loads((self.data_path / "manifest.json").read_text())

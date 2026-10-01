@@ -37,6 +37,7 @@ driver is a module-level function.
 
 import time
 from collections.abc import Sequence
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -48,6 +49,23 @@ from jepa_agent.envs.vector import VectorAgentEnv
 
 if TYPE_CHECKING:
     from jepa_agent.agents.base import BaseAgent, Goal
+
+
+class SuccessCheck(StrEnum):
+    """Which states of an executed block the env's ``success`` verdict counts
+    at — the evaluation protocol's notion of "reached".
+
+    ``BLOCK_END`` counts only the state after the whole block (the DINO-WM
+    protocol: the planned actions run, then the state they end in is judged),
+    so a block that crosses the goal region and leaves it again has not
+    succeeded. ``EVERY_ENV_STEP`` counts every env step of the block, so the
+    first crossing succeeds even mid-frameskip and the reach step is exact.
+    The env's ``evaluate`` runs on every state either way: the per-step
+    metrics and the verdicts handed to the agent are unaffected.
+    """
+
+    BLOCK_END = "block_end"
+    EVERY_ENV_STEP = "every_env_step"
 
 
 class BatchEpisode:
@@ -68,6 +86,8 @@ class BatchEpisode:
     The episode is the seam between privileged state and the agent: it holds
     the tasks, reads the env's states, scores them with the env's own
     ``evaluate(state, task)``, and hands the agent only frames and verdicts.
+    Which of a block's verdicts count as a reach is the protocol's
+    ``success_check`` (:class:`SuccessCheck`; the block end by default).
     """
 
     def __init__(
@@ -80,12 +100,15 @@ class BatchEpisode:
         budget_replans: int,
         n_taken_fs_actions: int,
         keep_env_stride_frames: bool = False,
+        success_check: SuccessCheck = SuccessCheck.BLOCK_END,
     ) -> None:
         batch = next(iter(obs_0.values())).shape[0]
         if len(tasks) != batch:
             raise ValueError(f"{len(tasks)} tasks for a batch of {batch} episodes")
         self.env = env
         self.action_spec = action_spec
+        self.success_check = SuccessCheck(success_check)
+        """Where in a block success counts: its end state (DINO-WM) or every env step."""
         self.tasks = tasks
         """One task per episode — what the env judges each state against (a
         goal state for the envs here). Privileged: never handed to the agent."""
@@ -120,18 +143,18 @@ class BatchEpisode:
         ``success``), ``(B, budget_env_steps)`` per metric; allocated at the
         first block, when the env's metric names are known."""
         self.done = np.zeros(batch, dtype=bool)
-        """(B,) STICKY success: the episode ORs the env's instantaneous
-        verdicts, so momentum drift after first reach never un-succeeds."""
+        """(B,) STICKY success: the episode ORs the verdicts ``success_check``
+        counts, so momentum drift after first reach never un-succeeds."""
         self.fs_actions_to_success = np.full(batch, np.inf)
         """(B,) frameskip actions until first success, ``np.inf`` where not
         reached — derived here from the done flips, not an env concern.
         Attributed to the end of the block containing the reach, like legacy
         ``action_len``, so protocol curves stay comparable."""
         self.env_steps_to_success = np.full(batch, np.inf)
-        """(B,) exact env steps until the first success state, ``np.inf``
-        where not reached — the reach step at full resolution (plots stop
-        here); ``fs_actions_to_success`` is its block-attributed
-        counterpart."""
+        """(B,) exact env steps until the first counted success state,
+        ``np.inf`` where not reached — the reach step at full resolution
+        (plots stop here; under ``BLOCK_END`` always a block end);
+        ``fs_actions_to_success`` is its block-attributed counterpart."""
         self.num_replans = 0
         """Replans executed so far."""
         self.logs: list[dict[str, Any]] = []
@@ -215,8 +238,10 @@ class BatchEpisode:
         and a finished episode can never receive a planned action. The block
         is converted to env currency, stepped, scored with the env's
         ``evaluate`` at EVERY state of the block, and recorded before anyone
-        else sees it. Returns the transition record for the episodes that
-        actually ran a plan: their ``executed`` actions and the env's response,
+        else sees it (``done`` counts the verdicts ``success_check`` selects).
+        Returns the transition record for the episodes that actually ran a
+        plan: their ``executed`` actions and the env's response — its
+        ``success`` is the env's verdict at every env step, as evaluated —
         with ``feedback.episode_idx`` naming them.
         """
         idx = np.flatnonzero(~self.done) if episode_idx is None else np.asarray(episode_idx)
@@ -279,6 +304,9 @@ class BatchEpisode:
                 self.metrics[key] = np.full((self.batch_size, self.budget_env_steps), np.nan)
             self.metrics[key][:, env_cursor : env_cursor + num_env] = values
         success = np.asarray(verdicts["success"], dtype=bool)  # (B, num_env) per env step
+        if self.success_check is SuccessCheck.BLOCK_END:
+            # only the block's end state counts: mask the interior verdicts
+            success = success & (np.arange(num_env) == num_env - 1)
         reached = success.any(axis=1)
         newly_done = reached & ~self.done
         first_reach = success.argmax(axis=1)  # index of the first True, valid where reached
@@ -343,6 +371,7 @@ def run_episode(
     max_replans: int | None = None,
     max_env_steps: int | None = None,
     keep_env_stride_frames: bool = False,
+    success_check: SuccessCheck = SuccessCheck.BLOCK_END,
 ) -> BatchEpisode:
     """Drive a batch of goal-reaching episodes: reset, then alternate
     act -> step -> adapt until every episode has succeeded, the agent stops
@@ -356,7 +385,9 @@ def run_episode(
     and/or ``max_env_steps``
     (= ``max_replans * n_taken_fs_actions * frameskip``). ``max_env_steps``
     must be a whole number of replans; providing both is a consistency check
-    and they must agree exactly. ``keep_env_stride_frames`` retains every
+    and they must agree exactly. ``success_check`` is the protocol's notion
+    of reached — the state each executed block ends in (the DINO-WM default)
+    or any env step of it. ``keep_env_stride_frames`` retains every
     simulator frame for videos and latent dumps. Returns the final episode;
     the evaluation layer summarizes it (:mod:`jepa_agent.planning.report`).
     """
@@ -386,6 +417,7 @@ def run_episode(
         budget_replans=max_replans,
         n_taken_fs_actions=agent.n_taken_fs_actions,
         keep_env_stride_frames=keep_env_stride_frames,
+        success_check=success_check,
     )
     while episode.replans_left and episode.any_active and not agent.should_stop():
         view = episode.active

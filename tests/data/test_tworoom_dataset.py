@@ -70,3 +70,33 @@ def test_loader_random_split(dataset_dir):
 def test_loader_rejects_unknown_split_mode(dataset_dir):
     with pytest.raises(ValueError, match="split_mode"):
         load_tworoom_slice_train_val(transform=None, data_path=str(dataset_dir), split_mode="nope")
+
+
+def test_folder_split_from_a_hub_path(dataset_dir, tmp_path_factory, monkeypatch):
+    """An hf:// root resolves once, before the train/val split joins."""
+    import shutil
+
+    import huggingface_hub
+
+    # dataset_dir is tmp_path itself: copy out of it, never into it
+    root = tmp_path_factory.mktemp("hub_copy")
+    for split in ("train", "val"):
+        shutil.copytree(dataset_dir, root / split)
+    calls = []
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision):
+        calls.append((repo_id, revision))
+        return str(root)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    _slicers, traj = load_tworoom_slice_train_val(
+        transform=None,
+        n_rollout=None,
+        data_path="hf://org/wall@v1",
+        split_mode="folder",
+        num_hist=2,
+        num_pred=1,
+        frameskip=1,
+    )
+    assert calls == [("org/wall", "v1")]
+    assert len(traj["train"]) == N_TRAJ and len(traj["valid"]) == N_TRAJ
