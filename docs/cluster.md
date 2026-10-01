@@ -74,15 +74,28 @@ bin/ja submit --dry-run -- python projects/adajepa/train.py
 ## Benchmarks
 
 A suite spec (issue #76; the first is `benchmarks/v0.1/pointmaze-cem.yaml`) pins
-the planning entry point and config, the dataset, the task file and checkpoint
-(sha256-verified before anything is submitted) and the eval seeds. `ja bench run
-<spec>` submits one array, a task per seed, each in its own run directory under
-`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`, and writes a
-`manifest.json` next to them; each task then records its `final_eval/*` metrics,
-resolved config and provenance to `record.json`. `ja bench table <manifest>`
-prints mean ± sample SD per metric, listing missing, duplicate and non-finite
-runs without averaging them; `--baseline` (a previous `--format json` output
-plus per-metric thresholds) adds deltas and regression flags.
+the planning entry point and config, the dataset (one revision:
+`dataset.revision`, appended to an `hf://` data path), the task file and
+checkpoint (sha256-verified before anything is submitted, and again when each
+task starts) and the eval seeds. The spec must live in the checkout or under the
+bench root. `ja bench run <spec>` copies it into the run root as a snapshot
+whose digest the manifest records, submits one array — a task per seed, each in
+its own run directory under `${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`
+— and writes a `manifest.json` next to them. Each task stamps an execution
+provenance file before its entry starts (the verified digests, `uv.lock`, the
+image the job runs, the commit — best-effort — and the start time), then records
+its `final_eval/*` metrics, resolved config and that provenance to
+`record.json`; a field that cannot be determined is recorded as unavailable,
+never guessed. `ja bench table <manifest>` prints mean ± sample SD per metric,
+listing missing, duplicate and non-finite runs without averaging them;
+`--baseline` (a previous `--format json` output plus per-metric thresholds,
+e.g. `{"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}`)
+adds deltas and regression flags.
+
+`BENCH_DIR` is one of the storage paths `env.sh` sets (the template defaults it
+to `/scratch/$USER/jepa-bench`), so it is checked against `$HOME` and bound into
+the container — the tasks and their records live there. Set it; with only
+`$SCRATCH` the run root is not bound, and every task fails.
 
 ## What submit does
 
@@ -141,6 +154,7 @@ all live on scratch. `env.sh` sets one variable per tool:
 | `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | pulled layers, Apptainer settings |
 | `APPTAINER_HOME` | the container's home (`--home`) |
 | `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | W&B runs, artifacts, settings |
+| `BENCH_DIR` | `ja bench` runs and records |
 
 `submit` refuses a checkout or any of these paths under `$HOME`.
 

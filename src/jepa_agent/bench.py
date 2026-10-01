@@ -1,21 +1,26 @@
 """Planning benchmarks: suite specs, submitted runs, per-run records, tables.
 
 A suite spec (YAML) pins everything a number depends on: the planning entry
-point and config, the dataset, the task file and the checkpoint (both
-sha256-verified before anything is submitted), and the evaluation seeds.
-:func:`run_suite` turns one spec into one ``scripts/slurm/submit`` array, a
-task per seed, each in its own run directory; every task ends in
-``bench record``, which writes a versioned ``record.json`` from the run's
-``final_eval/*`` metrics, its resolved config, and the provenance a
-reproduction needs. A field that cannot be determined is recorded as
+point and config, the dataset and its revision, the task file and the
+checkpoint (both sha256-verified before anything is submitted), and the
+evaluation seeds. :func:`run_suite` turns one spec into one
+``scripts/slurm/submit`` array, a task per seed, each in its own run
+directory, and copies the spec into the run root as a snapshot whose digest
+the manifest records — later edits to the original cannot change what a run
+is judged against. Each task line is :func:`begin` (re-verify the pins where
+the task runs, stamp the execution provenance), the entry, :func:`end` (stamp
+the end time), then :func:`write_record`, which writes a versioned
+``record.json`` from the run's ``final_eval/*`` metrics, its resolved config,
+and that provenance — only what the task itself wrote, so re-running it
+reproduces the same record. A field that cannot be determined is recorded as
 ``{"unavailable": "<reason>"}``, never guessed. :func:`build_table` aggregates
 one manifest's records — mean ± sample SD over the seeds that recorded, with
 missing, duplicate and non-finite runs listed, never averaged — and against a
 baseline JSON adds per-metric deltas and regression flags.
 
-The CLI is ``python -m jepa_agent.bench`` (``bin/ja bench``); ``run`` and
-``record`` work from the checkout root, like the Slurm launcher. This module
-imports no torch, so it works from a core install.
+The CLI is ``python -m jepa_agent.bench`` (``bin/ja bench``); ``run`` and the
+task-time commands work from the checkout root, like the Slurm launcher. This
+module imports no torch, so it works from a core install.
 """
 
 import argparse
@@ -27,26 +32,33 @@ import math
 import os
 import re
 import shlex
+import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard, cast
 
 from omegaconf import OmegaConf
 
-from jepa_agent.hub import sha256_file
+from jepa_agent.hub import HF_PREFIX, HubRef, is_hub_path, sha256_file
 
 log = logging.getLogger(__name__)
 
-SCHEMA = 1  # record.json's schema version; bump on incompatible changes
+#: the schema version of the manifest, the execution provenance and the
+#: record; bump on incompatible changes
+SCHEMA = 1
 RECORD_NAME = "record.json"
 MANIFEST_NAME = "manifest.json"
-#: written by the submitted task before its entry starts; record reads it for wall time
-STARTED_MARKER = ".bench_started"
+#: the immutable spec copy a run root holds; tasks and record read it, never
+#: the (mutable) spec that was submitted
+SNAPSHOT_NAME = "spec.yaml"
+#: what a task writes before its entry starts (begin) and after it returns (end)
+PROVENANCE_NAME = "provenance.json"
 #: the Slurm options a spec's `sbatch:` list replaces; planning evals need one GPU
 DEFAULT_SBATCH = ["--gres=gpu:1", "-t", "4:00:00"]
 _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
@@ -70,6 +82,36 @@ _SPEC_KEYS = (
     "eval_seeds",
     "sbatch",
 )
+#: the sbatch options a spec may set: resources and scheduling only. Anything
+#: else could change what runs — a second ``--commands`` would replace the
+#: generated tasks — or fight the launcher's own flags.
+SBATCH_OPTIONS = frozenset(
+    {
+        "account",
+        "comment",
+        "constraint",
+        "cpus-per-task",
+        "gres",
+        "mem",
+        "nodes",
+        "ntasks",
+        "partition",
+        "qos",
+        "reservation",
+        "time",
+    }
+)
+#: the one-letter spellings of the allowed options (sbatch accepts both)
+SBATCH_SHORT = {
+    "A": "account",
+    "C": "constraint",
+    "N": "nodes",
+    "c": "cpus-per-task",
+    "n": "ntasks",
+    "p": "partition",
+    "q": "qos",
+    "t": "time",
+}
 
 
 class BenchError(Exception):
@@ -78,6 +120,12 @@ class BenchError(Exception):
 
 def _unavailable(reason: str) -> dict[str, str]:
     return {"unavailable": reason}
+
+
+def _is_number(value: Any) -> TypeGuard[int | float]:
+    """A finite real number: a JSON bool counts as an int in Python and NaN and
+    infinity as floats, so none of them is a number here."""
+    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
 @dataclass(frozen=True)
@@ -96,6 +144,37 @@ class SuiteSpec:
     ckpt_sha256: str
     eval_seeds: list[int]
     sbatch: list[str] = field(default_factory=lambda: list(DEFAULT_SBATCH))
+
+
+def _check_sbatch(options: list[str]) -> None:
+    """Only resource and scheduling options; a spec must not reach the
+    launcher's own flags or anything else that changes what runs."""
+    i = 0
+    while i < len(options):
+        option = options[i]
+        takes_value = False
+        if option.startswith("--"):
+            name, eq, _ = option[2:].partition("=")
+            if name not in SBATCH_OPTIONS:
+                raise BenchError(
+                    f"sbatch option {option!r} is not allowed; a spec sets resource and "
+                    f"scheduling options only: {', '.join(sorted(SBATCH_OPTIONS))}"
+                )
+            takes_value = not eq
+        elif option.startswith("-") and len(option) > 1:
+            if option[1] not in SBATCH_SHORT:
+                raise BenchError(
+                    f"sbatch option {option!r} is not allowed; a spec sets resource and "
+                    f"scheduling options only: {', '.join(sorted(SBATCH_OPTIONS))}"
+                )
+            takes_value = len(option) == 2  # -t 4:00:00; -t4:00:00 carries its own value
+        else:
+            raise BenchError(f"sbatch option {option!r} is not an option name")
+        i += 1
+        if takes_value:
+            if i == len(options):
+                raise BenchError(f"sbatch option {option!r} needs a value")
+            i += 1  # the value is not itself an option; skip it
 
 
 def load_spec(path: Path | str) -> SuiteSpec:
@@ -146,7 +225,7 @@ def load_spec(path: Path | str) -> SuiteSpec:
     ):
         raise bad("overrides must be a list of strings")
     for override in overrides:
-        key = re.sub(r"^(\+\+?|~)?", "", override)  # strip hydra's group prefixes
+        key = re.sub(r"^(\+\+?|~)?", "", override.strip())  # strip hydra's group prefixes
         for managed in _MANAGED_KEYS:
             if key == managed or key.startswith(managed + "=") or key.startswith(managed + "."):
                 raise bad(f"override {override!r} sets {managed}, which bench pins from the spec")
@@ -162,8 +241,25 @@ def load_spec(path: Path | str) -> SuiteSpec:
     if not isinstance(data_path, str) or not data_path.strip():
         raise bad("dataset.data_path must be a non-empty string")
     revision = dataset.get("revision")
-    if revision is not None and not isinstance(revision, str):
-        raise bad("dataset.revision must be a string or null")
+    if revision is not None and (not isinstance(revision, str) or not revision.strip()):
+        raise bad("dataset.revision must be a non-empty string or null")
+    # One revision authority: dataset.revision. Set, it is written into an
+    # hf:// data path (and must agree with any revision already there);
+    # unset, a revision pinned in the data path is the one recorded.
+    if data_path.startswith(HF_PREFIX):
+        try:
+            ref = HubRef.parse(data_path)
+        except ValueError as err:
+            raise bad(f"dataset.data_path: {err}") from err
+        if revision is not None:
+            if ref.revision is not None and ref.revision != revision:
+                raise bad(
+                    f"dataset.revision {revision!r} conflicts with the {ref.revision!r} in "
+                    "dataset.data_path; pin the revision in one place"
+                )
+            data_path = str(HubRef(ref.repo_id, revision))
+        else:
+            revision = ref.revision
 
     tasks = sub("tasks", {"file": True, "sha256": True})
     task_file = tasks.get("file")
@@ -192,6 +288,26 @@ def load_spec(path: Path | str) -> SuiteSpec:
             "(quote times like '4:00:00': YAML reads those as numbers)"
         )
 
+    # What ends up in a commands file: one task per line, so no line breaks in
+    # any of it, and no single quotes in the values bench quotes for hydra.
+    def carryable(where: str, value: str, *, quoted: bool) -> None:
+        if "\n" in value or "\r" in value:
+            raise bad(f"{where} must not contain a line break: {value!r}")
+        if quoted and "'" in value:
+            raise bad(f"{where} must not contain a single quote: {value!r}")
+
+    carryable("suite", suite, quoted=True)  # it names a directory under the bench root
+    carryable("entry", entry, quoted=False)
+    carryable("config", config, quoted=False)
+    carryable("dataset.data_path", data_path, quoted=True)
+    carryable("tasks.file", task_file, quoted=True)
+    carryable("checkpoint.path", ckpt_path, quoted=True)
+    for override in overrides:
+        carryable(f"override {override!r}", override, quoted=False)
+    for option in sbatch:
+        carryable(f"sbatch option {option!r}", option, quoted=False)
+    _check_sbatch(sbatch)
+
     return SuiteSpec(
         suite=suite,
         entry=entry,
@@ -209,10 +325,30 @@ def load_spec(path: Path | str) -> SuiteSpec:
 
 
 def _write_json(path: Path, payload: Any) -> None:
-    """Write ``payload`` as JSON through a temp file, so a reader never sees half of it."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=2) + "\n")
-    os.replace(tmp, path)
+    """Write ``payload`` as JSON through a unique temp file in the destination's
+    directory, so a reader never sees half of it and concurrent writers cannot
+    collide; the temp file is removed if the write fails."""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".")
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(payload, f, indent=2)
+            f.write("\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def _read_json(path: Path) -> Any:
+    """Read JSON, with the path in every failure message."""
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError as err:
+        raise BenchError(f"no {path}") from err
+    except (OSError, ValueError) as err:
+        raise BenchError(f"cannot read {path}: {err}") from err
 
 
 def _git(checkout: Path, *args: str) -> str | None:
@@ -226,8 +362,9 @@ def _git(checkout: Path, *args: str) -> str | None:
 
 
 def _commit(checkout: Path) -> dict[str, Any]:
-    """The checkout's commit. Best-effort: runs read the checkout at start time,
-    not a snapshot of this commit (#76's open question)."""
+    """The checkout's commit at the moment this runs. Best-effort: the image
+    may carry no git, and nothing here is a snapshot of the code (issue #76's
+    open question)."""
     sha = _git(checkout, "rev-parse", "HEAD")
     status = _git(checkout, "status", "--porcelain")
     return {
@@ -243,30 +380,24 @@ def _file_sha(path: Path) -> str | dict[str, str]:
     return sha256_file(path) if path.is_file() else _unavailable(f"no {path}")
 
 
-def _image(checkout: Path) -> dict[str, Any]:
-    """The pinned image reference, and the SIF the job actually ran (which
-    ``SIF`` names, derived or custom)."""
-    pinned: Any = _unavailable("no containers/IMAGE with exactly one reference")
-    image_file = checkout / "containers" / "IMAGE"
-    if image_file.is_file():
-        lines = [
-            line.strip()
-            for line in image_file.read_text().splitlines()
-            if line.strip() and not line.strip().startswith("#")
-        ]
-        if len(lines) == 1:
-            pinned = lines[0]
-    sif = os.environ.get("SIF") or _unavailable("SIF is not set")
-    return {"pinned": pinned, "sif": sif}
+def _image_from_env() -> dict[str, Any]:
+    """The image the job runs, from the job's own environment: the reference
+    the launcher resolved at submit time (``JEPA_IMAGE``) and the SIF it
+    executes (``SIF``) — what actually ran, not what the checkout says now."""
+    return {
+        "ref": os.environ.get("JEPA_IMAGE")
+        or _unavailable("JEPA_IMAGE is not set: not submitted through scripts/slurm/submit"),
+        "sif": os.environ.get("SIF") or _unavailable("SIF is not set"),
+    }
 
 
 def _bench_root(bench_dir: Path | None) -> Path:
     if bench_dir is not None:
-        return bench_dir
+        return Path(bench_dir).resolve()
     if os.environ.get("BENCH_DIR"):
-        return Path(os.environ["BENCH_DIR"])
+        return Path(os.environ["BENCH_DIR"]).resolve()
     if os.environ.get("SCRATCH"):
-        return Path(os.environ["SCRATCH"]) / "jepa-bench"
+        return (Path(os.environ["SCRATCH"]) / "jepa-bench").resolve()
     raise BenchError("nowhere to put runs: set BENCH_DIR (or $SCRATCH) to a scratch path")
 
 
@@ -278,36 +409,53 @@ def _verify(what: str, path: Path, expected: str) -> None:
         raise BenchError(f"{what} {path} fails its pin: sha256 {actual}, expected {expected}")
 
 
-def task_command(spec: SuiteSpec, spec_path: Path, checkout: Path, seed: int, run_dir: Path) -> str:
-    """The one line per array task: stamp the start, run the planning entry into
-    the run's directory, then record it. Paths are quoted for the shell."""
+def _override(key: str, where: str, value: str) -> str:
+    """One hydra override for a value bench generated: the value quoted as one
+    literal hydra string (a comma must not become a sweep, a bracket a list),
+    the word then quoted for the shell."""
+    if "'" in value:
+        raise BenchError(f"{where} must not contain a single quote: {value!r}")
+    return shlex.quote(f"{key}='{value}'")
+
+
+def task_command(spec: SuiteSpec, checkout: Path, seed: int, run_dir: Path) -> str:
+    """The one line per array task: begin (re-verify the pins, stamp the
+    execution provenance), run the planning entry into the run's directory,
+    then end and record — each step only if the one before it succeeded."""
     q = shlex.quote
-    task = checkout / spec.task_file
-    ckpt = checkout / spec.ckpt_path
     return " ".join(
         [
-            f"date +%s > {q(str(run_dir / STARTED_MARKER))}",
+            "python",
+            "-m",
+            "jepa_agent.bench",
+            "begin",
+            "--run",
+            q(str(run_dir)),
             "&&",
             "python",
             q(spec.entry),
             q(f"--config-name={spec.config}"),
             *[q(override) for override in spec.overrides],
-            q(f"ckpt_path={ckpt}"),
+            _override("ckpt_path", "checkpoint.path", str(checkout / spec.ckpt_path)),
             "task_source=file",
-            q(f"task_spec_path={task}"),
-            q(f"dataset.data_path={spec.data_path}"),
+            _override("task_spec_path", "tasks.file", str(checkout / spec.task_file)),
+            _override("dataset.data_path", "dataset.data_path", spec.data_path),
             f"seed={seed}",
-            q(f"hydra.run.dir={run_dir}"),
+            _override("hydra.run.dir", "the run directory", str(run_dir)),
+            "&&",
+            "python",
+            "-m",
+            "jepa_agent.bench",
+            "end",
+            "--run",
+            q(str(run_dir)),
             "&&",
             "python",
             "-m",
             "jepa_agent.bench",
             "record",
-            "--spec",
-            q(str(spec_path)),
             "--run",
             q(str(run_dir)),
-            f"--seed={seed}",
         ]
     )
 
@@ -315,7 +463,9 @@ def task_command(spec: SuiteSpec, spec_path: Path, checkout: Path, seed: int, ru
 def _job_ids(submit_stdout: str) -> list[str]:
     """The submitted array's job id: the last line matching ``<id>[;<cluster>]``,
     which is the one the real ``sbatch`` prints under ``--parsable`` (submit's
-    own echoes all start with ``sbatch``, a number of commands, or the commands)."""
+    own echoes all start with ``sbatch``, a number of commands, or the commands;
+    a stale venv makes submit queue a prep job first, so an earlier id line can
+    precede the array's)."""
     ids = [
         match.group(1)
         for line in submit_stdout.splitlines()
@@ -327,7 +477,8 @@ def _job_ids(submit_stdout: str) -> list[str]:
 def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool = False) -> Path:
     """Verify the spec's pins, then submit one array, a task per evaluation seed.
 
-    Writes ``commands.txt`` and ``manifest.json`` under
+    Copies the spec into the run root as an immutable snapshot (its digest in
+    the manifest), writes ``commands.txt`` and ``manifest.json`` under
     ``<bench root>/<suite>/<stamp>/`` and returns the manifest's path."""
     spec = load_spec(spec_path)
     spec_path = spec_path.resolve()
@@ -339,7 +490,20 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
     _verify("task file", checkout / spec.task_file, spec.task_sha256)
     _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
 
-    root = _bench_root(bench_dir) / spec.suite
+    bench_root = _bench_root(bench_dir)
+    if not (spec_path.is_relative_to(checkout) or spec_path.is_relative_to(bench_root)):
+        raise BenchError(
+            f"the spec must live in the checkout or under the bench root {bench_root}: {spec_path}"
+        )
+    if any(ch in str(bench_root) for ch in "\n\r'"):
+        raise BenchError(f"the bench root must be one line without single quotes: {bench_root!r}")
+    if bench_dir is None and not os.environ.get("BENCH_DIR") and os.environ.get("SCRATCH"):
+        log.warning(
+            "BENCH_DIR is not set: the runs go under $SCRATCH/jepa-bench, which the "
+            "launcher does not bind into the container; set BENCH_DIR in env.sh"
+        )
+
+    root = bench_root / spec.suite
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     run_root = root / stamp
     suffix = 2
@@ -347,13 +511,14 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
         run_root = root / f"{stamp}-{suffix}"
         suffix += 1
     commands = run_root / "commands.txt"
+    snapshot = run_root / SNAPSHOT_NAME
     run_dirs = {seed: run_root / f"seed{seed}" for seed in spec.eval_seeds}
     for run_dir in run_dirs.values():
         run_dir.mkdir(parents=True)
+    shutil.copyfile(spec_path, snapshot)
     commands.write_text(
         "".join(
-            task_command(spec, spec_path, checkout, seed, run_dir) + "\n"
-            for seed, run_dir in run_dirs.items()
+            task_command(spec, checkout, seed, run_dir) + "\n" for seed, run_dir in run_dirs.items()
         )
     )
 
@@ -373,17 +538,22 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
         raise BenchError(f"submit failed ({result.returncode}):\n{result.stderr}{result.stdout}")
     print(result.stdout, end="")
 
+    unparsed_id = False
     if dry_run:
         job_ids: Any = _unavailable("dry run: nothing was submitted")
     else:
         job_ids = _job_ids(result.stdout)
         if not job_ids:
-            raise BenchError(f"no job id in submit's output:\n{result.stdout}")
+            # the array is queued whatever the output said; keep everything but
+            # the id, rather than losing the manifest too
+            job_ids = _unavailable("no job id in submit's output")
+            unparsed_id = True
     manifest = {
+        "schema": SCHEMA,
         "suite": spec.suite,
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
-        "spec_path": str(spec_path),
-        "spec_sha256": sha256_file(spec_path),
+        "spec_snapshot": str(snapshot),
+        "spec_sha256": sha256_file(snapshot),
         "spec": asdict(spec),
         "expected_seeds": spec.eval_seeds,
         "runs": [{"seed": seed, "dir": str(dir_)} for seed, dir_ in run_dirs.items()],
@@ -393,6 +563,135 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
     }
     path = run_root / MANIFEST_NAME
     _write_json(path, manifest)
+    if unparsed_id:
+        raise BenchError(
+            f"no job id in submit's output:\n{result.stdout}the runs are queued and the "
+            f"manifest is {path}"
+        )
+    return path
+
+
+# -- the manifest a run answers to --------------------------------------------------
+
+
+def _load_manifest(path: Path) -> dict[str, Any]:
+    """Read a manifest and check the shape every bench command relies on: which
+    suite, which seeds were expected, and one directory per run."""
+    manifest = _read_json(path)
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("runs"), list):
+        raise BenchError(f"{path} is not a bench manifest")
+    if manifest.get("schema") != SCHEMA:
+        raise BenchError(f"{path} is manifest schema {manifest.get('schema')!r}, not {SCHEMA}")
+    if not isinstance(manifest.get("suite"), str) or not manifest["suite"]:
+        raise BenchError(f"{path} names no suite")
+    seeds = manifest.get("expected_seeds")
+    if (
+        not isinstance(seeds, list)
+        or not seeds
+        or any(isinstance(seed, bool) or not isinstance(seed, int) for seed in seeds)
+        or len(set(seeds)) != len(seeds)
+    ):
+        raise BenchError(f"{path}: expected_seeds must be a list of distinct integers")
+    dirs: set[Path] = set()
+    for run in manifest["runs"]:
+        if (
+            not isinstance(run, dict)
+            or isinstance(run.get("seed"), bool)
+            or not isinstance(run.get("seed"), int)
+            or not isinstance(run.get("dir"), str)
+        ):
+            raise BenchError(f"{path}: every run needs an integer seed and a directory")
+        seed, where = run["seed"], run["dir"]
+        if seed not in seeds:
+            raise BenchError(f"{path}: run seed {seed} is not one of the expected seeds")
+        resolved = Path(where).resolve()
+        if resolved in dirs:
+            raise BenchError(
+                f"{path} lists {where} for two runs: one record cannot count for two seeds"
+            )
+        dirs.add(resolved)
+    return manifest
+
+
+def _manifest_for(run_dir: Path) -> tuple[dict[str, Any], Path]:
+    """The manifest governing a run directory: the run root's, one level up."""
+    path = run_dir.parent / MANIFEST_NAME
+    if not path.is_file():
+        raise BenchError(f"no {path}: {run_dir} is not a bench run directory")
+    return _load_manifest(path), path
+
+
+def _seed_of(manifest: dict[str, Any], run_dir: Path, manifest_path: Path) -> int:
+    """The seed the manifest gives the run directory: a task must act on the
+    run it was submitted as, not on a lookalike directory."""
+    for run in manifest["runs"]:
+        if Path(run["dir"]).resolve() == run_dir:
+            return run["seed"]
+    raise BenchError(f"{manifest_path} lists no run at {run_dir}")
+
+
+def _snapshot_spec(manifest: dict[str, Any], manifest_path: Path) -> SuiteSpec:
+    """The spec a run was submitted with: the run root's snapshot, digest
+    checked against the manifest before anything in it is trusted."""
+    where = manifest.get("spec_snapshot")
+    if not isinstance(where, str) or not where:
+        raise BenchError(f"{manifest_path} names no spec snapshot")
+    path = Path(where)
+    if not path.is_absolute():
+        path = manifest_path.parent / path
+    expected = manifest.get("spec_sha256")
+    if not isinstance(expected, str):
+        raise BenchError(f"{manifest_path} records no spec snapshot digest")
+    _verify("spec snapshot", path, expected)
+    spec = load_spec(path)
+    if spec.suite != manifest["suite"]:
+        raise BenchError(
+            f"{path} is a {spec.suite} spec, but {manifest_path} runs the {manifest['suite']} suite"
+        )
+    return spec
+
+
+# -- a task: begin, entry, end, record ----------------------------------------------
+
+
+def begin(run_dir: Path) -> Path:
+    """Start a run's task: re-verify the pinned task file and checkpoint where
+    the task runs (the queue may have waited while they changed), then stamp
+    the run's execution provenance — what its record will claim, captured
+    before the entry starts. Failing here fails the task, so nothing records."""
+    run_dir = Path(run_dir).resolve()
+    manifest, manifest_path = _manifest_for(run_dir)
+    seed = _seed_of(manifest, run_dir, manifest_path)
+    spec = _snapshot_spec(manifest, manifest_path)
+    checkout = Path.cwd()
+    _verify("task file", checkout / spec.task_file, spec.task_sha256)
+    _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
+    provenance = {
+        "schema": SCHEMA,
+        "seed": seed,
+        "start": round(time.time(), 3),
+        "commit": _commit(checkout),
+        "uv_lock_sha256": _file_sha(checkout / "uv.lock"),
+        "image": _image_from_env(),
+        "task_sha256": spec.task_sha256,
+        "checkpoint_sha256": spec.ckpt_sha256,
+    }
+    path = run_dir / PROVENANCE_NAME
+    _write_json(path, provenance)
+    return path
+
+
+def end(run_dir: Path) -> Path:
+    """Stamp a run's end time, immediately after its entry returned
+    successfully. The wall time a record reports is fixed by these two stamps,
+    not by when the record is written."""
+    run_dir = Path(run_dir).resolve()
+    path = run_dir / PROVENANCE_NAME
+    provenance = _read_json(path)
+    if not isinstance(provenance, dict) or not _is_number(provenance.get("start")):
+        raise BenchError(f"{path} has no start time: the run did not begin through bench")
+    provenance["end"] = round(time.time(), 3)
+    _write_json(path, provenance)
     return path
 
 
@@ -420,47 +719,92 @@ def _final_metrics(run_dir: Path) -> dict[str, Any]:
     return final
 
 
-def _resolved_config(run_dir: Path) -> Any:
+def _resolved_config(run_dir: Path) -> dict[str, Any] | None:
     """The run's resolved config, as hydra saved it in ``.hydra/config.yaml``."""
     path = run_dir / ".hydra" / "config.yaml"
     if not path.is_file():
-        return _unavailable(f"no resolved config at {path}")
+        return None
     try:
         cfg = OmegaConf.load(path)
         try:
-            return OmegaConf.to_container(cfg, resolve=True)
+            resolved = OmegaConf.to_container(cfg, resolve=True)
         except Exception:  # an interpolation that no longer resolves: keep it verbatim
-            return OmegaConf.to_container(cfg, resolve=False)
-    except Exception as err:
-        return _unavailable(f"cannot read {path}: {err}")
+            resolved = OmegaConf.to_container(cfg, resolve=False)
+    except Exception:
+        return None
+    return cast(dict[str, Any], resolved) if isinstance(resolved, dict) else None
 
 
-def _wall_time(run_dir: Path) -> float | dict[str, str]:
-    marker = run_dir / STARTED_MARKER
-    if not marker.is_file():
-        return _unavailable(f"no {STARTED_MARKER} in {run_dir}")
+def _execution_provenance(run_dir: Path, seed: int) -> dict[str, Any]:
+    """The provenance the task stamped, plus the wall time between its start
+    and end: the record's provenance is read from this file, never gathered
+    again at record time."""
+    path = run_dir / PROVENANCE_NAME
+    provenance = _read_json(path)
+    if not isinstance(provenance, dict) or provenance.get("schema") != SCHEMA:
+        raise BenchError(f"{path} is not execution provenance from a bench task")
+    stamped = provenance.get("seed")
+    if isinstance(stamped, bool) or not isinstance(stamped, int) or stamped != seed:
+        raise BenchError(f"{path} stamps seed {stamped!r}, not {seed}: wrong run directory")
+    start, ended = provenance.get("start"), provenance.get("end")
+    if not (_is_number(start) and _is_number(ended)):
+        raise BenchError(f"{path} has no start and end time: the entry did not run through bench")
+    if ended < start:
+        raise BenchError(f"{path} ends before it starts")
+    out = dict(provenance)
+    out["wall_time_s"] = round(ended - start, 3)
+    return out
+
+
+def _dataset_commit(data_path: str) -> str | dict[str, str]:
+    """The commit the run's data resolved to, when something local names it: an
+    ``hf://`` revision points at the commit the entry's own download left in
+    the Hub cache. Anything else is recorded as unverified, never guessed."""
+    if not is_hub_path(data_path):
+        return _unavailable("local data path: the revision is not verified")
+    ref = HubRef.parse(data_path)
+    if ref.revision is None:
+        return _unavailable("the data path pins no revision")
+    if _HEX64.fullmatch(ref.revision):
+        return ref.revision.lower()  # a commit hash is its own resolved commit
+    cache = os.environ.get("HF_HUB_CACHE") or os.path.join(
+        os.environ.get("HF_HOME", os.path.join("~", ".cache", "huggingface")), "hub"
+    )
+    marker = (
+        Path(cache).expanduser()
+        / f"datasets--{ref.repo_id.replace('/', '--')}"
+        / "refs"
+        / ref.revision
+    )
     try:
-        return round(time.time() - float(marker.read_text().strip()), 3)
-    except ValueError:
-        return _unavailable(f"{marker} does not hold a start time")
+        commit = marker.read_text().strip()
+    except OSError:
+        return _unavailable(f"the Hub cache holds no commit for {data_path}")
+    if not _HEX64.fullmatch(commit):
+        return _unavailable(f"the Hub cache commit for {data_path} is malformed: {commit!r}")
+    return commit.lower()
 
 
-def write_record(spec_path: Path, run_dir: Path, seed: int) -> Path:
-    """Write ``<run_dir>/record.json``: the run's metrics, resolved config, and
-    provenance. Runs from the checkout, after the planning entry returned."""
-    spec = load_spec(spec_path)
-    checkout = Path.cwd()
+def write_record(run_dir: Path) -> Path:
+    """Write ``<run_dir>/record.json``: the run's metrics, resolved config and
+    the execution provenance its task stamped. Everything it reports comes
+    from the run directory and its manifest's snapshot, so running it again
+    reproduces the same record."""
+    run_dir = Path(run_dir).resolve()
+    manifest, manifest_path = _manifest_for(run_dir)
+    seed = _seed_of(manifest, run_dir, manifest_path)
+    spec = _snapshot_spec(manifest, manifest_path)
     config = _resolved_config(run_dir)
-    if isinstance(config, dict):
-        config_seed = config.get("seed")
-        if (
-            isinstance(config_seed, int)
-            and not isinstance(config_seed, bool)
-            and config_seed != seed
-        ):
-            raise BenchError(
-                f"{run_dir} ran with seed {config_seed}, not {seed}: wrong run directory"
-            )
+    if config is None:
+        raise BenchError(f"{run_dir} has no resolved config, so seed {seed} cannot be verified")
+    config_seed = config.get("seed")
+    if isinstance(config_seed, bool) or not isinstance(config_seed, int):
+        raise BenchError(
+            f"{run_dir}: the resolved config has no integer seed to verify against {seed}"
+        )
+    if config_seed != seed:
+        raise BenchError(f"{run_dir} ran with seed {config_seed}, not {seed}: wrong run directory")
+    provenance = _execution_provenance(run_dir, seed)
     record = {
         "schema": SCHEMA,
         "suite": spec.suite,
@@ -469,16 +813,19 @@ def write_record(spec_path: Path, run_dir: Path, seed: int) -> Path:
         "metrics": _final_metrics(run_dir),
         "config": config,
         "provenance": {
-            "commit": _commit(checkout),
-            "uv_lock_sha256": _file_sha(checkout / "uv.lock"),
-            "image": _image(checkout),
-            "dataset_revision": spec.revision
-            if spec.revision
-            else _unavailable("not pinned in the spec"),
-            "task_sha256": spec.task_sha256,
-            "checkpoint_sha256": spec.ckpt_sha256,
+            "commit": provenance["commit"],
+            "uv_lock_sha256": provenance["uv_lock_sha256"],
+            "image": provenance["image"],
+            "dataset": {
+                "revision": spec.revision
+                if spec.revision is not None
+                else _unavailable("not pinned in the spec"),
+                "commit": _dataset_commit(spec.data_path),
+            },
+            "task_sha256": provenance["task_sha256"],
+            "checkpoint_sha256": provenance["checkpoint_sha256"],
             "eval_seed": seed,
-            "wall_time_s": _wall_time(run_dir),
+            "wall_time_s": provenance["wall_time_s"],
         },
     }
     path = run_dir / RECORD_NAME
@@ -489,17 +836,44 @@ def write_record(spec_path: Path, run_dir: Path, seed: int) -> Path:
 # -- table --------------------------------------------------------------------------
 
 
+def _load_record(path: Path, manifest: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    """A run's record, checked to be that run's: schema, suite and seed as the
+    manifest says, so a copied or stale record cannot be averaged in."""
+    record = _read_json(path)
+    if not isinstance(record, dict) or not isinstance(record.get("metrics"), dict):
+        raise BenchError(f"{path} is not a bench record")
+    if record.get("schema") != SCHEMA:
+        raise BenchError(f"{path} is record schema {record.get('schema')!r}, not {SCHEMA}")
+    if record.get("suite") != manifest["suite"]:
+        raise BenchError(f"{path} records suite {record.get('suite')!r}, not {manifest['suite']!r}")
+    seed = record.get("seed")
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed != run["seed"]:
+        raise BenchError(f"{path} records seed {seed!r}, not the run's {run['seed']}")
+    return record
+
+
+def _metric_entry(pairs: list[tuple[int, float]]) -> dict[str, Any]:
+    return {
+        "mean": statistics.fmean([v for _, v in pairs]) if pairs else None,
+        "sd": statistics.stdev([v for _, v in pairs]) if len(pairs) > 1 else None,
+        "n": len(pairs),
+        "values": [{"seed": seed, "value": value} for seed, value in pairs],
+        "delta": None,
+        "regression": None,
+    }
+
+
 def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[str, Any]:
     """One row per suite/config: per metric, mean ± sample SD over the seeds
     that recorded, plus the runs that must not be averaged in."""
-    manifest = json.loads(manifest_path.read_text())
-    if not isinstance(manifest, dict) or not isinstance(manifest.get("runs"), list):
-        raise BenchError(f"{manifest_path} is not a bench manifest")
-    entries: dict[int, list[dict[str, Any] | None]] = {}
+    manifest = _load_manifest(Path(manifest_path))
+    entries: dict[int, list[dict[str, Any] | None]] = {
+        seed: [] for seed in manifest["expected_seeds"]
+    }
     for run in manifest["runs"]:
         path = Path(run["dir"]) / RECORD_NAME
-        record = json.loads(path.read_text()) if path.is_file() else None
-        entries.setdefault(int(run["seed"]), []).append(record)
+        record = _load_record(path, manifest, run) if path.is_file() else None
+        entries[run["seed"]].append(record)
 
     ok: dict[int, dict[str, Any]] = {}
     missing: list[int] = []
@@ -513,7 +887,7 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
         else:
             ok[seed] = found[0]
 
-    metrics = sorted({name for record in ok.values() for name in record.get("metrics", {})})
+    metrics = sorted({name for record in ok.values() for name in record["metrics"]})
     non_finite: dict[str, list[int]] = {name: [] for name in metrics}
     values: dict[str, list[tuple[int, float]]] = {name: [] for name in metrics}
     for seed in sorted(ok):
@@ -527,7 +901,7 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
                 non_finite[name].append(seed)
 
     row: dict[str, Any] = {
-        "suite": manifest.get("suite"),
+        "suite": manifest["suite"],
         "config": (manifest.get("spec") or {}).get("config"),
         "seeds": {
             "expected": sorted(entries),
@@ -536,17 +910,7 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
             "duplicate": sorted(duplicate),
         },
         "non_finite": non_finite,
-        "metrics": {
-            name: {
-                "mean": statistics.fmean([v for _, v in pairs]) if pairs else None,
-                "sd": statistics.stdev([v for _, v in pairs]) if len(pairs) > 1 else None,
-                "n": len(pairs),
-                "values": [{"seed": seed, "value": value} for seed, value in pairs],
-                "delta": None,
-                "regression": None,
-            }
-            for name, pairs in values.items()
-        },
+        "metrics": {name: _metric_entry(pairs) for name, pairs in values.items()},
         # echoed so this output can serve as the next baseline
         "thresholds": {},
     }
@@ -556,39 +920,50 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
 
 
 def _apply_baseline(row: dict[str, Any], baseline_path: Path) -> None:
-    baseline = json.loads(baseline_path.read_text())
-    base_metrics = baseline.get("metrics") or {}
-    thresholds = baseline.get("thresholds") or {}
+    baseline = _read_json(Path(baseline_path))
+    base_metrics = baseline.get("metrics") if isinstance(baseline, dict) else None
+    thresholds = baseline.get("thresholds") if isinstance(baseline, dict) else None
+    base_metrics = {} if base_metrics is None else base_metrics
+    thresholds = {} if thresholds is None else thresholds
     if not isinstance(base_metrics, dict) or not isinstance(thresholds, dict):
         raise BenchError(f"{baseline_path} is not a baseline (needs metrics and thresholds)")
     row["thresholds"] = thresholds
+    checked = {name: _check_threshold(name, threshold) for name, threshold in thresholds.items()}
+    for name, base in base_metrics.items():
+        if not isinstance(base, dict):
+            raise BenchError(f"{baseline_path}: the baseline metric {name} must be a mapping")
+        mean = base.get("mean")
+        if mean is not None and not _is_number(mean):
+            raise BenchError(f"{baseline_path}: the baseline metric {name} needs a finite mean")
+        # a metric the runs no longer emit stays visible, as an empty column
+        row["metrics"].setdefault(name, _metric_entry([]))
     for name, entry in row["metrics"].items():
-        base = base_metrics.get(name) or {}
-        base_mean = base.get("mean") if isinstance(base, dict) else None
-        if entry["mean"] is not None and isinstance(base_mean, int | float):
+        base_mean = base_metrics[name].get("mean") if name in base_metrics else None
+        if entry["mean"] is not None and base_mean is not None:
             entry["delta"] = round(entry["mean"] - float(base_mean), 12)  # drop float noise
-        threshold = thresholds.get(name)
-        entry["regression"] = _regression(entry["delta"], threshold, name) if threshold else None
+        if name in checked and entry["delta"] is not None:
+            allowed, higher = checked[name]
+            entry["regression"] = _regression(entry["delta"], allowed, higher)
 
 
-def _regression(delta: float | None, threshold: Any, metric: str) -> bool | None:
-    """Worse than the baseline by more than ``threshold``; the direction comes
-    from the baseline's ``higher_is_better``."""
-    if delta is None:
-        return None
+def _check_threshold(metric: str, threshold: Any) -> tuple[float, bool]:
+    """A baseline threshold for ``metric``: how much worse than the baseline is
+    still fine, and which direction is worse."""
     if not isinstance(threshold, dict) or "threshold" not in threshold:
-        raise BenchError(f"the baseline threshold for {metric} needs 'threshold'")
+        raise BenchError(f"the baseline threshold for {metric} needs a 'threshold'")
     allowed = threshold["threshold"]
     higher = threshold.get("higher_is_better")
-    if (
-        isinstance(allowed, bool)
-        or not isinstance(allowed, int | float)
-        or not isinstance(higher, bool)
-    ):
+    if not _is_number(allowed) or allowed < 0 or not isinstance(higher, bool):
         raise BenchError(
-            f"the baseline threshold for {metric} needs a numeric 'threshold' "
-            "and a boolean 'higher_is_better'"
+            f"the baseline threshold for {metric} needs a finite non-negative numeric "
+            "'threshold' and a boolean 'higher_is_better'"
         )
+    return float(allowed), higher
+
+
+def _regression(delta: float, allowed: float, higher: bool) -> bool:
+    """Worse than the baseline by more than ``allowed``; ``higher`` says which
+    way is worse."""
     return delta < -allowed if higher else delta > allowed
 
 
@@ -711,10 +1086,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--bench-dir", type=Path, default=None, help="overrides $BENCH_DIR and $SCRATCH")
     p.add_argument("--dry-run", action="store_true", help="print the submission without making it")
 
-    p = sub.add_parser("record", help="write a run's record.json after its entry returned")
-    p.add_argument("--spec", type=Path, required=True, help="the suite spec the run came from")
+    p = sub.add_parser("begin", help="verify a run's pins and stamp its execution provenance")
     p.add_argument("--run", type=Path, required=True, help="the run directory")
-    p.add_argument("--seed", type=int, required=True, help="the evaluation seed of this run")
+
+    p = sub.add_parser("end", help="stamp a run's end time, after its entry returned")
+    p.add_argument("--run", type=Path, required=True, help="the run directory")
+
+    p = sub.add_parser("record", help="write a run's record.json from what its task wrote")
+    p.add_argument("--run", type=Path, required=True, help="the run directory")
 
     p = sub.add_parser("table", help="aggregate a manifest's records into a table")
     p.add_argument("manifest", type=Path)
@@ -728,8 +1107,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "run":
             print(run_suite(args.spec, bench_dir=args.bench_dir, dry_run=args.dry_run))
+        elif args.command == "begin":
+            print(begin(args.run))
+        elif args.command == "end":
+            print(end(args.run))
         elif args.command == "record":
-            print(write_record(args.spec, args.run, args.seed))
+            print(write_record(args.run))
         else:
             row = build_table(args.manifest, args.baseline)
             rendered = {"md": render_md, "csv": render_csv, "json": render_json}[args.format](row)

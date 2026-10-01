@@ -12,9 +12,11 @@ overrides:
   - n_evals=50
 dataset:
   # The OGBench point-maze collection (docs/envs/ogbench.md); a Hub pin goes
-  # here as hf://<org>/<name>@<revision>.
+  # here as hf://<org>/<name>. The revision below is the one authority: set, it
+  # is appended to an hf:// path (and must agree with any revision in it).
   data_path: /PLACEHOLDER/datasets/ogbench_point_maze
-  # Recorded in each run's record.json; null when the data has no revision.
+  # Recorded in each run's record.json, with the commit it resolved to when the
+  # Hub cache names one; null when the data has no revision.
   revision: null
 tasks:
   # task_source=file reloads this spec: the task_spec.npz an earlier run saved.

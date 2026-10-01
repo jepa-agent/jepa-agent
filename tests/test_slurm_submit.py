@@ -381,6 +381,17 @@ def test_symlinked_storage_binds_at_its_configured_path(cluster, stamp):
     assert f"{real.resolve()}:{link}" in binds
 
 
+def test_bench_dir_is_bound_into_the_container(cluster, stamp):
+    """ja bench tasks write their runs and records under BENCH_DIR, inside the
+    container — so the launcher must bind it like every other storage path."""
+    checkout = cluster[0]
+    bench = checkout.parent / "bench-runs"
+    bench.mkdir()
+    result, binds = run_job(cluster, stamp, BENCH_DIR=str(bench))
+    assert result.returncode == 0, result.stderr
+    assert str(bench.resolve()) in binds
+
+
 def test_an_uncreatable_storage_path_fails_the_job(cluster, stamp):
     checkout = cluster[0]
     blocker = checkout.parent / "a-file"

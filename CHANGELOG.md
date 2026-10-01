@@ -10,18 +10,24 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
   (`benchmarks/v0.1/pointmaze-cem.yaml`; its task file and checkpoint are still
-  to be pinned) names the entry point and config, dataset, task file and
-  checkpoint — both sha256-verified before anything is submitted — and the
-  evaluation seeds. `ja bench run <spec>` submits one array, a task per seed,
-  each in its own run directory under `${BENCH_DIR:-$SCRATCH/jepa-bench}`, and
-  writes a `manifest.json`; every task ends by writing a versioned
-  `record.json`: its `final_eval/*` metrics, resolved config, and provenance
-  (commit — best-effort until runs use clean snapshots — `uv.lock`, image,
-  dataset revision, task and checkpoint digests, seed, wall time; a field that
-  cannot be determined is marked unavailable). `ja bench table <manifest>`
-  aggregates the records — mean ± sample SD per metric over the seeds that
-  recorded, with missing, duplicate and non-finite runs listed, never averaged —
-  and against a baseline JSON adds per-metric deltas and regression flags.
+  to be pinned) names the entry point and config, dataset (one revision, which
+  an `hf://` data path gets appended), task file and checkpoint — both
+  sha256-verified before anything is submitted — and the evaluation seeds; its
+  `sbatch:` options are resource and scheduling flags only. `ja bench run <spec>`
+  copies the spec into the run root as a snapshot whose digest the manifest
+  records, and submits one array, a task per seed, each in its own run directory
+  under `${BENCH_DIR:-$SCRATCH/jepa-bench}` (a storage path like the others:
+  `$HOME`-checked and bound into the container). Each task re-verifies the
+  pinned files where it runs, stamps an execution provenance file (verified
+  digests, `uv.lock`, the image the job runs, the commit — best-effort — and
+  its start and end times) and then writes a versioned `record.json`: its
+  `final_eval/*` metrics, resolved config, and that provenance — only what the
+  task itself wrote, so re-recording reproduces it; a field that cannot be
+  determined is marked unavailable. `ja bench table <manifest>` aggregates the
+  records — mean ± sample SD per metric over the seeds that recorded, with
+  missing, duplicate and non-finite runs listed, never averaged, and records
+  checked against the manifest (suite, seed, schema) before they count — and
+  against a baseline JSON adds per-metric deltas and regression flags.
 
 - **`bin/ja`**: one entry point instead of script paths. `ja submit` runs the
   Slurm launcher (and, where there is no Slurm, says to submit from the cluster
