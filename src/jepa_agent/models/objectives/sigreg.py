@@ -9,15 +9,20 @@ weight, the negative-``t`` half folded into doubled interior weights.  The
 statistic enforces zero mean and unit variance along every slice, so no
 separate mean or variance term accompanies it.
 
-Projection directions are redrawn on every forward pass through an internal
-step counter, the reference's own convention; the counter is a buffer, so it
-checkpoints with the objective.  With ``width_scaled`` the value is divided
-by the representation width, which makes loss weights width-free; the
-default reproduces the reference value exactly.
+Projection directions are redrawn on every training forward through an
+internal step counter (evaluation freezes it, reusing the last training
+step's slices); the counter is a buffer, so it checkpoints with the
+objective.  The reference instead redraws on every call from the global RNG;
+seeding each step deterministically from ``slice_seed`` is a port choice, so
+runs are reproducible across devices.  With ``width_scaled`` the value is
+divided by the representation width; the default reproduces the reference
+value exactly.  Under an initialized process group the characteristic-function
+means are reduced across ranks before squaring and the count is the global
+one, so every rank scores the concatenated population, as the reference does.
 """
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import Any, ClassVar
 
 import torch
 
@@ -58,12 +63,40 @@ class SigRegConfig:
             raise ValueError(f"t_max must be positive, got {self.t_max}")
 
 
+def _world_size() -> int:
+    """The world size under an initialized process group, else 1."""
+    if not torch.distributed.is_available() or not torch.distributed.is_initialized():
+        return 1
+    return torch.distributed.get_world_size()
+
+
+class _AllReduce(torch.autograd.Function):
+    """SUM all-reduce whose backward SUM-all-reduces the incoming gradient; replaces
+    the deprecated torch.distributed.nn.functional.all_reduce."""
+
+    @staticmethod
+    def forward(ctx: Any, tensor: torch.Tensor) -> torch.Tensor:
+        reduced = tensor.clone()
+        torch.distributed.all_reduce(reduced)
+        return reduced
+
+    @staticmethod
+    def backward(ctx: Any, grad_output: torch.Tensor) -> tuple[torch.Tensor]:
+        reduced = grad_output.clone()
+        torch.distributed.all_reduce(reduced)
+        return (reduced,)
+
+
 def sigreg_epps_pulley(z: torch.Tensor, config: SigRegConfig, *, step: int = 0) -> torch.Tensor:
     """Evaluate the Epps--Pulley statistic on one latent population.
 
     Statistics and random projections are float32 even when the surrounding
     training step uses bf16 autocast.  The returned value remains attached to
-    ``z`` so this term always trains the encoder.
+    ``z`` so this term always trains the encoder.  Under a process group of
+    more than one rank, ``z`` is that rank's shard of the batch and the
+    per-slice characteristic-function means are reduced across ranks before
+    squaring, with the global sample count, so every rank scores the whole
+    population.
     """
     if z.numel() == 0:
         raise ValueError("SIGReg needs at least one latent")
@@ -89,8 +122,22 @@ def sigreg_epps_pulley(z: torch.Tensor, config: SigRegConfig, *, step: int = 0) 
         weights[-1] = dt
         weights = weights * phi
         xt = projections.unsqueeze(-1) * t_grid  # (n, num_slices, num_points)
-        err = (xt.cos().mean(0) - phi).pow(2) + xt.sin().mean(0).pow(2)
-        ep = x32.shape[0] * (err * weights).sum(-1)  # (num_slices,)
+        cos, sin = xt.cos(), xt.sin()
+        n: int | torch.Tensor = x32.shape[0]
+        if _world_size() > 1:
+            # Directions are identical across ranks (seeded by the step), so
+            # reducing the count-weighted sums gives the global means; the
+            # differentiable all-reduce keeps the gradient attached.
+            count = x32.new_tensor(n)
+            torch.distributed.all_reduce(count)
+            cos_mean = _AllReduce.apply(cos.sum(dim=0)) / count
+            sin_mean = _AllReduce.apply(sin.sum(dim=0)) / count
+            n = count
+        else:
+            cos_mean = cos.mean(dim=0)
+            sin_mean = sin.mean(dim=0)
+        err = (cos_mean - phi).pow(2) + sin_mean.pow(2)
+        ep = n * (err * weights).sum(-1)  # (num_slices,)
         value = ep.mean()
         return value / width if config.width_scaled else value
 
@@ -100,7 +147,7 @@ _DEFAULTS = SigRegConfig()
 
 
 class SigReg(Loss):
-    """SIGReg term over the batch latents, redrawing slices every forward pass."""
+    """SIGReg term over the batch latents, redrawing slices every training forward."""
 
     params: ClassVar[tuple[str, ...]] = (
         "num_slices",

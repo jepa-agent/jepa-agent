@@ -37,15 +37,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   own glvnd front ends lead `LD_LIBRARY_PATH` and the bundled NVIDIA EGL vendor
   file lets glvnd reach the driver's `libEGL_nvidia`, so `MUJOCO_GL=egl` renders
   on the GPU inside the image.
-- **SIGReg objective term** (`jepa_agent.models.objectives.SigReg`): LeJEPA's
-  sketched isotropic-Gaussian regularizer (Epps--Pulley statistic,
-  arXiv:2511.08544), a faithful port of the public reference implementation
-  with values pinned in tests. A loss term may declare hyperparameters of its
-  own (`Loss.params`, beyond the shared fields and `weight`); SIGReg's — slice
-  count, integration grid, seed, `width_scaled` — are plain keyword arguments
-  with the reference defaults. Slices redraw per training forward through a
-  checkpointed step counter, and `width_scaled` optionally makes the loss
-  weight width-free.
+- **SIGReg objective term** (`jepa_agent.models.objectives.SigReg`,
+  `+model/loss@model.objective.losses.sigreg=sigreg`): LeJEPA's sketched
+  isotropic-Gaussian regularizer (Epps--Pulley statistic, arXiv:2511.08544),
+  a faithful port of the public reference implementation with values pinned
+  in tests. A loss term may declare hyperparameters of its own (`Loss.params`,
+  beyond the shared fields and `weight`); SIGReg's — slice count, integration
+  grid, `width_scaled` — are plain keyword arguments with the reference
+  defaults, and `slice_seed` (a port addition; the reference draws its
+  directions from the global RNG) seeds the per-step direction draw. Slices
+  redraw on every training forward through a checkpointed step counter, and
+  `width_scaled` optionally divides the value by the representation width.
+  Under a process group the characteristic-function means are reduced across
+  ranks before squaring and the sample count is the global one, as in the
+  reference, so distributed runs score the concatenated batch.
 
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),

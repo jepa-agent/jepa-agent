@@ -62,7 +62,9 @@ A term may also have hyperparameters of its own — knobs of its math, not of
 the shared concepts (`sigreg`'s slice count, say). It takes them as plain
 keyword arguments with its reference defaults and declares their names in
 `params` on `Loss`; every declared name must be a real constructor argument,
-and none may rename a concept a shared field already covers.
+and none may rename a concept a shared field already covers. The contract
+tests hold each declaration to a reviewed allowlist, `TERM_PARAMS`, so a
+renamed shared concept cannot self-authorize.
 
 The gradient knob is named after the side it cuts:
 
@@ -89,6 +91,7 @@ construction, like a term that names a missing head.
 | `recon_mse`, `pred_recon_mse` | `decoder` | `z` / `z_pred` | `visual` | none: pixels | true / false | `head`, `source`, `modality`, `detach` |
 | `var`, `covar` | none | `z` | fused | none | false | nothing |
 | `curv` | `agg` or none | `z` | `visual` | none | false | `head` |
+| `sigreg` | none | `z` | fused | none | false | its five `params` |
 
 What each term trains under the shipped defaults (`model/objective=jepa`):
 
@@ -99,6 +102,7 @@ What each term trains under the shipped defaults (`model/objective=jepa`):
 | `pred_recon_mse`, weight 0 | `decoder(z_pred)` vs the predicted frames | nothing; logged |
 | `var`, `covar` | `z` | encoder |
 | `curv` | `heads[agg](z)` or `z[visual]` per token | encoder, plus the `agg` head |
+| `sigreg` | `z` against the isotropic Gaussian | encoder |
 
 `detach` on a term and `trainable` on a head are separate: `trainable` says
 whether the head's own parameters train, `detach` whether the loss through
@@ -108,7 +112,9 @@ representation through it.
 
 Tests pin the contract (`tests/models/test_objective_terms.py`): every `Loss`
 subclass in the package takes only `weight`, the declared fields, and its own
-`params`; every declared name is a real constructor argument; and each field
+`params` as named arguments (a `**kwargs` catch-all is refused); every
+declared name is a real constructor argument that shadows no shared field;
+the declarations equal the reviewed `TERM_PARAMS` allowlist; and each field
 holds the declared type on every shipped term.
 
 ## The terms
@@ -134,6 +140,14 @@ holds the declared type on every shipped term.
   per visual token; with a pooling head, on the pooled global feature (the
   paper's `aggcos`). The head name must match a registered head, checked at
   construction.
+- `SigReg(num_slices=256, num_points=17, t_max=3.0, slice_seed=0, width_scaled=False)`
+  (`objectives/sigreg.py`) — LeJEPA's sketched isotropic-Gaussian regularizer:
+  the Epps--Pulley statistic of the latents' projections onto random unit
+  directions, which enforces zero mean and unit variance along every slice,
+  so it needs no separate mean or variance term. Directions redraw on every
+  training forward from a checkpointed step counter; under a process group
+  the statistic reduces across ranks before squaring, so every rank scores
+  the whole batch.
 
 ## Configs
 
