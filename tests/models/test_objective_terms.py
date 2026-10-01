@@ -361,8 +361,10 @@ def test_a_kwargs_catch_all_fails_the_contract():
         check_term_signature(CatchAll)
 
 
-@pytest.mark.parametrize("term", all_loss_terms(), ids=lambda t: type(t).__name__)
-def test_term_fields_have_the_declared_types(term):
+@pytest.mark.parametrize("cls", all_loss_terms(), ids=lambda c: c.__name__)
+def test_term_fields_have_the_declared_types(cls):
+    """The constructed term's fields: its constructor sets and coerces them."""
+    term = cls()
     assert term.head is None or isinstance(term.head, str)
     assert isinstance(term.source, LatentSource)
     assert term.modality is None or isinstance(term.modality, Modality)

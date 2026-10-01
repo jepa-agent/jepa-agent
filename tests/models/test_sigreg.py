@@ -224,33 +224,40 @@ def test_statistic_needs_two_samples() -> None:
 
 
 def _two_rank_statistic(
-    rank: int, world_size: int, store: str, expected: dict[str, tuple[float, torch.Tensor]]
+    rank: int, store: str, sizes: list[int], expected: dict[str, tuple[float, torch.Tensor]]
 ) -> None:
+    """One rank's half of the check: it owns ``sizes[rank]`` rows of each population."""
+    world_size = len(sizes)
     torch.distributed.init_process_group(
         "gloo", init_method=f"file://{store}", rank=rank, world_size=world_size
     )
     try:
         for name, (value, grad) in expected.items():
             population = _fixed_inputs()[name]
-            shard = population.shape[0] // world_size
-            local = population[rank * shard : (rank + 1) * shard].clone().requires_grad_(True)
+            lo = sum(sizes[:rank])
+            hi = lo + sizes[rank]
+            local = population[lo:hi].clone().requires_grad_(True)
             got = sigreg_epps_pulley(local, SigRegConfig(), step=0)
             got.backward()
             assert got.item() == pytest.approx(value, abs=1e-4), name
-            # Every rank backward-ends the same global value, so the
+            # Every rank's backward starts from the same global value, so the
             # differentiable reduction sums the identical upstream gradients
             # from all ranks; DDP's gradient averaging then divides by the
             # world size, which leaves each rank's shard the single-process
             # gradient.
             assert local.grad is not None
-            share = grad[rank * shard : (rank + 1) * shard]
+            share = grad[lo:hi]
             assert torch.allclose(local.grad, world_size * share, rtol=1e-4, atol=1e-7), name
     finally:
         torch.distributed.destroy_process_group()
 
 
-@pytest.mark.slow
-def test_distributed_statistic_is_the_concatenated_population(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "sizes", [[32, 32], [30, 34], [1, 63]], ids=lambda s: "+".join(map(str, s))
+)
+def test_distributed_statistic_is_the_concatenated_population(
+    tmp_path: Path, sizes: list[int]
+) -> None:
     """Two gloo ranks score the concatenated population, not their shards."""
     expected = {}
     for name in ("gauss", "collapsed"):
@@ -260,5 +267,5 @@ def test_distributed_statistic_is_the_concatenated_population(tmp_path: Path) ->
         assert z.grad is not None
         expected[name] = (value.item(), z.grad)
     torch.multiprocessing.spawn(
-        _two_rank_statistic, args=(2, str(tmp_path / "store"), expected), nprocs=2, join=True
+        _two_rank_statistic, args=(str(tmp_path / "store"), sizes, expected), nprocs=2, join=True
     )

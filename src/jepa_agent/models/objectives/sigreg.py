@@ -10,8 +10,8 @@ statistic enforces zero mean and unit variance along every slice, so no
 separate mean or variance term accompanies it.
 
 Projection directions are redrawn on every training forward through an
-internal step counter (evaluation freezes it, reusing the last training
-step's slices); the counter is a buffer, so it checkpoints with the
+internal step counter (evaluation freezes the counter, scoring the next
+training step's slices); the counter is a buffer, so it checkpoints with the
 objective.  The reference instead redraws on every call from the global RNG;
 seeding each step deterministically from ``slice_seed`` is a port choice, so
 runs are reproducible across devices.  With ``width_scaled`` the value is
@@ -98,10 +98,21 @@ def sigreg_epps_pulley(z: torch.Tensor, config: SigRegConfig, *, step: int = 0) 
     squaring, with the global sample count, so every rank scores the whole
     population.
     """
-    if z.numel() == 0:
-        raise ValueError("SIGReg needs at least one latent")
     x = z.reshape(-1, z.shape[-1])
-    if x.shape[0] < 2:
+    n: int | torch.Tensor = x.shape[0]
+    count: torch.Tensor | None = None
+    if _world_size() > 1:
+        # Reduce the count before the minimum checks so every rank validates
+        # the same global count and takes the same branch, instead of one rank
+        # raising on its local shard while the others wait in the collectives
+        # below; the count is float32 whatever the shard's dtype, so large
+        # populations stay exact.
+        count = x.new_tensor(n, dtype=torch.float32)
+        torch.distributed.all_reduce(count)
+        n = count
+    if int(n) == 0:
+        raise ValueError("SIGReg needs at least one latent")
+    if int(n) < 2:
         raise ValueError("SIGReg needs at least two latent samples")
 
     with torch.autocast(device_type=z.device.type, enabled=False):
@@ -123,16 +134,12 @@ def sigreg_epps_pulley(z: torch.Tensor, config: SigRegConfig, *, step: int = 0) 
         weights = weights * phi
         xt = projections.unsqueeze(-1) * t_grid  # (n, num_slices, num_points)
         cos, sin = xt.cos(), xt.sin()
-        n: int | torch.Tensor = x32.shape[0]
-        if _world_size() > 1:
+        if count is not None:
             # Directions are identical across ranks (seeded by the step), so
             # reducing the count-weighted sums gives the global means; the
             # differentiable all-reduce keeps the gradient attached.
-            count = x32.new_tensor(n)
-            torch.distributed.all_reduce(count)
             cos_mean = _AllReduce.apply(cos.sum(dim=0)) / count
             sin_mean = _AllReduce.apply(sin.sum(dim=0)) / count
-            n = count
         else:
             cos_mean = cos.mean(dim=0)
             sin_mean = sin.mean(dim=0)
