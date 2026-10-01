@@ -1497,8 +1497,10 @@ def test_table_keeps_a_metric_the_runs_dropped_visible(tmp_path):
         "delta": None,
         "regression": None,
     }
+    assert row["metric_gaps"]["final_eval/mean_dist"] == [100]
     md = run_cli("table", str(manifest), "--baseline", str(baseline), cwd=tmp_path).stdout
     assert "— |  |" in md
+    assert "final_eval/mean_dist: seed 100" in md or "final_eval/mean_dist: seeds 100" in md
 
 
 def test_table_refuses_something_that_is_not_a_baseline(tmp_path):

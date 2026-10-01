@@ -981,8 +981,12 @@ def _apply_baseline(row: dict[str, Any], baseline_path: Path) -> None:
         mean = base.get("mean")
         if mean is not None and not _is_number(mean):
             raise BenchError(f"{baseline_path}: the baseline metric {name} needs a finite mean")
-        # a metric the runs no longer emit stays visible, as an empty column
-        row["metrics"].setdefault(name, _metric_entry([]))
+        # a metric the runs no longer emit stays visible, as an empty column,
+        # with every recorded seed listed as its gap
+        if name not in row["metrics"]:
+            row["metrics"][name] = _metric_entry([])
+            row["non_finite"][name] = []
+            row["metric_gaps"][name] = list(row["seeds"]["recorded"])
     for name, entry in row["metrics"].items():
         base_mean = base_metrics[name].get("mean") if name in base_metrics else None
         if entry["mean"] is not None and base_mean is not None:
