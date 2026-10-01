@@ -599,3 +599,11 @@ def test_example_slurm_defaults():
         "--partition=CPU_PARTITION --time=00:30:00",
     ]
     assert "# export SBATCH_ACCOUNT=ACCOUNT" in (ROOT / "scripts/slurm/env.example.sh").read_text()
+
+
+def test_run_opens_the_venv_lock_read_write():
+    """A shared flock on NFS (Torch scratch) needs a readable descriptor; an
+    append-only one fails with EBADF, so every task would die before running."""
+    text = (ROOT / "scripts/slurm/run.sbatch").read_text()
+    assert "exec 8<>.venv/.jepa-sync.lock" in text
+    assert "8>>.venv/.jepa-sync.lock" not in text

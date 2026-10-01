@@ -12,7 +12,8 @@ check_env
 outside_home "$SIF"
 # Keep prep from mutating this environment while it is in use.
 check_stamp
-exec 8>>.venv/.jepa-sync.lock
+# read-write: a shared lock on NFS needs a readable descriptor (EBADF otherwise)
+exec 8<>.venv/.jepa-sync.lock
 flock -s 8
 check_stamp
 container_env
