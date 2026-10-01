@@ -8,9 +8,10 @@ reference's ``mean`` reduction over slices.
 """
 
 import pytest
-import torch
 
-from jepa_agent.models.objectives import (
+torch = pytest.importorskip("torch")
+
+from jepa_agent.models.objectives import (  # noqa: E402
     LossContext,
     SigReg,
     SigRegConfig,
