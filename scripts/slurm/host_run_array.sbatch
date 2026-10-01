@@ -27,7 +27,7 @@ cd "${SLURM_SUBMIT_DIR:?}"
 cmd=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$MANIFEST")
 [ -n "$cmd" ] || { echo "no manifest line for task ${SLURM_ARRAY_TASK_ID}" >&2; exit 1; }
 
-# jemalloc is opt-in (export JOB_LD_PRELOAD=$TS_JEMALLOC before sbatch):
+# jemalloc is opt-in (export JOB_LD_PRELOAD=/path/to/libjemalloc.so.2 before sbatch):
 # Set it only after validating compatibility with the host CUDA stack.
 [ -n "${JOB_LD_PRELOAD:-}" ] && export LD_PRELOAD="$JOB_LD_PRELOAD"
 echo "job=${SLURM_JOB_ID} array=${SLURM_ARRAY_JOB_ID:-}_${SLURM_ARRAY_TASK_ID:-} node=$(hostname) cmd: $cmd"
