@@ -135,9 +135,17 @@ unported.]
 - [x] `scripts/slurm/submit`: one command for Slurm + Apptainer jobs and sweeps;
       it pulls the pinned image and syncs the venv in a CPU prep job when stale
       [docs/cluster.md](cluster.md)
-- [x] `bin/ja`: one entry point for the launcher, Hub data and setup checks
-      (`ja submit`, `ja data`, `ja doctor`); it finds the checkout from its own
-      path, so a PATH symlink works [`ja bench` is stage 2 — #76]
+- [x] `bin/ja`: one entry point for the launcher, Hub data, benchmarks and
+      setup checks (`ja submit`, `ja data`, `ja bench`, `ja doctor`); it finds
+      the checkout from its own path, so a PATH symlink works
+- [x] `ja bench` (#76): reproducible planning benchmarks — a suite spec pins
+      the entry, config, dataset, tasks and checkpoint (digest-verified before
+      submit), one submitted array per run (a task per eval seed), a versioned
+      record with full provenance per run, and a strict table (mean ± sample SD
+      over seeds; missing, duplicate and non-finite runs listed, never averaged;
+      baselines give deltas and regression flags)
+      [the two suites' pins, clean snapshots for runs and weekly scheduling are
+      the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
       (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")

@@ -1,5 +1,5 @@
 #!/bin/bash
-# jepa-agent's one entry point (issue #76, stage 1): submit, data, doctor.
+# jepa-agent's one entry point (issue #76): submit, data, bench, doctor.
 # Call it as bin/ja or symlink it onto PATH (~/.local/bin/ja) — it finds the
 # checkout from its own real path, then runs everything from the checkout root.
 set -euo pipefail
@@ -27,8 +27,8 @@ usage: ja <subcommand> [arguments]
 
   submit [args...]   submit a Slurm job, sweep or commands file (scripts/slurm/submit)
   data [args...]     fetch, verify or publish Hub collections (jepa_agent.hub)
+  bench [args...]    run planning benchmark suites, build their tables (jepa_agent.bench)
   doctor             check the checkout, venv, image and cluster setup
-  bench [args...]    planning benchmarks — not yet: see #76
   help               show this help
 EOF
 }
@@ -40,15 +40,19 @@ ja_submit() {
   exec bash scripts/slurm/submit "$@"
 }
 
-ja_data() {
+# The subcommands that run Python need the checkout's venv, from the checkout root.
+ja_python() {
   if [[ ! -x $root/.venv/bin/python ]]; then
     echo "ja: no venv at $root/.venv — on a Slurm cluster the first ja submit" \
       "builds it in a prep job; locally: uv sync" >&2
     exit 2
   fi
   cd "$root"
-  exec "$root/.venv/bin/python" -m jepa_agent.hub "$@"
+  exec "$root/.venv/bin/python" -m "$1" "${@:2}"
 }
+
+ja_data() { ja_python jepa_agent.hub "$@"; }
+ja_bench() { ja_python jepa_agent.bench "$@"; }
 
 # -- doctor -----------------------------------------------------------------------
 
@@ -229,8 +233,8 @@ ja_doctor() {
 case ${1:-} in
   submit) shift; ja_submit "$@";;
   data) shift; ja_data "$@";;
+  bench) shift; ja_bench "$@";;
   doctor) shift; [[ $# = 0 ]] || { usage >&2; exit 2; }; ja_doctor;;
-  bench) echo "ja: bench is not yet available: see #76" >&2; exit 2;;
   help|-h|--help|"") usage;;
   *) usage >&2; exit 2;;
 esac

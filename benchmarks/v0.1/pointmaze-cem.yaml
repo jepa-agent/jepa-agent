@@ -1,0 +1,29 @@
+# v0.1 planning benchmark (issue #76): the temporal-straightening
+# point-maze CEM evaluation. The task file and checkpoint below are
+# PLACEHOLDERS — both the paths and the digests are pinned once the artifacts
+# are chosen, and `ja bench run` refuses the spec until they match; everything
+# else is final. See docs/cluster.md, "Benchmarks".
+suite: pointmaze-cem
+entry: projects/temporal-straightening/plan.py
+config: plan_cem
+overrides:
+  - env=ogbench_point_maze
+  - dataset=ogbench_point_maze
+  - n_evals=50
+dataset:
+  # The OGBench point-maze collection (docs/envs/ogbench.md); a Hub pin goes
+  # here as hf://<org>/<name>@<revision>.
+  data_path: /PLACEHOLDER/datasets/ogbench_point_maze
+  # Recorded in each run's record.json; null when the data has no revision.
+  revision: null
+tasks:
+  # task_source=file reloads this spec: the task_spec.npz an earlier run saved.
+  file: /PLACEHOLDER/benchmarks/v0.1/pointmaze-cem/task_spec.npz
+  sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+checkpoint:
+  path: /PLACEHOLDER/checkpoints/model_latest.pt
+  sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+eval_seeds: [100, 101, 102]
+# Slurm options for the array; defaults to one GPU and four hours when omitted.
+# Quote times: unquoted 4:00:00 is a YAML sexagesimal integer (14400).
+sbatch: [--gres=gpu:1, "-t", "4:00:00"]

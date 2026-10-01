@@ -150,6 +150,39 @@ def test_data_without_a_venv(cluster):
     assert "ja submit" in result.stderr and "uv sync" in result.stderr
 
 
+# -- bench -------------------------------------------------------------------------
+
+
+def a_stub_venv(cluster, log_name):
+    """Replace the checkout venv's python with a recorder of $PWD and the arguments."""
+    checkout, env, _ = cluster
+    record = checkout.parent / log_name
+    env["BENCH_LOG"] = str(record)
+    (checkout / ".venv/bin/python").write_text(
+        '#!/bin/bash\nprintf \'%s\\n\' "$PWD" "$@" >> "$BENCH_LOG"\nexit 6\n'
+    )
+    return record
+
+
+@pytest.mark.parametrize("subcommand", ["run", "table"])
+def test_bench_runs_the_checkout_venv(cluster, subcommand):
+    checkout, _, _ = cluster
+    record = a_stub_venv(cluster, "bench.log")
+    result = ja(cluster, "bench", subcommand, "spec.yaml", "--format", "md", ok=False)
+    assert result.returncode == 6  # exec: the module's status is ja's
+    lines = record.read_text().splitlines()
+    assert lines[0] == str(checkout)
+    assert lines[1:] == ["-m", "jepa_agent.bench", subcommand, "spec.yaml", "--format", "md"]
+
+
+def test_bench_without_a_venv(cluster):
+    checkout, _, _ = cluster
+    shutil.rmtree(checkout / ".venv")
+    result = ja(cluster, "bench", "run", "spec.yaml", ok=False)
+    assert result.returncode == 2
+    assert "ja submit" in result.stderr and "uv sync" in result.stderr
+
+
 # -- doctor ------------------------------------------------------------------------
 
 
@@ -327,12 +360,6 @@ def test_doctor_with_extra_arguments(cluster):
     assert result.returncode == 2
     assert "usage: ja" in result.stderr
     assert not result.stdout
-
-
-def test_bench_is_stage_two(cluster):
-    result = ja(cluster, "bench", "run", "spec.yaml", ok=False)
-    assert result.returncode == 2
-    assert "not yet" in result.stderr and "#76" in result.stderr
 
 
 # -- finding the checkout ----------------------------------------------------------

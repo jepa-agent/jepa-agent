@@ -71,6 +71,19 @@ bin/ja submit --dry-run -- python projects/adajepa/train.py
 - In a sweep, `key=[a,b]` and quoted values such as `'b="x,y"'` are single
   values, not lists to expand.
 
+## Benchmarks
+
+A suite spec (issue #76; the first is `benchmarks/v0.1/pointmaze-cem.yaml`) pins
+the planning entry point and config, the dataset, the task file and checkpoint
+(sha256-verified before anything is submitted) and the eval seeds. `ja bench run
+<spec>` submits one array, a task per seed, each in its own run directory under
+`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`, and writes a
+`manifest.json` next to them; each task then records its `final_eval/*` metrics,
+resolved config and provenance to `record.json`. `ja bench table <manifest>`
+prints mean ± sample SD per metric, listing missing, duplicate and non-finite
+runs without averaging them; `--baseline` (a previous `--format json` output
+plus per-metric thresholds) adds deltas and regression flags.
+
 ## What submit does
 
 1. On the login node, it compares a hash of `uv.lock`, `pyproject.toml`,
