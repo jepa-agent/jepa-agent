@@ -1254,7 +1254,7 @@ def test_table_reports_missing_duplicate_and_non_finite_runs_without_averaging(t
 
 def test_table_skips_a_record_that_lacks_a_metric(tmp_path):
     """A record without a metric contributes to neither its mean nor its
-    non-finite list."""
+    non-finite list; its seed is reported as that metric's gap."""
     root = tmp_path / "root"
     manifest = write_manifest(root, [100, 101])
     write_record(root / "seed100", {"success_rate": 0.4, "mean_dist": 0.5}, seed=100)
@@ -1270,6 +1270,13 @@ def test_table_skips_a_record_that_lacks_a_metric(tmp_path):
         "regression": None,
     }
     assert row["non_finite"]["final_eval/mean_dist"] == []
+    assert row["metric_gaps"] == {
+        "final_eval/success_rate": [],
+        "final_eval/mean_dist": [101],
+    }
+    md = run_cli("table", str(manifest), cwd=tmp_path).stdout
+    assert "- metric gaps (not averaged): final_eval/mean_dist: seeds 101" in md
+    assert "final_eval/mean_dist:101" in bench.render_csv(row).splitlines()[1]
 
 
 def test_table_counts_an_expected_seed_the_manifest_does_not_run_as_missing(tmp_path):
@@ -1545,9 +1552,10 @@ def test_table_formats_md_csv_and_json(tmp_path):
     ).stdout
     assert csv_table.splitlines() == [
         "suite,config,seeds_expected,seeds_recorded,seeds_missing,seeds_duplicate,non_finite,"
-        "final_eval/success_rate mean,final_eval/success_rate sd,final_eval/success_rate n,"
-        "final_eval/success_rate delta,final_eval/success_rate regression",
-        "pointmaze,plan_cem,100 101,100,101,,,0.42,,1,-0.08,true",
+        "metric_gaps,final_eval/success_rate mean,final_eval/success_rate sd,"
+        "final_eval/success_rate n,final_eval/success_rate delta,"
+        "final_eval/success_rate regression",
+        "pointmaze,plan_cem,100 101,100,101,,,,0.42,,1,-0.08,true",
     ]
 
     as_json = run_cli(

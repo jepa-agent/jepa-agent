@@ -34,9 +34,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   task itself wrote, so re-recording reproduces it; a field that cannot be
   determined is marked unavailable. `ja bench table <manifest>` aggregates the
   records — mean ± sample SD per metric over the seeds that recorded, with
-  missing, duplicate and non-finite runs listed, never averaged, and records
-  checked against the manifest (suite, seed, schema) before they count — and
-  against a baseline JSON adds per-metric deltas and regression flags.
+  missing, duplicate and non-finite runs and each metric's gaps (the seeds
+  whose record lacks it) listed, never averaged, and records checked against
+  the manifest (suite, seed, schema) before they count — and against a
+  baseline JSON adds per-metric deltas and regression flags.
 
 - **`bin/ja`**: one entry point instead of script paths. `ja submit` runs the
   Slurm launcher (and, where there is no Slurm, says to submit from the cluster

@@ -93,7 +93,8 @@ manifest pinned at submit — its revision and the commit resolved from it; it
 then records its `final_eval/*` metrics, resolved config and that provenance
 to `record.json`; a field that cannot be determined is recorded as unavailable,
 never guessed. `ja bench table <manifest>` prints mean ± sample SD per metric,
-listing missing, duplicate and non-finite runs without averaging them;
+never averaging what it lists instead: missing, duplicate and non-finite runs,
+and each metric's gaps (the seeds whose record lacks it);
 `--baseline` (a previous `--format json` output plus per-metric thresholds,
 e.g. `{"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}`)
 adds deltas and regression flags.

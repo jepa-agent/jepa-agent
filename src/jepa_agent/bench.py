@@ -19,7 +19,8 @@ the task itself wrote, so re-running it reproduces the same record. A field
 that cannot be determined is recorded as ``{"unavailable": "<reason>"}``, never
 guessed. :func:`build_table` aggregates one manifest's records — mean ± sample
 SD over the seeds that recorded, with missing, duplicate and non-finite runs
-listed, never averaged — and against a baseline JSON adds per-metric deltas and
+listed, never averaged, and each metric's gaps (the seeds whose record lacks
+it) reported — and against a baseline JSON adds per-metric deltas and
 regression flags.
 
 The CLI is ``python -m jepa_agent.bench`` (``bin/ja bench``); ``run`` and the
@@ -906,7 +907,8 @@ def _metric_entry(pairs: list[tuple[int, float]]) -> dict[str, Any]:
 
 def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[str, Any]:
     """One row per suite/config: per metric, mean ± sample SD over the seeds
-    that recorded, plus the runs that must not be averaged in."""
+    that recorded, plus the runs that must not be averaged in and, per metric,
+    the seeds whose record lacks it."""
     manifest = _load_manifest(Path(manifest_path))
     entries: dict[int, list[dict[str, Any] | None]] = {
         seed: [] for seed in manifest["expected_seeds"]
@@ -930,12 +932,14 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
 
     metrics = sorted({name for record in ok.values() for name in record["metrics"]})
     non_finite: dict[str, list[int]] = {name: [] for name in metrics}
+    gaps: dict[str, list[int]] = {name: [] for name in metrics}
     values: dict[str, list[tuple[int, float]]] = {name: [] for name in metrics}
     for seed in sorted(ok):
         for name in metrics:
             value = ok[seed]["metrics"].get(name)
             if value is None or isinstance(value, bool):
-                continue  # a record without this metric contributes to neither list
+                gaps[name].append(seed)  # the record has no value for this metric
+                continue
             if isinstance(value, int | float) and math.isfinite(value):
                 values[name].append((seed, float(value)))
             else:
@@ -951,6 +955,7 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
             "duplicate": sorted(duplicate),
         },
         "non_finite": non_finite,
+        "metric_gaps": gaps,
         "metrics": {name: _metric_entry(pairs) for name, pairs in values.items()},
         # echoed so this output can serve as the next baseline
         "thresholds": {},
@@ -1030,11 +1035,11 @@ def _joined(values: list[Any], none: str = "none") -> str:
     return ", ".join(str(value) for value in values) if values else none
 
 
-def _non_finite_lines(row: dict[str, Any]) -> str:
-    """``metric: seeds 100, 101`` per metric that has non-finite values."""
+def _metric_seeds_lines(per_metric: dict[str, list[int]]) -> str:
+    """``metric: seeds 100, 101`` per metric that lists any seeds."""
     return "; ".join(
         f"{name}: seeds {', '.join(str(seed) for seed in seeds)}"
-        for name, seeds in row["non_finite"].items()
+        for name, seeds in per_metric.items()
         if seeds
     )
 
@@ -1060,7 +1065,8 @@ def render_md(row: dict[str, Any]) -> str:
         f"{_joined(seeds['recorded'])}",
         f"- missing (no record): {_joined(seeds['missing'])}",
         f"- duplicate (not averaged): {_joined(seeds['duplicate'])}",
-        f"- non-finite (not averaged): {_non_finite_lines(row) or 'none'}",
+        f"- non-finite (not averaged): {_metric_seeds_lines(row['non_finite']) or 'none'}",
+        f"- metric gaps (not averaged): {_metric_seeds_lines(row['metric_gaps']) or 'none'}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -1080,15 +1086,19 @@ def render_csv(row: dict[str, Any]) -> str:
         "seeds_missing",
         "seeds_duplicate",
         "non_finite",
+        "metric_gaps",
     ]
     for name in row["metrics"]:
         header += [f"{name} mean", f"{name} sd", f"{name} n", f"{name} delta", f"{name} regression"]
     seeds = row["seeds"]
-    non_finite = "; ".join(
-        f"{name}:{','.join(str(seed) for seed in seeds)}"
-        for name, seeds in row["non_finite"].items()
-        if seeds
-    )
+
+    def by_metric(field: str) -> str:
+        return "; ".join(
+            f"{name}:{','.join(str(seed) for seed in metric_seeds)}"
+            for name, metric_seeds in row[field].items()
+            if metric_seeds
+        )
+
     cells = [
         row["suite"],
         row["config"],
@@ -1096,7 +1106,8 @@ def render_csv(row: dict[str, Any]) -> str:
         " ".join(str(seed) for seed in seeds["recorded"]),
         " ".join(str(seed) for seed in seeds["missing"]),
         " ".join(str(seed) for seed in seeds["duplicate"]),
-        non_finite,
+        by_metric("non_finite"),
+        by_metric("metric_gaps"),
     ]
     for entry in row["metrics"].values():
         cells += [
