@@ -40,7 +40,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **SIGReg objective term** (`jepa_agent.models.objectives.SigReg`): LeJEPA's
   sketched isotropic-Gaussian regularizer (Epps--Pulley statistic,
   arXiv:2511.08544), a faithful port of the public reference implementation
-  with values pinned in tests; slices redraw per training forward through a
+  with values pinned in tests. A loss term may declare hyperparameters of its
+  own (`Loss.params`, beyond the shared fields and `weight`); SIGReg's — slice
+  count, integration grid, seed, `width_scaled` — are plain keyword arguments
+  with the reference defaults. Slices redraw per training forward through a
   checkpointed step counter, and `width_scaled` optionally makes the loss
   weight width-free.
 

@@ -5,6 +5,7 @@ codebase (VWorldModel) so any drift in the refactored terms is caught here.
 """
 
 import inspect
+from typing import ClassVar
 
 import pytest
 
@@ -237,12 +238,49 @@ def all_loss_terms():
     return seen
 
 
+def check_term_signature(cls):
+    """The constructor contract for one term: ``weight``, the ``LOSS_FIELDS``,
+    and the term's own ``params`` — nothing else, and every declared name is a
+    real argument."""
+    params = set(inspect.signature(cls.__init__).parameters) - {"self"}
+    extra = params - LOSS_FIELDS - {"weight"} - set(cls.params)
+    assert not extra, (
+        f"{cls.__name__} adds {sorted(extra)}: use a Loss field or declare it in params"
+    )
+    stale = set(cls.params) - params
+    assert not stale, (
+        f"{cls.__name__} declares {sorted(stale)} in params but takes no such argument"
+    )
+
+
 def test_terms_only_expose_the_declared_fields():
-    """A term's constructor takes ``weight`` plus fields declared on ``Loss``, nothing else."""
+    """A term's constructor takes ``weight``, the shared fields, and its own ``params``."""
     for cls in all_loss_terms():
-        params = set(inspect.signature(cls.__init__).parameters) - {"self"}
-        extra = params - LOSS_FIELDS - {"weight"}
-        assert not extra, f"{cls.__name__} adds {sorted(extra)}: use the fields on Loss"
+        check_term_signature(cls)
+
+
+def test_a_term_with_an_undeclared_hyperparameter_fails_the_contract():
+    class Undeclared(Loss):
+        def __init__(self, *, temperature: float = 1.0) -> None:
+            super().__init__()
+            self.temperature = temperature
+
+        def forward(self, ctx):
+            return ctx.z.sum()
+
+    with pytest.raises(AssertionError, match="temperature"):
+        check_term_signature(Undeclared)
+
+
+def test_a_stale_params_declaration_fails_the_contract():
+    class Stale(Loss):
+        params: ClassVar[tuple[str, ...]] = ("num_slices",)
+
+        def forward(self, ctx):
+            return ctx.z.sum()
+
+    with pytest.raises(AssertionError, match="num_slices"):
+        check_term_signature(Stale)
 
 
 @pytest.mark.parametrize(

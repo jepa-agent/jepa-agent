@@ -34,6 +34,7 @@ class LossContext:
     z_split / z_pred_split / z_tgt_split                # cached_property, computed on first use
 
 class Loss(nn.Module, ABC):
+    params: ClassVar[tuple[str, ...]] = ()  # the term's own hyperparameters, declared by name
     head: str | None = None                 # the head this term scores; None = scores the latent directly
     source: LatentSource = LatentSource.Z   # the latent scored: z | z_pred
     modality: Modality | None = None        # the observation stream scored; None = the fused latent
@@ -56,6 +57,12 @@ A term scores a **source** latent, possibly through a **head**, against a
 a term never introduces another word for the same thing. Its constructor
 exposes only the fields it can honor, and a field with a single legal value
 is set in the class body, not offered as a knob.
+
+A term may also have hyperparameters of its own — knobs of its math, not of
+the shared concepts (`sigreg`'s slice count, say). It takes them as plain
+keyword arguments with its reference defaults and declares their names in
+`params` on `Loss`; every declared name must be a real constructor argument,
+and none may rename a concept a shared field already covers.
 
 The gradient knob is named after the side it cuts:
 
@@ -99,9 +106,10 @@ the head also reaches the encoder. The default reconstruction trains the
 decoder on detached latents; a frozen head with an attached term trains the
 representation through it.
 
-Two tests pin the contract (`tests/models/test_objective_terms.py`): every
-`Loss` subclass in the package takes only `weight` plus declared fields, and
-each field holds the declared type on every shipped term.
+Tests pin the contract (`tests/models/test_objective_terms.py`): every `Loss`
+subclass in the package takes only `weight`, the declared fields, and its own
+`params`; every declared name is a real constructor argument; and each field
+holds the declared type on every shipped term.
 
 ## The terms
 
@@ -198,7 +206,9 @@ need a group too, and the trainer's coverage check says so at startup.
 2. Use the declared fields for the concepts they name. Set fixed sides in the
    class body (`source = LatentSource.Z_PRED`) and expose the live ones as
    keyword-only constructor arguments. A new concept gets a new field on
-   `Loss`, with its one-line meaning, not a private name on one term.
+   `Loss`, with its one-line meaning, not a private name on one term;
+   hyperparameters of the term's own math become keyword arguments declared
+   in `params`.
 3. Set `self.head` when the term reads a head, so construction can check it
    and the trainer can schedule it.
 4. Export it from `models/objectives/__init__.py`, add a `model/loss/<name>.yaml`

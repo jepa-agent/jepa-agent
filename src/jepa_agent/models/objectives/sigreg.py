@@ -16,9 +16,8 @@ by the representation width, which makes loss weights width-free; the
 default reproduces the reference value exactly.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import ClassVar
 
 import torch
 
@@ -96,19 +95,42 @@ def sigreg_epps_pulley(z: torch.Tensor, config: SigRegConfig, *, step: int = 0) 
         return value / width if config.width_scaled else value
 
 
+# The reference values, defined once on the config; SigReg's constructor defaults read them.
+_DEFAULTS = SigRegConfig()
+
+
 class SigReg(Loss):
     """SIGReg term over the batch latents, redrawing slices every forward pass."""
+
+    params: ClassVar[tuple[str, ...]] = (
+        "num_slices",
+        "num_points",
+        "t_max",
+        "slice_seed",
+        "width_scaled",
+    )
 
     config: SigRegConfig
     global_step: torch.Tensor
 
     def __init__(
-        self, *, config: SigRegConfig | Mapping[str, Any] | None = None, weight: float = 1.0
+        self,
+        *,
+        num_slices: int = _DEFAULTS.num_slices,
+        num_points: int = _DEFAULTS.num_points,
+        t_max: float = _DEFAULTS.t_max,
+        slice_seed: int = _DEFAULTS.slice_seed,
+        width_scaled: bool = _DEFAULTS.width_scaled,
+        weight: float = 1.0,
     ) -> None:
         super().__init__(weight=weight)
-        if config is None:
-            config = SigRegConfig()
-        self.config = config if isinstance(config, SigRegConfig) else SigRegConfig(**dict(config))
+        self.config = SigRegConfig(
+            num_slices=num_slices,
+            num_points=num_points,
+            t_max=t_max,
+            slice_seed=slice_seed,
+            width_scaled=width_scaled,
+        )
         self.register_buffer("global_step", torch.zeros((), dtype=torch.long))
 
     def forward(self, ctx: LossContext) -> torch.Tensor:

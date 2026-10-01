@@ -114,6 +114,23 @@ def test_step_counter_checkpoints() -> None:
     assert int(fresh.global_step.item()) == 1
 
 
+def test_constructor_takes_the_hyperparameters_as_keywords() -> None:
+    term = SigReg(num_slices=512, num_points=9, t_max=2.0, slice_seed=7, width_scaled=True)
+    assert term.config == SigRegConfig(
+        num_slices=512, num_points=9, t_max=2.0, slice_seed=7, width_scaled=True
+    )
+    assert SigReg().config == SigRegConfig()  # the defaults are the reference values
+
+
+def test_constructor_validates_the_hyperparameters() -> None:
+    with pytest.raises(ValueError):
+        SigReg(num_slices=0)
+    with pytest.raises(ValueError):
+        SigReg(num_points=1)
+    with pytest.raises(ValueError):
+        SigReg(t_max=0.0)
+
+
 def test_config_validation() -> None:
     with pytest.raises(ValueError):
         SigRegConfig(num_slices=0)
