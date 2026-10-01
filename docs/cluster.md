@@ -77,11 +77,18 @@ A suite spec (issue #76; the first is `benchmarks/v0.1/pointmaze-cem.yaml`) pins
 the planning entry point and config, the dataset (one revision:
 `dataset.revision`, appended to an `hf://` data path), the task file and
 checkpoint (sha256-verified before anything is submitted, and again when each
-task starts) and the eval seeds. The dataset revision is resolved to its
-immutable commit at submit and every seed runs on that commit, so a revision
-that moves later changes nothing a run runs on or names. The spec must live in
-the checkout or under the bench root. `ja bench run <spec>` copies it into the
-run root as a snapshot whose digest the manifest records, writes the full
+task starts) and the eval seeds. The three path fields (`dataset.data_path`,
+`tasks.file`, `checkpoint.path`) may name environment variables as `${NAME}`
+— only that form — expanded against the submitting shell, so a committed spec
+names no user's directories (`env.sh` sets the variables; `JEPA_ARTIFACTS`
+holds the shared, read-only benchmark artifacts), with both the original text
+and the expanded path recorded in the manifest and the spec snapshot, so no
+job depends on its own environment for them. The dataset revision is resolved
+to its immutable commit at submit and every seed runs on that commit, so a
+revision that moves later changes nothing a run runs on or names. The spec
+must live in the checkout or under the bench root. `ja bench run <spec>`
+writes it into the run root as a snapshot, paths already expanded, whose
+digest the manifest records, writes the full
 `manifest.json` before submitting — a task the scheduler starts the moment the
 array exists needs it, and the job ids are filled in once submit answers — and
 submits one array, a task per seed, each in its own run directory under

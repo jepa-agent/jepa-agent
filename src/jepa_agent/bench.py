@@ -3,9 +3,14 @@
 A suite spec (YAML) pins everything a number depends on: the planning entry
 point and config, the dataset and its revision, the task file and the
 checkpoint (both sha256-verified before anything is submitted), and the
-evaluation seeds. :func:`run_suite` turns one spec into one
+evaluation seeds. The three path fields may name environment variables as
+``${NAME}`` — a committed spec names no user's directories — expanded against
+the submitting shell at ``run`` and never any other way; the manifest and the
+run root's spec snapshot record both the original text and the expanded path,
+and the tasks use the expanded paths, so no job depends on its own environment
+for them. :func:`run_suite` turns one spec into one
 ``scripts/slurm/submit`` array, a task per seed, each in its own run
-directory, and copies the spec into the run root as a snapshot whose digest
+directory, and writes the spec into the run root as a snapshot whose digest
 the manifest records — later edits to the original cannot change what a run
 is judged against. An ``hf://`` dataset's revision is resolved to its immutable
 commit before anything is submitted and every task's command line pins that
@@ -37,12 +42,12 @@ import math
 import os
 import re
 import shlex
-import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,8 +62,8 @@ from jepa_agent.hub import HF_PREFIX, HubRef, commit_of, is_hub_path, sha256_fil
 SCHEMA = 1
 RECORD_NAME = "record.json"
 MANIFEST_NAME = "manifest.json"
-#: the immutable spec copy a run root holds; tasks and record read it, never
-#: the (mutable) spec that was submitted
+#: the immutable spec a run root holds, its ${NAME} paths already expanded;
+#: tasks and record read it, never the (mutable) spec that was submitted
 SNAPSHOT_NAME = "spec.yaml"
 #: what a task writes before its entry starts (begin) and after it returns (end)
 PROVENANCE_NAME = "provenance.json"
@@ -68,6 +73,12 @@ DEFAULT_SBATCH = ["--gres=gpu:1", "--time=4:00:00"]
 _HEX64 = re.compile(r"[0-9a-fA-F]{64}")
 #: a Hub commit id — a git sha1, not a file digest
 _HEX40 = re.compile(r"[0-9a-fA-F]{40}")
+#: the spec path fields whose ``${NAME}`` text is expanded at submit; the
+#: sha256 digests still pin exactly which files are used
+_EXPANSION_FIELDS = ("dataset.data_path", "tasks.file", "checkpoint.path")
+#: one ``${NAME}`` to expand — uppercase names only — or a lone ``$`` that is
+#: not one
+_EXPANSION = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}|\$")
 #: overrides bench itself sets from the spec; a spec setting them would fight the pin
 _MANAGED_KEYS = (
     "ckpt_path",
@@ -87,6 +98,7 @@ _SPEC_KEYS = (
     "checkpoint",
     "eval_seeds",
     "sbatch",
+    "expanded_from",
 )
 #: the sbatch options a spec may set: resources and scheduling only. Anything
 #: else could change what runs — a second ``--commands`` would replace the
@@ -150,6 +162,9 @@ class SuiteSpec:
     ckpt_sha256: str
     eval_seeds: list[int]
     sbatch: list[str] = field(default_factory=lambda: list(DEFAULT_SBATCH))
+    #: the ``${NAME}`` text each path field had before ``run`` expanded it,
+    #: keyed by field name — empty when the spec's paths name no variables
+    expanded_from: dict[str, str] = field(default_factory=dict)
 
 
 def _normalized_sbatch(options: list[str]) -> list[str]:
@@ -196,8 +211,46 @@ def _normalized_sbatch(options: list[str]) -> list[str]:
     return out
 
 
-def load_spec(path: Path | str) -> SuiteSpec:
-    """Read and validate a suite spec; every problem is a clear :class:`BenchError`."""
+def _expand_env(
+    where: str, value: str, expanded_from: dict[str, str], bad: Callable[[str], BenchError]
+) -> str:
+    """Expand ``${NAME}`` in one spec path against the environment: a committed
+    spec names no user's directories, so the paths name variables each user's
+    env.sh sets. An unset or empty variable, and a ``$`` that is not part of a
+    ``${NAME}``, refuse the spec — no other expansion exists — and the original
+    text is recorded in ``expanded_from`` when any was expanded. An ``hf://``
+    path names a repo, not a file, and is left as it is."""
+    if value.startswith(HF_PREFIX):
+        return value
+    out: list[str] = []
+    at = 0
+    for match in _EXPANSION.finditer(value):
+        name = match.group(1)
+        if name is None:
+            raise bad(
+                f"{where} has a '$' that is not part of a ${{NAME}}: {value!r}; "
+                "only ${NAME} is expanded — never $NAME, ~ or a command"
+            )
+        replacement = os.environ.get(name)
+        if not replacement:
+            raise bad(f"{where} needs ${{{name}}}, which is unset or empty — set it in env.sh")
+        out.append(value[at : match.start()])
+        out.append(replacement)
+        at = match.end()
+    if not out:
+        return value
+    expanded_from[where] = value
+    out.append(value[at:])
+    return "".join(out)
+
+
+def load_spec(path: Path | str, *, expand: bool = False) -> SuiteSpec:
+    """Read and validate a suite spec; every problem is a clear :class:`BenchError`.
+
+    ``expand`` (the submitting side of ``run``) resolves each ``${NAME}`` in the
+    three path fields against this process's environment; without it the paths
+    are taken as they stand, which is how a run root's snapshot — already
+    expanded — loads."""
     path = Path(path)
     try:
         raw = OmegaConf.to_container(OmegaConf.load(path))
@@ -262,6 +315,35 @@ def load_spec(path: Path | str) -> SuiteSpec:
     revision = dataset.get("revision")
     if revision is not None and (not isinstance(revision, str) or not revision.strip()):
         raise bad("dataset.revision must be a non-empty string or null")
+
+    tasks = sub("tasks", {"file": True, "sha256": True})
+    task_file = tasks.get("file")
+    if not isinstance(task_file, str) or not task_file.strip():
+        raise bad("tasks.file must be a non-empty string")
+    checkpoint = sub("checkpoint", {"path": True, "sha256": True})
+    ckpt_path = checkpoint.get("path")
+    if not isinstance(ckpt_path, str) or not ckpt_path.strip():
+        raise bad("checkpoint.path must be a non-empty string")
+
+    # What a snapshot records: the ${NAME} text each path field was expanded
+    # from, kept as it is when a snapshot is read again.
+    expanded_from = raw.get("expanded_from", {})
+    if not isinstance(expanded_from, dict) or not all(
+        isinstance(name, str) and isinstance(text, str) and text.strip()
+        for name, text in expanded_from.items()
+    ):
+        raise bad("expanded_from must map path fields to the ${NAME} text they came from")
+    unknown = sorted(set(expanded_from) - set(_EXPANSION_FIELDS))
+    if unknown:
+        raise bad(
+            f"expanded_from names unknown field(s) {unknown}; "
+            f"expected one of {list(_EXPANSION_FIELDS)}"
+        )
+    if expand:
+        data_path = _expand_env("dataset.data_path", data_path, expanded_from, bad)
+        task_file = _expand_env("tasks.file", task_file, expanded_from, bad)
+        ckpt_path = _expand_env("checkpoint.path", ckpt_path, expanded_from, bad)
+
     # One revision authority: dataset.revision. Set, it is written into an
     # hf:// data path (and must agree with any revision already there);
     # unset, a revision pinned in the data path is the one recorded.
@@ -279,15 +361,6 @@ def load_spec(path: Path | str) -> SuiteSpec:
             data_path = str(HubRef(ref.repo_id, revision))
         else:
             revision = ref.revision
-
-    tasks = sub("tasks", {"file": True, "sha256": True})
-    task_file = tasks.get("file")
-    if not isinstance(task_file, str) or not task_file.strip():
-        raise bad("tasks.file must be a non-empty string")
-    checkpoint = sub("checkpoint", {"path": True, "sha256": True})
-    ckpt_path = checkpoint.get("path")
-    if not isinstance(ckpt_path, str) or not ckpt_path.strip():
-        raise bad("checkpoint.path must be a non-empty string")
 
     seeds = raw.get("eval_seeds")
     if not isinstance(seeds, list) or not seeds:
@@ -340,6 +413,7 @@ def load_spec(path: Path | str) -> SuiteSpec:
         ckpt_sha256=digest("checkpoint.sha256", checkpoint["sha256"]),
         eval_seeds=list(seeds),
         sbatch=list(sbatch),
+        expanded_from=dict(expanded_from),
     )
 
 
@@ -523,20 +597,45 @@ def _pinned_dataset(spec: SuiteSpec) -> tuple[str, dict[str, Any]]:
     return str(HubRef(ref.repo_id, commit)), {"revision": revision, "commit": commit}
 
 
+def _snapshot_text(spec: SuiteSpec) -> str:
+    """The spec as its run-root snapshot: the same fields with every
+    ``${NAME}`` path already expanded, and the text each was expanded from
+    recorded beside them. A task reads the expanded paths, so it never depends
+    on its own environment, and both texts stay readable after the submitted
+    spec is edited or gone."""
+    return OmegaConf.to_yaml(
+        OmegaConf.create(
+            {
+                "suite": spec.suite,
+                "entry": spec.entry,
+                "config": spec.config,
+                "overrides": list(spec.overrides),
+                "dataset": {"data_path": spec.data_path, "revision": spec.revision},
+                "tasks": {"file": spec.task_file, "sha256": spec.task_sha256},
+                "checkpoint": {"path": spec.ckpt_path, "sha256": spec.ckpt_sha256},
+                "eval_seeds": list(spec.eval_seeds),
+                "sbatch": list(spec.sbatch),
+                "expanded_from": dict(spec.expanded_from),
+            }
+        )
+    )
+
+
 def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool = False) -> Path:
     """Verify the spec's pins, then submit one array, a task per evaluation seed.
 
     An ``hf://`` dataset is resolved to its immutable commit here, before
     anything is submitted, and every task's command line pins that commit. The
-    spec is copied into the run root as an immutable snapshot (its digest in
-    the manifest) and ``commands.txt`` and ``manifest.json`` are written under
-    ``<bench root>/<suite>/<stamp>/`` — the whole manifest before submitting,
-    so a task the scheduler starts the moment the array exists finds the
-    manifest its begin needs, its job ids filled in by an atomic replace once
-    submit answers. The launcher receives the resolved bench root as
-    ``BENCH_DIR``, so it binds exactly the directory the runs use. Returns the
-    manifest's path."""
-    spec = load_spec(spec_path)
+    spec — its ``${NAME}`` paths expanded against this shell, so a job never
+    depends on its own environment for them — is written into the run root as
+    an immutable snapshot (its digest in the manifest) and ``commands.txt`` and
+    ``manifest.json`` are written under ``<bench root>/<suite>/<stamp>/`` — the
+    whole manifest before submitting, so a task the scheduler starts the moment
+    the array exists finds the manifest its begin needs, its job ids filled in
+    by an atomic replace once submit answers. The launcher receives the
+    resolved bench root as ``BENCH_DIR``, so it binds exactly the directory the
+    runs use. Returns the manifest's path."""
+    spec = load_spec(spec_path, expand=True)
     spec_path = spec_path.resolve()
     checkout = Path.cwd()
     if not (checkout / "scripts" / "slurm" / "submit").is_file():
@@ -567,7 +666,7 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
     run_dirs = {seed: run_root / f"seed{seed}" for seed in spec.eval_seeds}
     for run_dir in run_dirs.values():
         run_dir.mkdir(parents=True)
-    shutil.copyfile(spec_path, snapshot)
+    snapshot.write_text(_snapshot_text(spec))
     commands.write_text(
         "".join(
             task_command(spec, checkout, seed, run_dir, data_path) + "\n"

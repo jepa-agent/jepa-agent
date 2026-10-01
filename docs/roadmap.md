@@ -146,8 +146,8 @@ unported.]
       duplicate and non-finite runs and each metric's gaps — the seeds whose
       record lacks the metric — listed, never averaged; baselines give deltas
       and regression flags)
-      [the two suites' pins, clean snapshots for runs and weekly scheduling are
-      the follow-up]
+      [the second suite's pins, clean snapshots for runs and weekly scheduling
+      are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
       (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")

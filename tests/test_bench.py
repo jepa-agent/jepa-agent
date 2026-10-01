@@ -141,14 +141,29 @@ def record_env(**extra: str) -> dict:
 # -- the suite spec ----------------------------------------------------------------
 
 
-def test_the_example_spec_loads():
-    spec = bench.load_spec(ROOT / "benchmarks" / "v0.1" / "pointmaze-cem.yaml")
+def test_the_example_spec_loads(monkeypatch):
+    """The pinned suite, with the variables its paths name set: the digests it
+    pins are asserted here, the files themselves verified only by `run`."""
+    monkeypatch.setenv("DATASET_DIR", "/scratch/user/datasets")
+    monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
+    spec = bench.load_spec(ROOT / "benchmarks" / "v0.1" / "pointmaze-cem.yaml", expand=True)
     assert spec.suite == "pointmaze-cem"
     assert spec.entry == "projects/temporal-straightening/plan.py"
     assert spec.config == "plan_cem"
+    assert spec.overrides == ["env=point_maze", "dataset=point_maze", "n_evals=50"]
+    assert spec.data_path == "/scratch/user/datasets/point_maze/umaze"
     assert spec.revision is None
+    assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-cem/task_spec.npz"
+    assert spec.task_sha256 == "3d14b9987a50bcb03f2f8f42439865d6cdaac65bfdd8c9123d910963c8f2ceac"
+    assert spec.ckpt_path == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-cem/model.pt"
+    assert spec.ckpt_sha256 == "cd5bfb750d0753f82db36516efdcd6e33b7b71ba5a62d1ce9d89b465dceef582"
     assert spec.eval_seeds == [100, 101, 102]
     assert spec.sbatch == ["--gres=gpu:1", "--time=4:00:00"]
+    assert spec.expanded_from == {
+        "dataset.data_path": "${DATASET_DIR}/point_maze/umaze",
+        "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-cem/task_spec.npz",
+        "checkpoint.path": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-cem/model.pt",
+    }
 
 
 @pytest.mark.parametrize(
@@ -379,6 +394,171 @@ def test_a_revision_conflicting_with_the_data_path_is_refused(tmp_path):
         bench.load_spec(dump_spec(tmp_path, body))
 
 
+# -- ${NAME} in spec paths -----------------------------------------------------------
+
+
+def a_spec_naming_variables(artifacts: Path) -> dict:
+    """The three path sections of a spec whose paths name environment
+    variables, around real files under ``artifacts``."""
+    for name, content in (("task_spec.npz", b"tasks"), ("model.pt", b"weights")):
+        path = artifacts / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    return {
+        "dataset": {"data_path": "${DATASET_DIR}/point_maze/umaze", "revision": None},
+        "tasks": {
+            "file": "${JEPA_ARTIFACTS}/task_spec.npz",
+            "sha256": sha256_file(artifacts / "task_spec.npz"),
+        },
+        "checkpoint": {
+            "path": "${JEPA_ARTIFACTS}/model.pt",
+            "sha256": sha256_file(artifacts / "model.pt"),
+        },
+    }
+
+
+def test_run_expands_each_path_field_from_the_submitting_shell(cluster, tmp_path):
+    """A committed spec names no user's directories: `${NAME}` in the three
+    path fields is expanded against the submitting shell, and the manifest and
+    the spec snapshot record both texts."""
+    checkout, env, _ = cluster
+    artifacts = tmp_path / "artifacts"
+    datasets = tmp_path / "datasets"
+    spec = write_spec(checkout, **a_spec_naming_variables(artifacts))
+    env = {**env, "DATASET_DIR": str(datasets), "JEPA_ARTIFACTS": str(artifacts)}
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+
+    manifest = json.loads((root / "manifest.json").read_text())
+    assert manifest["spec"]["data_path"] == str(datasets / "point_maze/umaze")
+    assert manifest["spec"]["task_file"] == str(artifacts / "task_spec.npz")
+    assert manifest["spec"]["ckpt_path"] == str(artifacts / "model.pt")
+    assert manifest["spec"]["expanded_from"] == {
+        "dataset.data_path": "${DATASET_DIR}/point_maze/umaze",
+        "tasks.file": "${JEPA_ARTIFACTS}/task_spec.npz",
+        "checkpoint.path": "${JEPA_ARTIFACTS}/model.pt",
+    }
+    assert manifest["dataset"]["commit"]["unavailable"] == (
+        "local data path: the revision is not verified"
+    )  # the expanded path is what runs, and it is a local one
+
+    for line in (root / "commands.txt").read_text().splitlines():
+        assert f"dataset.data_path='{datasets / 'point_maze/umaze'}'" in shlex.split(line)
+        assert f"task_spec_path='{artifacts / 'task_spec.npz'}'" in shlex.split(line)
+        assert f"ckpt_path='{artifacts / 'model.pt'}'" in shlex.split(line)
+
+    # the snapshot holds the expanded paths and the originals, and loading it
+    # again — expanded or not — changes nothing
+    snapshot = bench.load_spec(root / "spec.yaml")
+    assert snapshot.ckpt_path == str(artifacts / "model.pt")
+    assert snapshot.expanded_from["checkpoint.path"] == "${JEPA_ARTIFACTS}/model.pt"
+    assert bench.load_spec(root / "spec.yaml", expand=True) == snapshot
+
+
+def test_a_task_runs_the_whole_line_without_the_variables(cluster, tmp_path):
+    """The whole task chain — begin, the entry, end, record — runs on the
+    snapshot's expanded paths, with the variables the spec named absent from
+    the task's environment."""
+    checkout, env, _ = cluster
+    artifacts = tmp_path / "artifacts"
+    spec = write_spec(checkout, overrides=["n_evals=50"], **a_spec_naming_variables(artifacts))
+    a_tiny_entry(checkout)
+    submit_env = {
+        **env,
+        "DATASET_DIR": str(tmp_path / "datasets"),
+        "JEPA_ARTIFACTS": str(artifacts),
+    }
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=submit_env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    line = (root / "commands.txt").read_text().splitlines()[0]
+
+    done = subprocess.run(
+        ["bash", "-c", line], cwd=checkout, env=env, text=True, capture_output=True
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    record = json.loads((root / "seed100" / "record.json").read_text())
+    assert record["config"]["ckpt_path"] == str(artifacts / "model.pt")
+    assert record["config"]["task_spec_path"] == str(artifacts / "task_spec.npz")
+    assert record["config"]["dataset"]["data_path"] == str(tmp_path / "datasets/point_maze/umaze")
+    assert record["provenance"]["task_sha256"] == sha256_file(artifacts / "task_spec.npz")
+    assert record["provenance"]["checkpoint_sha256"] == sha256_file(artifacts / "model.pt")
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_run_refuses_a_path_whose_variable_is_unset_or_empty(cluster, tmp_path, value):
+    checkout, env, _ = cluster
+    artifacts = tmp_path / "artifacts"
+    spec = write_spec(checkout, **a_spec_naming_variables(artifacts))
+    submit_env = {**env, "DATASET_DIR": str(tmp_path / "datasets")}
+    if value is not None:
+        submit_env["JEPA_ARTIFACTS"] = value
+    result = run_cli(
+        "run",
+        str(spec),
+        "--bench-dir",
+        str(tmp_path / "bench"),
+        cwd=checkout,
+        env=submit_env,
+        ok=False,
+    )
+    assert "tasks.file" in result.stderr and "${JEPA_ARTIFACTS}" in result.stderr
+    assert "unset or empty" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
+    assert not (tmp_path / "bench").exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "$JEPA_ARTIFACTS/model.pt",  # $NAME, not ${NAME}
+        "${jepa_artifacts}/model.pt",  # lowercase: no variable bench expands
+        "/artifacts/a$.pt",  # a literal $ mid-path
+    ],
+)
+def test_a_dollar_that_is_not_a_name_is_refused(tmp_path, monkeypatch, path):
+    monkeypatch.setenv("JEPA_ARTIFACTS", "/artifacts")
+    body = spec_body(tmp_path)
+    body["checkpoint"] = {"path": path, "sha256": "0" * 64}
+    with pytest.raises(bench.BenchError, match="not part of a \\$\\{NAME\\}"):
+        bench.load_spec(dump_spec(tmp_path, body), expand=True)
+
+
+def test_a_variable_value_bench_cannot_quote_is_refused(tmp_path, monkeypatch):
+    """The expanded value is what a task's command line carries, so a variable
+    with a single quote in its value is refused, like a quoted spec path."""
+    monkeypatch.setenv("DATASET_DIR", "/datasets")
+    monkeypatch.setenv("JEPA_ARTIFACTS", "/art'ifacts")
+    spec = write_spec(tmp_path, **a_spec_naming_variables(tmp_path / "artifacts"))
+    with pytest.raises(bench.BenchError, match="single quote"):
+        bench.load_spec(spec, expand=True)
+
+
+def test_an_hf_data_path_is_not_expanded(tmp_path, monkeypatch):
+    """An hf:// path names a repo, not a file: it keeps whatever it says,
+    variables and all."""
+    monkeypatch.setenv("DATASET_DIR", "/datasets")
+    body = spec_body(tmp_path)
+    body["dataset"] = {"data_path": "hf://org/name", "revision": "v1"}
+    spec = bench.load_spec(dump_spec(tmp_path, body), expand=True)
+    assert spec.data_path == "hf://org/name@v1"
+    assert spec.revision == "v1"
+    assert "dataset.data_path" not in spec.expanded_from
+
+
+def test_a_spec_rejects_malformed_expanded_from(tmp_path):
+    body = spec_body(tmp_path)
+    body["expanded_from"] = {"suite": "${A}"}
+    with pytest.raises(bench.BenchError, match="names unknown field"):
+        bench.load_spec(dump_spec(tmp_path, body))
+    body["expanded_from"] = {"tasks.file": 7}
+    with pytest.raises(bench.BenchError, match=r"expanded_from must map"):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
 # -- running a suite ----------------------------------------------------------------
 
 
@@ -396,9 +576,25 @@ def test_run_submits_one_array_and_writes_the_manifest(cluster, tmp_path):
     assert manifest["schema"] == 1
     assert manifest["suite"] == "pointmaze"
     assert manifest["spec_snapshot"] == str(root / "spec.yaml")
-    assert manifest["spec_sha256"] == sha256_file(spec) == sha256_file(root / "spec.yaml")
-    assert (root / "spec.yaml").read_bytes() == spec.read_bytes()  # an immutable copy
-    assert manifest["spec"]["config"] == "plan_cem"
+    assert manifest["spec_sha256"] == sha256_file(root / "spec.yaml")
+    # the snapshot is a rewrite of the spec, not a copy of its bytes, and loads
+    # back to the spec that was submitted
+    assert bench.load_spec(root / "spec.yaml") == bench.load_spec(spec)
+    assert manifest["spec"] == {
+        "suite": "pointmaze",
+        "entry": "projects/dummy/plan.py",
+        "config": "plan_cem",
+        "overrides": ["env=point_maze", "n_evals=50"],
+        "data_path": "/data/point_maze",
+        "revision": "v1",
+        "task_file": "tasks/task_spec.npz",
+        "task_sha256": sha256_file(checkout / "tasks/task_spec.npz"),
+        "ckpt_path": "checkpoints/model.pt",
+        "ckpt_sha256": sha256_file(checkout / "checkpoints/model.pt"),
+        "eval_seeds": [100, 101, 102],
+        "sbatch": ["--gres=gpu:1", "--time=4:00:00"],
+        "expanded_from": {},
+    }
     assert manifest["expected_seeds"] == [100, 101, 102]
     assert [(run["seed"], run["dir"]) for run in manifest["runs"]] == [
         (seed, str(root / f"seed{seed}")) for seed in (100, 101, 102)

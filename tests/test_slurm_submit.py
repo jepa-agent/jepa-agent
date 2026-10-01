@@ -392,6 +392,18 @@ def test_bench_dir_is_bound_into_the_container(cluster, stamp):
     assert str(bench.resolve()) in binds
 
 
+def test_artifacts_dir_is_bound_into_the_container(cluster, stamp):
+    """ja bench tasks verify their pinned task files and checkpoints under
+    JEPA_ARTIFACTS, inside the container — so the launcher must bind it like
+    every other storage path."""
+    checkout = cluster[0]
+    artifacts = checkout.parent / "artifacts"
+    artifacts.mkdir()
+    result, binds = run_job(cluster, stamp, JEPA_ARTIFACTS=str(artifacts))
+    assert result.returncode == 0, result.stderr
+    assert str(artifacts.resolve()) in binds
+
+
 def test_an_uncreatable_storage_path_fails_the_job(cluster, stamp):
     checkout = cluster[0]
     blocker = checkout.parent / "a-file"

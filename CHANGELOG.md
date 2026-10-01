@@ -9,14 +9,23 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 ### Added
 
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
-  (`benchmarks/v0.1/pointmaze-cem.yaml`; its task file and checkpoint are still
-  to be pinned) names the entry point and config, dataset (one revision, which
+  (`benchmarks/v0.1/pointmaze-cem.yaml`, now pinned to its artifacts) names
+  the entry point and config, dataset (one revision, which
   an `hf://` data path gets appended), task file and checkpoint — both
   sha256-verified before anything is submitted — and the evaluation seeds; its
   `sbatch:` options are resource and scheduling flags only, normalized to one
   `--name=value` token each so a value cannot be read as the launcher's flag.
-  `ja bench run <spec>` copies the spec into the run root as a snapshot whose
-  digest the manifest records, resolves an `hf://` dataset revision to its
+  The three path fields may name environment variables as `${NAME}` (only
+  that form), expanded against the submitting shell so a committed spec names
+  no user's directories — `env.sh` gains `JEPA_ARTIFACTS`, the shared
+  read-only benchmark artifacts, checked against `$HOME` and bound into the
+  container like every storage path, and noted by `ja doctor` when unset,
+  since only benchmarks need it — with both the original text and the
+  expanded path recorded in the manifest and the spec snapshot, so no job
+  depends on its own environment for them.
+  `ja bench run <spec>` writes the spec into the run root as a snapshot,
+  paths already expanded, whose digest the manifest records, resolves an
+  `hf://` dataset revision to its
   immutable commit before anything is submitted — every seed's command line
   pins that commit, so a revision that moves later changes nothing a run runs
   on or names (a local data path is carried unverified) — writes the full

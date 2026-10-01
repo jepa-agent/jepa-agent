@@ -189,13 +189,35 @@ def test_bench_without_a_venv(cluster):
 def test_doctor_ok_on_a_ready_cluster(cluster):
     result = doctor(cluster)
     lines = doctor_lines(result)
-    assert [status for status, _ in lines] == ["ok"] * 7
+    # the artifacts line is a note: the cluster fixture sets no JEPA_ARTIFACTS,
+    # and only benchmark suites need one
+    assert [status for status, _ in lines] == ["ok", "ok", "note", "ok", "ok", "ok", "ok", "ok"]
     assert any("launcher variables" in message for _, message in lines)
     assert any("realpath and sha256sum" in message for _, message in lines)
+    assert any("JEPA_ARTIFACTS unset" in message for _, message in lines)
     assert any("image SIF present" in message for _, message in lines)
     assert any("stamp current" in message for _, message in lines)
     assert any("no path under" in message for _, message in lines)
     assert any("sbatch available" in message for _, message in lines)
+
+
+def test_doctor_ok_when_the_artifacts_dir_is_set(cluster):
+    checkout, env, _ = cluster
+    artifacts = checkout.parent / "artifacts"
+    artifacts.mkdir()
+    env["JEPA_ARTIFACTS"] = str(artifacts)
+    result = doctor(cluster)
+    lines = doctor_lines(result)
+    assert [status for status, _ in lines] == ["ok"] * 8
+    assert any(f"JEPA_ARTIFACTS present ({artifacts})" in message for _, message in lines)
+
+
+def test_doctor_warns_when_the_artifacts_dir_is_not_a_directory(cluster):
+    _, env, _ = cluster
+    env["JEPA_ARTIFACTS"] = str(Path(env["HOME"]) / ".." / "not-a-dir")
+    result = doctor(cluster)  # a warn is not a failure
+    warns = [message for status, message in doctor_lines(result) if status == "warn"]
+    assert len(warns) == 1 and "not a directory" in warns[0]
 
 
 def test_doctor_warns_on_a_fresh_cluster_clone(cluster):
@@ -293,7 +315,8 @@ def test_doctor_notes_a_missing_env_sh_when_the_variables_are_set(cluster):
     (checkout / "env.sh").unlink()
     result = doctor(cluster)
     notes = [message for status, message in doctor_lines(result) if status == "note"]
-    assert len(notes) == 1 and "no env.sh" in notes[0]
+    assert any("no env.sh" in message for message in notes)
+    assert any("JEPA_ARTIFACTS unset" in message for message in notes)  # the other note
 
 
 @pytest.mark.parametrize("tool", ["realpath", "sha256sum"])

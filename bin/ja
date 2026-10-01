@@ -109,6 +109,18 @@ doctor_tools() {
   fi
 }
 
+# Bench suites pin their files under $JEPA_ARTIFACTS (their specs' ${NAME}
+# paths); only benchmarks need it, so unset is a note, not a failure.
+doctor_artifacts() {
+  if [[ -z ${JEPA_ARTIFACTS:-} ]]; then
+    note "JEPA_ARTIFACTS unset — only benchmark suites need it"
+  elif [[ -d $JEPA_ARTIFACTS ]]; then
+    ok "JEPA_ARTIFACTS present ($JEPA_ARTIFACTS)"
+  else
+    warn "JEPA_ARTIFACTS is not a directory: $JEPA_ARTIFACTS"
+  fi
+}
+
 # Sets _sif to the effective image file (empty when skipped) and checks it.
 doctor_sif() {
   local image_ref=$1
@@ -213,8 +225,9 @@ ja_doctor() {
   if ((cluster)); then
     doctor_env_sh
     doctor_tools
+    doctor_artifacts
   else
-    note "no sbatch — off-cluster; skipping env.sh, tools, image SIF, venv stamp and \$HOME checks"
+    note "no sbatch — off-cluster; skipping env.sh, tools, artifacts, image SIF, venv stamp and \$HOME checks"
   fi
   if image_ref=$(pinned_image); then
     ok "containers/IMAGE pins $image_ref"
