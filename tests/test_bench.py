@@ -4,7 +4,9 @@ The submission tests run the real ``scripts/slurm/submit`` against the fake
 sbatch of the cluster fixture (tests/conftest.py); the task tests drive the
 generated task lines by hand; one test runs a whole line end to end through
 ``bash -c`` against a tiny hydra entry, and one runs the first line inside the
-sbatch stub itself, before submit returns. No torch is needed anywhere.
+sbatch stub itself, before submit returns. The tests that resolve a dataset
+revision run ``run_suite`` in this process, so the mocked Hub of ``a_hub``
+answers the one call submit makes. No torch is needed anywhere.
 """
 
 import json
@@ -14,6 +16,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -755,6 +758,128 @@ def test_run_records_a_failed_submission_in_the_manifest(cluster, tmp_path):
     assert manifest["job_ids"]["unavailable"] == "submit failed (1): no array was submitted"
 
 
+def a_hub(monkeypatch, sha: str = "b" * 40, error: Exception | None = None) -> list[tuple]:
+    """The Hub as ``run_suite`` asks it: ``dataset_info`` answers one commit, or
+    one error, and records what it was asked."""
+    import huggingface_hub
+
+    calls = []
+
+    class Api:
+        def dataset_info(self, repo_id, *, revision=None):
+            calls.append((repo_id, revision))
+            if error is not None:
+                raise error
+            return SimpleNamespace(sha=sha)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    return calls
+
+
+def run_suite_here(cluster, monkeypatch, spec: Path, bench_dir: Path) -> Path:
+    """``bench run`` in this process, from the checkout on the cluster fixture's
+    login node — where the Hub the revision is resolved against can be mocked
+    (``run_cli`` runs a subprocess no monkeypatch reaches)."""
+    checkout, env, _ = cluster
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(os, "environ", env)
+    return bench.run_suite(spec, bench_dir=bench_dir)
+
+
+@pytest.mark.parametrize(
+    ("revision", "asked", "recorded_revision"),
+    [
+        ("v1", [("org/name", "v1")], "v1"),  # the pinned tag
+        (None, [("org/name", None)], {"unavailable": "not pinned in the spec"}),  # default branch
+        # a file digest's 64 hex characters are not a commit id: a revision to ask of the Hub
+        ("a" * 64, [("org/name", "a" * 64)], "a" * 64),
+    ],
+)
+def test_run_resolves_the_dataset_revision_to_a_commit_at_submit(
+    cluster, tmp_path, monkeypatch, revision, asked, recorded_revision
+):
+    """What the runs use is fixed at submit: an ``hf://`` revision — or the
+    repo's default branch, when the spec pins none — is resolved once, on the
+    login node, and every seed's command line and the manifest carry the
+    commit, so a revision that moves later changes nothing a run depends on."""
+    checkout, _, _ = cluster
+    spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": revision})
+    calls = a_hub(monkeypatch, "b" * 40)
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == asked  # resolved once, not once per seed
+    root = manifest_path.parent
+    for line in (root / "commands.txt").read_text().splitlines():
+        assert f"dataset.data_path='hf://org/name@{'b' * 40}'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["dataset"] == {
+        "revision": recorded_revision,
+        "commit": "b" * 40,
+    }
+
+
+def test_run_takes_a_commit_id_revision_as_the_commit_without_asking_the_hub(
+    cluster, tmp_path, monkeypatch
+):
+    """A revision that already is a commit id is immutable: submit takes it as
+    the resolved commit with no Hub call, so a commit-pinned spec still submits
+    offline."""
+    checkout, _, _ = cluster
+    spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": "a" * 40})
+    calls = a_hub(monkeypatch, error=OSError("offline"))  # any call would fail the run
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == []
+    root = manifest_path.parent
+    line = (root / "commands.txt").read_text().splitlines()[0]
+    assert f"dataset.data_path='hf://org/name@{'a' * 40}'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["dataset"] == {
+        "revision": "a" * 40,
+        "commit": "a" * 40,
+    }
+
+    run_dir = run_task(checkout, root / "seed100", seed=100, final={"success_rate": 0.42})
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env())
+    record = json.loads((run_dir / "record.json").read_text())
+    assert record["provenance"]["dataset"] == {"revision": "a" * 40, "commit": "a" * 40}
+
+
+def test_run_carries_local_data_without_a_hub_call(cluster, tmp_path, monkeypatch):
+    """A local data path is carried as it is: no Hub call, and its revision is
+    recorded unverified."""
+    checkout, _, _ = cluster
+    spec = write_spec(checkout)  # /data/point_maze, revision v1
+    calls = a_hub(monkeypatch, error=OSError("offline"))  # any call would fail the run
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == []
+    root = manifest_path.parent
+    for line in (root / "commands.txt").read_text().splitlines():
+        assert "dataset.data_path='/data/point_maze'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["dataset"] == {
+        "revision": "v1",
+        "commit": {"unavailable": "local data path: the revision is not verified"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("sha", "error", "fragment"),
+    [
+        ("b" * 40, OSError("offline"), "cannot resolve the dataset revision"),
+        ("a" * 64, None, "not a commit id"),
+    ],
+)
+def test_run_refuses_when_the_revision_does_not_resolve(
+    cluster, tmp_path, monkeypatch, sha, error, fragment
+):
+    """The revision is resolved before anything runs: a Hub that cannot be
+    asked, or answers with something that is not a commit id, refuses the run
+    before anything is submitted or created."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": "v1"})
+    a_hub(monkeypatch, sha=sha, error=error)
+    with pytest.raises(bench.BenchError, match=fragment):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
+    assert not (tmp_path / "bench").exists()  # and nothing was created
+
+
 # -- a task: begin and end ----------------------------------------------------------
 
 
@@ -828,7 +953,7 @@ def test_begin_stamps_the_execution_provenance(cluster, tmp_path):
     assert "end" not in provenance  # the entry has not run yet
 
 
-def test_end_stamps_the_time_and_the_dataset_the_entry_left(cluster, tmp_path):
+def test_end_stamps_the_time_and_the_pinned_dataset(cluster, tmp_path):
     checkout, root = a_submitted_suite(cluster, tmp_path)
     run_dir = root / "seed100"
     result = run_cli("end", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
@@ -839,7 +964,7 @@ def test_end_stamps_the_time_and_the_dataset_the_entry_left(cluster, tmp_path):
     run_cli("end", "--run", str(run_dir), cwd=checkout, env=record_env())
     provenance = json.loads((run_dir / "provenance.json").read_text())
     assert provenance["end"] >= started
-    assert provenance["dataset"] == {  # the spec's dataset, as end resolved it
+    assert provenance["dataset"] == {  # the spec's dataset, as the manifest pinned it
         "revision": "v1",
         "commit": {"unavailable": "local data path: the revision is not verified"},
     }
@@ -995,65 +1120,31 @@ def test_record_refuses_an_edited_spec_snapshot(cluster, tmp_path):
     assert not (run_dir / "record.json").exists()
 
 
-def test_record_resolves_a_pinned_revision_to_its_commit(cluster, tmp_path):
-    checkout, root = a_submitted_suite(
-        cluster,
-        tmp_path,
-        spec_changes={"dataset": {"data_path": "hf://org/name", "revision": "v1"}},
+def test_record_names_the_commit_resolved_at_submit(cluster, tmp_path, monkeypatch):
+    """What a record names is fixed at submit: end and record read the manifest,
+    so a tag that moves while the run evaluates — in the shared Hub cache
+    another job's download left, or on the Hub itself — cannot change it."""
+    checkout, _, _ = cluster
+    spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": "v1"})
+    a_hub(monkeypatch, "b" * 40)  # what the tag named at submit
+    root = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench").parent
+    # the tag moves after submit: in the shared cache's ref, and on the Hub
+    refs = tmp_path / "moved" / "hub" / "datasets--org--name" / "refs"
+    refs.mkdir(parents=True)
+    refs.joinpath("v1").write_text("c" * 40 + "\n")
+    a_hub(monkeypatch, "c" * 40)
+    task_env = record_env(HF_HOME=str(tmp_path / "moved"))
+    run_dir = run_task(
+        checkout, root / "seed100", seed=100, final={"success_rate": 0.42}, env=task_env
     )
-    cache = tmp_path / "hf" / "hub" / "datasets--org--name" / "refs"
-    cache.mkdir(parents=True)
-    cache.joinpath("v1").write_text("b" * 40 + "\n")  # what the entry's own download left
-    env = record_env(HF_HOME=str(tmp_path / "hf"))
-    run_dir = run_task(checkout, root / "seed100", final={"success_rate": 0.42}, env=env)
-    run_cli("record", "--run", str(run_dir), cwd=checkout, env=env)
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=task_env)
     record = json.loads((run_dir / "record.json").read_text())
     assert record["provenance"]["dataset"] == {"revision": "v1", "commit": "b" * 40}
 
-    # the tag can move after the entry ran: what end stamped is what records
-    cache.joinpath("v1").write_text("c" * 40 + "\n")
+    # and re-recording reproduces it, whatever the tag says now
     before = (run_dir / "record.json").read_text()
-    run_cli("record", "--run", str(run_dir), cwd=checkout, env=env)
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=task_env)
     assert (run_dir / "record.json").read_text() == before
-
-    # nothing local named the commit when the entry ended, so it stays
-    # unverified even once the cache learns one — the revision, never a guess
-    missed_env = record_env(HF_HOME=str(tmp_path / "empty"))
-    missed = run_task(
-        checkout, root / "seed101", seed=101, final={"success_rate": 0.42}, env=missed_env
-    )
-    missed_refs = tmp_path / "empty" / "hub" / "datasets--org--name" / "refs"
-    missed_refs.mkdir(parents=True)
-    missed_refs.joinpath("v1").write_text("b" * 40 + "\n")
-    run_cli("record", "--run", str(missed), cwd=checkout, env=missed_env)
-    dataset = json.loads((missed / "record.json").read_text())["provenance"]["dataset"]
-    assert dataset["revision"] == "v1"
-    assert dataset["commit"]["unavailable"]
-
-
-@pytest.mark.parametrize(
-    ("revision", "commit"),
-    [
-        ("a" * 40, "a" * 40),  # a Hub commit id is its own resolved commit
-        # a file digest's 64 hex characters are not a Hub commit id: the tag is
-        # looked up, and the empty cache holds nothing for it
-        (
-            "a" * 64,
-            {"unavailable": f"the Hub cache holds no commit for hf://org/name@{'a' * 64}"},
-        ),
-    ],
-)
-def test_record_takes_a_commit_hash_revision_as_the_commit(cluster, tmp_path, revision, commit):
-    checkout, root = a_submitted_suite(
-        cluster,
-        tmp_path,
-        spec_changes={"dataset": {"data_path": "hf://org/name", "revision": revision}},
-    )
-    env = record_env(HF_HOME=str(tmp_path / "empty"))
-    run_dir = run_task(checkout, root / "seed100", final={"success_rate": 0.42}, env=env)
-    run_cli("record", "--run", str(run_dir), cwd=checkout, env=env)
-    record = json.loads((run_dir / "record.json").read_text())
-    assert record["provenance"]["dataset"] == {"revision": revision, "commit": commit}
 
 
 # -- the table ----------------------------------------------------------------------

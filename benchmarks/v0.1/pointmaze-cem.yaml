@@ -15,8 +15,9 @@ dataset:
   # here as hf://<org>/<name>. The revision below is the one authority: set, it
   # is appended to an hf:// path (and must agree with any revision in it).
   data_path: /PLACEHOLDER/datasets/ogbench_point_maze
-  # Recorded in each run's record.json, with the commit it resolved to when the
-  # Hub cache names one; null when the data has no revision.
+  # Recorded in each run's record.json, with the commit it resolved to at
+  # submit — the default branch's, for an hf:// path with no revision pinned.
+  # A local path's revision stays unverified.
   revision: null
 tasks:
   # task_source=file reloads this spec: the task_spec.npz an earlier run saved.

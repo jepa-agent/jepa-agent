@@ -7,17 +7,20 @@ evaluation seeds. :func:`run_suite` turns one spec into one
 ``scripts/slurm/submit`` array, a task per seed, each in its own run
 directory, and copies the spec into the run root as a snapshot whose digest
 the manifest records — later edits to the original cannot change what a run
-is judged against. Each task line is :func:`begin` (re-verify the pins where
+is judged against. An ``hf://`` dataset's revision is resolved to its immutable
+commit before anything is submitted and every task's command line pins that
+commit, so a revision that moves later cannot change what a run runs on or what
+its record names. Each task line is :func:`begin` (re-verify the pins where
 the task runs, stamp the execution provenance), the entry, :func:`end` (stamp
-the end time and the commit the dataset resolved to, from the Hub cache the
-entry's own download left), then :func:`write_record`, which writes a versioned
-``record.json`` from the run's ``final_eval/*`` metrics, its resolved config,
-and that provenance — only what the task itself wrote, so re-running it
-reproduces the same record. A field that cannot be determined is recorded as
-``{"unavailable": "<reason>"}``, never guessed. :func:`build_table` aggregates
-one manifest's records — mean ± sample SD over the seeds that recorded, with
-missing, duplicate and non-finite runs listed, never averaged — and against a
-baseline JSON adds per-metric deltas and regression flags.
+the end time and the dataset the manifest pinned at submit), then
+:func:`write_record`, which writes a versioned ``record.json`` from the run's
+``final_eval/*`` metrics, its resolved config, and that provenance — only what
+the task itself wrote, so re-running it reproduces the same record. A field
+that cannot be determined is recorded as ``{"unavailable": "<reason>"}``, never
+guessed. :func:`build_table` aggregates one manifest's records — mean ± sample
+SD over the seeds that recorded, with missing, duplicate and non-finite runs
+listed, never averaged — and against a baseline JSON adds per-metric deltas and
+regression flags.
 
 The CLI is ``python -m jepa_agent.bench`` (``bin/ja bench``); ``run`` and the
 task-time commands work from the checkout root, like the Slurm launcher. This
@@ -46,7 +49,7 @@ from typing import Any, TypeGuard, cast
 
 from omegaconf import OmegaConf
 
-from jepa_agent.hub import HF_PREFIX, HubRef, is_hub_path, sha256_file
+from jepa_agent.hub import HF_PREFIX, HubRef, commit_of, is_hub_path, sha256_file
 
 #: the schema version of the manifest, the execution provenance and the
 #: record; bump on incompatible changes
@@ -433,10 +436,12 @@ def _override(key: str, where: str, value: str) -> str:
     return shlex.quote(f"{key}='{value}'")
 
 
-def task_command(spec: SuiteSpec, checkout: Path, seed: int, run_dir: Path) -> str:
+def task_command(spec: SuiteSpec, checkout: Path, seed: int, run_dir: Path, data_path: str) -> str:
     """The one line per array task: begin (re-verify the pins, stamp the
     execution provenance), run the planning entry into the run's directory,
-    then end and record — each step only if the one before it succeeded."""
+    then end and record — each step only if the one before it succeeded. The
+    dataset is ``data_path``: the spec's, an ``hf://`` one with its revision
+    already resolved to its immutable commit."""
     q = shlex.quote
     return " ".join(
         [
@@ -454,7 +459,7 @@ def task_command(spec: SuiteSpec, checkout: Path, seed: int, run_dir: Path) -> s
             _override("ckpt_path", "checkpoint.path", str(checkout / spec.ckpt_path)),
             "task_source=file",
             _override("task_spec_path", "tasks.file", str(checkout / spec.task_file)),
-            _override("dataset.data_path", "dataset.data_path", spec.data_path),
+            _override("dataset.data_path", "dataset.data_path", data_path),
             f"seed={seed}",
             _override("hydra.run.dir", "the run directory", str(run_dir)),
             "&&",
@@ -489,11 +494,41 @@ def _job_ids(submit_stdout: str) -> list[str]:
     return ids[-1:]
 
 
+def _pinned_dataset(spec: SuiteSpec) -> tuple[str, dict[str, Any]]:
+    """The data path every task runs on, and the dataset provenance the manifest
+    records: an ``hf://`` revision — a tag, a branch or a commit, the repo's
+    default branch when the spec pins none — is resolved to its immutable
+    commit here, once, before anything is submitted, so a revision that moves
+    later cannot change what a run runs on or what its record names. A local
+    path is carried as it is, its revision unverified."""
+    revision = (
+        spec.revision if spec.revision is not None else _unavailable("not pinned in the spec")
+    )
+    if not is_hub_path(spec.data_path):
+        return spec.data_path, {
+            "revision": revision,
+            "commit": _unavailable("local data path: the revision is not verified"),
+        }
+    ref = HubRef.parse(spec.data_path)
+    if ref.revision is not None and _HEX40.fullmatch(ref.revision):
+        commit = ref.revision.lower()  # a commit id is its own resolved commit
+    else:
+        try:
+            commit = commit_of(ref.repo_id, ref.revision).lower()
+        except Exception as err:  # no network, no access, or no such revision
+            raise BenchError(f"cannot resolve the dataset revision of {ref}: {err}") from err
+        if not _HEX40.fullmatch(commit):
+            raise BenchError(f"the Hub names {commit!r} for {ref}, which is not a commit id")
+    return str(HubRef(ref.repo_id, commit)), {"revision": revision, "commit": commit}
+
+
 def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool = False) -> Path:
     """Verify the spec's pins, then submit one array, a task per evaluation seed.
 
-    Copies the spec into the run root as an immutable snapshot (its digest in
-    the manifest) and writes ``commands.txt`` and ``manifest.json`` under
+    An ``hf://`` dataset is resolved to its immutable commit here, before
+    anything is submitted, and every task's command line pins that commit. The
+    spec is copied into the run root as an immutable snapshot (its digest in
+    the manifest) and ``commands.txt`` and ``manifest.json`` are written under
     ``<bench root>/<suite>/<stamp>/`` — the whole manifest before submitting,
     so a task the scheduler starts the moment the array exists finds the
     manifest its begin needs, its job ids filled in by an atomic replace once
@@ -509,6 +544,7 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
         raise BenchError(f"entry point does not exist: {checkout / spec.entry}")
     _verify("task file", checkout / spec.task_file, spec.task_sha256)
     _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
+    data_path, dataset = _pinned_dataset(spec)
 
     bench_root = _bench_root(bench_dir)
     if not (spec_path.is_relative_to(checkout) or spec_path.is_relative_to(bench_root)):
@@ -533,7 +569,8 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
     shutil.copyfile(spec_path, snapshot)
     commands.write_text(
         "".join(
-            task_command(spec, checkout, seed, run_dir) + "\n" for seed, run_dir in run_dirs.items()
+            task_command(spec, checkout, seed, run_dir, data_path) + "\n"
+            for seed, run_dir in run_dirs.items()
         )
     )
 
@@ -555,6 +592,7 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
         "spec_snapshot": str(snapshot),
         "spec_sha256": sha256_file(snapshot),
         "spec": asdict(spec),
+        "dataset": dataset,
         "expected_seeds": spec.eval_seeds,
         "runs": [{"seed": seed, "dir": str(dir_)} for seed, dir_ in run_dirs.items()],
         "job_ids": _unavailable("pending: submit has not returned yet"),
@@ -705,55 +743,26 @@ def begin(run_dir: Path) -> Path:
     return path
 
 
-def _dataset_commit(data_path: str) -> str | dict[str, str]:
-    """The commit the run's data resolved to, when something local names it: an
-    ``hf://`` revision points at the commit the entry's own download left in
-    the Hub cache. Anything else is recorded as unverified, never guessed."""
-    if not is_hub_path(data_path):
-        return _unavailable("local data path: the revision is not verified")
-    ref = HubRef.parse(data_path)
-    if ref.revision is None:
-        return _unavailable("the data path pins no revision")
-    if _HEX40.fullmatch(ref.revision):
-        return ref.revision.lower()  # a commit hash is its own resolved commit
-    cache = os.environ.get("HF_HUB_CACHE") or os.path.join(
-        os.environ.get("HF_HOME", os.path.join("~", ".cache", "huggingface")), "hub"
-    )
-    marker = (
-        Path(cache).expanduser()
-        / f"datasets--{ref.repo_id.replace('/', '--')}"
-        / "refs"
-        / ref.revision
-    )
-    try:
-        commit = marker.read_text().strip()
-    except OSError:
-        return _unavailable(f"the Hub cache holds no commit for {data_path}")
-    if not _HEX40.fullmatch(commit):
-        return _unavailable(f"the Hub cache commit for {data_path} is malformed: {commit!r}")
-    return commit.lower()
-
-
 def end(run_dir: Path) -> Path:
     """Stamp a run's end time, immediately after its entry returned
-    successfully, and with it the dataset it ran on — the pinned revision and
-    the commit it resolved to, read from the Hub cache the entry's own download
-    left, before the revision can move. Both go into the record as stamped
-    here, never gathered again at record time."""
+    successfully, and with it the dataset it ran on — the revision the spec
+    pinned and the commit it was resolved to at submit, read from the manifest
+    the run was submitted with. Both go into the record as stamped here, never
+    gathered again at record time, so a revision that moved since submit
+    cannot change what the record names."""
     run_dir = Path(run_dir).resolve()
     manifest, manifest_path = _manifest_for(run_dir)
-    spec = _snapshot_spec(manifest, manifest_path)
+    dataset = manifest.get("dataset")
+    if not isinstance(dataset, dict) or "revision" not in dataset or "commit" not in dataset:
+        raise BenchError(
+            f"{manifest_path} records no dataset: the run was not submitted through bench"
+        )
     path = run_dir / PROVENANCE_NAME
     provenance = _read_json(path)
     if not isinstance(provenance, dict) or not _is_number(provenance.get("start")):
         raise BenchError(f"{path} has no start time: the run did not begin through bench")
     provenance["end"] = round(time.time(), 3)
-    provenance["dataset"] = {
-        "revision": spec.revision
-        if spec.revision is not None
-        else _unavailable("not pinned in the spec"),
-        "commit": _dataset_commit(spec.data_path),
-    }
+    provenance["dataset"] = dataset
     _write_json(path, provenance)
     return path
 

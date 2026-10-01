@@ -16,18 +16,21 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `sbatch:` options are resource and scheduling flags only, normalized to one
   `--name=value` token each so a value cannot be read as the launcher's flag.
   `ja bench run <spec>` copies the spec into the run root as a snapshot whose
-  digest the manifest records, writes the full `manifest.json` before
-  submitting — a task the scheduler starts the moment the array exists needs
-  it, and the job ids are filled in once submit answers — and submits one
-  array, a task per seed, each in its own run directory under
+  digest the manifest records, resolves an `hf://` dataset revision to its
+  immutable commit before anything is submitted — every seed's command line
+  pins that commit, so a revision that moves later changes nothing a run runs
+  on or names (a local data path is carried unverified) — writes the full
+  `manifest.json` before submitting — a task the scheduler starts the moment
+  the array exists needs it, and the job ids are filled in once submit answers
+  — and submits one array, a task per seed, each in its own run directory under
   `${BENCH_DIR:-$SCRATCH/jepa-bench}`, handing the launcher the resolved root
   as `BENCH_DIR` so the runs are bound into the container wherever they land.
   Each task re-verifies the pinned files where it runs, stamps an execution
   provenance file (verified digests, `uv.lock`, the image the job runs, the
-  commit — best-effort — and its start and end times, plus the commit its
-  dataset revision resolved to, read from the Hub cache the entry's own
-  download left) and then writes a versioned `record.json`: its
-  `final_eval/*` metrics, resolved config, and that provenance — only what the
+  commit — best-effort — and its start and end times, plus the dataset the
+  manifest pinned: its revision and the commit resolved at submit) and then
+  writes a versioned `record.json`: its `final_eval/*` metrics, resolved
+  config, and that provenance — only what the
   task itself wrote, so re-recording reproduces it; a field that cannot be
   determined is marked unavailable. `ja bench table <manifest>` aggregates the
   records — mean ± sample SD per metric over the seeds that recorded, with
