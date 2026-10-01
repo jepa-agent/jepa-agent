@@ -109,12 +109,20 @@ def test_plan_planner_node_is_exactly_the_group(name, planner_yaml):
     assert OmegaConf.to_yaml(cfg.planner) == planner_yaml
 
 
-def test_plan_mpc_planner_cem_swaps_in_cems_own_settings():
-    """``plan_mpc planner=cem`` leaves exactly the cem group's keys and values:
-    GD's ``action_noise``/``sample_type``/``lr`` used to survive the swap, and
-    GD's ``opt_steps: 100`` silently replaced CEM's 10 (issue #78)."""
-    cfg = make_cfg("plan_mpc", ["ckpt_path=/tmp/x.pt", "planner=cem"])
-    assert OmegaConf.to_yaml(cfg.planner) == CEM_PLANNER_YAML
+@pytest.mark.parametrize(
+    ("name", "planner", "planner_yaml"),
+    [
+        ("plan_mpc", "cem", CEM_PLANNER_YAML),
+        ("plan_gd", "cem", CEM_PLANNER_YAML),
+        ("plan_cem", "gd", GD_PLANNER_YAML),
+    ],
+)
+def test_planner_swap_takes_the_groups_own_settings(name, planner, planner_yaml):
+    """A planner swap leaves exactly the swapped-in group's keys and values:
+    GD's ``action_noise``/``sample_type``/``lr`` used to survive ``planner=cem``,
+    and GD's ``opt_steps: 100`` silently replaced CEM's 10 (issue #78)."""
+    cfg = make_cfg(name, ["ckpt_path=/tmp/x.pt", f"planner={planner}"])
+    assert OmegaConf.to_yaml(cfg.planner) == planner_yaml
 
 
 def test_plan_mpc_planner_cem_builds_a_cem_planner():
