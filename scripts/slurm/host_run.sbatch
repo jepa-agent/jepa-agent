@@ -16,7 +16,7 @@
 set -euo pipefail
 
 cd "${SLURM_SUBMIT_DIR:?}"
-# jemalloc is opt-in (export JOB_LD_PRELOAD=$TS_JEMALLOC before sbatch):
+# jemalloc is opt-in (export JOB_LD_PRELOAD=/path/to/libjemalloc.so.2 before sbatch):
 # Set it only after validating compatibility with the host CUDA stack.
 [ -n "${JOB_LD_PRELOAD:-}" ] && export LD_PRELOAD="$JOB_LD_PRELOAD"
 echo "job=${SLURM_JOB_ID} node=$(hostname) cmd: $*"
