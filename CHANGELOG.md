@@ -349,6 +349,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - Rewards, dones, and infos from the env boundary (`step` returns frames and
   states).
 
+### Fixed
+
+- `plan_mpc planner=cem` (and `plan_gd`/`plan_cem` under the opposite swap)
+  now builds the sub-planner with its own settings: the
+  temporal-straightening plan configs re-pinned planner keys in `_self_`, so
+  GD's `action_noise`/`sample_type`/`lr` survived a `planner=cem` group swap
+  into `CEMPlanner.__init__` (a `TypeError`) and GD's `opt_steps: 100`
+  silently replaced CEM's 10. The default arms compose exactly as before.
+
 ### Added
 
 - DM Control `reacher/hard`, `cartpole/swingup`, and `ball_in_cup/catch` as
