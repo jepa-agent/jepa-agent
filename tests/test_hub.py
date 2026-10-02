@@ -13,6 +13,8 @@ from jepa_agent.hub import (
     CHECKSUMS,
     FETCH_RECORD,
     HubRef,
+    dataset_provenance,
+    pin_data_path,
     resolve_data_path,
     verify_checksums,
     write_checksums,
@@ -54,6 +56,96 @@ def test_hub_path_resolves_through_snapshot_download(tmp_path, monkeypatch):
     monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
     assert resolve_data_path("hf://org/coll@v2") == tmp_path / "snap"
     assert calls == [("org/coll", "dataset", "v2")]
+
+
+def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):
+    commit = "a" * 40
+    snap = tmp_path / "hub" / "datasets--org--coll" / "snapshots" / commit
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision):
+        return str(snap)
+
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    assert pin_data_path("hf://org/coll@v2") == f"hf://org/coll@{commit}"
+    assert pin_data_path("hf://org/coll") == f"hf://org/coll@{commit}"
+    assert pin_data_path(tmp_path / "local") == str(tmp_path / "local")
+
+
+# -- dataset provenance -------------------------------------------------------------
+
+
+def _snapshot(tmp_path: Path, commit: str) -> Path:
+    """A Hub cache snapshot directory: ``snapshots/<commit>`` under the repo's."""
+    return tmp_path / "hub" / "datasets--org--coll" / "snapshots" / commit
+
+
+def test_dataset_provenance_is_none_without_a_data_path():
+    assert dataset_provenance(None) is None
+
+
+def test_hub_provenance_names_the_commit_of_the_snapshot_it_resolved_to(tmp_path):
+    snap = _snapshot(tmp_path, "deadbeef")
+    assert dataset_provenance("hf://org/coll@v1", resolved=snap) == {
+        "path": "hf://org/coll@v1",
+        "repo": "org/coll",
+        "revision": "v1",
+        "commit": "deadbeef",
+    }
+    # unpinned: no revision to name, still the commit actually trained on
+    assert dataset_provenance("hf://org/coll", resolved=snap) == {
+        "path": "hf://org/coll",
+        "repo": "org/coll",
+        "commit": "deadbeef",
+    }
+
+
+def test_hub_provenance_without_a_resolved_snapshot_claims_no_commit(tmp_path):
+    assert dataset_provenance("hf://org/coll@v1") == {
+        "path": "hf://org/coll@v1",
+        "repo": "org/coll",
+        "revision": "v1",
+    }
+    # a resolved directory that is not the cache's snapshots/<commit> layout
+    assert dataset_provenance("hf://org/coll@v1", resolved=tmp_path / "plain") == {
+        "path": "hf://org/coll@v1",
+        "repo": "org/coll",
+        "revision": "v1",
+    }
+
+
+def test_local_provenance_reads_the_fetch_record(tmp_path):
+    coll = tmp_path / "coll"
+    coll.mkdir()
+    (coll / FETCH_RECORD).write_text(
+        json.dumps({"repo": "org/jepa-agent-coll", "revision": "v2", "commit": "cafe"})
+    )
+    assert dataset_provenance(coll) == {
+        "path": str(coll),
+        "repo": "org/jepa-agent-coll",
+        "revision": "v2",
+        "commit": "cafe",
+    }
+
+
+def test_local_provenance_without_a_fetch_record_is_the_path_alone(tmp_path):
+    coll = tmp_path / "coll"
+    coll.mkdir()
+    assert dataset_provenance(coll) == {"path": str(coll)}
+
+
+def test_a_malformed_fetch_record_is_treated_as_absent(tmp_path, caplog):
+    broken = tmp_path / "broken"
+    listed = tmp_path / "listed"  # valid JSON, but not an object
+    broken.mkdir()
+    listed.mkdir()
+    (broken / FETCH_RECORD).write_text("{not json")
+    (listed / FETCH_RECORD).write_text("[1, 2]")
+    with caplog.at_level("WARNING"):
+        assert dataset_provenance(broken) == {"path": str(broken)}
+        assert dataset_provenance(listed) == {"path": str(listed)}
+    assert len([r for r in caplog.records if "treated as absent" in r.message]) == 2
 
 
 # -- checksums ------------------------------------------------------------------

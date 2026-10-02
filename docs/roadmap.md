@@ -162,6 +162,10 @@ unported.]
       `scripts/fetch_data.py` fetches or publishes a collection with a checksum
       file (`jepa_agent/hub.py`); the collections themselves are
       still to publish — #66]
+      [trained models export to `model.safetensors` + `config.json`
+      (`jepa_agent/models/export.py`, trainer `training.export_weights`), and
+      `load_jepa_wm` reads an export directory; Hub model repos and `hf://`
+      model paths are still open — #84]
 
 ## Ongoing
 

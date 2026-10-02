@@ -4,7 +4,8 @@
 ``hf://<org>/<name>[@<revision>]``. :func:`resolve_data_path` turns either
 into a local directory, the Hub one through ``snapshot_download`` into the
 standard cache, so a loader opens files without knowing which it was given.
-Configs pin a tag; the commit it resolved to is logged so a run's record
+Configs pin a tag, which can move; the commit the run actually trained on is
+the snapshot's, and :func:`dataset_provenance` records it so a run's record
 names its data exactly (docs/design/datasets.md, "Hugging Face Hub").
 
 A collection ``<name>`` is the dataset repo
@@ -77,6 +78,67 @@ def resolve_data_path(path: str | Path) -> Path:
     # the cache lays snapshots out by commit hash, so the directory names the revision
     log.info("Resolved %s to %s (commit %s)", ref, local, local.name)
     return local
+
+
+def pin_data_path(path: str | Path) -> str:
+    """``path`` pinned to an immutable revision: an ``hf://`` reference is
+    resolved and returned as ``hf://<repo>@<commit>`` (unchanged when the commit
+    cannot be read from the snapshot); a local path is returned as is."""
+    text = str(path)
+    if not is_hub_path(text):
+        return text
+    commit = _snapshot_commit(resolve_data_path(text))
+    return str(HubRef(HubRef.parse(text).repo_id, commit)) if commit else text
+
+
+def _snapshot_commit(resolved: Path) -> str | None:
+    """The commit a resolved Hub snapshot holds: the cache lays snapshots out
+    as ``snapshots/<commit>``, so the directory's own name is the revision."""
+    if resolved.parent.name != "snapshots":
+        return None
+    return resolved.name or None
+
+
+def dataset_provenance(
+    data_path: str | Path | None, *, resolved: Path | None = None
+) -> dict[str, str] | None:
+    """What a run's record can say about the data at ``data_path``, when there is any.
+
+    A Hub reference names its repo and revision, and — when ``resolved`` is the
+    snapshot :func:`resolve_data_path` returned for it — the commit that
+    snapshot is, so a movable tag still names the exact data; a fetched
+    collection carries its fetch record (repo, revision, commit) in
+    ``.jepa-agent-fetch.json``; a plain local directory is named by its path
+    alone. ``None`` when there is no ``data_path`` at all.
+    """
+    if data_path is None:
+        return None
+    text = str(data_path)
+    provenance = {"path": text}
+    if is_hub_path(text):
+        ref = HubRef.parse(text)
+        provenance["repo"] = ref.repo_id
+        if ref.revision:
+            provenance["revision"] = ref.revision
+        if resolved is not None:
+            commit = _snapshot_commit(Path(resolved))
+            if commit:
+                provenance["commit"] = commit
+        return provenance
+    record_path = Path(text) / FETCH_RECORD
+    if record_path.is_file():
+        # provenance is never fatal: an unreadable record counts as absent
+        try:
+            record = json.loads(record_path.read_text())
+            if not isinstance(record, dict):
+                raise ValueError("not a JSON object")
+        except (OSError, ValueError) as err:
+            log.warning("Unreadable %s in %s (%s); treated as absent", FETCH_RECORD, text, err)
+            record = {}
+        for key in ("repo", "revision", "commit"):
+            if record.get(key):
+                provenance[key] = str(record[key])
+    return provenance
 
 
 def sha256_file(path: Path) -> str:

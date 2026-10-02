@@ -62,6 +62,21 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - **`scripts/slurm/submit`** runs a job, a `--sweep` or a `--commands` file; when the venv or the image pinned in `containers/IMAGE` is stale, a CPU prep job pulls the image and runs `uv sync` first, so nothing is built by hand or on the login node. The launchers move from `scripts/torch/` to `scripts/slurm/`; the image gains uv 0.12.21.
 
+- **Exported weights**: `export_weights(checkpoint, out_dir)`
+  (`jepa_agent/models/export.py`, also
+  `python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
+  finished run's model as `model.safetensors` + `config.json` — the exact
+  state dict `load_jepa_wm` rebuilds from the checkpoint, the model config,
+  `action_dim`/`proprio_dim`, and provenance (the checkpoint's sha256, its
+  epoch, frameskip, and the git commit and dataset it recorded; checkpoints
+  now record both, the dataset's resolved Hub commit included). The output is
+  deterministic, and `load_jepa_wm` accepts an export directory like a
+  checkpoint file, building the same model. `training.export_weights: true`
+  makes the trainer write `export/` at the end of a successful run (off by
+  default; the final state is checkpointed first when the save cadence did
+  not reach it, and training checkpoints stay `torch.save`, so exact resume is
+  unchanged). `safetensors` is now an explicit `train` dependency.
+  Publishing to the Hub stays a separate, explicit step.
 - **Collections from the Hub**: every dataset config's `data_path` also
   accepts `hf://<org>/<name>@<revision>`, resolved through
   `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it

@@ -209,6 +209,25 @@ weights are shape-identical, so the loader remaps `encoder.*` →
 `heads.decoder.*`, the old encoder pooling head → `heads.agg.*`, and rewrites
 the config (`conditioning` → `fusion`, `target`/`regularizers` → `objective`).
 
+## Exported weights
+
+`export_weights(checkpoint, out_dir)` (`jepa_agent/models/export.py`, also
+`python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
+shareable copy of a finished run's model: `model.safetensors` — the state dict
+of the model the checkpoint rebuilds, exactly what `load_jepa_wm` builds
+(legacy leftovers the load drops, such as a projector's unused norm stack, are
+not exported), tensors only, no optimizer or resume state — and
+`config.json`, holding the `model` config node, `action_dim`/`proprio_dim`,
+and provenance (the checkpoint's sha256, its epoch, frameskip, and the git
+commit and dataset it recorded). Export is deterministic: the same checkpoint
+gives identical bytes, and the trainer's end-of-run export
+(`training.export_weights`, written to `export/` next to
+`checkpoints/model_latest.pt`, only at the end of a successful run — the final
+state is checkpointed first when the save cadence did not reach it) and the
+CLI produce the same files. `load_jepa_wm` accepts an export directory like a
+checkpoint file and builds the same model; an export is not resumable.
+Publishing to the Hub is a separate, explicit step (#84).
+
 ## Consumers
 
 Planners and agents consume the model only through `encode` / `predict` /
