@@ -142,6 +142,23 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Fused attention in the predictor** (`models/predictors/vit.py`): one
+  `scaled_dot_product_attention` call replaces matmul -> mask -> softmax ->
+  dropout -> matmul, so the fused backends never materialise the full attention
+  matrix (the CPU math fallback still does). The
+  mask must be bool (True = may attend); `Attention.forward` now raises on any
+  other dtype, because a float mask is added to the scores instead of filtering
+  them and would attend everywhere while still running. Mathematically
+  equivalent but not bit-for-bit: a fused kernel reduces in a different order,
+  measured at 1.2e-07 maximum absolute difference in eval mode, with both
+  paths in float32 -- this isolates the kernel swap and says nothing about
+  reduced precision, where the same comparison is ~3.4e-03. Attention
+  dropout now runs inside the kernel and draws from a different random stream
+  than the `nn.Dropout` it replaces -- planning is in eval mode so plans are
+  unaffected, but training with the shipped dropout of 0.1 follows a different
+  trajectory, and whether it trains equally well is untested. Checkpoints are
+  unaffected: the removed `Softmax`/`Dropout` modules carry no state and
+  `Attention.state_dict()` keys are unchanged.
 - **`JEPAWorldModel.rollout_from_z(z, act)`** (`models/jepa_wm.py`, design:
   `docs/design/world-model.md`): rolls out from already-encoded seed latents;
   `rollout(obs_0, act)` is now a wrapper that encodes and calls it. Planners use
