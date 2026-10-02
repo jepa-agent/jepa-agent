@@ -59,13 +59,13 @@ def test_contact_follows_the_block_pose():
 
 def test_segment_measures_count_contact_and_block_motion():
     # 6 frames, goal_H=4: starts 0 and 1, goals 4 and 5; contact is counted over
-    # frames [s, s+4), so 2 of 4 for both; the block moves 3 px per frame along
-    # x and turns 0.1 rad per frame.
+    # the 5 frames from start through goal, so 3 of 5 and 2 of 5; the block
+    # moves 3 px per frame along x and turns 0.1 rad per frame.
     t = np.arange(6, dtype=np.float64)
     states = np.stack([t * 0, t * 0, 3.0 * t, t * 0, 0.1 * t], axis=1)
     contact = np.array([True, True, False, False, True, False])
     out = stats.segment_measures(states, contact, goal_h=4)
-    np.testing.assert_allclose(out["contact_ratio"], [2 / 4, 2 / 4])
+    np.testing.assert_allclose(out["contact_ratio"], [3 / 5, 2 / 5])
     np.testing.assert_allclose(out["block_translation"], [12.0, 12.0])
     np.testing.assert_allclose(out["block_rotation"], [0.4, 0.4])
     assert all(len(v) == 0 for v in stats.segment_measures(states[:4], contact[:4], 4).values())

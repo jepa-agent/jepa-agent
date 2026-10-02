@@ -83,7 +83,7 @@ def contact_mask(states: np.ndarray, pieces: list[np.ndarray], radius: float) ->
 def segment_measures(states: np.ndarray, contact: np.ndarray, goal_h: int) -> dict[str, np.ndarray]:
     """One value per segment of ``goal_h`` env steps: start frame ``s`` in
     ``[0, T - goal_h)``, goal frame ``s + goal_h``; contact is counted over the
-    ``goal_h`` frames from the start up to the goal."""
+    ``goal_h + 1`` frames from the start through the goal."""
     n = len(states) - goal_h
     if n <= 0:
         return {k: np.zeros(0) for k in ("contact_ratio", "block_translation", "block_rotation")}
@@ -92,7 +92,7 @@ def segment_measures(states: np.ndarray, contact: np.ndarray, goal_h: int) -> di
     cum = np.concatenate([[0.0], np.cumsum(contact, dtype=np.float64)])
     angle = states[:, 4]
     return {
-        "contact_ratio": (cum[ends] - cum[starts]) / goal_h,
+        "contact_ratio": (cum[ends + 1] - cum[starts]) / (goal_h + 1),
         "block_translation": np.linalg.norm(states[ends, 2:4] - states[starts, 2:4], axis=-1),
         "block_rotation": np.abs((angle[ends] - angle[starts] + np.pi) % (2 * np.pi) - np.pi),
     }
