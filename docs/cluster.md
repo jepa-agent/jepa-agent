@@ -157,7 +157,7 @@ repo-relative or `$DATASET_DIR`-based:
 | the four Apptainer directories on scratch | the launchers refuse one under `$HOME` | job dies in 1 s: `Apptainer directory under $HOME: ...` |
 | a checkout on scratch, not under `$HOME` | with `--home` on scratch the real `$HOME` is not mounted in the container | job dies in 1 s: `submit from a checkout on scratch: $HOME is not mounted in the container (--home)` |
 | `APPTAINER_TMPDIR`, `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's build scratch, layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_TMPDIR: set APPTAINER_TMPDIR (env.sh): on scratch` (likewise the other two) |
-| `DATASET_DIR` | dataset root for configs | hydra/dataset errors about `data/<name>` not existing |
+| `DATASET_DIR` | dataset root for configs; `uv run python scripts/fetch_data.py fetch <name>` fills it from the Hub, and a site may point it at a shared read-only copy | hydra/dataset errors about `data/<name>` not existing |
 | `SINGULARITYENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
 
