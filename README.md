@@ -36,6 +36,7 @@ Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatica
 | `src/jepa_agent/configs/` | Packaged hydra configs (`pkg://jepa_agent.configs`) — entry points never require running from the repo root |
 | `projects/` | One directory per paper: thin entry points + configs composing on the library ([conventions](projects/README.md)) |
 | `tests/` | Tiered tests: unit (default), `env`, `slow`, `gpu` markers |
+| `bin/` | `ja`, the one entry point: `ja submit`, `ja data`, `ja doctor` |
 | `scripts/` | Committed operational scripts and cluster launchers |
 | `docs/` | Roadmap and design notes |
 
@@ -47,11 +48,13 @@ Clone under `/scratch/$USER`, then:
 cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once
 $EDITOR env.sh     # account, GPU and CPU partitions, image and dataset directories
 source env.sh
-scripts/slurm/submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
+bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 ```
 
 `submit` pulls the image and builds the `.venv` in a short CPU job when they are
-missing or stale. Setup, sweeps and troubleshooting: [docs/cluster.md](docs/cluster.md).
+missing or stale. `bin/ja` works without PATH changes and finds the checkout
+itself; symlink it into `~/.local/bin` to type just `ja`. Setup, sweeps and
+troubleshooting: [docs/cluster.md](docs/cluster.md).
 
 ## Lifecycle
 

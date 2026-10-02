@@ -35,14 +35,10 @@ done
 export JEPA_EXPECTED_STAMP
 JEPA_EXPECTED_STAMP=$(stamp)
 export JEPA_IMAGE
-JEPA_IMAGE=$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' containers/IMAGE)
-[[ $JEPA_IMAGE =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*/[A-Za-z0-9_./-]+(:[A-Za-z0-9_.-]+)?@sha256:[a-fA-F0-9]{64}$ ]] ||
-  fail "invalid containers/IMAGE: expected <registry>/<name>[:tag]@sha256:<digest>"
+JEPA_IMAGE=$(pinned_image) || fail "invalid containers/IMAGE: expected <registry>/<name>[:tag]@sha256:<digest>"
 [[ -z ${SIF:-} || -f $SIF ]] || fail "SIF override does not exist: $SIF"
-image_name=${JEPA_IMAGE%@sha256:*}
-image_name=${image_name##*/}
-image_name=${image_name%%:*}
-export SIF=${SIF:-"$SIF_DIR/$image_name@sha256-${JEPA_IMAGE##*:}.sif"}
+export SIF
+SIF=$(sif_path "$JEPA_IMAGE")
 outside_home "$SIF"
 array=0
 [[ $sweep = 1 || -n $commands ]] && array=1

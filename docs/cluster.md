@@ -1,7 +1,7 @@
 # Running on a cluster
 
 Jobs run the checkout's `.venv` inside the lab's container image, submitted with
-one command, `scripts/slurm/submit`. You never build the venv or pull the image
+one command, `ja submit`. You never build the venv or pull the image
 yourself: when either is missing or out of date, `submit` does it in a short CPU
 job before yours starts.
 
@@ -32,33 +32,85 @@ Everything else in the template already points at `/scratch/$USER`.
 
 ## Submitting
 
-In each new shell, `source env.sh` first. Slurm options go before `--` and the
-command after it. `submit`'s own options are `--sweep`, `--commands FILE`,
-`--max-parallel N` and `--dry-run`.
+In each new shell, `source env.sh` first. Submit with `bin/ja submit`: the
+script finds the checkout itself, so it runs from any directory. A symlink —
+`mkdir -p ~/.local/bin && ln -s "$(pwd)/bin/ja" ~/.local/bin/ja` — puts a bare
+`ja` on PATH (`~/.local/bin` must exist and be on it); the examples below
+use `bin/ja`. `scripts/slurm/submit` keeps working directly.
+
+`bin/ja doctor` checks the setup (env.sh, the image, the venv, `$HOME` paths)
+before you submit. `bin/ja data fetch <name>` downloads a published collection
+into `$DATASET_DIR` (also `scripts/fetch_data.py`).
+
+Slurm options go before `--` and the command after it. `submit`'s own options
+are `--sweep`, `--commands FILE`, `--max-parallel N` and `--dry-run`.
 
 ```bash
 # one job
-scripts/slurm/submit --gres=gpu:1 -t 4:00:00 -- \
+bin/ja submit --gres=gpu:1 -t 4:00:00 -- \
     python projects/adajepa/train.py
 
 # a sweep: comma lists expand into every combination, one array task each
-scripts/slurm/submit --sweep --gres=gpu:1 -t 2:00:00 -- \
+bin/ja submit --sweep --gres=gpu:1 -t 2:00:00 -- \
     python projects/adajepa/train.py seed=0,1,2 training.batch_size=32,64
 
 # commands from a file, one per line
-scripts/slurm/submit --commands commands.txt --gres=gpu:1
+bin/ja submit --commands commands.txt --gres=gpu:1
 
 # print the sbatch calls without submitting
-scripts/slurm/submit --dry-run -- python projects/adajepa/train.py
+bin/ja submit --dry-run -- python projects/adajepa/train.py
 ```
 
 - `python`, `pytest` and other console scripts come from the checkout's `.venv`.
+- Relative command and data paths resolve from the checkout, not from the
+  directory `bin/ja` was called in.
 - Logs go to `outputs/slurm/%x-%j.out` (`%x-%A_%a.out` for arrays) unless you
   pass `--output`; prep logs to `outputs/slurm/prep-%j.out`.
 - Sweeps and command files run as one Slurm array, at most 16 tasks at a time
   (`--max-parallel N`). Use them instead of calling `sbatch` in a loop.
 - In a sweep, `key=[a,b]` and quoted values such as `'b="x,y"'` are single
   values, not lists to expand.
+
+## Benchmarks
+
+A suite spec (issue #76; the first is `benchmarks/v0.1/pointmaze-cem.yaml`) pins
+the planning entry point and config, the dataset (one revision:
+`dataset.revision`, appended to an `hf://` data path), the task file and
+checkpoint (sha256-verified before anything is submitted, and again when each
+task starts) and the eval seeds. The three path fields (`dataset.data_path`,
+`tasks.file`, `checkpoint.path`) may name environment variables as `${NAME}`
+— only that form — expanded against the submitting shell, so a committed spec
+names no user's directories (`env.sh` sets the variables; `JEPA_ARTIFACTS`
+holds the shared, read-only benchmark artifacts), with both the original text
+and the expanded path recorded in the manifest and the spec snapshot, so no
+job depends on its own environment for them. The dataset revision is resolved
+to its immutable commit at submit and every seed runs on that commit, so a
+revision that moves later changes nothing a run runs on or names. The spec
+must live in the checkout or under the bench root. `ja bench run <spec>`
+writes it into the run root as a snapshot, paths already expanded, whose
+digest the manifest records, writes the full
+`manifest.json` before submitting — a task the scheduler starts the moment the
+array exists needs it, and the job ids are filled in once submit answers — and
+submits one array, a task per seed, each in its own run directory under
+`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`. Each task stamps an
+execution provenance file before its entry starts (the verified digests,
+`uv.lock`, the image the job runs, the commit — best-effort — and the start
+time) and, right after the entry returns, the end time and the dataset the
+manifest pinned at submit — its revision and the commit resolved from it; it
+then records its `final_eval/*` metrics, resolved config and that provenance
+to `record.json`; a field that cannot be determined is recorded as unavailable,
+never guessed. `ja bench table <manifest>` prints mean ± sample SD per metric,
+never averaging what it lists instead: missing, duplicate and non-finite runs,
+and each metric's gaps (the seeds whose record lacks it);
+`--baseline` (a previous `--format json` output plus per-metric thresholds,
+e.g. `{"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}`)
+adds deltas and regression flags.
+
+`BENCH_DIR` is one of the storage paths `env.sh` sets (the template defaults it
+to `/scratch/$USER/jepa-bench`), so it is checked against `$HOME` and bound into
+the container — the tasks and their records live there. `bench run` hands the
+launcher the resolved bench root as `BENCH_DIR`, so the runs are bound into the
+container wherever they land, the `$SCRATCH` fallback included.
 
 ## What submit does
 
@@ -117,6 +169,7 @@ all live on scratch. `env.sh` sets one variable per tool:
 | `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | pulled layers, Apptainer settings |
 | `APPTAINER_HOME` | the container's home (`--home`) |
 | `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | W&B runs, artifacts, settings |
+| `BENCH_DIR` | `ja bench` runs and records |
 
 `submit` refuses a checkout or any of these paths under `$HOME`.
 

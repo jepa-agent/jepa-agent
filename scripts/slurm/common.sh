@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared by submit and the batch entry points, from the checkout.
+# Shared by submit, bin/ja's doctor and the batch entry points, from the checkout.
 canonical() {
   local path=$1 tail=
   while [[ ! -e $path ]]; do
@@ -8,24 +8,55 @@ canonical() {
     [[ -n $path ]] || path=/
   done
   path=$(realpath "$path")
-  # Resolve dot components in the nonexistent suffix as well.
-  local component
-  local -a components
-  IFS=/ read -r -a components <<< "$tail"
-  for component in "${components[@]}"; do
-    case "$component" in
-      ''|.) ;;
-      ..) path=${path%/*};;
-      *) path="${path%/}/$component";;
-    esac
-  done
+  # Resolve dot components in the nonexistent suffix as well. The loop needs a
+  # suffix: an empty array is unbound under set -u in bash 3.2.
+  if [[ -n $tail ]]; then
+    local component
+    local -a components
+    IFS=/ read -r -a components <<< "$tail"
+    for component in "${components[@]}"; do
+      case "$component" in
+        ''|.) ;;
+        ..) path=${path%/*};;
+        *) path="${path%/}/$component";;
+      esac
+    done
+  fi
   printf '%s\n' "${path:-/}"
 }
 fail() { echo "slurm: $*" >&2; exit 1; }
+# One image contract: how the pinned reference is read and where its SIF lives.
+IMAGE_RE='^[A-Za-z0-9][A-Za-z0-9.:-]*/[A-Za-z0-9_./-]+(:[A-Za-z0-9_.-]+)?@sha256:[a-fA-F0-9]{64}$'
+# Print the reference pinned in containers/IMAGE; nonzero when the file is
+# missing or holds anything but one valid pinned reference.
+pinned_image() {
+  local ref=
+  if [[ -f containers/IMAGE ]]; then
+    ref=$(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' containers/IMAGE)
+  fi
+  if [[ -n $ref && $ref =~ $IMAGE_RE ]]; then
+    printf '%s\n' "$ref"
+  else
+    return 1
+  fi
+}
+# Print the SIF file for the pinned reference $1: $SIF when set, else the
+# $SIF_DIR/<name>@sha256-<digest>.sif the first submit pulls.
+sif_path() {
+  local name=${1%@sha256:*}
+  name=${name##*/}
+  name=${name%%:*}
+  printf '%s\n' "${SIF:-${SIF_DIR:?}/$name@sha256-${1##*:}.sif}"
+}
 # Optional storage paths from env.sh: checked against $HOME and bound into the container.
 STORAGE_VARS=(CACHE_ROOT UV_CACHE_DIR HF_HOME TORCH_HOME TRITON_CACHE_DIR
   TORCHINDUCTOR_CACHE_DIR CUDA_CACHE_PATH XDG_CACHE_HOME MPLCONFIGDIR MAMBA_ROOT_PREFIX
-  WANDB_DIR WANDB_CACHE_DIR WANDB_CONFIG_DIR WANDB_DATA_DIR DATASET_DIR)
+  WANDB_DIR WANDB_CACHE_DIR WANDB_CONFIG_DIR WANDB_DATA_DIR DATASET_DIR BENCH_DIR
+  JEPA_ARTIFACTS)
+# Required in the environment (env.sh) before any launcher runs.
+REQUIRED_VARS=(SIF_DIR APPTAINER_HOME APPTAINER_CACHEDIR APPTAINER_CONFIGDIR UV_PYTHON_INSTALL_DIR)
+# The venv sync arguments every prep job uses; env.sh may override them (JEPA_SYNC_ARGS).
+DEFAULT_SYNC_ARGS='--all-extras --no-extra envs-rope'
 outside_home() {
   local resolved home
   [[ $1 = /* ]] || fail "use an absolute path: $1"
@@ -37,7 +68,7 @@ check_env() {
   local name
   outside_home "$PWD"
   outside_home "$PWD/.venv"
-  for name in SIF_DIR APPTAINER_HOME APPTAINER_CACHEDIR APPTAINER_CONFIGDIR UV_PYTHON_INSTALL_DIR; do
+  for name in "${REQUIRED_VARS[@]}"; do
     [[ -n ${!name:-} ]] || fail "source env.sh: set $name on scratch"
     outside_home "${!name}"
   done
@@ -45,11 +76,11 @@ check_env() {
     [[ -z ${!name:-} ]] || outside_home "${!name}"
   done
   [[ -f uv.lock && -f pyproject.toml ]] || fail "run from the checkout root"
-  export JEPA_SYNC_ARGS=${JEPA_SYNC_ARGS-'--all-extras --no-extra envs-rope'}
+  export JEPA_SYNC_ARGS=${JEPA_SYNC_ARGS-$DEFAULT_SYNC_ARGS}
 }
 stamp() {
   local -a args
-  read -r -a args <<< "$JEPA_SYNC_ARGS"
+  read -r -a args <<< "${JEPA_SYNC_ARGS-$DEFAULT_SYNC_ARGS}"
   {
     sha256sum < uv.lock
     sha256sum < pyproject.toml

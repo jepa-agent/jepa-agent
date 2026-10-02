@@ -43,6 +43,10 @@ export WANDB_DIR=/scratch/$USER/wandb             # run files
 export WANDB_CACHE_DIR=$CACHE_ROOT/wandb          # artifacts
 export WANDB_CONFIG_DIR=/scratch/$USER/.config/wandb  # settings
 export WANDB_DATA_DIR=/scratch/$USER/.local/share/wandb  # upload staging
+# Shared, read-only benchmark artifacts: checkpoints and task files pinned by suites.
+export JEPA_ARTIFACTS=/path/to/shared/artifacts
+# ja bench run roots: runs, spec snapshots and records (${BENCH_DIR:-$SCRATCH/jepa-bench}).
+export BENCH_DIR=/scratch/$USER/jepa-bench
 # Credentials: set WANDB_API_KEY here (env.sh is git-ignored and should be
 # mode 0600, SECURITY.md) rather than running `wandb login`, which writes ~/.netrc.
 # export WANDB_API_KEY=
