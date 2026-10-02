@@ -1,11 +1,44 @@
 """Push-T / Push-Obj as an :class:`~jepa_agent.envs.core.AgentEnv`."""
 
+from functools import cache
 from typing import Any
 
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pusht.env import PushTEnv
+
+#: ``measure``'s contact test: the agent centre within the agent radius plus this
+#: many pixels of the block's polygons. pymunk's collision slop keeps touching
+#: bodies a fraction of a pixel apart, so an exact test would miss real contact.
+CONTACT_TOL = 1.0
+
+
+def _point_polygon_distance(points: np.ndarray, poly: np.ndarray) -> np.ndarray:
+    """Distance from each ``(n, 2)`` point to a convex polygon; 0 inside it."""
+    ab = np.roll(poly, -1, axis=0) - poly  # (k, 2) edges
+    ap = points[:, None, :] - poly[None]  # (n, k, 2)
+    t = np.clip((ap * ab).sum(-1) / (ab * ab).sum(-1), 0.0, 1.0)
+    nearest = poly[None] + t[..., None] * ab[None]
+    edge_dist = np.linalg.norm(points[:, None, :] - nearest, axis=-1).min(axis=1)
+    cross = ab[None, :, 0] * ap[..., 1] - ab[None, :, 1] * ap[..., 0]
+    inside = (cross >= 0).all(axis=1) | (cross <= 0).all(axis=1)
+    return np.where(inside, 0.0, edge_dist)
+
+
+@cache
+def block_geometry(shape: str) -> tuple[tuple[np.ndarray, ...], float]:
+    """The block's convex pieces in body coordinates and the agent radius, read
+    once per shape from the sim's own pymunk bodies (they exist from the first
+    reset on), so the contact test and the physics never disagree."""
+    sim = PushTEnv(shape=shape)
+    sim.reset(seed=0)
+    pieces = tuple(
+        np.array([tuple(v) for v in s.get_vertices()], dtype=np.float64) for s in sim.block.shapes
+    )
+    radius = float(next(iter(sim.agent.shapes)).radius)
+    sim.close()
+    return pieces, radius
 
 
 class PushTAgentEnv(AgentEnv):
@@ -108,6 +141,34 @@ class PushTAgentEnv(AgentEnv):
         success = bool(pos_diff < 20 and angle_diff < np.pi / 9)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         return EvalResult(success=success, metrics={"state_dist": state_dist})
+
+    def measure(self, state: np.ndarray, task: Any) -> dict[str, np.ndarray]:
+        """``goal_distance``: the agent-plus-block position gap ``evaluate``
+        thresholds at 20 px; ``block_distance`` and ``block_rotation``: the
+        block's translation and shorter-arc rotation to the goal pose;
+        ``contact``: 1.0 where the agent disc touches the block (the episode's
+        shape: the last reset's, else the constructor's). ``(*, S)`` states and a
+        goal state in, ``(*)`` arrays out, in pixels and radians."""
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.measure() judges a goal state; got None")
+        goal = np.asarray(task, dtype=np.float64)
+        cur = np.asarray(state, dtype=np.float64)
+        lead = cur.shape[:-1]
+        flat = cur.reshape(-1, cur.shape[-1])
+        pieces, radius = block_geometry(self.sim.shape)
+        agent, block, angle = flat[:, :2], flat[:, 2:4], flat[:, 4]
+        c, s = np.cos(angle), np.sin(angle)
+        rel = agent - block  # the agent centre in the block's body frame
+        local = np.stack([c * rel[:, 0] + s * rel[:, 1], -s * rel[:, 0] + c * rel[:, 1]], axis=-1)
+        gap = np.full(len(flat), np.inf)
+        for poly in pieces:
+            gap = np.minimum(gap, _point_polygon_distance(local, poly))
+        return {
+            "goal_distance": np.linalg.norm(goal[..., :4] - cur[..., :4], axis=-1),
+            "block_distance": np.linalg.norm(goal[..., 2:4] - cur[..., 2:4], axis=-1),
+            "block_rotation": np.abs((goal[..., 4] - cur[..., 4] + np.pi) % (2 * np.pi) - np.pi),
+            "contact": (gap <= radius + CONTACT_TOL).astype(np.float64).reshape(lead),
+        }
 
     def reset(
         self,
