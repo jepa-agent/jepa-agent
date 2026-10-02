@@ -12,10 +12,15 @@ one-pixel tolerance of the block's polygons (the simulator's collision slop
 keeps touching bodies a fraction of a pixel apart). Geometry and radius are read
 from the env's own pymunk bodies, so other block shapes work unchanged.
 
+``--segments`` adds pre-sampled task pools (``plan_targets.pkl`` files as
+``task_source=segments`` reads them, one ``goal_H`` segment each) as further
+columns, so the tasks a project plans on can be read against its training data.
+
 Usage::
 
     python scripts/pusht_segment_stats.py                      # $DATASET_DIR/pusht_noise
-    python scripts/pusht_segment_stats.py --goal-H 50 --out stats.json
+    python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
+        --segments $DATASET_DIR/pushobj/val_T/plan_targets.pkl --out stats.json
 """
 
 import argparse
@@ -107,24 +112,28 @@ def load_split(root: Path) -> tuple[np.ndarray, np.ndarray, list[str]]:
     return states, lengths, shapes
 
 
-def split_stats(root: Path, goal_h: int, geometry: dict[str, Any]) -> dict[str, Any]:
-    states, lengths, shapes = load_split(root)
-    per_episode = []
-    frames_in_contact = 0
-    for ep_states, length, shape in zip(states, lengths, shapes, strict=True):
+def aggregate(
+    trajs: list[tuple[np.ndarray, str]], goal_h: int, geometry: dict[str, Any], episodes: int
+) -> dict[str, Any]:
+    """Measures over every ``goal_h`` segment of each ``(states, shape)``
+    trajectory, pooled: counts, the frame-level contact share, the share of
+    contact-free segments, and mean and percentiles per measure."""
+    per_traj = []
+    frames = frames_in_contact = 0
+    for traj, shape in trajs:
         if shape not in geometry:
             geometry[shape] = block_geometry(shape)
         pieces, radius = geometry[shape]
-        traj = ep_states[:length]
         contact = contact_mask(traj, pieces, radius)
+        frames += len(traj)
         frames_in_contact += int(contact.sum())
-        per_episode.append(segment_measures(traj, contact, goal_h))
-    measures = {k: np.concatenate([m[k] for m in per_episode]) for k in per_episode[0]}
+        per_traj.append(segment_measures(traj, contact, goal_h))
+    measures = {k: np.concatenate([m[k] for m in per_traj]) for k in per_traj[0]}
     out: dict[str, Any] = {
-        "episodes": len(lengths),
-        "frames": int(lengths.sum()),
+        "episodes": episodes,
+        "frames": frames,
         "segments": len(measures["contact_ratio"]),
-        "frame_contact_share": frames_in_contact / int(lengths.sum()),
+        "frame_contact_share": frames_in_contact / frames,
         "no_contact_segment_share": float((measures["contact_ratio"] == 0).mean()),
     }
     for name, values in measures.items():
@@ -132,6 +141,30 @@ def split_stats(root: Path, goal_h: int, geometry: dict[str, Any]) -> dict[str, 
             "mean": float(values.mean()),
             **{f"p{q}": float(np.percentile(values, q)) for q in PERCENTILES},
         }
+    return out
+
+
+def split_stats(root: Path, goal_h: int, geometry: dict[str, Any]) -> dict[str, Any]:
+    states, lengths, shapes = load_split(root)
+    trajs = [(ep[:n], shape) for ep, n, shape in zip(states, lengths, shapes, strict=True)]
+    return aggregate(trajs, goal_h, geometry, episodes=len(lengths))
+
+
+def segments_stats(path: Path, geometry: dict[str, Any]) -> dict[str, Any]:
+    """A pre-sampled task pool: every entry is one segment of ``traj_len``
+    steps, ``states`` holding ``traj_len + 1`` frames, as ``task_source=segments``
+    replays it."""
+    # SECURITY: pickle executes code on load; self-produced files only.
+    with open(path, "rb") as f:
+        data = pickle.load(f)
+    goal_h = int(data["traj_len"])
+    trajs = [
+        (np.asarray(seg["states"], dtype=np.float64), str(seg.get("shape", data.get("shape", "T"))))
+        for seg in data["segments"]
+    ]
+    episodes = len({seg.get("ep_idx", i) for i, seg in enumerate(data["segments"])})
+    out = aggregate(trajs, goal_h, geometry, episodes=episodes)
+    out["goal_H"] = goal_h
     return out
 
 
@@ -147,7 +180,7 @@ def markdown(report: dict[str, Any]) -> str:
     rows = [
         ("episodes", lambda s: f"{s['episodes']:,}"),
         ("frames", lambda s: f"{s['frames']:,}"),
-        (f"segments of {report['goal_H']} steps", lambda s: f"{s['segments']:,}"),
+        ("segments", lambda s: f"{s['segments']:,} of {s.get('goal_H', report['goal_H'])} steps"),
         ("contact ratio, mean over segments", lambda s: f"{s['contact_ratio']['mean']:.2f}"),
         ("frames with agent-block contact", lambda s: f"{s['frame_contact_share']:.0%}"),
         ("segments with no contact", lambda s: f"{s['no_contact_segment_share']:.0%}"),
@@ -168,17 +201,27 @@ def main() -> None:
         help="dataset root with train/ and val/ (default: $DATASET_DIR/pusht_noise)",
     )
     parser.add_argument("--goal-H", type=int, default=25, help="segment length in env steps")
+    parser.add_argument(
+        "--segments",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="plan_targets.pkl task pools to add as columns, named by their parent directory",
+    )
     parser.add_argument("--out", type=Path, help="also write the report as JSON here")
     args = parser.parse_args()
     root = resolve_data_path(args.data_path)
     geometry: dict[str, Any] = {}
+    columns = {
+        split: split_stats(root / split, args.goal_H, geometry) for split in ("train", "val")
+    }
+    for path in args.segments:
+        columns[path.parent.name] = segments_stats(path, geometry)
     report: dict[str, Any] = {
         "data_path": str(root),
         "goal_H": args.goal_H,
         "contact_tolerance_px": CONTACT_TOL,
-        "splits": {
-            split: split_stats(root / split, args.goal_H, geometry) for split in ("train", "val")
-        },
+        "splits": columns,
     }
     text = markdown(report)
     print(text, end="")
