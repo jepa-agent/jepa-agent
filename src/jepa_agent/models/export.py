@@ -23,7 +23,6 @@ import sys
 from pathlib import Path
 
 from omegaconf import DictConfig, OmegaConf
-from safetensors.torch import load_file, save_file
 from torch import Tensor
 
 from jepa_agent.hub import sha256_file
@@ -59,6 +58,10 @@ def export_weights(checkpoint_path: str | Path, out_dir: str | Path) -> Path:
     # the model the checkpoint rebuilds — what load_jepa_wm builds — is what
     # gets exported, so the two can never disagree
     model = rebuild_model(ckpt)
+    # imported here: loading a plain checkpoint goes through this module and must
+    # not need safetensors, which only the train extra installs
+    from safetensors.torch import save_file
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     # sorted keys: the writer is order-stable, so the same checkpoint exports
@@ -93,6 +96,8 @@ def is_export_dir(path: str | Path) -> bool:
 
 def load_export(path: str | Path) -> Checkpoint:
     """The export directory's model as a :class:`Checkpoint` (no optimizer state)."""
+    from safetensors.torch import load_file
+
     path = Path(path)
     config = json.loads((path / CONFIG_FILE).read_text())
     version = config.get("format_version")

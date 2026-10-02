@@ -173,3 +173,15 @@ def test_cli_exports_a_checkpoint(checkpoint, tmp_path):
     out = tmp_path / "cli"
     assert export_cli([str(checkpoint), str(out)]) == 0
     assert (out / "model.safetensors").is_file() and (out / "config.json").is_file()
+
+
+def test_load_jepa_wm_reads_a_checkpoint_without_safetensors(checkpoint, monkeypatch):
+    """A plain ``.pt`` checkpoint loads in an install without safetensors (it is
+    only in the train extra); only export directories need it."""
+    import sys
+
+    for name in [m for m in sys.modules if m == "safetensors" or m.startswith("safetensors.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.delitem(sys.modules, "jepa_agent.models.export", raising=False)
+    monkeypatch.setitem(sys.modules, "safetensors", None)  # import now raises
+    assert load_jepa_wm(checkpoint) is not None
