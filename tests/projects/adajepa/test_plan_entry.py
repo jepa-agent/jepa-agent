@@ -23,6 +23,7 @@ from omegaconf import open_dict  # noqa: E402
 
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import save_checkpoint  # noqa: E402
+from jepa_agent.models.export import export_weights  # noqa: E402
 
 pytestmark = [pytest.mark.slow, pytest.mark.env]
 
@@ -69,9 +70,14 @@ def make_smoke_checkpoint(path):
     )
 
 
-def test_plan_entry_end_to_end(tmp_path, monkeypatch):
+@pytest.mark.parametrize("from_export", [False, True], ids=["checkpoint", "export-dir"])
+def test_plan_entry_end_to_end(tmp_path, monkeypatch, from_export):
     ckpt_path = tmp_path / "model_smoke.pt"
     make_smoke_checkpoint(ckpt_path)
+    if from_export:
+        # an export directory is a planner input like a checkpoint file; the
+        # plan config leaves frameskip null, so it must come from the export
+        ckpt_path = export_weights(ckpt_path, tmp_path / "export")
 
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
         cfg = compose(

@@ -1,12 +1,13 @@
 """Exported weights: a checkpoint's model as safetensors plus a JSON config.
 
-An export directory holds ``model.safetensors`` — every component state dict
-flattened with its component name as prefix (the same keys
-``JEPAWorldModel.state_dict()`` uses), tensors only, no optimizer or resume
-state — and ``config.json``: the model config that rebuilds the world model,
-plus provenance from the checkpoint (its sha256, epoch, and whatever it
-recorded about the run). :func:`jepa_agent.models.checkpoint.load_jepa_wm`
-accepts such a directory like a checkpoint file.
+An export directory holds ``model.safetensors`` — the state dict of the model
+the checkpoint rebuilds (the same keys ``JEPAWorldModel.state_dict()`` uses;
+what the load drops, e.g. a legacy projector's unused norm stack, is not
+exported), tensors only, no optimizer or resume state — and ``config.json``:
+the model config that rebuilds the world model, plus provenance from the
+checkpoint (its sha256, epoch, frameskip, git commit, and dataset).
+:func:`jepa_agent.models.checkpoint.load_jepa_wm` accepts such a directory
+like a checkpoint file.
 
 Everything is read from the checkpoint itself, so :func:`export_weights` — the
 one function behind both the CLI below and the trainer's end-of-run export
@@ -26,7 +27,7 @@ from safetensors.torch import load_file, save_file
 from torch import Tensor
 
 from jepa_agent.hub import sha256_file
-from jepa_agent.models.checkpoint import Checkpoint, load_checkpoint
+from jepa_agent.models.checkpoint import Checkpoint, load_checkpoint, rebuild_model
 
 log = logging.getLogger(__name__)
 
@@ -39,15 +40,7 @@ CONFIG_FILE = "config.json"
 METADATA = {"format": "jepa-agent"}
 
 #: checkpoint ``meta`` keys copied into ``config.json``'s provenance.
-PROVENANCE_KEYS = ("epoch", "git_commit", "dataset")
-
-
-def _flatten(state_dicts: dict[str, dict[str, Tensor]]) -> dict[str, Tensor]:
-    return {
-        f"{name}.{key}": tensor.detach().contiguous()
-        for name in sorted(state_dicts)
-        for key, tensor in sorted(state_dicts[name].items())
-    }
+PROVENANCE_KEYS = ("epoch", "frameskip", "git_commit", "dataset")
 
 
 def _unflatten(tensors: dict[str, Tensor]) -> dict[str, dict[str, Tensor]]:
@@ -63,9 +56,18 @@ def export_weights(checkpoint_path: str | Path, out_dir: str | Path) -> Path:
     """Write ``out_dir/model.safetensors`` + ``config.json`` from a training checkpoint."""
     checkpoint_path = Path(checkpoint_path)
     ckpt = load_checkpoint(checkpoint_path)
+    # the model the checkpoint rebuilds — what load_jepa_wm builds — is what
+    # gets exported, so the two can never disagree
+    model = rebuild_model(ckpt)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    save_file(_flatten(ckpt.state_dicts), out_dir / WEIGHTS_FILE, metadata=METADATA)
+    # sorted keys: the writer is order-stable, so the same checkpoint exports
+    # to identical bytes
+    save_file(
+        {key: tensor.detach().contiguous() for key, tensor in sorted(model.state_dict().items())},
+        out_dir / WEIGHTS_FILE,
+        metadata=METADATA,
+    )
 
     config = {
         "format_version": EXPORT_FORMAT_VERSION,

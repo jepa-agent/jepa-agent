@@ -137,6 +137,21 @@ def load_component_state(module: torch.nn.Module, state_dict: Mapping[str, Any])
     module.load_state_dict(kept, strict=True)
 
 
+def rebuild_model(ckpt: Checkpoint) -> JEPAWorldModel:
+    """The model a checkpoint describes, every component loaded strictly.
+
+    Shared by loading and exporting, so what an export holds is exactly what
+    :func:`load_jepa_wm` builds.
+    """
+    model = build_jepa_wm(ckpt.config, action_dim=ckpt.action_dim, proprio_dim=ckpt.proprio_dim)
+    for name, state_dict in ckpt.state_dicts.items():
+        module = getattr(model, name, None)
+        if not isinstance(module, torch.nn.Module):
+            raise ValueError(f"Checkpoint has state for '{name}' but the built model does not")
+        load_component_state(module, state_dict)
+    return model
+
+
 def load_jepa_wm(
     path: str | Path, device: str | torch.device = "cpu"
 ) -> tuple[JEPAWorldModel, Checkpoint]:
@@ -149,13 +164,7 @@ def load_jepa_wm(
     from jepa_agent.models.export import is_export_dir, load_export
 
     ckpt = load_export(path) if is_export_dir(path) else load_checkpoint(path)
-    model = build_jepa_wm(ckpt.config, action_dim=ckpt.action_dim, proprio_dim=ckpt.proprio_dim)
-    for name, state_dict in ckpt.state_dicts.items():
-        module = getattr(model, name, None)
-        if not isinstance(module, torch.nn.Module):
-            raise ValueError(f"Checkpoint has state for '{name}' but the built model does not")
-        load_component_state(module, state_dict)
-    return model.to(device), ckpt
+    return rebuild_model(ckpt).to(device), ckpt
 
 
 # -- format v1 upgrade --------------------------------------------------------

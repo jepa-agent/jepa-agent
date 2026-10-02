@@ -45,7 +45,7 @@ from torch import nn
 from tqdm import tqdm
 
 import jepa_agent
-from jepa_agent.hub import dataset_provenance
+from jepa_agent.hub import dataset_provenance, resolve_data_path
 from jepa_agent.logging import NullRun, init_wandb
 from jepa_agent.models.base import Modality
 from jepa_agent.models.build import build_jepa_wm
@@ -61,13 +61,11 @@ EXPORT_DIR = "export"
 DECODER = "decoder"
 
 
-def _git_commit() -> str | None:
-    """The commit of the checkout ``jepa_agent`` runs from, when it is one (a
-    wheel install or a ``git archive`` snapshot is not)."""
-    root = Path(jepa_agent.__file__).resolve().parents[2]
+def _git(cwd: Path, *args: str) -> str | None:
+    """``git``'s stdout from ``cwd``, or None when git is absent, fails, or hangs."""
     try:
         out = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            ["git", "-C", str(cwd), *args],
             capture_output=True,
             text=True,
             check=True,
@@ -76,6 +74,19 @@ def _git_commit() -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() or None
+
+
+def _git_commit() -> str | None:
+    """The commit of the checkout ``jepa_agent`` runs from, when it is one (a
+    wheel install or a ``git archive`` snapshot is not)."""
+    root = Path(jepa_agent.__file__).resolve().parents[2]
+    # git would walk up from a wheel in <repo>/.venv and name the enclosing
+    # repo; the checkout root two levels above the package must be that repo's
+    # toplevel, or the code running is not the checkout's
+    toplevel = _git(root, "rev-parse", "--show-toplevel")
+    if toplevel is None or Path(toplevel).resolve() != root:
+        return None
+    return _git(root, "rev-parse", "HEAD")
 
 
 def seed_everything(seed: int) -> None:
@@ -188,11 +199,17 @@ class Trainer:
 
         seed_everything(training.seed)
         log.info("Loading dataset ...")
+        # resolve the dataset root once, up front: the loaders read this snapshot
+        # (an hf:// root becomes the local directory snapshot_download returned)
+        # and the run's provenance names the commit of that snapshot
+        data_path = cfg.dataset.get("data_path")
+        resolved = resolve_data_path(data_path) if data_path is not None else None
         self.datasets, traj_dsets = hydra.utils.call(
             cfg.dataset,
             num_hist=cfg.model.predictor.num_hist,
             num_pred=cfg.model.predictor.num_pred,
             frameskip=cfg.frameskip,
+            **({"data_path": str(resolved)} if resolved is not None else {}),
         )
         self.train_traj_dset = traj_dsets["train"]
         self.val_traj_dset = traj_dsets["valid"]
@@ -200,7 +217,7 @@ class Trainer:
         self.proprio_dim = self.datasets["train"].proprio_dim
         # what the run is: recorded in every checkpoint and carried into exports
         self.git_commit = _git_commit()
-        self.dataset_prov = dataset_provenance(cfg.dataset.get("data_path"))
+        self.dataset_prov = dataset_provenance(data_path, resolved=resolved)
 
         num_workers = int(training.get("num_workers", 0))
         dataloaders = {
@@ -235,6 +252,9 @@ class Trainer:
             self.epoch = int(ckpt.meta.get("epoch", 0))
             wandb_run_id = ckpt.meta.get("wandb_run_id")
             log.info("Resuming from epoch %s: %s", self.epoch, LATEST_CKPT)
+        # whether the weights have moved since the last save_ckpt (identically
+        # on every rank); the end-of-run export checkpoints first when set
+        self._unsaved = False
 
         optimizers = build_optimizers(model, training)
         for name, state in (optim_states or {}).items():
@@ -292,6 +312,7 @@ class Trainer:
 
     def save_ckpt(self) -> Path | None:
         self.accelerator.wait_for_everyone()
+        self._unsaved = False  # cleared here on every rank, so they stay agreed
         if not self.accelerator.is_main_process:
             return None
         meta: dict[str, Any] = {
@@ -356,11 +377,15 @@ class Trainer:
 
     def _export_weights(self) -> None:
         """``training.export_weights``: the final checkpoint as safetensors +
-        ``config.json`` in ``export/``. Only at the end of a successful run —
-        an exception above skips this — and it reads the checkpoint file, so
-        the export is identical to the standalone one."""
+        ``config.json`` in ``export/``. Only at the end of a successful run — an
+        exception above skips this — and it reads the checkpoint file, so the
+        export is identical to the standalone one. The final state is
+        checkpointed first when the save cadence did not reach it: an epoch the
+        cadence skipped, or steps past an intra-epoch checkpoint."""
         if not self.cfg.training.get("export_weights", False):
             return
+        if self._unsaved:
+            self.save_ckpt()  # every rank takes part in its barrier
         self.accelerator.wait_for_everyone()
         if not self.accelerator.is_main_process:
             return
@@ -383,6 +408,7 @@ class Trainer:
         self.accelerator.backward(loss)
         for name in self._active_optimizers(decoder_active):
             self.optimizers[name].step()
+        self._unsaved = True  # the weights moved; model_latest.pt is no longer them
 
     def train_epoch(self) -> None:
         steps_per_epoch = len(self.dataloaders["train"])

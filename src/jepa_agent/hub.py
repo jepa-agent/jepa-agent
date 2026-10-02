@@ -4,7 +4,8 @@
 ``hf://<org>/<name>[@<revision>]``. :func:`resolve_data_path` turns either
 into a local directory, the Hub one through ``snapshot_download`` into the
 standard cache, so a loader opens files without knowing which it was given.
-Configs pin a tag; the commit it resolved to is logged so a run's record
+Configs pin a tag, which can move; the commit the run actually trained on is
+the snapshot's, and :func:`dataset_provenance` records it so a run's record
 names its data exactly (docs/design/datasets.md, "Hugging Face Hub").
 
 A collection ``<name>`` is the dataset repo
@@ -79,13 +80,25 @@ def resolve_data_path(path: str | Path) -> Path:
     return local
 
 
-def dataset_provenance(data_path: str | Path | None) -> dict[str, str] | None:
+def _snapshot_commit(resolved: Path) -> str | None:
+    """The commit a resolved Hub snapshot holds: the cache lays snapshots out
+    as ``snapshots/<commit>``, so the directory's own name is the revision."""
+    if resolved.parent.name != "snapshots":
+        return None
+    return resolved.name or None
+
+
+def dataset_provenance(
+    data_path: str | Path | None, *, resolved: Path | None = None
+) -> dict[str, str] | None:
     """What a run's record can say about the data at ``data_path``, when there is any.
 
-    A Hub reference names its repo and revision; a fetched collection carries
-    its fetch record (repo, revision, commit) in ``.jepa-agent-fetch.json``; a
-    plain local directory is named by its path alone. ``None`` when there is no
-    ``data_path`` at all.
+    A Hub reference names its repo and revision, and — when ``resolved`` is the
+    snapshot :func:`resolve_data_path` returned for it — the commit that
+    snapshot is, so a movable tag still names the exact data; a fetched
+    collection carries its fetch record (repo, revision, commit) in
+    ``.jepa-agent-fetch.json``; a plain local directory is named by its path
+    alone. ``None`` when there is no ``data_path`` at all.
     """
     if data_path is None:
         return None
@@ -96,13 +109,21 @@ def dataset_provenance(data_path: str | Path | None) -> dict[str, str] | None:
         provenance["repo"] = ref.repo_id
         if ref.revision:
             provenance["revision"] = ref.revision
+        if resolved is not None:
+            commit = _snapshot_commit(Path(resolved))
+            if commit:
+                provenance["commit"] = commit
         return provenance
     record_path = Path(text) / FETCH_RECORD
     if record_path.is_file():
+        # provenance is never fatal: an unreadable record counts as absent
         try:
             record = json.loads(record_path.read_text())
+            if not isinstance(record, dict):
+                raise ValueError("not a JSON object")
         except ValueError as err:
-            raise ValueError(f"malformed {FETCH_RECORD} in {text}: {err}") from err
+            log.warning("Malformed %s in %s (%s); treated as absent", FETCH_RECORD, text, err)
+            record = {}
         for key in ("repo", "revision", "commit"):
             if record.get(key):
                 provenance[key] = str(record[key])

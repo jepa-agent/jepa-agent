@@ -5,8 +5,9 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("safetensors")
 
+from omegaconf import open_dict  # noqa: E402
 from safetensors.torch import load_file  # noqa: E402
-from training_helpers import smoke_train_cfg  # noqa: E402
+from training_helpers import smoke_train_cfg, stub_dino_hub  # noqa: E402
 
 from jepa_agent.hub import sha256_file  # noqa: E402
 from jepa_agent.models import build_jepa_wm  # noqa: E402
@@ -17,6 +18,7 @@ from jepa_agent.models.export import main as export_cli  # noqa: E402
 ACTION_DIM, PROPRIO_DIM = 2, 2
 META = {
     "epoch": 3,
+    "frameskip": 2,
     "git_commit": "0" * 40,
     "dataset": {"path": "data/point_maze", "repo": "org/jepa-agent-point-maze", "revision": "v1"},
 }
@@ -73,10 +75,70 @@ def test_safetensors_are_the_model_state_dict(checkpoint, model, tmp_path):
     out = export_weights(checkpoint, tmp_path / "export")
     tensors = load_file(out / "model.safetensors")
     assert tensors and all(isinstance(t, torch.Tensor) for t in tensors.values())
-    # flattened component prefixes are the module tree's own keys, values included
+    # the keys are the rebuilt model's own, values included
     state = model.state_dict()
     assert set(tensors) == set(state)
     assert all(torch.equal(tensors[key], state[key]) for key in state)
+
+
+def test_export_carries_frameskip_for_the_planner(checkpoint, tmp_path):
+    """planning/runner.py reads frameskip from checkpoint meta when the plan
+    config leaves it null; an export directory carries it like a checkpoint file."""
+    out = export_weights(checkpoint, tmp_path / "export")
+    config = json.loads((out / "config.json").read_text())
+    assert config["checkpoint"]["frameskip"] == META["frameskip"]
+    _model, ckpt = load_jepa_wm(out)
+    assert ckpt.meta.get("frameskip") == META["frameskip"]
+
+
+def test_export_drops_a_legacy_projectors_unused_norm_stack(tmp_path, monkeypatch):
+    """A checkpoint from before the projector fix carries the unused norm stack
+    alongside the live one; the export is the rebuilt model's state dict —
+    what load_jepa_wm builds — without it."""
+    stub_dino_hub(monkeypatch)
+    cfg = smoke_train_cfg()
+    with open_dict(cfg):
+        cfg.model.encoder = {
+            "_target_": "jepa_agent.models.encoders.ProjectedDinoV2Encoder",
+            "name": "dinov2_vits14",
+            "image_size": 32,
+            "projector": {
+                "_target_": "jepa_agent.models.encoders.projectors.ChannelProjector",
+                "in_dim": 384,
+                "out_dim": 8,
+                "norm_type": "layer",
+                "conv_layers": [
+                    {"kernel_size": 3, "stride": 1, "padding": 1, "in_dim": 384, "out_dim": 8}
+                ],
+            },
+        }
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    path = tmp_path / "legacy.pt"
+    save_checkpoint(path, model, config=cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+
+    # the shape checkpoints had then: both norm stacks under the projector
+    payload = torch.load(path, weights_only=True)
+    encoder_sd = dict(payload["state_dicts"]["encoder"])
+    for i in range(1):  # one conv layer, one BatchNorm2d per layer
+        for key, width in (
+            ("weight", 8),
+            ("bias", 8),
+            ("running_mean", 8),
+            ("running_var", 8),
+            ("num_batches_tracked", ()),
+        ):
+            encoder_sd[f"visual.projector.batch_norm_layers.{i}.{key}"] = torch.zeros(width)
+    payload["state_dicts"]["encoder"] = encoder_sd
+    torch.save(payload, path)
+
+    out = export_weights(path, tmp_path / "export")
+    tensors = load_file(out / "model.safetensors")
+    assert not any("batch_norm_layers" in key for key in tensors)
+
+    rebuilt, _ = load_jepa_wm(path)  # the load drops the same stack
+    reference = rebuilt.state_dict()
+    assert set(tensors) == set(reference)
+    assert all(torch.equal(tensors[key], reference[key]) for key in reference)
 
 
 def test_load_jepa_wm_from_export_dir_matches_the_checkpoint(checkpoint, tmp_path):
