@@ -8,6 +8,60 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
+  (`benchmarks/v0.1/pointmaze-cem.yaml`, now pinned to its artifacts) names
+  the entry point and config, dataset (one revision, which
+  an `hf://` data path gets appended), task file and checkpoint — both
+  sha256-verified before anything is submitted — and the evaluation seeds; its
+  `sbatch:` options are resource and scheduling flags only, normalized to one
+  `--name=value` token each so a value cannot be read as the launcher's flag.
+  The three path fields may name environment variables as `${NAME}` (only
+  that form), expanded against the submitting shell so a committed spec names
+  no user's directories — `env.sh` gains `JEPA_ARTIFACTS`, the shared
+  read-only benchmark artifacts, checked against `$HOME` and bound into the
+  container like every storage path, and noted by `ja doctor` when unset,
+  since only benchmarks need it — with both the original text and the
+  expanded path recorded in the manifest and the spec snapshot, so no job
+  depends on its own environment for them.
+  `ja bench run <spec>` writes the spec into the run root as a snapshot,
+  paths already expanded, whose digest the manifest records, resolves an
+  `hf://` dataset revision to its
+  immutable commit before anything is submitted — every seed's command line
+  pins that commit, so a revision that moves later changes nothing a run runs
+  on or names (a local data path is carried unverified) — writes the full
+  `manifest.json` before submitting — a task the scheduler starts the moment
+  the array exists needs it, and the job ids are filled in once submit answers
+  — and submits one array, a task per seed, each in its own run directory under
+  `${BENCH_DIR:-$SCRATCH/jepa-bench}`, handing the launcher the resolved root
+  as `BENCH_DIR` so the runs are bound into the container wherever they land.
+  Each task re-verifies the pinned files where it runs, stamps an execution
+  provenance file (verified digests, `uv.lock`, the image the job runs, the
+  commit — best-effort — and its start and end times, plus the dataset the
+  manifest pinned: its revision and the commit resolved at submit) and then
+  writes a versioned `record.json`: its `final_eval/*` metrics, resolved
+  config, and that provenance — only what the
+  task itself wrote, so re-recording reproduces it; a field that cannot be
+  determined is marked unavailable. `ja bench table <manifest>` aggregates the
+  records — mean ± sample SD per metric over the seeds that recorded, with
+  missing, duplicate and non-finite runs and each metric's gaps (the seeds
+  whose record lacks it) listed, never averaged, and records checked against
+  the manifest (suite, seed, schema) before they count — and against a
+  baseline JSON adds per-metric deltas and regression flags.
+
+- **`bin/ja`**: one entry point instead of script paths. `ja submit` runs the
+  Slurm launcher (and, where there is no Slurm, says to submit from the cluster
+  login node); `ja data` runs `jepa_agent.hub` from the checkout's `.venv`
+  (and says how to get one); `ja doctor` is a read-only check of `env.sh`,
+  `containers/IMAGE`, the SIF for it, the venv and its stamp, `$HOME` paths, the
+  login-node tools and `sbatch`, skipping the Slurm-only checks off-cluster —
+  on a cluster a missing venv, stamp or SIF is a warn, since the next
+  `ja submit` builds it in a prep job. The script finds the checkout from its
+  own real path, so calling `bin/ja` and a PATH symlink both work from any
+  directory; `scripts/slurm/submit` keeps working directly, and `bench`
+  arrives in stage 2 (#76).
+
+- **`scripts/slurm/submit`** runs a job, a `--sweep` or a `--commands` file; when the venv or the image pinned in `containers/IMAGE` is stale, a CPU prep job pulls the image and runs `uv sync` first, so nothing is built by hand or on the login node. The launchers move from `scripts/torch/` to `scripts/slurm/`; the image gains uv 0.12.21.
+
 - **Collections from the Hub**: every dataset config's `data_path` also
   accepts `hf://<org>/<name>@<revision>`, resolved through
   `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it
@@ -31,7 +85,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   under Docker and, derived into a SIF, under Apptainer, and publishes it as
   `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>` (plus dated and
   commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
-  `docs/cluster.md` and `scripts/torch/env.example.sh` say how. jemalloc ships in
+  `docs/cluster.md` and `scripts/slurm/env.example.sh` say how. jemalloc ships in
   the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`, which `env.sh`
   preloads, so no per-user library is needed. Under Apptainer `--nv` the image's
   own glvnd front ends lead `LD_LIBRARY_PATH` and the bundled NVIDIA EGL vendor
@@ -187,7 +241,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   of repeating the pixels and re-encoding them for every candidate -- removing
   `opt_steps x n_evals` encoder passes per plan. The single-step-prediction
   guard still runs before any encoding.
-- **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now points
+- **Nothing on `$HOME` on the cluster**: `scripts/slurm/env.example.sh` now points
   each tool the stack uses at scratch by its own variable (uv, Hugging Face,
   torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache
   and config dirs, W&B's run, cache, settings and staging dirs) and sets
@@ -212,7 +266,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   two settings.
 - Adding `envs-metaworld` pins `mujoco` to 3.3.0 (metaworld's cap; still ≥3.2, in-spec
   for `envs-maze`/`envs-maniskill`).
-- The cluster launch template (`scripts/torch/env.example.sh`) and
+- The cluster launch template (`scripts/slurm/env.example.sh`) and
   `docs/cluster.md` now default MuJoCo rendering to `MUJOCO_GL=egl` on GPU
   nodes, with `osmesa` documented as the CPU-only fallback. osmesa is ~200x
   slower per frame (1183 vs 5.6 ms per step+render on the ogbench maze) and
@@ -675,7 +729,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
   scikit-image PSNR/SSIM. Requires the `[eval]` extra.
 
-- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Apptainer/uv
+- `docs/cluster.md` + `scripts/slurm/env.example.sh`: the SLURM/Apptainer/uv
   contract — setup, single/array submit examples, required variables with
   failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
   to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.

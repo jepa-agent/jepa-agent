@@ -15,7 +15,7 @@ export DATASET_DIR=/path/to/datasets   # $DATASET_DIR/<dataset>/{train,val}
 ```
 
 On SLURM, `source env.sh` and wrap any command below with
-`scripts/torch/container_run.sbatch` ([docs/cluster.md](../../docs/cluster.md)).
+`scripts/slurm/submit --` ([docs/cluster.md](../../docs/cluster.md)).
 
 ## Training
 

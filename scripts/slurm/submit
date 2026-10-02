@@ -1,0 +1,112 @@
+#!/bin/bash
+# source env.sh, then:
+#   scripts/slurm/submit [sbatch options] -- command [args...]
+#   scripts/slurm/submit --sweep [sbatch options] -- python train.py a=1,2
+#   scripts/slurm/submit --commands FILE [sbatch options]
+# Own flags: --dry-run, --max-parallel N (default 16). See docs/cluster.md.
+set -euo pipefail
+# shellcheck source=scripts/slurm/common.sh
+source "$(dirname "$0")/common.sh"
+check_env
+dry=0 sweep=0 commands='' max_parallel=16
+opts=() cmd=()
+output=
+while (($#)); do
+  case "$1" in
+    --dry-run) dry=1; shift;;
+    --sweep) sweep=1; shift;;
+    --commands|--max-parallel)
+      (($# >= 2)) || fail "$1 needs a value"
+      if [[ $1 = --commands ]]; then commands=$2; else max_parallel=$2; fi
+      shift 2;;
+    --) shift; cmd=("$@"); break;;
+    --output|-o)
+      (($# >= 2)) || fail "$1 needs a value"
+      output=$2; opts+=("$1" "$2"); shift 2;;
+    --output=*) output=${1#*=}; opts+=("$1"); shift;;
+    -o?*) output=${1#-o}; opts+=("$1"); shift;;
+    *) opts+=("$1"); shift;;
+  esac
+done
+[[ $max_parallel =~ ^[1-9][0-9]*$ ]] || fail "--max-parallel must be positive"
+[[ -z $commands || ( $sweep = 0 && ${#cmd[@]} = 0 ) ]] ||
+  fail "--commands cannot be combined with --sweep or a command"
+[[ -n $commands || ${#cmd[@]} -gt 0 ]] || fail "provide -- <command...> or --commands FILE"
+export JEPA_EXPECTED_STAMP
+JEPA_EXPECTED_STAMP=$(stamp)
+export JEPA_IMAGE
+JEPA_IMAGE=$(pinned_image) || fail "invalid containers/IMAGE: expected <registry>/<name>[:tag]@sha256:<digest>"
+[[ -z ${SIF:-} || -f $SIF ]] || fail "SIF override does not exist: $SIF"
+export SIF
+SIF=$(sif_path "$JEPA_IMAGE")
+outside_home "$SIF"
+array=0
+[[ $sweep = 1 || -n $commands ]] && array=1
+if [[ -z $output ]]; then
+  if ((array)); then output=outputs/slurm/%x-%A_%a.out; else output=outputs/slurm/%x-%j.out; fi
+  opts+=("--output=$output")
+fi
+outdir=$(dirname "$output")
+[[ $outdir = /* ]] || outdir="$PWD/$outdir"
+[[ $outdir != *%* ]] || fail "put %-patterns in the file name, not the directory"
+outside_home "$outdir"
+mkdir -p "$outdir"
+script=scripts/slurm/run.sbatch
+if ((array)); then
+  export MANIFEST
+  MANIFEST=$(mktemp "$outdir/commands.XXXXXXXX")
+  if [[ -n $commands ]]; then
+    [[ -r $commands ]] || fail "commands file is not readable: $commands"
+    awk '!/^[[:space:]]*(#|$)/ {print}' "$commands" > "$MANIFEST"
+  else
+    bash scripts/slurm/sweep.sh "${cmd[@]}" > "$MANIFEST"
+  fi
+  n=$(awk 'END {print NR}' "$MANIFEST")
+  ((n > 0)) || fail "commands file is empty"
+  echo "$n commands ($MANIFEST):"
+  head -n 3 "$MANIFEST"
+  opts+=("--array=0-$((n-1))%$max_parallel")
+  script=scripts/slurm/run_array.sbatch
+  cmd=()
+fi
+print_submission() { printf 'sbatch'; printf ' %q' "$@"; printf '\n'; }
+stale=0
+[[ -f $SIF && -x .venv/bin/python && -f .venv/.jepa-sync-stamp &&
+   $(cat .venv/.jepa-sync-stamp) = "$JEPA_EXPECTED_STAMP" ]] || stale=1
+if ((stale)); then
+  # A separate dependency option would override the user's. Combine with AND.
+  dep=()
+  opt_count=${#opts[@]}
+  for ((i=0; i<opt_count; i++)); do
+    case "${opts[i]}" in
+      --dependency=*) dep+=("${opts[i]#*=}"); unset 'opts[i]';;
+      --dependency|-d)
+        dep+=("${opts[i+1]:?dependency needs a value}"); unset 'opts[i]'; ((i+=1)); unset 'opts[i]';;
+      -d?*) dep+=("${opts[i]#-d}"); unset 'opts[i]';;
+    esac
+  done
+  for d in "${dep[@]}"; do
+    [[ $d != *'?'* ]] || fail "cannot combine OR dependencies with prep"
+  done
+  # Whitespace-separated sbatch arguments, without shell evaluation.
+  read -r -a prep_opts <<< "${JEPA_PREP_SBATCH_ARGS:-}"
+  outside_home "$PWD/outputs/slurm"
+  mkdir -p "$PWD/outputs/slurm"
+  prep=(--parsable --time=00:30:00 "--output=$PWD/outputs/slurm/prep-%j.out" "${prep_opts[@]}" scripts/slurm/prep.sbatch)
+  print_submission "${prep[@]}"
+  if ((dry)); then
+    prep_id=PREP_JOB_ID
+  else
+    # SBATCH_PARTITION names the GPU partition; prep uses JEPA_PREP_SBATCH_ARGS or the default.
+    prep_id=$(env -u SBATCH_PARTITION sbatch "${prep[@]}")
+    prep_id=${prep_id%%;*}
+    [[ $prep_id =~ ^[0-9]+$ ]] || fail "invalid prep job id: $prep_id"
+  fi
+  dependency="afterok:$prep_id"
+  for d in "${dep[@]}"; do
+    dependency+=",$d"
+  done
+  opts+=("--dependency=$dependency")
+fi
+print_submission "${opts[@]}" "$script" "${cmd[@]}"
+if ((!dry)); then sbatch "${opts[@]}" "$script" "${cmd[@]}"; fi
