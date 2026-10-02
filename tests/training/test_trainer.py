@@ -13,6 +13,7 @@ from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
 from jepa_agent.models.checkpoint import load_jepa_wm  # noqa: E402
+from jepa_agent.models.export import export_weights  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
 
 SMOKE_OVERRIDES = [
@@ -138,6 +139,27 @@ def test_trainer_with_decoder_trains_it_and_plots(tmp_path, monkeypatch):
         for p, b in zip(trainer.wm.heads["decoder"].parameters(), decoder_before, strict=True)
     )
     assert list(Path("train").glob("*.png")) and list(Path("rollout_plots").glob("*.png"))
+
+
+def test_trainer_export_weights_flag(tmp_path, monkeypatch):
+    """training.export_weights: off by default; when set, the run's end writes
+    export/ — identical to exporting the final checkpoint standalone."""
+    monkeypatch.chdir(tmp_path)
+    Trainer(make_cfg()).run()  # the flag defaults to false
+    assert not Path("export").exists()
+
+    Trainer(make_cfg(["training.epochs=2", "training.export_weights=true"])).run()
+    export = Path("export")
+    assert (export / "model.safetensors").is_file() and (export / "config.json").is_file()
+
+    export_weights("checkpoints/model_latest.pt", tmp_path / "standalone")
+    for name in ("model.safetensors", "config.json"):
+        assert (export / name).read_bytes() == (tmp_path / "standalone" / name).read_bytes()
+
+    _model, ckpt = load_jepa_wm(export)
+    assert ckpt.meta["epoch"] == 2
+    assert "git_commit" in ckpt.meta  # this test runs from a checkout
+    assert "dataset" not in ckpt.meta  # the synthetic loader has no data_path
 
 
 def test_trainer_steps_change_trainable_params(tmp_path, monkeypatch):

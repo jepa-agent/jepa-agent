@@ -1,0 +1,113 @@
+import json
+
+import pytest
+
+torch = pytest.importorskip("torch")
+pytest.importorskip("safetensors")
+
+from safetensors.torch import load_file  # noqa: E402
+from training_helpers import smoke_train_cfg  # noqa: E402
+
+from jepa_agent.hub import sha256_file  # noqa: E402
+from jepa_agent.models import build_jepa_wm  # noqa: E402
+from jepa_agent.models.checkpoint import load_jepa_wm, save_checkpoint  # noqa: E402
+from jepa_agent.models.export import export_weights  # noqa: E402
+from jepa_agent.models.export import main as export_cli  # noqa: E402
+
+ACTION_DIM, PROPRIO_DIM = 2, 2
+META = {
+    "epoch": 3,
+    "git_commit": "0" * 40,
+    "dataset": {"path": "data/point_maze", "repo": "org/jepa-agent-point-maze", "revision": "v1"},
+}
+
+
+@pytest.fixture(scope="module")
+def cfg():
+    return smoke_train_cfg()
+
+
+@pytest.fixture(scope="module")
+def model(cfg):
+    return build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+
+
+@pytest.fixture(scope="module")
+def checkpoint(tmp_path_factory, cfg, model):
+    path = tmp_path_factory.mktemp("run") / "checkpoints" / "model_latest.pt"
+    save_checkpoint(
+        path,
+        model,
+        config=cfg.model,
+        action_dim=ACTION_DIM,
+        proprio_dim=PROPRIO_DIM,
+        meta=META,
+    )
+    return path
+
+
+def test_export_writes_both_files(checkpoint, tmp_path):
+    out = export_weights(checkpoint, tmp_path / "export")
+    assert out == tmp_path / "export"
+    assert (out / "model.safetensors").is_file() and (out / "config.json").is_file()
+
+
+def test_export_is_deterministic(checkpoint, tmp_path):
+    export_weights(checkpoint, tmp_path / "one")
+    export_weights(checkpoint, tmp_path / "two")
+    for name in ("model.safetensors", "config.json"):
+        assert (tmp_path / "one" / name).read_bytes() == (tmp_path / "two" / name).read_bytes()
+
+
+def test_config_json_fields(checkpoint, tmp_path):
+    out = export_weights(checkpoint, tmp_path / "export")
+    config = json.loads((out / "config.json").read_text())
+    assert config["format_version"] == 1
+    assert config["action_dim"] == ACTION_DIM and config["proprio_dim"] == PROPRIO_DIM
+    assert config["model"]["predictor"]["num_hist"] == 2  # the rebuildable model node
+    assert "heads" in config["model"] and "decoder" in config["model"]["heads"]
+    assert config["checkpoint"] == {"sha256": sha256_file(checkpoint), **META}
+
+
+def test_safetensors_are_the_model_state_dict(checkpoint, model, tmp_path):
+    out = export_weights(checkpoint, tmp_path / "export")
+    tensors = load_file(out / "model.safetensors")
+    assert tensors and all(isinstance(t, torch.Tensor) for t in tensors.values())
+    # flattened component prefixes are the module tree's own keys, values included
+    state = model.state_dict()
+    assert set(tensors) == set(state)
+    assert all(torch.equal(tensors[key], state[key]) for key in state)
+
+
+def test_load_jepa_wm_from_export_dir_matches_the_checkpoint(checkpoint, tmp_path):
+    out = export_weights(checkpoint, tmp_path / "export")
+    from_export, export_ckpt = load_jepa_wm(out)
+    from_ckpt, _ = load_jepa_wm(checkpoint)
+
+    assert export_ckpt.meta == META  # provenance survives the export
+    assert export_ckpt.optim_state_dicts is None  # weights only, never resumable
+    assert from_export.num_hist == from_ckpt.num_hist
+
+    g = torch.Generator().manual_seed(0)
+    obs = {
+        "visual": torch.rand(2, 3, 3, 32, 32, generator=g),
+        "proprio": torch.rand(2, 3, PROPRIO_DIM, generator=g),
+    }
+    act = torch.rand(2, 3, ACTION_DIM, generator=g)
+    from_export.eval()
+    from_ckpt.eval()
+    out_export = from_export(obs, act)
+    out_ckpt = from_ckpt(obs, act)
+    for a, b in (
+        (out_export.z, out_ckpt.z),
+        (out_export.z_pred, out_ckpt.z_pred),
+        (out_export.loss, out_ckpt.loss),
+    ):
+        assert torch.equal(a, b)
+    assert torch.equal(from_export.decode(out_export.z), from_ckpt.decode(out_ckpt.z))
+
+
+def test_cli_exports_a_checkpoint(checkpoint, tmp_path):
+    out = tmp_path / "cli"
+    assert export_cli([str(checkpoint), str(out)]) == 0
+    assert (out / "model.safetensors").is_file() and (out / "config.json").is_file()

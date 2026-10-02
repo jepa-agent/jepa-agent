@@ -29,6 +29,7 @@ optimizer steps every iteration.
 import json
 import logging
 import random
+import subprocess
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -43,17 +44,38 @@ from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from tqdm import tqdm
 
+import jepa_agent
+from jepa_agent.hub import dataset_provenance
 from jepa_agent.logging import NullRun, init_wandb
 from jepa_agent.models.base import Modality
 from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.checkpoint import load_checkpoint, load_component_state, save_checkpoint
+from jepa_agent.models.export import export_weights
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
 
 log = logging.getLogger(__name__)
 
 LATEST_CKPT = "checkpoints/model_latest.pt"
+EXPORT_DIR = "export"
 DECODER = "decoder"
+
+
+def _git_commit() -> str | None:
+    """The commit of the checkout ``jepa_agent`` runs from, when it is one (a
+    wheel install or a ``git archive`` snapshot is not)."""
+    root = Path(jepa_agent.__file__).resolve().parents[2]
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
 
 
 def seed_everything(seed: int) -> None:
@@ -176,6 +198,9 @@ class Trainer:
         self.val_traj_dset = traj_dsets["valid"]
         self.action_dim = self.datasets["train"].action_dim
         self.proprio_dim = self.datasets["train"].proprio_dim
+        # what the run is: recorded in every checkpoint and carried into exports
+        self.git_commit = _git_commit()
+        self.dataset_prov = dataset_provenance(cfg.dataset.get("data_path"))
 
         num_workers = int(training.get("num_workers", 0))
         dataloaders = {
@@ -269,11 +294,15 @@ class Trainer:
         self.accelerator.wait_for_everyone()
         if not self.accelerator.is_main_process:
             return None
-        meta = {
+        meta: dict[str, Any] = {
             "epoch": self.epoch,
             "frameskip": int(self.cfg.frameskip),
             "wandb_run_id": getattr(self.wandb_run, "id", None),
         }
+        if self.git_commit:
+            meta["git_commit"] = self.git_commit
+        if self.dataset_prov:
+            meta["dataset"] = self.dataset_prov
         optimizers = {name: getattr(opt, "optimizer", opt) for name, opt in self.optimizers.items()}
         path = Path(f"checkpoints/model_{self.epoch}.pt")
         for target in (path, Path(LATEST_CKPT)):
@@ -322,6 +351,23 @@ class Trainer:
 
             if epoch % self.save_every_x_epoch == 0:
                 self.save_ckpt()
+
+        self._export_weights()
+
+    def _export_weights(self) -> None:
+        """``training.export_weights``: the final checkpoint as safetensors +
+        ``config.json`` in ``export/``. Only at the end of a successful run —
+        an exception above skips this — and it reads the checkpoint file, so
+        the export is identical to the standalone one."""
+        if not self.cfg.training.get("export_weights", False):
+            return
+        self.accelerator.wait_for_everyone()
+        if not self.accelerator.is_main_process:
+            return
+        if not Path(LATEST_CKPT).exists():
+            log.warning("export_weights: no %s to export; skipped", LATEST_CKPT)
+            return
+        export_weights(LATEST_CKPT, EXPORT_DIR)
 
     def _gathered_means(self, tensors: dict[str, torch.Tensor]) -> dict[str, float]:
         gathered = self.accelerator.gather_for_metrics(tensors)

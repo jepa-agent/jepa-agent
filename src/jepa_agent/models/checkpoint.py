@@ -42,6 +42,7 @@ class Checkpoint:
     proprio_dim: int
     optim_state_dicts: dict[str, dict[str, Any]] | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    jepa_agent_version: str | None = None
 
 
 def _component_state_dicts(model: JEPAWorldModel) -> dict[str, dict[str, torch.Tensor]]:
@@ -112,6 +113,7 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
         proprio_dim=payload["proprio_dim"],
         optim_state_dicts=payload.get("optim_state_dicts"),
         meta=payload.get("meta", {}),
+        jepa_agent_version=payload.get("jepa_agent_version"),
     )
 
 
@@ -138,8 +140,15 @@ def load_component_state(module: torch.nn.Module, state_dict: Mapping[str, Any])
 def load_jepa_wm(
     path: str | Path, device: str | torch.device = "cpu"
 ) -> tuple[JEPAWorldModel, Checkpoint]:
-    """Rebuild the model from the stored config and load every component strictly."""
-    ckpt = load_checkpoint(path)
+    """Rebuild the model from the stored config and load every component strictly.
+
+    ``path`` is a checkpoint file or an export directory (``model.safetensors`` +
+    ``config.json``, :mod:`jepa_agent.models.export`).
+    """
+    # imported here: export reads checkpoints, so the module-level import would cycle
+    from jepa_agent.models.export import is_export_dir, load_export
+
+    ckpt = load_export(path) if is_export_dir(path) else load_checkpoint(path)
     model = build_jepa_wm(ckpt.config, action_dim=ckpt.action_dim, proprio_dim=ckpt.proprio_dim)
     for name, state_dict in ckpt.state_dicts.items():
         module = getattr(model, name, None)

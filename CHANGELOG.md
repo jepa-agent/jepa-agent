@@ -8,6 +8,19 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Exported weights**: `export_weights(checkpoint, out_dir)`
+  (`jepa_agent/models/export.py`, also
+  `python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
+  finished run's model as `model.safetensors` + `config.json` — the model
+  config, `action_dim`/`proprio_dim`, and provenance (the checkpoint's
+  sha256, its epoch, and the git commit and dataset it recorded; checkpoints
+  now record both). The output is deterministic, and `load_jepa_wm` accepts an
+  export directory like a checkpoint file, building the same model.
+  `training.export_weights: true` makes the trainer write `export/` at the end
+  of a successful run (off by default; training checkpoints stay
+  `torch.save`, so exact resume is unchanged). `safetensors` is now an
+  explicit `train` dependency. Publishing to the Hub stays a separate,
+  explicit step.
 - **Collections from the Hub**: every dataset config's `data_path` also
   accepts `hf://<org>/<name>@<revision>`, resolved through
   `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it
