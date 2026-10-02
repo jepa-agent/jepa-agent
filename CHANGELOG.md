@@ -8,6 +8,25 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **`ja model`** (issue #84): publish and fetch exported models on the Hub.
+  `ja model export <checkpoint> <out_dir>` (the existing `export_weights`)
+  writes the export; `ja model push <out_dir> --name <name> --license <spdx>`
+  uploads `model.safetensors`, `config.json` and a card generated from it —
+  exactly those three files — to the model repo
+  `agentic-learning-ai-lab/jepa-agent-<name>` (private by default, like a
+  dataset push; the name follows `<env>-<encoder>-<arm>`, the license is
+  required and SPDX-validated, and an encoder built on DINOv2 gets the
+  DINOv2 Apache-2.0 credit in its card; a results table appears only when a
+  `ja bench table --format json` output is passed with `--results`).
+  `config.json` now records a `sha256` map of the export's own files, which
+  `push` verifies before uploading and `ja model fetch <name>[@<rev>]` after
+  downloading. `load_jepa_wm` accepts an `hf://<org>/<name>[@<rev>]` model
+  path, and a bench spec's `checkpoint.path` may be one: it is pinned to its
+  immutable commit at submit like a dataset, with the spec's `checkpoint.sha256`
+  naming `model.safetensors` and the manifest, the task's provenance and the
+  record carrying the model's repo and commit. Checkpoints now also record the
+  `env` they trained on, which the card states.
+
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
   (`benchmarks/v0.1/pointmaze-cem.yaml`, now pinned to its artifacts) names
   the entry point and config, dataset (one revision, which

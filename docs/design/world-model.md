@@ -218,15 +218,30 @@ of the model the checkpoint rebuilds, exactly what `load_jepa_wm` builds
 (legacy leftovers the load drops, such as a projector's unused norm stack, are
 not exported), tensors only, no optimizer or resume state — and
 `config.json`, holding the `model` config node, `action_dim`/`proprio_dim`,
-and provenance (the checkpoint's sha256, its epoch, frameskip, and the git
-commit and dataset it recorded). Export is deterministic: the same checkpoint
-gives identical bytes, and the trainer's end-of-run export
+and provenance (the checkpoint's sha256, its env, epoch, frameskip, and the git
+commit and dataset it recorded) plus a `sha256` map of the export's own files.
+Export is deterministic: the same checkpoint gives identical bytes, and the
+trainer's end-of-run export
 (`training.export_weights`, written to `export/` next to
 `checkpoints/model_latest.pt`, only at the end of a successful run — the final
 state is checkpointed first when the save cadence did not reach it) and the
 CLI produce the same files. `load_jepa_wm` accepts an export directory like a
 checkpoint file and builds the same model; an export is not resumable.
-Publishing to the Hub is a separate, explicit step (#84).
+
+Publishing is explicit, never automatic after training: `ja model export
+<checkpoint> <out_dir>`, then `ja model push <out_dir> --name <name>
+--license <spdx>` uploads exactly `model.safetensors`, `config.json` and a
+card generated from it to the model repo
+`agentic-learning-ai-lab/jepa-agent-<name>` (the name follows
+`<env>-<encoder>-<arm>`); `ja model fetch <name>[@<rev>]` downloads one back,
+verified against that `sha256` map. The license is required and
+SPDX-validated, the push is private by default, and a DINO encoder's card
+credits DINOv2 (Apache-2.0, Meta). A published model loads by reference —
+`load_jepa_wm("hf://<org>/<name>@<rev>")` resolves the model repo's snapshot —
+and a bench spec's `checkpoint.path` may be one: pinned to its immutable
+commit at submit like a dataset, the spec's sha256 naming
+`model.safetensors`, with the run's manifest and record carrying the repo
+and commit.
 
 ## Consumers
 

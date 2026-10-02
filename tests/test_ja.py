@@ -183,6 +183,62 @@ def test_bench_without_a_venv(cluster):
     assert "ja submit" in result.stderr and "uv sync" in result.stderr
 
 
+# -- model -------------------------------------------------------------------------
+
+
+def test_model_dispatches_export_through_the_export_cli_and_the_rest_through_hub(cluster):
+    """`model export` runs the export CLI (torch); `model push`/`model fetch`
+    run the Hub CLI's model group — all from the checkout venv, like `ja data`."""
+    checkout, _, _ = cluster
+    record = a_stub_venv(cluster, "model.log")
+    for args in (
+        ("export", "ckpt.pt", "out dir"),
+        ("push", "export", "--name", "m", "--license", "mit"),
+        ("fetch", "m@v1"),
+    ):
+        result = ja(cluster, "model", *args, ok=False)
+        assert result.returncode == 6  # exec: the module's status is ja's
+    lines = record.read_text().splitlines()
+    assert lines == [
+        str(checkout),
+        "-m",
+        "jepa_agent.models.export",
+        "ckpt.pt",
+        "out dir",
+        str(checkout),
+        "-m",
+        "jepa_agent.hub",
+        "model",
+        "push",
+        "export",
+        "--name",
+        "m",
+        "--license",
+        "mit",
+        str(checkout),
+        "-m",
+        "jepa_agent.hub",
+        "model",
+        "fetch",
+        "m@v1",
+    ]
+
+
+def test_model_without_a_venv(cluster):
+    checkout, _, _ = cluster
+    shutil.rmtree(checkout / ".venv")
+    result = ja(cluster, "model", "fetch", "m", ok=False)
+    assert result.returncode == 2
+    assert "ja submit" in result.stderr and "uv sync" in result.stderr
+
+
+def test_model_rejects_an_unknown_subcommand(cluster):
+    result = ja(cluster, "model", "frobnicate", ok=False)
+    assert result.returncode == 2
+    assert "usage: ja" in result.stderr
+    assert not result.stdout
+
+
 # -- doctor ------------------------------------------------------------------------
 
 
@@ -366,7 +422,7 @@ def test_doctor_off_cluster_still_checks_the_venv(cluster, breakage):
 def test_help(cluster, args):
     result = ja(cluster, *args)
     assert "usage: ja" in result.stdout
-    for subcommand in ("submit", "data", "doctor", "bench"):
+    for subcommand in ("submit", "data", "model", "doctor", "bench"):
         assert subcommand in result.stdout
     assert not result.stderr
 

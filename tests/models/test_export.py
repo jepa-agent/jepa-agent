@@ -1,4 +1,5 @@
 import json
+import shutil
 
 import pytest
 
@@ -9,7 +10,7 @@ from omegaconf import open_dict  # noqa: E402
 from safetensors.torch import load_file  # noqa: E402
 from training_helpers import smoke_train_cfg, stub_dino_hub  # noqa: E402
 
-from jepa_agent.hub import sha256_file  # noqa: E402
+from jepa_agent.hub import WEIGHTS_FILE, sha256_file  # noqa: E402
 from jepa_agent.models import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import load_jepa_wm, save_checkpoint  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
@@ -69,6 +70,8 @@ def test_config_json_fields(checkpoint, tmp_path):
     assert config["model"]["predictor"]["num_hist"] == 2  # the rebuildable model node
     assert "heads" in config["model"] and "decoder" in config["model"]["heads"]
     assert config["checkpoint"] == {"sha256": sha256_file(checkpoint), **META}
+    # the digests push_model verifies and fetch_model checks after download
+    assert config["sha256"] == {WEIGHTS_FILE: sha256_file(out / WEIGHTS_FILE)}
 
 
 def test_safetensors_are_the_model_state_dict(checkpoint, model, tmp_path):
@@ -167,6 +170,35 @@ def test_load_jepa_wm_from_export_dir_matches_the_checkpoint(checkpoint, tmp_pat
     ):
         assert torch.equal(a, b)
     assert torch.equal(from_export.decode(out_export.z), from_ckpt.decode(out_ckpt.z))
+
+
+def test_load_jepa_wm_resolves_an_hf_model_path(checkpoint, tmp_path, monkeypatch):
+    """An ``hf://`` model path resolves to its snapshot — the export directory —
+    and loads the same model the checkpoint does; datasets keep their own
+    meaning for ``hf://``, the caller picks the repo type."""
+    import huggingface_hub
+
+    out = export_weights(checkpoint, tmp_path / "export")
+    commit = "b" * 40
+    snap = tmp_path / "hub" / "models--org--jepa-agent-m" / "snapshots" / commit
+    snap.parent.mkdir(parents=True)
+    shutil.copytree(out, snap)
+    calls = []
+
+    def snapshot_download(repo_id, *, repo_type, revision):
+        calls.append((repo_id, repo_type, revision))
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    model, ckpt = load_jepa_wm(f"hf://org/jepa-agent-m@{commit}")
+    assert calls == [("org/jepa-agent-m", "model", commit)]
+    assert ckpt.meta == META  # provenance survives the Hub round trip
+    from_ckpt, _ = load_jepa_wm(checkpoint)
+    assert model.num_hist == from_ckpt.num_hist
+    for (name, tensor), (name_ref, tensor_ref) in zip(
+        model.state_dict().items(), from_ckpt.state_dict().items(), strict=True
+    ):
+        assert name == name_ref and torch.equal(tensor, tensor_ref)
 
 
 def test_cli_exports_a_checkpoint(checkpoint, tmp_path):

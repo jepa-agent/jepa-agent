@@ -1,4 +1,4 @@
-"""Collections on the Hugging Face Hub: resolving, fetching, publishing.
+"""Collections and exported models on the Hugging Face Hub.
 
 ``data_path`` in a dataset config is a local directory or a Hub reference,
 ``hf://<org>/<name>[@<revision>]``. :func:`resolve_data_path` turns either
@@ -12,7 +12,14 @@ A collection ``<name>`` is the dataset repo
 ``agentic-learning-ai-lab/jepa-agent-<name>`` (``--repo`` overrides).
 ``checksums.sha256`` travels with it: one ``sha256sum`` line per data file,
 written by ``push`` before upload and verified by ``fetch`` after download.
-The CLI is ``python -m jepa_agent.hub`` (``scripts/fetch_data.py`` wraps it).
+
+An exported model (``jepa_agent.models.export``: ``model.safetensors`` +
+``config.json``) publishes the same way, as the model repo
+``agentic-learning-ai-lab/jepa-agent-<name>``: :func:`push_model` uploads the
+two files and a card generated from ``config.json``, and :func:`fetch_model`
+downloads a snapshot and returns its directory. ``load_jepa_wm`` accepts the
+``hf://`` reference :func:`resolve_model_path` resolves for it. The CLI is
+``python -m jepa_agent.hub`` (``scripts/fetch_data.py`` wraps it).
 This module imports no torch, so it works from a core install.
 """
 
@@ -27,6 +34,7 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 log = logging.getLogger(__name__)
 
@@ -36,6 +44,10 @@ HF_PREFIX = "hf://"
 CHECKSUMS = "checksums.sha256"
 CARD = "README.md"  # the dataset card, edited on the Hub, so never checksummed
 FETCH_RECORD = ".jepa-agent-fetch.json"
+# the two files of an export directory (jepa_agent.models.export writes them);
+# hub.py owns the names so it can validate one without importing torch
+WEIGHTS_FILE = "model.safetensors"
+CONFIG_FILE = "config.json"
 _CHUNK = 1 << 20
 
 
@@ -66,18 +78,30 @@ def is_hub_path(path: str | Path) -> bool:
     return str(path).startswith(HF_PREFIX)
 
 
-def resolve_data_path(path: str | Path) -> Path:
-    """A local directory for ``path``: itself, or the Hub snapshot it names.
-    Loaders call this once on the root before joining split subdirectories."""
-    if not is_hub_path(path):
-        return Path(path)
-    ref = HubRef.parse(str(path))
+def _download_snapshot(ref: HubRef, repo_type: str) -> Path:
     from huggingface_hub import snapshot_download
 
-    local = Path(snapshot_download(ref.repo_id, repo_type="dataset", revision=ref.revision))
+    local = Path(snapshot_download(ref.repo_id, repo_type=repo_type, revision=ref.revision))
     # the cache lays snapshots out by commit hash, so the directory names the revision
     log.info("Resolved %s to %s (commit %s)", ref, local, local.name)
     return local
+
+
+def resolve_data_path(path: str | Path) -> Path:
+    """A local directory for ``path``: itself, or the dataset snapshot it names.
+    Loaders call this once on the root before joining split subdirectories."""
+    if not is_hub_path(path):
+        return Path(path)
+    return _download_snapshot(HubRef.parse(str(path)), "dataset")
+
+
+def resolve_model_path(path: str | Path) -> Path:
+    """A local directory for ``path``: itself, or the model snapshot it names.
+    The same ``hf://`` syntax as :func:`resolve_data_path`; the caller picks
+    the repo type, since the path alone does not say which it names."""
+    if not is_hub_path(path):
+        return Path(path)
+    return _download_snapshot(HubRef.parse(str(path)), "model")
 
 
 def pin_data_path(path: str | Path) -> str:
@@ -266,13 +290,18 @@ def repo_id(name: str, org: str = ORG) -> str:
     return f"{org}/{PREFIX}{name}"
 
 
-def commit_of(rid: str, revision: str | None) -> str:
+def commit_of(rid: str, revision: str | None, repo_type: str = "dataset") -> str:
     """The commit the revision names, as the Hub says. Raises when the Hub
     cannot be asked — offline, no access, a revision the repo does not have —
     so a caller that needs the commit can refuse."""
     from huggingface_hub import HfApi
 
-    return str(HfApi().dataset_info(rid, revision=revision).sha)
+    api = HfApi()
+    if repo_type == "dataset":
+        info: Any = api.dataset_info(rid, revision=revision)
+    else:
+        info = api.model_info(rid, revision=revision)
+    return str(info.sha)
 
 
 def fetch(
@@ -428,6 +457,225 @@ def push(
     return str(info.oid)
 
 
+# -- exported models ----------------------------------------------------------------
+
+
+def _export_problems(export_dir: Path) -> list[str]:
+    """Problems with an export directory against its own ``config.json``: an
+    empty list means both files are there and every sha256 ``config.json``
+    records matches its file. What this checks is what :func:`push_model`
+    uploads and :func:`fetch_model` verifies."""
+    root = Path(export_dir)
+    missing = [name for name in (WEIGHTS_FILE, CONFIG_FILE) if not (root / name).is_file()]
+    if missing:
+        return [f"missing: {name}" for name in missing]
+    try:
+        config = json.loads((root / CONFIG_FILE).read_text())
+    except (OSError, ValueError) as err:
+        return [f"unreadable {CONFIG_FILE}: {err}"]
+    if not isinstance(config, dict):
+        return [f"{CONFIG_FILE} is not a JSON object"]
+    digests = config.get("sha256")
+    if not isinstance(digests, dict) or WEIGHTS_FILE not in digests:
+        return [f"{CONFIG_FILE} records no sha256 for {WEIGHTS_FILE}"]
+    problems = []
+    for rel, digest in sorted(digests.items()):
+        path = root / rel
+        if not path.is_file():
+            problems.append(f"missing: {rel}")
+        elif sha256_file(path) != digest:
+            problems.append(f"altered: {rel}")
+    return problems
+
+
+def _model_ref(name_or_ref: str) -> tuple[str, str | None]:
+    """(repo id, revision) from a bare ``<name>[@<revision>]`` or a full
+    ``hf://`` model path."""
+    text = str(name_or_ref)
+    if is_hub_path(text):
+        ref = HubRef.parse(text)
+        return ref.repo_id, ref.revision
+    name, at, revision = text.partition("@")
+    _check_name(name)
+    if at and not revision:
+        raise ValueError(f"empty revision in {text!r}")
+    return repo_id(name), revision or None
+
+
+def _class_name(target: str) -> str:
+    return target.rsplit(".", 1)[-1]
+
+
+def _is_dino(model_cfg: dict) -> bool:
+    """The model config names a DINOv2 encoder — the plain or the projected
+    one — so the weights derive from DINOv2."""
+    encoder = model_cfg.get("encoder") or {}
+    return isinstance(encoder, dict) and _class_name(str(encoder.get("_target_", ""))).endswith(
+        "DinoV2Encoder"
+    )
+
+
+def _encoder_line(model_cfg: dict) -> str:
+    """What the model config says the encoder is: the encoder class, with the
+    projector class and the backbone ``name`` under it when the config
+    records them."""
+    encoder = model_cfg.get("encoder") or {}
+    if not isinstance(encoder, dict) or not encoder.get("_target_"):
+        return ""
+    names = [_class_name(str(encoder["_target_"]))]
+    projector = encoder.get("projector")
+    if isinstance(projector, dict) and projector.get("_target_"):
+        names.append(_class_name(str(projector["_target_"])))
+    if encoder.get("name"):
+        names.append(str(encoder["name"]))
+    head, *rest = names
+    return f"`{head}`" + (f" (`{'`, `'.join(rest)}`)" if rest else "")
+
+
+def _results_table(results: dict) -> str:
+    """A markdown table from a ``ja bench table --format json`` output: one
+    row per metric, mean ± sample SD over the seeds that recorded."""
+    metrics = results.get("metrics")
+    if not isinstance(metrics, dict) or not metrics:
+        raise ValueError("the results table records no metrics")
+    lines = ["| metric | mean ± sample SD |", "| --- | --- |"]
+    for metric, entry in metrics.items():
+        if not isinstance(entry, dict) or "mean" not in entry:
+            raise ValueError(f"the results entry for {metric!r} is not a bench table metric")
+        mean = entry["mean"]
+        if mean is None:  # a metric no run recorded: the empty cell, as bench renders it
+            cell = "—"
+        elif isinstance(mean, int | float) and not isinstance(mean, bool):
+            cell = f"{mean:.3f}"
+            if entry.get("sd") is not None:
+                cell += f" ± {entry['sd']:.3f}"
+            if entry.get("n") is not None:
+                cell += f" (n={entry['n']})"
+        else:
+            raise ValueError(f"the results mean for {metric!r} is not a number")
+        lines.append(f"| {metric} | {cell} |")
+    return "\n".join(lines)
+
+
+def model_card(
+    name: str, license_id: str, rid: str, config: dict, results: dict | None = None
+) -> str:
+    """The card the Hub shows for an exported model: front matter it indexes,
+    then what a reader needs. Every fact comes from the export's
+    ``config.json`` or from the push itself — a field the config does not
+    record is omitted, and a results table appears only when one is given,
+    never invented."""
+    _check_license(license_id)
+    front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
+    repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
+    model_cfg = config.get("model") or {}
+    prov = config.get("checkpoint") or {}
+    dataset = prov.get("dataset") or {}
+    body = [f"# {name}", "", f"A [jepa-agent]({repo_url}) JEPA world model."]
+    if prov.get("env"):
+        body.append(f"- Environment: `{prov['env']}`.")
+    if encoder := _encoder_line(model_cfg):
+        body.append(f"- Encoder: {encoder}.")
+    if dataset.get("repo"):
+        data = f"`{dataset['repo']}`"
+        if dataset.get("commit"):
+            data += f" at commit `{dataset['commit']}`"
+        body.append(f"- Training data: {data}.")
+    elif dataset.get("path"):
+        body.append(f"- Training data: `{dataset['path']}`.")
+    if prov.get("epoch") is not None:
+        body.append(f"- Checkpoint epoch: {prov['epoch']}.")
+    if prov.get("frameskip") is not None:
+        body.append(f"- Frameskip: {prov['frameskip']}.")
+    if prov.get("git_commit"):
+        body.append(f"- Trained at jepa-agent commit `{prov['git_commit']}`.")
+    if _is_dino(model_cfg):
+        body += ["", "The visual encoder derives from DINOv2 (Apache-2.0, Meta)."]
+    body += [
+        "",
+        f'Load it with `load_jepa_wm("hf://{rid}@<revision>")` '
+        "(`jepa_agent.models.checkpoint`): "
+        f"`{WEIGHTS_FILE}` holds the state dict, `{CONFIG_FILE}` the config that "
+        "rebuilds it.",
+    ]
+    if results is not None:
+        body += ["", "## Results", "", _results_table(results)]
+    return front + "\n".join(body) + "\n"
+
+
+def push_model(
+    export_dir: Path,
+    name: str,
+    license_id: str,
+    private: bool = True,
+    message: str | None = None,
+    results: dict | None = None,
+) -> str:
+    """Card and upload the export directory ``export_dir`` as the model
+    ``name``; returns the commit.
+
+    Exactly three files are uploaded — ``model.safetensors``, ``config.json``
+    and the generated card — and the directory must be a complete export whose
+    ``config.json`` sha256 records match the files. The card is regenerated on
+    every push, so it cannot drift from ``config.json``. A repo that already
+    exists keeps its visibility, so a public one is refused unless
+    ``private=False`` says that is intended."""
+    _check_name(name)  # what fetch will accept later
+    _check_license(license_id)  # before any upload, card or not
+    from huggingface_hub import HfApi
+    from huggingface_hub.errors import RepositoryNotFoundError
+
+    src = Path(export_dir)
+    problems = _export_problems(src)
+    if problems:
+        raise ValueError(f"{src} is not a complete export:\n  " + "\n  ".join(problems))
+    config = json.loads((src / CONFIG_FILE).read_text())
+    rid = repo_id(name)
+    api = HfApi()
+    try:
+        existing = api.model_info(rid)
+    except RepositoryNotFoundError:
+        existing = None
+    if existing is not None and private and getattr(existing, "private", None) is False:
+        raise RuntimeError(f"{rid} exists and is public; pass --public to upload to it")
+    (src / CARD).write_text(model_card(name, license_id, rid, config, results))
+    if existing is None:
+        api.create_repo(rid, repo_type="model", private=private)
+    remote = set() if existing is None else set(api.list_repo_files(rid, repo_type="model"))
+    keep = {WEIGHTS_FILE, CONFIG_FILE, CARD}
+    stale = sorted(f for f in remote if f not in keep and not f.startswith("."))
+    info = api.upload_folder(
+        folder_path=str(src),
+        repo_id=rid,
+        repo_type="model",
+        commit_message=message or f"{name}: upload",
+        allow_patterns=sorted(keep),
+        delete_patterns=stale or None,
+    )
+    log.info("Pushed %s to %s (%s)", src, rid, info.oid)
+    return str(info.oid)
+
+
+def fetch_model(name_or_ref: str, revision: str | None = None) -> Path:
+    """Download the model repo ``name_or_ref`` names into the Hub cache and
+    return its snapshot directory: a complete, digest-verified export.
+
+    The reference is a bare ``<name>``, ``<name>@<revision>`` or a full
+    ``hf://`` model path; ``revision`` says the one to read when the
+    reference pins none."""
+    rid, pinned = _model_ref(name_or_ref)
+    if revision is not None and pinned is not None and revision != pinned:
+        raise ValueError(f"{name_or_ref!r} pins revision {pinned!r}, not {revision!r}")
+    from huggingface_hub import snapshot_download
+
+    local = Path(snapshot_download(rid, repo_type="model", revision=revision or pinned))
+    problems = _export_problems(local)
+    if problems:
+        raise RuntimeError(f"{rid} failed verification:\n  " + "\n  ".join(problems))
+    log.info("Fetched %s to %s (commit %s)", rid, local, local.name)
+    return local
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="jepa_agent.hub", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -454,6 +702,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo", default=None)
     p.add_argument("--public", action="store_true", help="a public repo (default: private)")
     p.add_argument("--message", default=None)
+
+    p = sub.add_parser("model", help="publish and fetch exported models (jepa_agent.models.export)")
+    msub = p.add_subparsers(dest="model_command", required=True)
+    p = msub.add_parser("push", help="card and upload an export directory as a model repo")
+    p.add_argument("dir", type=Path)
+    p.add_argument("--name", required=True)
+    p.add_argument("--license", required=True, dest="license_id", help="SPDX id, e.g. mit")
+    p.add_argument("--public", action="store_true", help="a public repo (default: private)")
+    p.add_argument("--message", default=None)
+    p.add_argument(
+        "--results",
+        type=Path,
+        default=None,
+        help="a bench table --format json output, quoted in the card",
+    )
+    p = msub.add_parser("fetch", help="download a model repo into the Hub cache, verified")
+    p.add_argument("name", help="<name>[@<revision>] or an hf:// model path")
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -482,6 +747,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "push":
         print(push(args.dir, args.name, args.license_id, args.repo, not args.public, args.message))
+        return 0
+    if args.command == "model":
+        if args.model_command == "push":
+            results = None if args.results is None else json.loads(args.results.read_text())
+            print(
+                push_model(
+                    args.dir, args.name, args.license_id, not args.public, args.message, results
+                )
+            )
+        else:
+            print(fetch_model(args.name))
         return 0
     return 2
 

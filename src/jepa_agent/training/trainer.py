@@ -330,6 +330,8 @@ class Trainer:
             "frameskip": int(self.cfg.frameskip),
             "wandb_run_id": getattr(self.wandb_run, "id", None),
         }
+        if env_name := self.cfg.get("env", {}).get("name"):
+            meta["env"] = str(env_name)  # the environment the run trained on
         if self.git_commit:
             meta["git_commit"] = self.git_commit
         if self.dataset_prov:

@@ -5,9 +5,11 @@ the checkpoint rebuilds (the same keys ``JEPAWorldModel.state_dict()`` uses;
 what the load drops, e.g. a legacy projector's unused norm stack, is not
 exported), tensors only, no optimizer or resume state — and ``config.json``:
 the model config that rebuilds the world model, plus provenance from the
-checkpoint (its sha256, epoch, frameskip, git commit, and dataset).
-:func:`jepa_agent.models.checkpoint.load_jepa_wm` accepts such a directory
-like a checkpoint file.
+checkpoint (its sha256, env, epoch, frameskip, git commit, and dataset) and a
+``sha256`` map of the export's own files, which publishing to the Hub
+(:func:`jepa_agent.hub.push_model`) verifies. :func:`load_jepa_wm` accepts
+such a directory like a checkpoint file, directly or as an ``hf://`` model
+repo.
 
 Everything is read from the checkpoint itself, so :func:`export_weights` — the
 one function behind both the CLI below and the trainer's end-of-run export
@@ -25,21 +27,19 @@ from pathlib import Path
 from omegaconf import DictConfig, OmegaConf
 from torch import Tensor
 
-from jepa_agent.hub import sha256_file
+from jepa_agent.hub import CONFIG_FILE, WEIGHTS_FILE, sha256_file
 from jepa_agent.models.checkpoint import Checkpoint, load_checkpoint, rebuild_model
 
 log = logging.getLogger(__name__)
 
 EXPORT_FORMAT_VERSION = 1
-WEIGHTS_FILE = "model.safetensors"
-CONFIG_FILE = "config.json"
 
 #: safetensors header metadata, stable by construction; ``format`` names the
 #: file family for readers that never open ``config.json`` (e.g. jepa.cpp).
 METADATA = {"format": "jepa-agent"}
 
 #: checkpoint ``meta`` keys copied into ``config.json``'s provenance.
-PROVENANCE_KEYS = ("epoch", "frameskip", "git_commit", "dataset")
+PROVENANCE_KEYS = ("env", "epoch", "frameskip", "git_commit", "dataset")
 
 
 def _unflatten(tensors: dict[str, Tensor]) -> dict[str, dict[str, Tensor]]:
@@ -78,6 +78,9 @@ def export_weights(checkpoint_path: str | Path, out_dir: str | Path) -> Path:
         "model": OmegaConf.to_container(ckpt.config, resolve=True),
         "action_dim": ckpt.action_dim,
         "proprio_dim": ckpt.proprio_dim,
+        # what push_model uploads and fetch_model verifies: the digests of the
+        # files named here, written after the files themselves
+        "sha256": {WEIGHTS_FILE: sha256_file(out_dir / WEIGHTS_FILE)},
         "checkpoint": {
             "sha256": sha256_file(checkpoint_path),
             **{key: ckpt.meta[key] for key in PROVENANCE_KEYS if key in ckpt.meta},

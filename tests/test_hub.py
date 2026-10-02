@@ -1,4 +1,4 @@
-"""jepa_agent.hub: Hub references, local passthrough, checksums, and the CLI over a fake Hub."""
+"""jepa_agent.hub: Hub references, checksums, exported models, and the CLI over a fake Hub."""
 
 import json
 import shutil
@@ -10,8 +10,11 @@ import pytest
 
 from jepa_agent import hub
 from jepa_agent.hub import (
+    CARD,
     CHECKSUMS,
+    CONFIG_FILE,
     FETCH_RECORD,
+    WEIGHTS_FILE,
     HubRef,
     dataset_provenance,
     pin_data_path,
@@ -390,12 +393,13 @@ def test_fetch_refuses_a_repo_without_checksums_unless_allowed(tmp_path, fake_hu
 
 
 class _FakeApi:
-    """Records calls; ``existing`` is what dataset_info reports (None = not found)."""
+    """Records calls; ``existing`` is what dataset_info/model_info reports
+    (None = not found)."""
 
     existing: ClassVar[SimpleNamespace | None] = None
     calls: ClassVar[list] = []
 
-    def dataset_info(self, repo_id, *, revision=None):
+    def _info(self):
         from unittest.mock import MagicMock
 
         from huggingface_hub.errors import RepositoryNotFoundError
@@ -403,6 +407,12 @@ class _FakeApi:
         if self.existing is None:
             raise RepositoryNotFoundError("nope", response=MagicMock(status_code=404))
         return self.existing
+
+    def dataset_info(self, repo_id, *, revision=None):
+        return self._info()
+
+    def model_info(self, repo_id, *, revision=None):
+        return self._info()
 
     def create_repo(self, repo_id, *, repo_type, private):
         self.calls.append(("create", repo_id, repo_type, private))
@@ -507,6 +517,220 @@ def test_push_refuses_an_existing_public_repo_unless_public_is_intended(tmp_path
     assert [c[0] for c in fake_api.calls] == ["upload"]  # exists: no create
 
 
+# -- exported models ----------------------------------------------------------------
+
+
+DINO_MODEL = {
+    "encoder": {
+        "_target_": "jepa_agent.models.encoders.ProjectedDinoV2Encoder",
+        "name": "dinov2_vits14",
+        "projector": {"_target_": "jepa_agent.models.encoders.ChannelProjector"},
+    },
+    "predictor": {"num_hist": 2},
+}
+RESNET_MODEL = {
+    "encoder": {"_target_": "jepa_agent.models.encoders.ResNet18Encoder", "pretrained": True},
+    "predictor": {"num_hist": 2},
+}
+
+
+def an_export(root: Path, *, model: dict = DINO_MODEL) -> Path:
+    """A complete export directory: both files, config.json's sha256 matching."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / WEIGHTS_FILE).write_bytes(b"weights")
+    config = {
+        "format_version": 1,
+        "jepa_agent_version": "0.1.0",
+        "model": model,
+        "action_dim": 2,
+        "proprio_dim": 2,
+        "sha256": {WEIGHTS_FILE: hub.sha256_file(root / WEIGHTS_FILE)},
+        "checkpoint": {
+            "sha256": "0" * 64,
+            "env": "point_maze",
+            "epoch": 3,
+            "frameskip": 2,
+            "git_commit": "1" * 40,
+            "dataset": {"repo": "org/jepa-agent-point-maze", "commit": "2" * 40},
+        },
+    }
+    (root / CONFIG_FILE).write_text(json.dumps(config))
+    return root
+
+
+def test_push_model_uploads_exactly_three_files_to_a_private_model_repo(tmp_path, fake_api):
+    src = an_export(tmp_path / "export")
+    (src / "notes.txt").write_text("not part of the export")
+    (src / ".env").write_text("secret")
+    name = "pointmaze-dino_channel-base"
+    assert hub.push_model(src, name, "mit") == "abc123"
+    rid = "agentic-learning-ai-lab/jepa-agent-pointmaze-dino_channel-base"
+    assert fake_api.calls == [
+        ("create", rid, "model", True),  # private by default, like dataset push
+        ("upload", src, rid, "model", f"{name}: upload"),
+    ]
+    kw = fake_api.upload_kwargs
+    assert kw["allow_patterns"] == sorted([WEIGHTS_FILE, CONFIG_FILE, CARD])
+    assert kw["delete_patterns"] is None
+    assert (src / CARD).is_file()  # the card, generated from config.json
+
+
+def test_push_model_keeps_an_existing_repo_and_deletes_its_stale_files(tmp_path, fake_api):
+    src = an_export(tmp_path / "export")
+    fake_api.existing = SimpleNamespace(private=True, sha="s")
+    fake_api.remote_files = ["old.bin", ".gitattributes", CARD, WEIGHTS_FILE, CONFIG_FILE]
+    hub.push_model(src, "m", "mit")
+    assert [c[0] for c in fake_api.calls] == ["upload"]  # exists: no create
+    assert fake_api.upload_kwargs["delete_patterns"] == ["old.bin"]
+
+
+def test_push_model_refuses_an_existing_public_repo_unless_public_is_intended(tmp_path, fake_api):
+    src = an_export(tmp_path / "export")
+    fake_api.existing = SimpleNamespace(private=False, sha="s")
+    with pytest.raises(RuntimeError, match="public"):
+        hub.push_model(src, "m", "mit")
+    assert fake_api.calls == []
+    hub.push_model(src, "m", "mit", private=False)
+    assert [c[0] for c in fake_api.calls] == ["upload"]
+
+
+def test_push_model_refuses_an_incomplete_export(tmp_path, fake_api):
+    src = an_export(tmp_path / "export")
+    (src / WEIGHTS_FILE).unlink()
+    with pytest.raises(ValueError, match="not a complete export"):
+        hub.push_model(src, "m", "mit")
+    (src / WEIGHTS_FILE).write_bytes(b"weights")
+    (src / CONFIG_FILE).write_text("{\n")  # unreadable JSON is the same refusal
+    with pytest.raises(ValueError, match="not a complete export"):
+        hub.push_model(src, "m", "mit")
+    assert fake_api.calls == []
+
+
+def test_push_model_refuses_a_digest_config_json_does_not_record(tmp_path, fake_api):
+    src = an_export(tmp_path / "export")
+    (src / WEIGHTS_FILE).write_bytes(b"retrained")  # the list still names the original
+    with pytest.raises(ValueError, match=rf"altered: {WEIGHTS_FILE}"):
+        hub.push_model(src, "m", "mit")
+    config = json.loads((src / CONFIG_FILE).read_text())
+    del config["sha256"]  # an export from before the map existed
+    (src / CONFIG_FILE).write_text(json.dumps(config))
+    with pytest.raises(ValueError, match=f"records no sha256 for {WEIGHTS_FILE}"):
+        hub.push_model(src, "m", "mit")
+    assert fake_api.calls == []
+
+
+def test_push_model_refuses_a_bad_name_and_a_bad_license(tmp_path, fake_api):
+    src = an_export(tmp_path / "export")
+    for name in ("../escaped", "a/b", ".hidden", "", " x", "a\\b"):
+        with pytest.raises(ValueError, match="single path segment"):
+            hub.push_model(src, name, "mit")
+    with pytest.raises(ValueError, match="SPDX identifier"):
+        hub.push_model(src, "m", "MIT OR Apache-2.0")
+    with pytest.raises(ValueError, match="SPDX identifier"):
+        hub.push_model(src, "m", "mit\nprivate: true")
+    assert fake_api.calls == []
+
+
+def test_push_model_regenerates_the_card_from_config_json(tmp_path, fake_api):
+    """The card is derived, not curated: a re-push rewrites it, so it cannot
+    drift from the export (and --results reaches an already-pushed model)."""
+    src = an_export(tmp_path / "export")
+    (src / CARD).write_text("---\nlicense: mit\n---\nstale card\n")
+    hub.push_model(src, "m", "cc-by-4.0")
+    card = (src / CARD).read_text()
+    assert "stale" not in card and card.startswith("---\nlicense: cc-by-4.0\n")
+
+
+def test_the_model_card_states_what_the_config_records(tmp_path):
+    rid = "org/jepa-agent-pointmaze-dino_channel-base"
+    config = json.loads((an_export(tmp_path / "e") / CONFIG_FILE).read_text())
+    card = hub.model_card("pointmaze-dino_channel-base", "mit", rid, config)
+    assert card.startswith("---\nlicense: mit\n")  # the license, in front matter
+    assert "Environment: `point_maze`." in card
+    assert "Encoder: `ProjectedDinoV2Encoder` (`ChannelProjector`, `dinov2_vits14`)." in card
+    assert "Training data: `org/jepa-agent-point-maze` at commit `" + "2" * 40 in card
+    assert "Checkpoint epoch: 3." in card
+    assert "Frameskip: 2." in card
+    assert "Trained at jepa-agent commit `" + "1" * 40 in card
+    assert 'load_jepa_wm("hf://org/jepa-agent-pointmaze-dino_channel-base@<revision>")' in card
+    assert "## Results" not in card  # never invented
+
+
+def test_the_dinov2_line_appears_only_for_dino_encoders(tmp_path):
+    rid = "org/jepa-agent-m"
+    dino = json.loads((an_export(tmp_path / "d") / CONFIG_FILE).read_text())
+    assert "derives from DINOv2" in hub.model_card("m", "mit", rid, dino)
+    resnet = json.loads((an_export(tmp_path / "r", model=RESNET_MODEL) / CONFIG_FILE).read_text())
+    assert "derives from DINOv2" not in hub.model_card("m", "mit", rid, resnet)
+    # an export whose config names no encoder says nothing either way
+    assert "derives from DINOv2" not in hub.model_card("m", "mit", rid, {"model": {}})
+
+
+def test_a_results_table_appears_only_when_one_is_given(tmp_path):
+    config = json.loads((an_export(tmp_path / "e") / CONFIG_FILE).read_text())
+    table = {
+        "metrics": {
+            "final_eval/success_rate": {"mean": 0.42, "sd": 0.01, "n": 3},
+            "final_eval/mean_dist": {"mean": None, "sd": None, "n": 0},
+        }
+    }
+    card = hub.model_card("m", "mit", "org/jepa-agent-m", config, table)
+    assert "| final_eval/success_rate | 0.420 ± 0.010 (n=3) |" in card
+    assert "| final_eval/mean_dist | — |" in card  # a metric no run recorded
+    bad_tables: list[dict] = [{}, {"metrics": {}}, {"metrics": {"x": {}}}, {"metrics": "x"}]
+    for bad in bad_tables:
+        with pytest.raises(ValueError, match="results"):
+            hub.model_card("m", "mit", "org/jepa-agent-m", config, bad)
+
+
+@pytest.fixture
+def fake_model_hub(tmp_path, monkeypatch):
+    """A remote model repo: snapshot_download resolves any revision to its
+    snapshot, a complete export directory."""
+    import huggingface_hub
+
+    snap = tmp_path / "hub" / "models--org--jepa-agent-m" / "snapshots" / "c0ffee"
+    an_export(snap)
+    calls = []
+
+    def snapshot_download(repo_id, *, repo_type, revision):
+        calls.append((repo_id, repo_type, revision))
+        assert repo_type == "model"
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    return SimpleNamespace(snap=snap, calls=calls)
+
+
+def test_fetch_model_returns_the_verified_snapshot_dir(fake_model_hub):
+    assert hub.fetch_model("m") == fake_model_hub.snap
+    assert fake_model_hub.calls == [("agentic-learning-ai-lab/jepa-agent-m", "model", None)]
+
+
+def test_fetch_model_takes_a_revision_or_a_full_path(fake_model_hub):
+    hub.fetch_model("m@v1")
+    hub.fetch_model("hf://me/my-model", revision="dev")
+    assert fake_model_hub.calls == [
+        ("agentic-learning-ai-lab/jepa-agent-m", "model", "v1"),
+        ("me/my-model", "model", "dev"),
+    ]
+    with pytest.raises(ValueError, match="pins revision"):
+        hub.fetch_model("m@v1", revision="v2")
+
+
+def test_fetch_model_refuses_a_snapshot_that_fails_verification(fake_model_hub):
+    (fake_model_hub.snap / WEIGHTS_FILE).write_bytes(b"tampered")
+    with pytest.raises(RuntimeError, match=rf"altered: {WEIGHTS_FILE}"):
+        hub.fetch_model("m")
+
+
+def test_fetch_model_refuses_a_name_push_would_refuse(fake_model_hub):
+    for bad in ("../escaped", "a/b", "", "a\\b"):
+        with pytest.raises(ValueError, match="single path segment"):
+            hub.fetch_model(bad)
+    assert fake_model_hub.calls == []
+
+
 # -- CLI --------------------------------------------------------------------------
 
 
@@ -530,3 +754,41 @@ def test_cli_verify_and_checksum(tmp_path, capsys):
     (tmp_path / "f").write_bytes(b"y")
     assert hub.main(["verify", str(tmp_path)]) == 1
     assert "altered: f" in capsys.readouterr().out
+
+
+def test_cli_model_fetch_prints_the_snapshot_dir(fake_model_hub, capsys):
+    assert hub.main(["model", "fetch", "m@v1"]) == 0
+    assert capsys.readouterr().out.strip() == str(fake_model_hub.snap)
+
+
+def test_cli_model_push_uploads_with_a_results_table(tmp_path, fake_api, capsys):
+    src = an_export(tmp_path / "export")
+    results = tmp_path / "table.json"
+    results.write_text(json.dumps({"metrics": {"final_eval/success_rate": {"mean": 0.42, "n": 3}}}))
+    assert (
+        hub.main(
+            [
+                "model",
+                "push",
+                str(src),
+                "--name",
+                "m",
+                "--license",
+                "mit",
+                "--results",
+                str(results),
+            ]
+        )
+        == 0
+    )
+    assert fake_api.calls[0] == ("create", "agentic-learning-ai-lab/jepa-agent-m", "model", True)
+    assert "| final_eval/success_rate | 0.420 (n=3) |" in (src / CARD).read_text()
+
+
+def test_cli_model_push_requires_a_name_and_a_license(tmp_path):
+    src = an_export(tmp_path / "export")
+    for argv in (["model", "push", str(src)], ["model", "push", str(src), "--name", "m"]):
+        with pytest.raises(SystemExit):
+            hub.main(argv)
+    with pytest.raises(SystemExit):
+        hub.main(["model"])  # a subcommand is required too

@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from jepa_agent import bench
-from jepa_agent.hub import sha256_file
+from jepa_agent.hub import WEIGHTS_FILE, sha256_file
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -955,8 +955,8 @@ def test_run_records_a_failed_submission_in_the_manifest(cluster, tmp_path):
 
 
 def a_hub(monkeypatch, sha: str = "b" * 40, error: Exception | None = None) -> list[tuple]:
-    """The Hub as ``run_suite`` asks it: ``dataset_info`` answers one commit, or
-    one error, and records what it was asked."""
+    """The Hub as ``run_suite`` asks it: ``dataset_info`` and ``model_info``
+    answer one commit, or one error, and record what they were asked."""
     import huggingface_hub
 
     calls = []
@@ -967,6 +967,9 @@ def a_hub(monkeypatch, sha: str = "b" * 40, error: Exception | None = None) -> l
             if error is not None:
                 raise error
             return SimpleNamespace(sha=sha)
+
+        def model_info(self, repo_id, *, revision=None):
+            return self.dataset_info(repo_id, revision=revision)
 
     monkeypatch.setattr(huggingface_hub, "HfApi", Api)
     return calls
@@ -1074,6 +1077,143 @@ def test_run_refuses_when_the_revision_does_not_resolve(
         run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
     assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
     assert not (tmp_path / "bench").exists()  # and nothing was created
+
+
+# -- an hf:// checkpoint --------------------------------------------------------------
+
+
+MODEL_REPO = "org/jepa-agent-pointmaze-dino-base"
+
+
+def a_model_snapshot(monkeypatch, tmp_path, commit: str = "b" * 40) -> Path:
+    """A model repo's snapshot, as the tasks see it: the ``model.safetensors``
+    a spec can pin, which snapshot_download resolves every pinned revision
+    to. Bench reads nothing else out of it."""
+    import huggingface_hub
+
+    snap = tmp_path / "hub" / "models--org--jepa-agent-pointmaze-dino-base" / "snapshots" / commit
+    snap.mkdir(parents=True)
+    (snap / WEIGHTS_FILE).write_bytes(b"weights")
+
+    def snapshot_download(repo_id, *, repo_type, revision):
+        assert repo_type == "model"
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    return snap
+
+
+def an_hf_checkpoint(snap: Path) -> dict:
+    """The checkpoint section of a spec pinning the snapshot's weights."""
+    return {"path": f"hf://{MODEL_REPO}", "sha256": sha256_file(snap / WEIGHTS_FILE)}
+
+
+def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
+    cluster, tmp_path, monkeypatch
+):
+    """What a run loads is fixed at submit: an ``hf://`` checkpoint names a model
+    repo, whose revision is resolved once — to its immutable commit, never a
+    movable tag — whose snapshot's ``model.safetensors`` (the file the spec's
+    sha256 names) is digest-checked against that pin, and whose repo and commit
+    every task's command line pins and the manifest, provenance and record
+    carry."""
+    checkout, _, _ = cluster
+    calls = a_hub(monkeypatch, "b" * 40)
+    snap = a_model_snapshot(monkeypatch, tmp_path)
+    spec = write_spec(checkout, checkpoint=an_hf_checkpoint(snap))
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == [(MODEL_REPO, None)]  # the model revision, resolved once
+    root = manifest_path.parent
+    pinned = f"hf://{MODEL_REPO}@{'b' * 40}"
+    for line in (root / "commands.txt").read_text().splitlines():
+        assert f"ckpt_path='{pinned}'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["model"] == {
+        "repo": MODEL_REPO,
+        "commit": "b" * 40,
+    }
+
+    # the task chain runs in this process, against the mocked Hub
+    run_dir = root / "seed100"
+    bench.begin(run_dir)
+    a_run(run_dir, seed=100, final={"success_rate": 0.42})
+    bench.end(run_dir)
+    bench.write_record(run_dir)
+    record = json.loads((run_dir / "record.json").read_text())
+    assert record["provenance"]["model"] == {"repo": MODEL_REPO, "commit": "b" * 40}
+    assert record["provenance"]["checkpoint_sha256"] == sha256_file(snap / WEIGHTS_FILE)
+
+
+def test_run_refuses_an_hf_checkpoint_that_fails_its_pin(cluster, tmp_path, monkeypatch):
+    """The model's ``model.safetensors`` is digest-checked before anything is
+    submitted or created, like a local checkpoint file."""
+    checkout, env, _ = cluster
+    a_hub(monkeypatch, "b" * 40)
+    a_model_snapshot(monkeypatch, tmp_path)
+    spec = write_spec(checkout, checkpoint={"path": f"hf://{MODEL_REPO}", "sha256": "0" * 64})
+    with pytest.raises(bench.BenchError, match=f"{WEIGHTS_FILE} sha256"):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert not Path(env["SBATCH_LOG"]).exists()
+    assert not (tmp_path / "bench").exists()
+
+
+@pytest.mark.parametrize(
+    ("error", "fragment"),
+    [
+        (OSError("offline"), "cannot resolve the model revision"),
+        (None, "not a commit id"),  # the Hub answers with a file digest
+    ],
+)
+def test_run_refuses_when_the_model_revision_does_not_resolve(
+    cluster, tmp_path, monkeypatch, error, fragment
+):
+    checkout, env, _ = cluster
+    calls = a_hub(monkeypatch, sha="a" * 64, error=error)
+    spec = write_spec(checkout, checkpoint={"path": f"hf://{MODEL_REPO}", "sha256": "0" * 64})
+    with pytest.raises(bench.BenchError, match=fragment):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == [(MODEL_REPO, None)]
+    assert not Path(env["SBATCH_LOG"]).exists()
+
+
+def test_begin_re_verifies_the_pinned_model_where_the_task_runs(cluster, tmp_path, monkeypatch):
+    """A queue can outlive a pinned model's cache: begin re-resolves the commit
+    the manifest pinned and re-checks the digest, so a corrupt snapshot fails
+    the task before its entry starts — and a manifest that names no model
+    cannot be run against an ``hf://`` spec."""
+    checkout, _, _ = cluster
+    a_hub(monkeypatch, "b" * 40)
+    snap = a_model_snapshot(monkeypatch, tmp_path)
+    spec = write_spec(checkout, checkpoint=an_hf_checkpoint(snap))
+    root = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench").parent
+    (snap / WEIGHTS_FILE).write_bytes(b"tampered in the cache")
+    with pytest.raises(bench.BenchError, match=f"{WEIGHTS_FILE} sha256"):
+        bench.begin(root / "seed100")
+    assert not (root / "seed100" / "provenance.json").exists()
+
+    (snap / WEIGHTS_FILE).write_bytes(b"weights")
+    manifest = json.loads((root / "manifest.json").read_text())
+    del manifest["model"]
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(bench.BenchError, match="records no model"):
+        bench.begin(root / "seed100")
+
+
+def test_a_local_checkpoint_records_no_model(cluster, tmp_path):
+    """A local checkpoint carries no repo: the manifest and the record say so,
+    rather than naming something they cannot know."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    assert json.loads((root / "manifest.json").read_text())["model"] is None
+    run_dir = root / "seed100"
+    run_cli("begin", "--run", str(run_dir), cwd=checkout, env=record_env())
+    a_run(run_dir, seed=100, final={"success_rate": 0.42})
+    run_cli("end", "--run", str(run_dir), cwd=checkout, env=record_env())
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env())
+    assert json.loads((run_dir / "record.json").read_text())["provenance"]["model"] is None
 
 
 # -- a task: begin and end ----------------------------------------------------------

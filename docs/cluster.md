@@ -40,7 +40,9 @@ use `bin/ja`. `scripts/slurm/submit` keeps working directly.
 
 `bin/ja doctor` checks the setup (env.sh, the image, the venv, `$HOME` paths)
 before you submit. `bin/ja data fetch <name>` downloads a published collection
-into `$DATASET_DIR` (also `scripts/fetch_data.py`).
+into `$DATASET_DIR` (also `scripts/fetch_data.py`); `bin/ja model push <export_dir>
+--name <name> --license <spdx>` publishes an exported model and `bin/ja model
+fetch <name>` fetches one (docs/design/world-model.md).
 
 Slurm options go before `--` and the command after it. `submit`'s own options
 are `--sweep`, `--commands FILE`, `--max-parallel N` and `--dry-run`.
