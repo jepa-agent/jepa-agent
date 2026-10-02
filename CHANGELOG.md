@@ -139,6 +139,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   (random `split_ratio` or named `episode_split`). Dataset configs
   `configs/dataset/metaworld_<slug>.yaml` (×50); `tests/data/test_metaworld_dataset.py`
   is sim-free (synthetic collection).
+- **Reduced-precision planner rollouts** (opt-in, `planners/base.py`): `CEMPlanner`
+  and `GDPlanner` take `precision`: `fp32` (default), `bf16` (autocast over the
+  rollout) or `bf16-full` (casts the world model's weights in place, and the
+  planner's inputs with them). The objective, the top-k ranking and GD's action
+  tensor stay fp32; off CUDA both modes warn and run fp32. Write-ups:
+  `projects/planning_optimization/reduced_precision.md`, `full_cast_precision.md`.
 
 ### Changed
 
