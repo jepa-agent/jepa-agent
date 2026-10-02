@@ -121,8 +121,8 @@ def dataset_provenance(
             record = json.loads(record_path.read_text())
             if not isinstance(record, dict):
                 raise ValueError("not a JSON object")
-        except ValueError as err:
-            log.warning("Malformed %s in %s (%s); treated as absent", FETCH_RECORD, text, err)
+        except (OSError, ValueError) as err:
+            log.warning("Unreadable %s in %s (%s); treated as absent", FETCH_RECORD, text, err)
             record = {}
         for key in ("repo", "revision", "commit"):
             if record.get(key):
