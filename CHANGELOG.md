@@ -389,6 +389,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Fixed
 
+- PR message checks now inspect the template's top-level boxes, ignore task
+  examples nested inside those boxes, and accept trailing spaces on Summary.
+  The draft command preserves literal filenames with spaces or leading dashes,
+  warns for both YAML extensions, and reports input errors without tracebacks.
+
 - `plan_mpc planner=cem` (and `plan_gd`/`plan_cem` under the opposite swap)
   now builds the sub-planner with its own settings: the
   temporal-straightening plan configs re-pinned planner keys in `_self_`, so
