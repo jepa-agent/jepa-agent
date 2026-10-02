@@ -82,15 +82,18 @@ def test_passthrough_and_override(cluster):
     assert (checkout / "logs").is_dir()
 
 
+@pytest.mark.parametrize(
+    ("throttle", "array"),
+    [([], "--array=0-3"), (["--max-parallel", "3"], "--array=0-3%3")],
+)
 @pytest.mark.parametrize("dry", [False, True])
-def test_sweep(cluster, dry):
+def test_sweep(cluster, dry, throttle, array):
     checkout, _, _ = cluster
     result, calls = submit(
         cluster,
         *(["--dry-run"] if dry else []),
         "--sweep",
-        "--max-parallel",
-        "3",
+        *throttle,
         "--",
         "python",
         "train.py",
@@ -125,7 +128,7 @@ def test_sweep(cluster, dry):
     if dry:
         assert not calls
     else:
-        assert "--array=0-3%3" in calls[0]
+        assert array in calls[0]
         assert "--output=outputs/slurm/%x-%A_%a.out" in calls[0]
 
 
@@ -159,6 +162,16 @@ def test_max_parallel_must_be_positive(cluster, value):
     commands.write_text("python one.py\n")
     result, calls = submit(cluster, "--max-parallel", value, "--commands", str(commands), ok=False)
     assert "--max-parallel must be positive" in result.stderr
+    assert not calls
+
+
+def test_max_parallel_needs_a_value(cluster):
+    """A bare --max-parallel, with nothing after it, is refused."""
+    checkout, _, _ = cluster
+    commands = checkout / "input.txt"
+    commands.write_text("python one.py\n")
+    result, calls = submit(cluster, "--commands", str(commands), "--max-parallel", ok=False)
+    assert "--max-parallel needs a value" in result.stderr
     assert not calls
 
 

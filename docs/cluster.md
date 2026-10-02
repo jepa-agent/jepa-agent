@@ -95,7 +95,8 @@ digest the manifest records, writes the full
 `manifest.json` before submitting — a task the scheduler starts the moment the
 array exists needs it, and the job ids are filled in once submit answers — and
 submits one array, a task per seed, each in its own run directory under
-`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`. Each task stamps an
+`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`; `--max-parallel N` caps
+that array's concurrency and is recorded in the manifest. Each task stamps an
 execution provenance file before its entry starts (the verified digests,
 `uv.lock`, the image the job runs, the commit — best-effort — and the start
 time) and, right after the entry returns, the end time and the dataset the
