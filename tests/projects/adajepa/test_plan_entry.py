@@ -1,4 +1,4 @@
-"""End-to-end planning entry point on the real PushT env with a smoke model.
+"""End-to-end planning entry point on the real PushT env with a small model.
 
 Slow tier: exercises checkpoint save/load -> env construction (Async vector) ->
 goal preparation -> the agent loop (open-loop GD) -> final evaluation with
@@ -41,10 +41,19 @@ def import_plan_entry():
 
 
 def make_smoke_checkpoint(path):
+    # a real composed model: the export the plan entry also runs from loads
+    # through the package-boundary check, so every target is a class inside
+    # jepa_agent — a 1-token from-scratch encoder under the transposed-conv
+    # decoder, sized to the env's 32px frames
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
         cfg = compose(
             config_name="train",
             overrides=[
+                "model/encoder=small_resnet_gem",
+                "model.encoder.dim=16",
+                "model/head@model.heads.decoder=transposed_conv",
+                "model.heads.decoder.observation_shape=[3,32,32]",
+                "model.heads.decoder.depth=8",
                 "model.image_size=32",
                 "model.predictor.num_hist=2",
                 "model.predictor.num_pred=1",
@@ -55,9 +64,6 @@ def make_smoke_checkpoint(path):
                 "model.predictor.mlp_dim=16",
             ],
         )
-    with open_dict(cfg):
-        cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
-        cfg.model.heads.decoder = {"_target_": "training_helpers.SmokeDecoder"}
     # PushT without velocity: proprio is the 2-D agent position, actions are 2-D
     model = build_jepa_wm(cfg.model, action_dim=4, proprio_dim=2)  # frameskip 2 -> 4
     save_checkpoint(

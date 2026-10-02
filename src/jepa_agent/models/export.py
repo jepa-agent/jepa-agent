@@ -27,7 +27,13 @@ from pathlib import Path
 from omegaconf import DictConfig, OmegaConf
 from torch import Tensor
 
-from jepa_agent.hub import CONFIG_FILE, EXPORT_FORMAT_VERSION, WEIGHTS_FILE, sha256_file
+from jepa_agent.hub import (
+    CONFIG_FILE,
+    EXPORT_FORMAT_VERSION,
+    WEIGHTS_FILE,
+    check_model_config,
+    sha256_file,
+)
 from jepa_agent.models.checkpoint import Checkpoint, load_checkpoint, rebuild_model
 
 log = logging.getLogger(__name__)
@@ -96,7 +102,19 @@ def is_export_dir(path: str | Path) -> bool:
 
 
 def load_export(path: str | Path) -> Checkpoint:
-    """The export directory's model as a :class:`Checkpoint` (no optimizer state)."""
+    """The export directory's model as a :class:`Checkpoint` (no optimizer state).
+
+    The model node is validated before anything is built from it
+    (:func:`jepa_agent.hub.check_model_config`): an export's ``config.json``
+    is published data the repo's writer can change — the sha256 map it records
+    covers the weights, not the config — and what that config names is
+    instantiated, so only classes inside the ``jepa_agent.`` package and
+    strings without hydra interpolations load. A ``.pt`` training checkpoint
+    loads without this check: it is a file only our trainer writes, whose
+    config records what it built. The fields beside the model node
+    (provenance, the package version, the dims) are read as data below and
+    never instantiated.
+    """
     from safetensors.torch import load_file
 
     path = Path(path)
@@ -106,6 +124,9 @@ def load_export(path: str | Path) -> Checkpoint:
         raise ValueError(
             f"Unsupported export format_version={version!r} (expected {EXPORT_FORMAT_VERSION})"
         )
+    check_model_config(config["model"])
+    # built from the plain JSON the check just accepted, so the config carries
+    # no interpolation left to resolve when the builder reads it
     model_cfg = OmegaConf.create(config["model"])
     assert isinstance(model_cfg, DictConfig)
     provenance = config["checkpoint"]

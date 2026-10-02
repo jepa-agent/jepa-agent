@@ -21,7 +21,11 @@ uploads it with a card generated from the ``config.json`` it rebuilds out of
 an allowlist of validated fields — three files, none of them able to name a
 local path or carry a credential; :func:`fetch_model` downloads a snapshot
 and verifies it, and ``load_jepa_wm`` resolves an ``hf://`` reference
-through :func:`resolve_model_path` under the same check. The CLI is
+through :func:`resolve_model_path` under the same check. What a model config
+may build is checked the same way on both sides (:func:`check_model_config`,
+one helper for push and load alike): every ``_target_`` inside the
+``jepa_agent.`` package, no hydra interpolation, so a ``config.json`` changed
+on the Hub cannot name code to run. The CLI is
 ``python -m jepa_agent.hub`` (``scripts/fetch_data.py`` wraps it).
 This module imports no torch, so it works from a core install.
 """
@@ -689,11 +693,25 @@ def _check_version(value: Any, what: str) -> None:
         raise ValueError(f"{what} must be a PEP 440 version, got {value!r}")
 
 
+#: the one package a hydra target may name a class from: the config is what the
+#: loader instantiates, so this is the whole of what it can build
+_PACKAGE = "jepa_agent."
+
+
 def _check_class_path(target: Any, what: str) -> None:
-    """A hydra ``_target_``: a dotted path of Python identifiers, so the
-    class name the card quotes from it names a class."""
-    if not isinstance(target, str) or not all(part.isidentifier() for part in target.split(".")):
-        raise ValueError(f"{what} must be a dotted Python class path, got {target!r}")
+    """A hydra ``_target_``: a dotted path of Python identifiers inside the
+    ``jepa_agent.`` package — the class name the card quotes from it names a
+    class, and the only code a loaded config can build is the package's own,
+    never ``os.system`` or anything else importable."""
+    if (
+        not isinstance(target, str)
+        or not target.startswith(_PACKAGE)
+        or not all(part.isidentifier() for part in target.split("."))
+    ):
+        raise ValueError(
+            f"{what} must be a dotted Python class path inside the jepa_agent "
+            f"package, got {target!r}"
+        )
 
 
 def _check_identifier(value: Any, what: str) -> None:
@@ -753,11 +771,13 @@ def _published_dataset(dataset: Any) -> dict[str, Any] | None:
 
 def _check_model_node(node: Any, where: str) -> None:
     """The architecture node is published as it stands — ``build_jepa_wm``
-    needs its shape — so every key and string in it must be a token: a hydra
-    target, a backbone name, a mode. A local path or Markdown structure in
-    any of them refuses the push (the card quotes the encoder's class and
-    backbone name), and a ``_target_`` must be a dotted class path, so the
-    class name the card quotes from it is one."""
+    needs its shape — and instantiated as it stands on load, so every key and
+    string in it must be a token: a hydra target, a backbone name, a mode. A
+    local path or Markdown structure in any of them refuses the push (the
+    card quotes the encoder's class and backbone name), a ``_target_`` must
+    be a class path inside the package, and no string may carry a hydra
+    interpolation or resolver (``${...}``), which a loaded config would
+    resolve against the loader's own environment."""
     if isinstance(node, dict):
         for key, value in node.items():
             _check_token(key, f"the key {key!r} of {where}")
@@ -768,9 +788,26 @@ def _check_model_node(node: Any, where: str) -> None:
         for i, value in enumerate(node):
             _check_model_node(value, f"{where}[{i}]")
     elif isinstance(node, str):
+        if "${" in node:  # an interpolation would resolve on read, not on write
+            raise ValueError(f"{where} carries a hydra interpolation or resolver: {node!r}")
         _check_token(node, f"the value of {where}")
     elif node is not None and not isinstance(node, int | float | bool):
         raise ValueError(f"{where} in the model config is not config data: {node!r}")
+
+
+def check_model_config(model: Any) -> None:
+    """The ``model`` node of an export's ``config.json``, validated before
+    anything is built from it. One check for both sides of the Hub: the node
+    is what ``build_jepa_wm`` instantiates on load and what
+    :func:`_published_config` publishes on push, so what is published is what
+    loads. Every ``_target_`` must name a class inside the ``jepa_agent.``
+    package — never ``os.system``, ``builtins.eval``, ``subprocess.run`` or
+    any other importable callable — and no string may carry a hydra
+    interpolation or resolver, so a config changed after its weights were
+    recorded cannot name code to run or read the loader's environment."""
+    if not isinstance(model, dict):
+        raise ValueError(f"the model config is not a mapping: {model!r}")
+    _check_model_node(model, "model")
 
 
 def _published_config(config: Any) -> dict[str, Any]:
@@ -799,7 +836,7 @@ def _published_config(config: Any) -> dict[str, Any]:
         # the backbone id the card quotes beside the encoder class, checked
         # before the walk so the refusal names the field, not just the value
         _check_identifier(encoder["name"], "the encoder's backbone name")
-    _check_model_node(model, "model")
+    check_model_config(model)
     dims: dict[str, int] = {}
     for key in ("action_dim", "proprio_dim"):
         value = config.get(key)

@@ -34,7 +34,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   path-looking words backs the validation up. The fields are also validated
   by what they hold — the recorded version must parse as a PEP 440 version,
   an encoder's backbone name must be a Python identifier (like
-  `dinov2_vits14`), a hydra `_target_` a dotted class path, and a results
+  `dinov2_vits14`), a hydra `_target_` a dotted class path inside the
+  `jepa_agent` package, and a results
   table's metric names `final_eval/<name>` only, quoted in the card as
   inline code — and that final scan also refuses credential shapes
   (Hugging Face, OpenAI-style, GitHub and AWS tokens, PEM key blocks, and
@@ -45,7 +46,14 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `ja model fetch <name>[@<rev>]` — and `load_jepa_wm` on an
   `hf://<org>/<name>[@<rev>]` model path — after resolving; a local export
   directory is checked too when its config records the map (an export from
-  before the map existed loads without one). A
+  before the map existed loads without one). What a config may build is
+  checked the same way on both sides: before anything is built from an
+  export, the model node is validated (`hub.check_model_config`, the one
+  check push and load share) — every `_target_` must be a class inside the
+  `jepa_agent` package and no string may carry a hydra interpolation or
+  resolver (`${...}`) — because the sha256 map covers the weights, not the
+  config, and what the config names is instantiated; a `.pt` checkpoint is
+  a file only our trainer writes and loads without the check. A
   `ja bench table --format json` output passed with `--results` is quoted
   in the card only after its checkpoint identity names these weights. A
   bench spec's `checkpoint.path` may be such an `hf://` path: it is pinned

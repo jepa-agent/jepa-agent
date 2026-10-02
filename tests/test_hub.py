@@ -786,6 +786,12 @@ def test_push_model_refuses_values_that_cannot_be_published(tmp_path, fake_api):
         ),
         match="class path",
     )
+    # the same rule the load applies: a target outside the package is code the
+    # loader would run, so the push refuses it first
+    refuse(
+        lambda config: config["model"]["encoder"].update(_target_="os.system"),
+        match="jepa_agent package",
+    )
     refuse(
         lambda config: config["model"]["predictor"].update(mode="/tmp/point_maze"),
         match="model.predictor.mode",

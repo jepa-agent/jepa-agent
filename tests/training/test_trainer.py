@@ -18,6 +18,11 @@ from jepa_agent.training import Trainer  # noqa: E402
 from jepa_agent.training.trainer import _git_commit  # noqa: E402
 
 SMOKE_OVERRIDES = [
+    # a real composed model: the export a run writes must load, and load only
+    # builds classes inside the jepa_agent package, so the encoder is the
+    # from-scratch resnet_spatial — no torch.hub, no pretrained download
+    "model/encoder=resnet_spatial",
+    "model.encoder.dim=8",
     "model.image_size=32",
     "model.predictor.num_hist=2",
     "model.predictor.num_pred=1",
@@ -41,8 +46,9 @@ def make_cfg(extra_overrides=(), decoder=False):
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
         cfg = compose(config_name="train", overrides=overrides)
     with open_dict(cfg):
-        cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
         if decoder:
+            # the decoder stays the 32px stub (the real one reconstructs 224px
+            # frames); decoder runs load from checkpoints, never from exports
             trainable = bool(cfg.model.heads.decoder.get("trainable", True))
             cfg.model.heads.decoder = {
                 "_target_": "training_helpers.SmokeDecoder",

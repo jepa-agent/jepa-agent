@@ -228,7 +228,13 @@ state is checkpointed first when the save cadence did not reach it) and the
 CLI produce the same files. `load_jepa_wm` accepts an export directory like a
 checkpoint file and builds the same model, checking it against that `sha256`
 map when `config.json` records one (an export from before the map existed
-loads without one); an export is not resumable.
+loads without one) and validating the model node before anything is built:
+the map covers the weights, not the config — which the repo's writer can
+change — and what the config names is instantiated, so every `_target_`
+must be a class inside the `jepa_agent` package and no string a hydra
+interpolation or resolver. That is the same check (`hub.check_model_config`)
+the push applies, so what is published is what loads; a `.pt` checkpoint, a
+file only our trainer writes, loads without it. An export is not resumable.
 
 Publishing is explicit, never automatic after training: `ja model export
 <checkpoint> <out_dir>`, then `ja model push <out_dir> --name <name>

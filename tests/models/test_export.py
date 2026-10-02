@@ -7,6 +7,7 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("safetensors")
 
+from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 from safetensors.torch import load_file, save_file  # noqa: E402
 from training_helpers import smoke_train_cfg, stub_dino_hub  # noqa: E402
@@ -25,10 +26,36 @@ META = {
     "dataset": {"path": "data/point_maze", "repo": "org/jepa-agent-point-maze", "revision": "v1"},
 }
 
+# dims small enough to build and forward a model per test, shared by the
+# composed configs below
+TINY = [
+    "model.predictor.num_hist=2",
+    "model.predictor.num_pred=1",
+    "model.predictor.depth=1",
+    "model.predictor.heads=2",
+    "model.predictor.mlp_dim=32",
+    "model.action_emb_dim=4",
+    "model.proprio_emb_dim=3",
+]
+# the composed model these tests run on: a real config — every ``_target_``
+# inside jepa_agent, a from-scratch encoder (no torch.hub, no pretrained
+# download) at small dims, so its exports are what a real run would write
+MODEL_OVERRIDES = [
+    "+model=jepa_wm",
+    "model/encoder=resnet_spatial",
+    "model.encoder.dim=8",
+    "model.image_size=224",  # the VQVAE decoder reconstructs 224px frames
+    *TINY,
+    "model.heads.decoder.channel=32",
+    "model.heads.decoder.n_res_block=1",
+    "model.heads.decoder.n_res_channel=8",
+]
+
 
 @pytest.fixture(scope="module")
 def cfg():
-    return smoke_train_cfg()
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        return compose(config_name="config", overrides=MODEL_OVERRIDES)
 
 
 @pytest.fixture(scope="module")
@@ -145,7 +172,7 @@ def test_export_drops_a_legacy_projectors_unused_norm_stack(tmp_path, monkeypatc
     assert all(torch.equal(tensors[key], reference[key]) for key in reference)
 
 
-def test_load_jepa_wm_from_export_dir_matches_the_checkpoint(checkpoint, tmp_path):
+def test_load_jepa_wm_from_export_dir_matches_the_checkpoint(cfg, checkpoint, tmp_path):
     out = export_weights(checkpoint, tmp_path / "export")
     from_export, export_ckpt = load_jepa_wm(out)
     from_ckpt, _ = load_jepa_wm(checkpoint)
@@ -155,8 +182,9 @@ def test_load_jepa_wm_from_export_dir_matches_the_checkpoint(checkpoint, tmp_pat
     assert from_export.num_hist == from_ckpt.num_hist
 
     g = torch.Generator().manual_seed(0)
+    size = cfg.model.image_size  # the VQVAE decoder scores its frames at this size
     obs = {
-        "visual": torch.rand(2, 3, 3, 32, 32, generator=g),
+        "visual": torch.rand(2, 3, 3, size, size, generator=g),
         "proprio": torch.rand(2, 3, PROPRIO_DIM, generator=g),
     }
     act = torch.rand(2, 3, ACTION_DIM, generator=g)
@@ -171,6 +199,61 @@ def test_load_jepa_wm_from_export_dir_matches_the_checkpoint(checkpoint, tmp_pat
     ):
         assert torch.equal(a, b)
     assert torch.equal(from_export.decode(out_export.z), from_ckpt.decode(out_ckpt.z))
+
+
+# every encoder option of the model group, with the overrides that keep it
+# offline and small: the dino ones build on the stubbed hub backbone, resnet18
+# without its pretrained weights, the from-scratch ones at small dims
+ENCODER_OVERRIDES = {
+    "dino": [],
+    "dino_cls": [],
+    "dino_global": [],
+    "dino_channel": [],
+    "resnet18": ["model.encoder.pretrained=false"],
+    "small_resnet": ["model.encoder.dim=16"],
+    "resnet_spatial": ["model.encoder.dim=8"],
+    "small_resnet_gem": ["model.encoder.dim=16"],
+}
+# the decoderless recipe: no 224px frames to reconstruct, so the sweep runs at 32
+LATENT = ["model/head@model.heads.decoder=none", "model/objective=latent"]
+
+
+@pytest.mark.parametrize("encoder", ENCODER_OVERRIDES)
+def test_every_composed_model_config_loads_from_its_export(encoder, tmp_path, monkeypatch):
+    """The load-side validation refuses nothing a real config composes: every
+    encoder option builds, exports and reloads — strict weights, same
+    parameters. The round-trip test above covers the decoder recipe; this one
+    covers every encoder the group offers, the configs a Hub export will
+    actually carry."""
+    stub_dino_hub(monkeypatch)  # the dino options, when the encoder is one
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "+model=jepa_wm",
+                *LATENT,
+                "model.image_size=32",
+                *TINY,
+                f"model/encoder={encoder}",
+                *ENCODER_OVERRIDES[encoder],
+            ],
+        )
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    ckpt_path = tmp_path / "model.pt"
+    save_checkpoint(
+        ckpt_path,
+        model,
+        config=cfg.model,
+        action_dim=ACTION_DIM,
+        proprio_dim=PROPRIO_DIM,
+        meta=META,
+    )
+    from_export, export_ckpt = load_jepa_wm(export_weights(ckpt_path, tmp_path / "export"))
+    assert export_ckpt.meta == META  # provenance survives for every config
+    for (name, tensor), (ref_name, ref) in zip(
+        from_export.state_dict().items(), model.state_dict().items(), strict=True
+    ):
+        assert name == ref_name and torch.equal(tensor, ref)
 
 
 def test_load_jepa_wm_resolves_an_hf_model_path(checkpoint, tmp_path, monkeypatch):
@@ -223,6 +306,60 @@ def test_load_jepa_wm_refuses_a_replaced_model_safetensors(checkpoint, tmp_path,
     monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
     with pytest.raises(RuntimeError, match=rf"altered: {WEIGHTS_FILE}"):
         load_jepa_wm(f"hf://org/jepa-agent-m@{commit}")
+
+
+def _tamper(out: Path, mutate) -> None:
+    """Rewrite an export's ``config.json``, weights and sha256 map untouched:
+    what a config changed on the Hub (or anywhere else) after its export looks
+    like — the map covers the weights, not the config."""
+    config = json.loads((out / CONFIG_FILE).read_text())
+    mutate(config)
+    (out / CONFIG_FILE).write_text(json.dumps(config))
+
+
+def test_load_jepa_wm_refuses_a_config_that_names_code_outside_the_package(checkpoint, tmp_path):
+    """A changed ``config.json`` — weights and their map untouched, so the
+    digest check passes — cannot name code for the loader to run:
+    ``build_jepa_wm`` instantiates whatever a ``_target_`` resolves to, and
+    hydra's own blocklist covers only the few names it knows, so the gate is
+    the package boundary, checked before anything is built. ``os.path.expanduser``
+    is one hydra does not blocklist; it is refused all the same."""
+    out = export_weights(checkpoint, tmp_path / "export")
+    for target in ("os.system", "builtins.eval", "subprocess.run", "os.path.expanduser"):
+        _tamper(out, lambda config, t=target: config["model"]["encoder"].update(_target_=t))
+        with pytest.raises(ValueError, match="inside the jepa_agent package"):
+            load_jepa_wm(out)
+
+
+def test_load_jepa_wm_refuses_an_hf_config_that_names_code(checkpoint, tmp_path, monkeypatch):
+    """The same refusal on the ``hf://`` path: the snapshot's digests still
+    match, so the model-config check is what refuses the build."""
+    import huggingface_hub
+
+    out = export_weights(checkpoint, tmp_path / "export")
+    _tamper(out, lambda config: config["model"]["encoder"].update(_target_="os.system"))
+    commit = "b" * 40
+    snap = tmp_path / "hub" / "models--org--jepa-agent-m" / "snapshots" / commit
+    snap.parent.mkdir(parents=True)
+    shutil.copytree(out, snap)
+
+    def snapshot_download(repo_id, *, repo_type, revision):
+        assert repo_type == "model"
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    with pytest.raises(ValueError, match="inside the jepa_agent package"):
+        load_jepa_wm(f"hf://org/jepa-agent-m@{commit}")
+
+
+def test_load_jepa_wm_refuses_a_config_with_an_interpolation(checkpoint, tmp_path):
+    """No string in the model node may carry a hydra interpolation or resolver:
+    the loader would resolve it against its own environment (``${oc.env:HOME}``
+    reads the loader's, not the exporter's)."""
+    out = export_weights(checkpoint, tmp_path / "export")
+    _tamper(out, lambda config: config["model"].update(fusion="${oc.env:HOME}"))
+    with pytest.raises(ValueError, match="interpolation"):
+        load_jepa_wm(out)
 
 
 def test_load_jepa_wm_verifies_a_local_export_dir(checkpoint, tmp_path):
