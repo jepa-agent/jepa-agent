@@ -95,6 +95,19 @@ class AgentEnv(ABC):
         ``Goal``: a goal state for the envs here, an instruction or image for a
         future task env. A goal-state env raises ``TypeError`` on ``None``."""
 
+    def measure(self, state: np.ndarray, task: Any) -> dict[str, np.ndarray]:
+        """This env's named measures of ``(*, S)`` states against ``task``, each
+        ``(*)``, in the env's own units. Opt-in; the default raises. Every env
+        that opts in reports ``"goal_distance"``, the distance from the state to
+        satisfying the task (a maze answers with the path around its walls); an
+        env whose criterion is "within tolerance" implements :meth:`evaluate` as
+        ``goal_distance <= tolerance`` so the two agree. The other keys are the
+        env's own (PushT: the block's distance and rotation to its goal pose, and
+        whether the agent touches the block). Measures serve task construction
+        (hard-goal margins) and dataset reports, not the per-step success test,
+        so they may cost more than :meth:`evaluate`."""
+        raise NotImplementedError(f"{type(self).__name__} has no measures")
+
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random start state, drawn from ``seed``; opt-in — envs without a
         random start distribution keep this default and raise. An env whose

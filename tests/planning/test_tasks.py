@@ -85,6 +85,22 @@ def test_from_dset_shapes_and_replay(env):
     assert len(targets.params) == N_EVALS and all("shape" in p for p in targets.params)
 
 
+def test_vector_measure_stacks_members(env):
+    states = np.zeros((N_EVALS, 3, ph.STATE_DIM))
+    tasks = np.ones((N_EVALS, ph.STATE_DIM))
+    out = env.measure(states, tasks)
+    assert list(out) == ["goal_distance"]
+    assert out["goal_distance"].shape == (N_EVALS, 3)
+    assert np.allclose(out["goal_distance"], np.sqrt(ph.STATE_DIM))
+
+
+def test_measure_is_opt_in(env):
+    """An env without measures fails loudly instead of guessing."""
+    member = env.envs[0]
+    with pytest.raises(NotImplementedError, match="has no measures"):
+        ph.AgentEnv.measure(member, np.zeros(ph.STATE_DIM), np.ones(ph.STATE_DIM))
+
+
 def test_from_dset_rng_determinism(env):
     random.seed(0)
     first = prepare_task_spec("dset", make_ctx(env))

@@ -82,6 +82,12 @@ class DummyAgentEnv(AgentEnv):
         dist = float(np.linalg.norm(np.asarray(task, dtype=np.float64) - np.asarray(state)))
         return EvalResult(success=dist < SUCCESS_DIST, metrics={"state_dist": dist})
 
+    def measure(self, state, task):
+        """``goal_distance``: the straight-line distance ``evaluate`` thresholds."""
+        goal = np.asarray(task, dtype=np.float64)
+        distance = np.linalg.norm(np.asarray(state, dtype=np.float64) - goal, axis=-1)
+        return {"goal_distance": distance}
+
 
 class _LinearEncoder(nn.Module):
     """Split for the linear model's latent: proprio is the latent, visual is zeros."""
