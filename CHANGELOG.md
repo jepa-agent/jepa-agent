@@ -380,6 +380,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - Rewards, dones, and infos from the env boundary (`step` returns frames and
   states).
 
+### Fixed
+
+- `plan_mpc planner=cem` (and `plan_gd`/`plan_cem` under the opposite swap)
+  now builds the sub-planner with its own settings: the
+  temporal-straightening plan configs re-pinned planner keys in `_self_`, so
+  GD's `action_noise`/`sample_type`/`lr` survived a `planner=cem` group swap
+  into `CEMPlanner.__init__` (a `TypeError`) and GD's `opt_steps: 100`
+  silently replaced CEM's 10. The default arms compose exactly as before,
+  and the `encode_start_once` re-run no longer needs `~planner.*` deletions.
+
 ### Added
 
 - DM Control `reacher/hard`, `cartpole/swingup`, and `ball_in_cup/catch` as
@@ -570,7 +580,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   evaluator, no env access; `planner.eval_every` is removed (per-opt-step
   env evals and their early termination are gone; open-loop protocols that
   used it now run their full `opt_steps` — a deliberate protocol change,
-  noted in the temporal-straightening `plan_cem` config). AdaJEPA's
+  noted in `configs/planner/cem.yaml`). AdaJEPA's
   test-time adaptation is the composable `AdaJEPAAdaptation` strategy in
   `jepa_agent.agents.adajepa` (with `AdaJEPATrainer`, which moves there from
   `planning/adajepa/`). Config surface: a new `agent` group
