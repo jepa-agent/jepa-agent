@@ -39,10 +39,11 @@ replans.
 - **the per-unit cost holds as the batch shrinks**: per-replan time falls from 1164 s at
   50 live episodes to 93 s at 4 while the cost per live episode holds at 23.25–23.28 —
   a 0.13% spread over a 12.5x change in batch size
-- **GD figures are not reliable speed evidence**: GD's cost per live episode drifts
-  about 7% as the active set shrinks, 2.82 s at 50 episodes against 3.02 s at 11. That
-  is larger than the GD effects these changes report and points the same way. It is a
-  limit of the per-unit column, not of the totals
+- **small GD speed effects are not reliable evidence**: GD's cost per live episode
+  drifts about 7% as the active set shrinks, 2.82 s at 50 episodes against 3.02 s at
+  11. A GD per-unit effect smaller than that, such as the encode-once change's 2–3%,
+  cannot be separated from the drift; larger ones are not in question. It is a limit
+  of the per-unit column, not of the totals
 - **the patch grid has no unbiased repeatability control**: six same-arm re-run pairs
   exist there and agree to 0.089%, but they were filtered to pairs that agreed, so that
   figure is a selected best case and not a floor. The pooled grid ran an unselected
@@ -132,11 +133,8 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   code rather than in a setting
 - **reporting must be off**: `n_plot_samples=0 decode_for_viz=false save_latents=false`.
   Left on, a run measures video encoding -- 25.468 GB against 0.468 GB on one cell
-- **the command alone cannot reproduce the timings**: each arm also requires its
-  corresponding implementation -- reduced precision [#26](https://github.com/agentic-learning-ai-lab/jepa-agent/pull/26),
-  latent-entry rollout [#27](https://github.com/agentic-learning-ai-lab/jepa-agent/pull/27),
-  fused attention [#28](https://github.com/agentic-learning-ai-lab/jepa-agent/pull/28),
-  compiled predictor [#47](https://github.com/agentic-learning-ai-lab/jepa-agent/pull/47)
+- **the command alone cannot reproduce the timings**: each arm also needs its
+  change's implementation
 
 ## Noise floor
 

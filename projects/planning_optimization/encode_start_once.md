@@ -58,7 +58,7 @@ This section uses a second model, which encodes each frame as 1 token instead of
 definition of "baseline" in this section -- which is the unchanged pooled arm,
 not `main` -- and how to re-run: [measurement_protocol.md](measurement_protocol.md). This row compares the
 baseline against the latent-entry rollout, both at the same commit, with no flag.
-3 seeds, A100, cold-inclusive.
+Each cell is 3 seeds on an A100, and the timings include the first, cold call.
 
 ![latent-entry rollout against baseline](assets/pooled_encode_once.png)
 
