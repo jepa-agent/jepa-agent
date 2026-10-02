@@ -20,6 +20,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   kept only if each named measure of its start, or its mean over the segment's
   frames, clears the value, and a start already at the goal is rejected; with
   both empty the draws are unchanged.
+
+- `scripts/pusht_segment_stats.py` and a "Dataset segments" section in
+  `docs/envs/pusht.md`: per split, the agent-block contact ratio and the
+  block's start-to-goal translation and rotation over every `goal_H` segment
+  of `pusht_noise` (issue #19). Train and val agree: contact in 42% / 46% of
+  frames, 12% / 6% of segments with no contact, mean block translation
+  40 / 35 px with a median near 25 px.
 - **Collections from the Hub**: every dataset config's `data_path` also
   accepts `hf://<org>/<name>@<revision>`, resolved through
   `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it

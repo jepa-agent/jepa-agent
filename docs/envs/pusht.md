@@ -48,3 +48,34 @@ With the `dset` task source, `min_mean_measures: {contact: 0.2}`
 keeps only segments in which the agent touches the block in at least a fifth
 of the frames, and `min_start_measures: {block_distance: 20}` only those whose
 block has to move.
+
+## Dataset segments
+
+`task_source=dset` draws a planning task from a `goal_H`-step segment of the
+dataset. Whether such a segment asks for manipulation at all (issue #19) shows
+in two measures, here over every segment of 25 env steps of `pusht_noise`, one
+segment per start frame (`scripts/pusht_segment_stats.py`):
+
+| | train | val |
+|---|---|---|
+| episodes / frames | 18,685 / 2,336,736 | 21 / 2,514 |
+| segments of 25 steps | 1,869,611 | 1,989 |
+| contact ratio, mean over segments | 0.46 | 0.49 |
+| frames with agent-block contact | 42% | 46% |
+| segments with no contact | 12% | 6% |
+| block translation, start to goal | 40.2 px (median 25.4, 5-95% 0-130) | 35.0 px (median 24.1, 5-95% 0-115) |
+| block rotation, start to goal | 0.39 rad (median 0.20, 5-95% 0-1.34) | 0.49 rad (median 0.24, 5-95% 0-1.63) |
+
+A frame is in contact when the agent centre lies within the agent radius
+(15 px) plus 1 px of the block's polygons, read from the env's own pymunk
+bodies; a segment's contact ratio is the share of its 25 frames in contact,
+from the start frame up to the goal. Block translation is the distance between
+the block's position at the start and at the goal frame; rotation is the
+shorter arc between the two angles. The two splits look alike: contact in
+under half the frames, one segment in eight (train) or sixteen (val) without
+any contact, and a median block displacement of about 25 px against the 20 px
+success radius, with the mean pulled up by a long tail.
+
+```bash
+python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pusht_noise
+```
