@@ -66,8 +66,11 @@ bin/ja submit --dry-run -- python projects/adajepa/train.py
   directory `bin/ja` was called in.
 - Logs go to `outputs/slurm/%x-%j.out` (`%x-%A_%a.out` for arrays) unless you
   pass `--output`; prep logs to `outputs/slurm/prep-%j.out`.
-- Sweeps and command files run as one Slurm array, at most 16 tasks at a time
-  (`--max-parallel N`). Use them instead of calling `sbatch` in a loop.
+- Sweeps and command files run as one Slurm array, unthrottled by default —
+  Slurm's per-user QOS already bounds how many of your jobs run at once. Pass
+  `--max-parallel N` when the array would crowd a shared quota (e.g. many GPU
+  tasks while other jobs of yours need the same QOS). Use them instead of
+  calling `sbatch` in a loop.
 - In a sweep, `key=[a,b]` and quoted values such as `'b="x,y"'` are single
   values, not lists to expand.
 

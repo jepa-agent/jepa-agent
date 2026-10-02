@@ -210,6 +210,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **`scripts/slurm/submit`**: `--sweep` and `--commands` arrays no longer run at most 16 tasks at a time; they run unthrottled unless `--max-parallel N` is given.
 - **Public base image**: `ghcr.io/agentic-learning-ai-lab/jepa-agent-base` pulls
   without a login; `containers/README.md` gives the commands, and the image's
   labels describe it and link its docs. The env template and launchers use

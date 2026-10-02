@@ -136,7 +136,30 @@ def test_commands(cluster):
     _, calls = submit(cluster, "--commands", str(commands))
     copied = next((checkout / "outputs/slurm").glob("commands.*"))
     assert copied.read_text() == "python one.py\npython two.py 'x y'\n"
-    assert "--array=0-1%16" in calls[0]
+    assert "--array=0-1" in calls[0]
+
+
+@pytest.mark.parametrize(
+    ("extra", "array"),
+    [([], "--array=0-1"), (["--max-parallel", "8"], "--array=0-1%8")],
+)
+def test_array_throttle(cluster, extra, array):
+    """An array runs unthrottled by default; --max-parallel N caps it at N."""
+    checkout, _, _ = cluster
+    commands = checkout / "input.txt"
+    commands.write_text("python one.py\npython two.py\n")
+    _, calls = submit(cluster, *extra, "--commands", str(commands))
+    assert array in calls[0]
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "abc", ""])
+def test_max_parallel_must_be_positive(cluster, value):
+    checkout, _, _ = cluster
+    commands = checkout / "input.txt"
+    commands.write_text("python one.py\n")
+    result, calls = submit(cluster, "--max-parallel", value, "--commands", str(commands), ok=False)
+    assert "--max-parallel must be positive" in result.stderr
+    assert not calls
 
 
 @pytest.mark.parametrize(

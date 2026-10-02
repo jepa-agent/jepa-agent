@@ -8,7 +8,7 @@
 #   source env.sh
 #   export MANIFEST=/path/to/commands.txt        # one full command line per row
 #   sbatch -A <account> -p <partition> --gres=gpu:1 -t <walltime> \
-#       --array=0-$(( $(wc -l < "$MANIFEST") - 1 ))%16 \
+#       --array=0-$(( $(wc -l < "$MANIFEST") - 1 )) \
 #       --output=outputs/slurm/%x-%A_%a.out -J my_sweep \
 #       scripts/slurm/host_run_array.sbatch
 #

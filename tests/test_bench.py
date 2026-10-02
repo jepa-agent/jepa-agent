@@ -615,7 +615,7 @@ def test_run_submits_one_array_and_writes_the_manifest(cluster, tmp_path):
             "--parsable",
             "--gres=gpu:1",
             "--time=4:00:00",
-            "--array=0-2%16",
+            "--array=0-2",
             "scripts/slurm/run_array.sbatch",
         ]
     ]
@@ -782,7 +782,7 @@ def test_run_defaults_sbatch_options_when_the_spec_has_none(cluster, tmp_path):
     assert calls[0][2:] == [
         "--parsable",
         *bench.DEFAULT_SBATCH,
-        "--array=0-2%16",
+        "--array=0-2",
         "scripts/slurm/run_array.sbatch",
     ]
 
