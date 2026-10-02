@@ -39,7 +39,7 @@ import hydra
 import numpy as np
 import torch
 from accelerate import Accelerator
-from accelerate.utils import DistributedDataParallelKwargs
+from accelerate.utils import DistributedDataParallelKwargs, broadcast_object_list
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from tqdm import tqdm
@@ -203,7 +203,17 @@ class Trainer:
         # (an hf:// root becomes the local directory snapshot_download returned)
         # and the run's provenance names the commit of that snapshot
         data_path = cfg.dataset.get("data_path")
-        resolved = resolve_data_path(data_path) if data_path is not None else None
+        resolved = None
+        if data_path is not None:
+            # the main rank resolves and every rank reads its snapshot, so a moving
+            # hf:// tag cannot give ranks different data or provenance
+            shared: list[str | None] = [None]
+            if self.accelerator.is_main_process:
+                shared[0] = str(resolve_data_path(data_path))
+            if self.accelerator.num_processes > 1:
+                broadcast_object_list(shared)
+            assert shared[0] is not None
+            resolved = Path(shared[0])
         self.datasets, traj_dsets = hydra.utils.call(
             cfg.dataset,
             num_hist=cfg.model.predictor.num_hist,
