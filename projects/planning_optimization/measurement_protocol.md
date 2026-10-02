@@ -39,11 +39,12 @@ replans.
 - **the per-unit cost holds as the batch shrinks**: per-replan time falls from 1164 s at
   50 live episodes to 93 s at 4 while the cost per live episode holds at 23.25–23.28 —
   a 0.13% spread over a 12.5x change in batch size
-- **small GD speed effects are not reliable evidence**: GD's cost per live episode
-  drifts about 7% as the active set shrinks, 2.82 s at 50 episodes against 3.02 s at
-  11. A GD per-unit effect smaller than that, such as the encode-once change's 2–3%,
-  cannot be separated from the drift; larger ones are not in question. It is a limit
-  of the per-unit column, not of the totals
+- **GD per-unit figures compare cleanly only at matched retirement**: GD's cost per
+  live episode drifts about 7% as the active set shrinks, 2.82 s at 50 episodes against
+  3.02 s at 11. When two arms retire episodes differently, a GD per-unit difference
+  under about 7% cannot be attributed to the change; when their active sets match
+  replan by replan, the drift is the same on both sides. It is a limit of the per-unit
+  column, not of the totals
 - **the patch grid has no unbiased repeatability control**: six same-arm re-run pairs
   exist there and agree to 0.089%, but they were filtered to pairs that agreed, so that
   figure is a selected best case and not a floor. The pooled grid ran an unselected

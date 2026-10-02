@@ -39,8 +39,8 @@ support reading a few points as a result.*
 
 What the unchanged baseline costs, and what this timing metric does and does not
 support, are in [measurement_protocol.md](measurement_protocol.md) -- including
-why a replan is not a fixed cost and why GD per-unit figures are not reliable speed
-evidence. The table below gives this change's workload against that baseline.
+why a replan is not a fixed cost and when GD per-unit figures compare cleanly. The
+table below gives this change's workload against that baseline.
 
 | Cell | episode-replans, `main` → this | total planning, `main` → this |
 | --- | --- | --- |
