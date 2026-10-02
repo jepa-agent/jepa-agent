@@ -10,7 +10,7 @@
 #
 # Notes:
 # - The submission environment propagates into the job (SLURM default) and into
-#   the container (Apptainer default); use SINGULARITYENV_* for variables the
+#   the container (Apptainer default); use APPTAINERENV_* for variables the
 #   container runtime would otherwise scrub (LD_PRELOAD, LD_LIBRARY_PATH).
 # - The command runs from the submission directory (SLURM_SUBMIT_DIR).
 #SBATCH --nodes=1
@@ -27,7 +27,6 @@ esac
 # the Apptainer directories env.sh names, all required and all on scratch: an unset
 # one sends Apptainer back to $HOME, and one placed under $HOME fills it
 for d in "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" \
-  "${APPTAINER_TMPDIR:?set APPTAINER_TMPDIR (env.sh): on scratch}" \
   "${APPTAINER_CACHEDIR:?set APPTAINER_CACHEDIR (env.sh): on scratch}" \
   "${APPTAINER_CONFIGDIR:?set APPTAINER_CONFIGDIR (env.sh): on scratch}"; do
   case "$d" in "${HOME:-/nonexistent}" | "${HOME:-/nonexistent}"/*)

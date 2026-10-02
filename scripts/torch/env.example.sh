@@ -32,7 +32,8 @@ export TORCHINDUCTOR_CACHE_DIR=$CACHE_ROOT/torchinductor  # torch.compile genera
 export XDG_CACHE_HOME=$CACHE_ROOT                 # everything else that honors XDG (pip, ...)
 export MPLCONFIGDIR=$CACHE_ROOT/matplotlib        # matplotlib's font cache and settings
 export APPTAINER_CACHEDIR=$CACHE_ROOT/apptainer   # pulled layers
-export APPTAINER_TMPDIR=/scratch/$USER/.apptainer-tmp
+# Leave APPTAINER_TMPDIR unset and TMPDIR off scratch: image pulls unpack in
+# node-local /tmp, since unpacking on NFSv4 scratch fails. Remove an old export.
 export APPTAINER_CONFIGDIR=/scratch/$USER/.apptainer  # its per-user configuration and remotes
 export MAMBA_ROOT_PREFIX=$CACHE_ROOT/micromamba    # micromamba's package cache, for the host-side recipes
 export WANDB_DIR=/scratch/$USER/wandb             # run files
@@ -51,7 +52,7 @@ export APPTAINER_HOME=/scratch/$USER/apptainer-home
 # jemalloc, preloaded inside the container; the image ships it. Without it
 # glibc's malloc retains video-decode buffers and long dataloader runs creep
 # toward the job's memory limit.
-export SINGULARITYENV_LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2
+export APPTAINERENV_LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2
 
 # Headless mujoco rendering (mujoco envs only). On GPU nodes use EGL: it renders
 # on the GPU (~5 ms/frame), while osmesa is software rendering ~200x slower —

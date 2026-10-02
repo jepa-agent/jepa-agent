@@ -156,6 +156,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Public base image**: `ghcr.io/agentic-learning-ai-lab/jepa-agent-base` pulls
+  without a login; `containers/README.md` gives the commands, and the image's
+  labels describe it and link its docs. The env template and launchers use
+  `APPTAINERENV_*` (Apptainer warns on every `SINGULARITYENV_*` variable).
+  `APPTAINER_TMPDIR` is no longer set; remove it from an existing `env.sh`, since
+  pulls must unpack on node-local disk (`docs/cluster.md`).
+
 - **Fused attention in the predictor** (`models/predictors/vit.py`): one
   `scaled_dot_product_attention` call replaces matmul -> mask -> softmax ->
   dropout -> matmul, so the fused backends never materialise the full attention
@@ -182,11 +189,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   guard still runs before any encoding.
 - **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now points
   each tool the stack uses at scratch by its own variable (uv, Hugging Face,
-  torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache,
-  temp and config dirs, W&B's run, cache, settings and staging dirs) and sets
+  torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache
+  and config dirs, W&B's run, cache, settings and staging dirs) and sets
   `APPTAINER_HOME`, which the container launchers pass as `--home`, so the home a
   containerized job sees is on scratch too; the launchers call `apptainer` by
-  name, require its four variables and create their directories, and refuse a
+  name, require its three variables and create their directories, and refuse a
   job submitted from a checkout under `$HOME`, which `--home` leaves unmounted. The XDG config and data homes are left
   alone on purpose.
   `docs/cluster.md` states the rule ("Nothing on $HOME") and the one-time

@@ -23,7 +23,7 @@ $EDITOR env.sh
 source env.sh
 #    The Apptainer directories env.sh names, for interactive use before the first
 #    job (the launchers create them for jobs):
-mkdir -p "$APPTAINER_TMPDIR" "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME"
+mkdir -p "$APPTAINER_CACHEDIR" "$APPTAINER_CONFIGDIR" "$APPTAINER_HOME"
 
 #    Checkouts and their .venv live on scratch too, never under $HOME.
 #    envs-metaworld and envs-rope cannot share a resolution (mujoco==3.3.0 vs
@@ -73,9 +73,7 @@ Clusters run the SIF: `apptainer pull <name>.sif docker://ghcr.io/...:<tag>`
 derives it from the image, and a site keeps one shared copy so nobody pulls
 5 GB twice (on the NYU cluster the lab's project space holds one; ask in the
 lab channel for the path). Docker users, on a workstation or a cloud queue,
-run the image as is. Until the repository is public the package is private:
-`apptainer registry login --username <github-user> docker://ghcr.io` once,
-with a token that has `read:packages`.
+run the image as is. The image is public, so neither needs a login.
 
 The image's CUDA toolkit matters only for kernels compiled on the node (Warp,
 Newton); the torch wheels in `uv.lock` bundle their own CUDA runtime. What has
@@ -90,7 +88,7 @@ On the NYU cluster `$HOME` is 50 GB and 30k files, and a full home breaks
 logins and installs. So the rule is categorical: checkouts, virtual
 environments, caches, job output and the container's home all live on
 `/scratch/$USER`. `env.sh` points each tool the stack uses at scratch by that
-tool's own variable, and only sets variables; the launchers require the four
+tool's own variable, and only sets variables; the launchers require the three
 Apptainer variables and create their directories, since an unset one would send
 Apptainer back to `$HOME`; every other tool creates its own. The one-time setup
 creates them once for interactive use, since a missing `APPTAINER_HOME` makes
@@ -112,13 +110,18 @@ existing git and uv configuration.
 | `TRITON_CACHE_DIR` | compiled kernels |
 | `CUDA_CACHE_PATH` | CUDA's JIT kernel cache, which host GPU jobs would otherwise put under `~/.nv` |
 | `XDG_CACHE_HOME` | everything else that honors XDG (pip, ...) |
-| `APPTAINER_CACHEDIR`, `APPTAINER_TMPDIR` | pulled layers, build scratch |
+| `APPTAINER_CACHEDIR` | pulled layers |
 | `TORCHINDUCTOR_CACHE_DIR` | torch.compile generated code |
 | `MPLCONFIGDIR` | matplotlib's font cache and settings |
 | `APPTAINER_CONFIGDIR` | Apptainer's per-user configuration and remotes |
 | `MAMBA_ROOT_PREFIX` | micromamba's package cache, for the host-side library recipes below |
 | `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | run files, artifacts, settings, staging (credentials go in `env.sh` as `WANDB_API_KEY`, never `wandb login`) |
 | `APPTAINER_HOME` | the container's home: Apptainer reads it as the `--home` spec itself, so every `apptainer` call with `env.sh` sourced gets the scratch home, the interactive example included; the launchers' explicit `--home` repeats it |
+
+Pull images in a CPU job. The unpack runs in `APPTAINER_TMPDIR`, else `TMPDIR`,
+else `/tmp`, which must be node-local disk with room for the unpacked image;
+on Torch's NFSv4 scratch it fails. Torch compute nodes have 78 GB of local
+`/tmp`, the login node a 6 GB tmpfs. A pull of the cuda13.0 image took 140 s.
 
 Check usage with `myquota`, never with `du` on home. Scratch is purged 60 days
 after last access, which is what a cache is for; anything that must survive
@@ -141,8 +144,8 @@ a manifest and submit **one array** via `container_run_array.sbatch`, never a
 `sbatch` loop; failed tasks resubmit by index (`--array=3,17`).
 
 The submission environment propagates into the job and the container;
-`SINGULARITYENV_*` covers what the container runtime scrubs (`LD_PRELOAD`,
-`LD_LIBRARY_PATH`).
+Use `APPTAINERENV_*` to pass variables the container runtime scrubs
+(`LD_PRELOAD`, `LD_LIBRARY_PATH`).
 
 ## Required variables
 
@@ -154,11 +157,11 @@ repo-relative or `$DATASET_DIR`-based:
 | --- | --- | --- |
 | `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
 | `APPTAINER_HOME` | the container's home, on scratch (`--home`) | job dies in 1 s: `APPTAINER_HOME: set APPTAINER_HOME (env.sh): the container home, on scratch` |
-| the four Apptainer directories on scratch | the launchers refuse one under `$HOME` | job dies in 1 s: `Apptainer directory under $HOME: ...` |
+| the three Apptainer directories on scratch | the launchers refuse one under `$HOME` | job dies in 1 s: `Apptainer directory under $HOME: ...` |
 | a checkout on scratch, not under `$HOME` | with `--home` on scratch the real `$HOME` is not mounted in the container | job dies in 1 s: `submit from a checkout on scratch: $HOME is not mounted in the container (--home)` |
-| `APPTAINER_TMPDIR`, `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's build scratch, layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_TMPDIR: set APPTAINER_TMPDIR (env.sh): on scratch` (likewise the other two) |
+| `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | Apptainer's layer cache and per-user configuration, on scratch | job dies in 1 s: `APPTAINER_CACHEDIR: set APPTAINER_CACHEDIR (env.sh): on scratch` (likewise the other) |
 | `DATASET_DIR` | dataset root for configs; `uv run python scripts/fetch_data.py fetch <name>` fills it from the Hub, and a site may point it at a shared read-only copy | hydra/dataset errors about `data/<name>` not existing |
-| `SINGULARITYENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
+| `APPTAINERENV_LD_PRELOAD` | jemalloc, shipped in the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` | dataloader RSS creeps up over hours → job OOM-killed |
 | `MUJOCO_GL=egl` (+`PYOPENGL_PLATFORM=egl`) on GPU nodes; `osmesa` only on CPU-only nodes | headless MuJoCo rendering — EGL uses the GPU (~5 ms/frame); osmesa is software rendering ~200x slower and turns a 50-episode MPPI eval into hours | GL context errors from mujoco |
 
 FFmpeg and OSMesa come from the image, which sets `PATH` and `LD_LIBRARY_PATH`

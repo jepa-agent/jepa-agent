@@ -10,9 +10,20 @@ and, derived into a SIF, under Apptainer, and publishes it as
 publishes: a pull request, or a manual dispatch from any other branch, builds
 and checks without pushing tags; what is pushed is the image the checks ran on.
 
-Clusters pull the SIF from that image (`apptainer pull docker://...`) and keep
-one shared copy; Docker users run the image as is. `docs/cluster.md` ("The
-image") says how.
+The image is public; no login is needed to pull it.
+
+```bash
+# Apptainer (clusters): derive the SIF once, keep one shared copy
+apptainer pull jepa-agent-base_cuda13.0.sif \
+    docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
+# Docker (workstations, cloud queues)
+docker pull ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
+```
+
+To reproduce a run, pull by the digest the publish job prints
+(`...jepa-agent-base@sha256:<digest>`); tags are overwritten on rebuild. The
+image has no Python environment; jobs run a checkout's `.venv` inside it.
+`docs/cluster.md` ("The image") covers the variants and cluster setup.
 
 `fixtures/probe-h264.mp4` is a 1.8 KB H.264 clip (8 frames, 64x64, encoded with
 the test suite's encoder) that the image's build-time check and the CI smoke

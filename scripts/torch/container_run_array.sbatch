@@ -18,7 +18,7 @@
 # - All tasks share the job's walltime/resources; group commands with similar
 #   cost into one manifest and submit heavier groups as a separate array.
 # - The submission environment propagates into the job (SLURM default) and the
-#   container (Apptainer default); use SINGULARITYENV_* for variables the
+#   container (Apptainer default); use APPTAINERENV_* for variables the
 #   container runtime scrubs (LD_LIBRARY_PATH, LD_PRELOAD).
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -36,7 +36,6 @@ esac
 # the Apptainer directories env.sh names, all required and all on scratch: an unset
 # one sends Apptainer back to $HOME, and one placed under $HOME fills it
 for d in "${APPTAINER_HOME:?set APPTAINER_HOME (env.sh): the container home, on scratch}" \
-  "${APPTAINER_TMPDIR:?set APPTAINER_TMPDIR (env.sh): on scratch}" \
   "${APPTAINER_CACHEDIR:?set APPTAINER_CACHEDIR (env.sh): on scratch}" \
   "${APPTAINER_CONFIGDIR:?set APPTAINER_CONFIGDIR (env.sh): on scratch}"; do
   case "$d" in "${HOME:-/nonexistent}" | "${HOME:-/nonexistent}"/*)
