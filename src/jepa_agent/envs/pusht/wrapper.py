@@ -146,9 +146,10 @@ class PushTAgentEnv(AgentEnv):
         """``goal_distance``: the agent-plus-block position gap ``evaluate``
         thresholds at 20 px; ``block_distance`` and ``block_rotation``: the
         block's translation and shorter-arc rotation to the goal pose;
-        ``contact``: 1.0 where the agent disc touches the block (the episode's
-        shape: the last reset's, else the constructor's). ``(*, S)`` states and a
-        goal state in, ``(*)`` arrays out, in pixels and radians."""
+        ``contact``: 1.0 where the agent disc touches the block of the episode's
+        shape, the one the last :meth:`reset` set (task sources reset to a
+        segment's params before measuring), else the constructor's. ``(*, S)``
+        states and a goal state in, ``(*)`` arrays out, in pixels and radians."""
         if task is None:
             raise TypeError(f"{type(self).__name__}.measure() judges a goal state; got None")
         goal = np.asarray(task, dtype=np.float64)

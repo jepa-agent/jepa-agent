@@ -103,7 +103,10 @@ class AgentEnv(ABC):
         env whose criterion is "within tolerance" implements :meth:`evaluate` as
         ``goal_distance <= tolerance`` so the two agree. The other keys are the
         env's own (PushT: the block's distance and rotation to its goal pose, and
-        whether the agent touches the block). Measures serve task construction
+        whether the agent touches the block). A measure may depend on the
+        episode's knobs as the last :meth:`reset` left them (PushT's contact uses
+        the block shape), so a caller judging recorded segments resets to each
+        segment's start and params first. Measures serve task construction
         (hard-goal margins) and dataset reports, not the per-step success test,
         so they may cost more than :meth:`evaluate`."""
         raise NotImplementedError(f"{type(self).__name__} has no measures")

@@ -113,6 +113,9 @@ def test_from_dset_min_start_measure_asks_the_env(env):
     assert np.all(distance >= threshold - 1e-6)
     assert not env.evaluate(targets.state_0, state_g(targets))["success"].any()
     assert_reachability(targets)
+    # before measuring, each member was reset to the candidate's own dataset params
+    resets = [p for m in env.envs for p in m.reset_params if p]
+    assert resets and all(str(p["shape"]).startswith("shape_") for p in resets)
 
     # A filter also rejects starts the env already calls successful.
     for member in env.envs:

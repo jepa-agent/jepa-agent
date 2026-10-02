@@ -20,7 +20,7 @@ corrupted from the env-boundary wrapper.
 import json
 import pickle
 import random
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -199,7 +199,9 @@ class TaskContext:
     #: (``{"goal_distance": 0.5}``), and every named measure's mean over the
     #: segment's frames at least its value (``{"contact": 0.2}``). With any filter
     #: set, a start the env already calls successful is rejected too. Both empty:
-    #: unfiltered, the historical draw sequence.
+    #: unfiltered, the historical draw sequence. ``random_action`` keeps the
+    #: filtered segments and their starts but replays random actions, so its
+    #: goals are not the recorded ones the filters judged.
     min_start_measures: Mapping[str, float] = field(default_factory=dict)
     min_mean_measures: Mapping[str, float] = field(default_factory=dict)
 
@@ -213,13 +215,17 @@ def _named(measures: Mapping[str, np.ndarray], name: str) -> np.ndarray:
     return np.asarray(measures[name], dtype=np.float64)
 
 
-def _passes_filters(ctx: TaskContext, segments: np.ndarray) -> np.ndarray:
+def _passes_filters(
+    ctx: TaskContext, segments: np.ndarray, params: Sequence[Mapping[str, Any]]
+) -> np.ndarray:
     """Which ``(n, T, S)`` candidate segments pass the context's filters: a start
     not already a success under the segment's goal (its last frame), every
     ``min_start_measures`` measure of the start at least its value, every
     ``min_mean_measures`` measure averaged over the frames at least its value.
     The env judges in groups of ``num_envs`` (one segment per member), the last
-    group padded by repetition."""
+    group padded by repetition; before measuring, each member is reset to its
+    segment's start and ``params`` (a PushT segment's block shape), since a
+    measure may depend on the episode's knobs."""
     n, b = len(segments), ctx.env.num_envs
     keep = np.ones(n, dtype=bool)
     for lo in range(0, n, b):
@@ -229,6 +235,7 @@ def _passes_filters(ctx: TaskContext, segments: np.ndarray) -> np.ndarray:
         keep[idx] &= ~ctx.env.evaluate(group[:, 0], goals)["success"][: len(idx)]
         if not (ctx.min_start_measures or ctx.min_mean_measures):
             continue
+        ctx.env.reset(ctx.eval_seed, group[:, 0], [params[i] for i in pad])
         measures = ctx.env.measure(group, goals)  # {name: (b, T)}
         for name, floor in ctx.min_start_measures.items():
             keep[idx] &= _named(measures, name)[: len(idx), 0] >= floor
@@ -271,7 +278,7 @@ def _sample_traj_segment_from_dset(
         candidates = [draw() for _ in pending]
         if filtered:
             windows = np.stack([c[2][c[4] : c[4] + traj_len].numpy() for c in candidates])
-            keep = _passes_filters(ctx, windows)
+            keep = _passes_filters(ctx, windows, [dict(c[3]) for c in candidates])
         else:
             keep = np.ones(len(candidates), dtype=bool)
         still = []
