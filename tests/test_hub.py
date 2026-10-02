@@ -394,10 +394,12 @@ def test_fetch_refuses_a_repo_without_checksums_unless_allowed(tmp_path, fake_hu
 
 class _FakeApi:
     """Records calls; ``existing`` is what dataset_info/model_info reports
-    (None = not found)."""
+    (None = not found). ``uploaded`` holds the bytes of each file in the
+    folder the last upload was given."""
 
     existing: ClassVar[SimpleNamespace | None] = None
     calls: ClassVar[list] = []
+    uploaded: ClassVar[dict[str, bytes]] = {}
 
     def _info(self):
         from unittest.mock import MagicMock
@@ -425,6 +427,11 @@ class _FakeApi:
 
     def upload_folder(self, *, folder_path, repo_id, repo_type, commit_message, **kw):
         self.calls.append(("upload", Path(folder_path), repo_id, repo_type, commit_message))
+        type(self).uploaded = {
+            p.relative_to(folder_path).as_posix(): p.read_bytes()
+            for p in sorted(Path(folder_path).rglob("*"))
+            if p.is_file()
+        }
         type(self).upload_kwargs = kw
         return SimpleNamespace(oid="abc123")
 
@@ -436,6 +443,7 @@ def fake_api(monkeypatch):
     _FakeApi.existing = None
     _FakeApi.calls = []
     _FakeApi.remote_files = []
+    _FakeApi.uploaded = {}
     monkeypatch.setattr(huggingface_hub, "HfApi", _FakeApi)
     return _FakeApi
 
@@ -534,7 +542,7 @@ RESNET_MODEL = {
 }
 
 
-def an_export(root: Path, *, model: dict = DINO_MODEL) -> Path:
+def an_export(root: Path, *, model: dict = DINO_MODEL, dataset: dict | None = None) -> Path:
     """A complete export directory: both files, config.json's sha256 matching."""
     root.mkdir(parents=True, exist_ok=True)
     (root / WEIGHTS_FILE).write_bytes(b"weights")
@@ -551,7 +559,9 @@ def an_export(root: Path, *, model: dict = DINO_MODEL) -> Path:
             "epoch": 3,
             "frameskip": 2,
             "git_commit": "1" * 40,
-            "dataset": {"repo": "org/jepa-agent-point-maze", "commit": "2" * 40},
+            "dataset": dataset
+            if dataset is not None
+            else {"repo": "org/jepa-agent-point-maze", "commit": "2" * 40},
         },
     }
     (root / CONFIG_FILE).write_text(json.dumps(config))
@@ -565,14 +575,42 @@ def test_push_model_uploads_exactly_three_files_to_a_private_model_repo(tmp_path
     name = "pointmaze-dino_channel-base"
     assert hub.push_model(src, name, "mit") == "abc123"
     rid = "agentic-learning-ai-lab/jepa-agent-pointmaze-dino_channel-base"
+    stage = src.parent / f".{src.name}.partial"  # the staging copy, not the live dir
     assert fake_api.calls == [
         ("create", rid, "model", True),  # private by default, like dataset push
-        ("upload", src, rid, "model", f"{name}: upload"),
+        ("upload", stage, rid, "model", f"{name}: upload"),
     ]
     kw = fake_api.upload_kwargs
     assert kw["allow_patterns"] == sorted([WEIGHTS_FILE, CONFIG_FILE, CARD])
     assert kw["delete_patterns"] is None
-    assert (src / CARD).is_file()  # the card, generated from config.json
+    assert set(fake_api.uploaded) == {WEIGHTS_FILE, CONFIG_FILE, CARD}  # exactly three
+    assert not stage.exists()  # the staging copy is removed once uploaded
+    assert not (src / CARD).exists()  # nothing is written into the export itself
+
+
+def test_push_model_uploads_the_verified_staging_copy_not_the_live_directory(
+    tmp_path, fake_api, monkeypatch
+):
+    """A re-export running while the push runs cannot put files from two
+    exports in one repo: what is verified is the staging copy, so weights
+    from one export beside a config from another refuse the push."""
+    src = an_export(tmp_path / "export")
+    real_copy2 = shutil.copy2
+
+    def copy2(old, new, **kwargs):
+        real_copy2(old, new, **kwargs)
+        if Path(old).name == WEIGHTS_FILE:  # the weights landed; re-export the source
+            (src / WEIGHTS_FILE).write_bytes(b"retrained")
+            config = json.loads((src / CONFIG_FILE).read_text())
+            config["sha256"][WEIGHTS_FILE] = hub.sha256_file(src / WEIGHTS_FILE)
+            config["checkpoint"]["epoch"] = 4
+            (src / CONFIG_FILE).write_text(json.dumps(config))
+
+    monkeypatch.setattr(shutil, "copy2", copy2)
+    with pytest.raises(ValueError, match=rf"altered: {WEIGHTS_FILE}"):
+        hub.push_model(src, "m", "mit")
+    assert fake_api.calls == []  # nothing was created or uploaded
+    assert not (src.parent / f".{src.name}.partial").exists()  # no staging leftover
 
 
 def test_push_model_keeps_an_existing_repo_and_deletes_its_stale_files(tmp_path, fake_api):
@@ -631,14 +669,107 @@ def test_push_model_refuses_a_bad_name_and_a_bad_license(tmp_path, fake_api):
     assert fake_api.calls == []
 
 
-def test_push_model_regenerates_the_card_from_config_json(tmp_path, fake_api):
-    """The card is derived, not curated: a re-push rewrites it, so it cannot
-    drift from the export (and --results reaches an already-pushed model)."""
+def test_push_model_generates_the_card_from_the_staged_config(tmp_path, fake_api):
+    """The card is derived, not curated: it is generated from the staged
+    config.json on every push, so it cannot drift from what is uploaded (and
+    a card left in the export directory is ignored, not uploaded)."""
     src = an_export(tmp_path / "export")
     (src / CARD).write_text("---\nlicense: mit\n---\nstale card\n")
     hub.push_model(src, "m", "cc-by-4.0")
-    card = (src / CARD).read_text()
+    card = fake_api.uploaded[CARD].decode()
     assert "stale" not in card and card.startswith("---\nlicense: cc-by-4.0\n")
+    assert (src / CARD).read_text().endswith("stale card\n")  # the export keeps its own
+
+
+def test_push_model_publishes_no_local_training_path(tmp_path, fake_api):
+    """A local dataset is published as its name alone — its last path
+    component — in the card and in the uploaded config.json, never its path;
+    the export's own config keeps what it recorded."""
+    src = an_export(tmp_path / "export", dataset={"path": "/scratch/netid/datasets/point_maze"})
+    hub.push_model(src, "m", "mit")
+    card = fake_api.uploaded[CARD].decode()
+    config_text = fake_api.uploaded[CONFIG_FILE].decode()
+    assert "Training data: local dataset `point_maze`." in card
+    assert json.loads(config_text)["checkpoint"]["dataset"] == {"local": "point_maze"}
+    for text in (card, config_text):
+        assert "/scratch" not in text and "netid" not in text
+    assert json.loads((src / CONFIG_FILE).read_text())["checkpoint"]["dataset"] == {
+        "path": "/scratch/netid/datasets/point_maze"
+    }
+
+
+def test_push_model_keeps_a_fetched_collections_repo_and_drops_its_path(tmp_path, fake_api):
+    """A dataset fetched from the Hub is named by its repo and commit, which
+    travel in place of the local path it was fetched to."""
+    dataset = {
+        "path": "/scratch/netid/datasets/point_maze",
+        "repo": "org/jepa-agent-point-maze",
+        "revision": "v1",
+        "commit": "2" * 40,
+    }
+    src = an_export(tmp_path / "export", dataset=dataset)
+    hub.push_model(src, "m", "mit")
+    card = fake_api.uploaded[CARD].decode()
+    config_text = fake_api.uploaded[CONFIG_FILE].decode()
+    assert "Training data: `org/jepa-agent-point-maze` at commit `" + "2" * 40 in card
+    assert json.loads(config_text)["checkpoint"]["dataset"] == {
+        "repo": "org/jepa-agent-point-maze",
+        "revision": "v1",
+        "commit": "2" * 40,
+    }
+    assert "/scratch" not in card and "/scratch" not in config_text
+
+
+def test_push_model_refuses_a_local_path_that_slips_through(tmp_path, fake_api):
+    """The scan is the backstop over what is about to be uploaded: a local
+    path that reaches the card through any other field (here the env) refuses
+    the push before anything is created or sent."""
+    src = an_export(tmp_path / "export")
+    config = json.loads((src / CONFIG_FILE).read_text())
+    config["checkpoint"]["env"] = "/scratch/netid/envs/point_maze"
+    (src / CONFIG_FILE).write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="names a local filesystem path"):
+        hub.push_model(src, "m", "mit")
+    assert fake_api.calls == []
+
+
+def test_push_model_refuses_a_digest_map_that_escapes_the_export(tmp_path, fake_api):
+    """Each key of the sha256 map is a path inside the export, like a
+    checksum entry: a crafted map cannot point the check outside it."""
+    src = an_export(tmp_path / "export")
+    (tmp_path / "secret").write_text("s")
+    config = json.loads((src / CONFIG_FILE).read_text())
+    for rel in ("../secret", "/etc/passwd", "a/../../secret"):
+        config["sha256"][rel] = "0" * 64
+        (src / CONFIG_FILE).write_text(json.dumps(config))
+        with pytest.raises(ValueError, match="invalid path in the sha256 map"):
+            hub.push_model(src, "m", "mit")
+        del config["sha256"][rel]
+    assert fake_api.calls == []
+
+
+def test_push_model_binds_a_results_table_to_the_export(tmp_path, fake_api):
+    """A results table is quoted as this model's numbers, so its checkpoint
+    identity must name these weights — the safetensors uploaded, or the
+    checkpoint they came from; another model's table is refused, and so is one
+    that states no identity at all."""
+    src = an_export(tmp_path / "export")
+    config = json.loads((src / CONFIG_FILE).read_text())
+
+    def a_table(sha256: str) -> dict:
+        return {
+            "checkpoint": {"sha256": sha256},
+            "metrics": {"final_eval/success_rate": {"mean": 0.42, "n": 3}},
+        }
+
+    hub.push_model(src, "m", "mit", results=a_table(config["sha256"][WEIGHTS_FILE]))
+    hub.push_model(src, "m", "mit", results=a_table(config["checkpoint"]["sha256"]))
+    assert "## Results" in fake_api.uploaded[CARD].decode()
+    with pytest.raises(ValueError, match="not this export"):
+        hub.push_model(src, "m", "mit", results=a_table("e" * 64))
+    with pytest.raises(ValueError, match="records no checkpoint identity"):
+        hub.push_model(src, "m", "mit", results={"metrics": {}})  # a table from before
+    assert [c[0] for c in fake_api.calls] == ["create", "upload", "create", "upload"]
 
 
 def test_the_model_card_states_what_the_config_records(tmp_path):
@@ -763,8 +894,16 @@ def test_cli_model_fetch_prints_the_snapshot_dir(fake_model_hub, capsys):
 
 def test_cli_model_push_uploads_with_a_results_table(tmp_path, fake_api, capsys):
     src = an_export(tmp_path / "export")
+    config = json.loads((src / CONFIG_FILE).read_text())
     results = tmp_path / "table.json"
-    results.write_text(json.dumps({"metrics": {"final_eval/success_rate": {"mean": 0.42, "n": 3}}}))
+    results.write_text(
+        json.dumps(
+            {
+                "checkpoint": {"sha256": config["sha256"][WEIGHTS_FILE]},
+                "metrics": {"final_eval/success_rate": {"mean": 0.42, "n": 3}},
+            }
+        )
+    )
     assert (
         hub.main(
             [
@@ -782,7 +921,7 @@ def test_cli_model_push_uploads_with_a_results_table(tmp_path, fake_api, capsys)
         == 0
     )
     assert fake_api.calls[0] == ("create", "agentic-learning-ai-lab/jepa-agent-m", "model", True)
-    assert "| final_eval/success_rate | 0.420 (n=3) |" in (src / CARD).read_text()
+    assert "| final_eval/success_rate | 0.420 (n=3) |" in fake_api.uploaded[CARD].decode()
 
 
 def test_cli_model_push_requires_a_name_and_a_license(tmp_path):

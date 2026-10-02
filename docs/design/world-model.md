@@ -226,22 +226,35 @@ trainer's end-of-run export
 `checkpoints/model_latest.pt`, only at the end of a successful run — the final
 state is checkpointed first when the save cadence did not reach it) and the
 CLI produce the same files. `load_jepa_wm` accepts an export directory like a
-checkpoint file and builds the same model; an export is not resumable.
+checkpoint file and builds the same model, checking it against that `sha256`
+map when `config.json` records one (an export from before the map existed
+loads without one); an export is not resumable.
 
 Publishing is explicit, never automatic after training: `ja model export
 <checkpoint> <out_dir>`, then `ja model push <out_dir> --name <name>
---license <spdx>` uploads exactly `model.safetensors`, `config.json` and a
-card generated from it to the model repo
-`agentic-learning-ai-lab/jepa-agent-<name>` (the name follows
-`<env>-<encoder>-<arm>`); `ja model fetch <name>[@<rev>]` downloads one back,
-verified against that `sha256` map. The license is required and
-SPDX-validated, the push is private by default, and a DINO encoder's card
-credits DINOv2 (Apache-2.0, Meta). A published model loads by reference —
-`load_jepa_wm("hf://<org>/<name>@<rev>")` resolves the model repo's snapshot —
-and a bench spec's `checkpoint.path` may be one: pinned to its immutable
-commit at submit like a dataset, the spec's sha256 naming
-`model.safetensors`, with the run's manifest and record carrying the repo
-and commit.
+--license <spdx>`. Export is compute — it loads the checkpoint and rebuilds
+the model — so on a cluster it runs in a job (`bin/ja submit --
+python -m jepa_agent.models.export <checkpoint> <out_dir>`, the command
+`ja model export` names when it refuses on a login node); the trainer's
+`training.export_weights` covers new runs. Push copies the export into a
+staging directory, verifies that copy, and uploads exactly three files from
+it — `model.safetensors`, `config.json` and a card generated from it — to the
+model repo `agentic-learning-ai-lab/jepa-agent-<name>` (the name follows
+`<env>-<encoder>-<arm>`), so a re-export running while the push runs cannot
+put files from two exports in one repo; and nothing uploaded names a local
+filesystem path: a dataset that was local is published as its last path
+component alone, and the card and config are scanned for local-path markers
+before anything is sent. `ja model fetch <name>[@<rev>]` downloads one back,
+verified against that `sha256` map. The license is required and must be one
+token of SPDX identifier characters (`mit`, `cc-by-4.0`), the push is private
+by default, and a DINO encoder's card credits DINOv2 (Apache-2.0, Meta); a
+`ja bench table --format json` output passed with `--results` is quoted in
+the card only after its checkpoint identity matches the export's digests. A
+published model loads by reference — `load_jepa_wm("hf://<org>/<name>@<rev>")`
+resolves the model repo's snapshot, verified like a fetch — and a bench
+spec's `checkpoint.path` may be one: pinned to its immutable commit at
+submit like a dataset, the spec's sha256 naming `model.safetensors`, with
+the run's manifest and record carrying the repo and commit.
 
 ## Consumers
 

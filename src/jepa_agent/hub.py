@@ -15,10 +15,12 @@ written by ``push`` before upload and verified by ``fetch`` after download.
 
 An exported model (``jepa_agent.models.export``: ``model.safetensors`` +
 ``config.json``) publishes the same way, as the model repo
-``agentic-learning-ai-lab/jepa-agent-<name>``: :func:`push_model` uploads the
-two files and a card generated from ``config.json``, and :func:`fetch_model`
-downloads a snapshot and returns its directory. ``load_jepa_wm`` accepts the
-``hf://`` reference :func:`resolve_model_path` resolves for it. The CLI is
+``agentic-learning-ai-lab/jepa-agent-<name>``: :func:`push_model` copies the
+export into a staging directory, verifies that copy, and uploads it with a
+card generated from ``config.json`` — three files, none of them naming a
+local path; :func:`fetch_model` downloads a snapshot and verifies it, and
+``load_jepa_wm`` resolves an ``hf://`` reference through
+:func:`resolve_model_path` under the same check. The CLI is
 ``python -m jepa_agent.hub`` (``scripts/fetch_data.py`` wraps it).
 This module imports no torch, so it works from a core install.
 """
@@ -460,11 +462,14 @@ def push(
 # -- exported models ----------------------------------------------------------------
 
 
-def _export_problems(export_dir: Path) -> list[str]:
+def _export_problems(export_dir: Path, *, require_digests: bool = True) -> list[str]:
     """Problems with an export directory against its own ``config.json``: an
     empty list means both files are there and every sha256 ``config.json``
     records matches its file. What this checks is what :func:`push_model`
-    uploads and :func:`fetch_model` verifies."""
+    uploads and :func:`fetch_model` verifies. ``require_digests`` is the
+    reader's choice: push and fetch handle only exports that record the map,
+    while a local directory from before the map existed still loads — a map
+    that is there is always checked."""
     root = Path(export_dir)
     missing = [name for name in (WEIGHTS_FILE, CONFIG_FILE) if not (root / name).is_file()]
     if missing:
@@ -476,16 +481,34 @@ def _export_problems(export_dir: Path) -> list[str]:
     if not isinstance(config, dict):
         return [f"{CONFIG_FILE} is not a JSON object"]
     digests = config.get("sha256")
+    if digests is None and not require_digests:
+        return []  # an export from before the map existed
     if not isinstance(digests, dict) or WEIGHTS_FILE not in digests:
         return [f"{CONFIG_FILE} records no sha256 for {WEIGHTS_FILE}"]
     problems = []
     for rel, digest in sorted(digests.items()):
+        try:  # the map names files inside the export, like a checksum list
+            _check_rel(rel)
+        except ValueError:
+            problems.append(f"invalid path in the sha256 map: {rel!r}")
+            continue
         path = root / rel
         if not path.is_file():
             problems.append(f"missing: {rel}")
         elif sha256_file(path) != digest:
             problems.append(f"altered: {rel}")
     return problems
+
+
+def verify_model_export(export_dir: Path, what: str, *, require_digests: bool = True) -> None:
+    """Refuse an export directory whose files do not match the sha256 its own
+    ``config.json`` records. One check, shared by every reader of an export —
+    fetch after download, load before building the model — so a repo whose
+    ``model.safetensors`` was replaced without its config (a Hub UI upload)
+    fails to load, not only to fetch."""
+    problems = _export_problems(export_dir, require_digests=require_digests)
+    if problems:
+        raise RuntimeError(f"{what} failed verification:\n  " + "\n  ".join(problems))
 
 
 def _model_ref(name_or_ref: str) -> tuple[str, str | None]:
@@ -557,20 +580,75 @@ def _results_table(results: dict) -> str:
     return "\n".join(lines)
 
 
+#: what marks a local filesystem path in published text: a cluster checkout and
+#: its data live under /scratch, a laptop under /Users or /home, and ~ names $HOME
+_LOCAL_MARKERS = ("/scratch", "/home", "/Users", "~")
+
+
+def _publishable_dataset(dataset: Any) -> dict[str, Any]:
+    """The dataset block that may leave the machine it trained on: a dataset
+    that came from the Hub (or a fetched collection) keeps the repo and commit
+    that name it exactly, and a local one is named by its last path component
+    alone — a local filesystem path is never published. Input that is already
+    one of these is returned unchanged."""
+    if not isinstance(dataset, dict):
+        return {}
+    out = {key: dataset[key] for key in ("repo", "revision", "commit") if dataset.get(key)}
+    if out:
+        return out
+    if dataset.get("local"):
+        return {"local": str(dataset["local"])}
+    if dataset.get("path"):
+        return {"local": Path(str(dataset["path"])).name}
+    return {}
+
+
+def _refuse_local_paths(files: dict[str, str]) -> None:
+    """Nothing uploaded may name a local filesystem path. The dataset block is
+    sanitized before this runs; this is the backstop over the bytes about to
+    leave the machine, so a local path that reaches any other field still
+    refuses the push."""
+    for name, text in files.items():
+        markers = [marker for marker in _LOCAL_MARKERS if marker in text]
+        if markers:
+            raise ValueError(
+                f"the {name} to upload names a local filesystem path "
+                f"({', '.join(markers)}); nothing under /scratch, $HOME or ~ is publishable"
+            )
+
+
+def _check_results_identity(results: dict, config: dict) -> None:
+    """A results table is quoted in the card as this model's numbers, so the
+    checkpoint identity it records — what ``ja bench table --format json``
+    echoes from the records it aggregated — must name these weights: the
+    export's own ``model.safetensors``, or the training checkpoint it came
+    from."""
+    checkpoint = results.get("checkpoint") if isinstance(results, dict) else None
+    sha256 = checkpoint.get("sha256") if isinstance(checkpoint, dict) else None
+    if not isinstance(sha256, str):
+        raise ValueError("the results table records no checkpoint identity")
+    digests = config.get("sha256")
+    weights = digests.get(WEIGHTS_FILE) if isinstance(digests, dict) else None
+    provenance = config.get("checkpoint") or {}
+    if sha256 not in (weights, provenance.get("sha256")):
+        raise ValueError(f"the results table is for checkpoint sha256 {sha256}, not this export")
+
+
 def model_card(
     name: str, license_id: str, rid: str, config: dict, results: dict | None = None
 ) -> str:
     """The card the Hub shows for an exported model: front matter it indexes,
     then what a reader needs. Every fact comes from the export's
     ``config.json`` or from the push itself — a field the config does not
-    record is omitted, and a results table appears only when one is given,
-    never invented."""
+    record is omitted, a results table appears only when one is given,
+    never invented, and a dataset that was local is named by its last path
+    component alone, never its path."""
     _check_license(license_id)
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
     repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
     model_cfg = config.get("model") or {}
     prov = config.get("checkpoint") or {}
-    dataset = prov.get("dataset") or {}
+    dataset = _publishable_dataset(prov.get("dataset"))
     body = [f"# {name}", "", f"A [jepa-agent]({repo_url}) JEPA world model."]
     if prov.get("env"):
         body.append(f"- Environment: `{prov['env']}`.")
@@ -581,8 +659,8 @@ def model_card(
         if dataset.get("commit"):
             data += f" at commit `{dataset['commit']}`"
         body.append(f"- Training data: {data}.")
-    elif dataset.get("path"):
-        body.append(f"- Training data: `{dataset['path']}`.")
+    elif dataset.get("local"):
+        body.append(f"- Training data: local dataset `{dataset['local']}`.")
     if prov.get("epoch") is not None:
         body.append(f"- Checkpoint epoch: {prov['epoch']}.")
     if prov.get("frameskip") is not None:
@@ -614,11 +692,17 @@ def push_model(
     """Card and upload the export directory ``export_dir`` as the model
     ``name``; returns the commit.
 
-    Exactly three files are uploaded — ``model.safetensors``, ``config.json``
-    and the generated card — and the directory must be a complete export whose
-    ``config.json`` sha256 records match the files. The card is regenerated on
-    every push, so it cannot drift from ``config.json``. A repo that already
-    exists keeps its visibility, so a public one is refused unless
+    The export is copied into a staging directory, and that copy is what is
+    verified, carded and uploaded — so a re-export running while the push runs
+    cannot put files from two exports in one repo. Exactly three files are
+    uploaded: ``model.safetensors``, ``config.json`` and a card generated from
+    it, regenerated on every push so it cannot drift. Nothing uploaded names a
+    local filesystem path: the staged ``config.json``'s dataset provenance is
+    sanitized (a local dataset is named by its last path component alone) and
+    the card and config are scanned for local-path markers before anything is
+    sent. ``results`` — a ``ja bench table --format json`` output — is quoted
+    in the card only after its checkpoint identity names these weights. A repo
+    that already exists keeps its visibility, so a public one is refused unless
     ``private=False`` says that is intended."""
     _check_name(name)  # what fetch will accept later
     _check_license(license_id)  # before any upload, card or not
@@ -626,34 +710,61 @@ def push_model(
     from huggingface_hub.errors import RepositoryNotFoundError
 
     src = Path(export_dir)
-    problems = _export_problems(src)
-    if problems:
-        raise ValueError(f"{src} is not a complete export:\n  " + "\n  ".join(problems))
-    config = json.loads((src / CONFIG_FILE).read_text())
-    rid = repo_id(name)
-    api = HfApi()
+    if not src.is_dir():
+        raise FileNotFoundError(src)
+    # the staging copy: what is verified, carded and uploaded is one snapshot
+    # of the export, not the live directory a re-export may be replacing
+    stage = src.parent / f".{src.name}.partial"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True)
     try:
-        existing = api.model_info(rid)
-    except RepositoryNotFoundError:
-        existing = None
-    if existing is not None and private and getattr(existing, "private", None) is False:
-        raise RuntimeError(f"{rid} exists and is public; pass --public to upload to it")
-    (src / CARD).write_text(model_card(name, license_id, rid, config, results))
-    if existing is None:
-        api.create_repo(rid, repo_type="model", private=private)
-    remote = set() if existing is None else set(api.list_repo_files(rid, repo_type="model"))
-    keep = {WEIGHTS_FILE, CONFIG_FILE, CARD}
-    stale = sorted(f for f in remote if f not in keep and not f.startswith("."))
-    info = api.upload_folder(
-        folder_path=str(src),
-        repo_id=rid,
-        repo_type="model",
-        commit_message=message or f"{name}: upload",
-        allow_patterns=sorted(keep),
-        delete_patterns=stale or None,
-    )
-    log.info("Pushed %s to %s (%s)", src, rid, info.oid)
-    return str(info.oid)
+        for file_name in (WEIGHTS_FILE, CONFIG_FILE):
+            source = src / file_name
+            if not source.is_file():
+                raise ValueError(f"{src} is not a complete export:\n  missing: {file_name}")
+            shutil.copy2(source, stage / file_name)
+        problems = _export_problems(stage)
+        if problems:
+            raise ValueError(f"{src} is not a complete export:\n  " + "\n  ".join(problems))
+        # the uploaded config carries no local path; the sha256 map it records
+        # covers model.safetensors, which sanitization does not touch
+        config = json.loads((stage / CONFIG_FILE).read_text())
+        prov = config.get("checkpoint")
+        if isinstance(prov, dict) and prov.get("dataset") is not None:
+            prov["dataset"] = _publishable_dataset(prov["dataset"])
+            (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
+        if results is not None:
+            _check_results_identity(results, config)
+        rid = repo_id(name)
+        (stage / CARD).write_text(model_card(name, license_id, rid, config, results))
+        _refuse_local_paths(
+            {CARD: (stage / CARD).read_text(), CONFIG_FILE: (stage / CONFIG_FILE).read_text()}
+        )
+        api = HfApi()
+        try:
+            existing = api.model_info(rid)
+        except RepositoryNotFoundError:
+            existing = None
+        if existing is not None and private and getattr(existing, "private", None) is False:
+            raise RuntimeError(f"{rid} exists and is public; pass --public to upload to it")
+        if existing is None:
+            api.create_repo(rid, repo_type="model", private=private)
+        remote = set() if existing is None else set(api.list_repo_files(rid, repo_type="model"))
+        keep = {WEIGHTS_FILE, CONFIG_FILE, CARD}
+        stale = sorted(f for f in remote if f not in keep and not f.startswith("."))
+        info = api.upload_folder(
+            folder_path=str(stage),
+            repo_id=rid,
+            repo_type="model",
+            commit_message=message or f"{name}: upload",
+            allow_patterns=sorted(keep),
+            delete_patterns=stale or None,
+        )
+        log.info("Pushed %s to %s (%s)", src, rid, info.oid)
+        return str(info.oid)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def fetch_model(name_or_ref: str, revision: str | None = None) -> Path:
@@ -669,9 +780,7 @@ def fetch_model(name_or_ref: str, revision: str | None = None) -> Path:
     from huggingface_hub import snapshot_download
 
     local = Path(snapshot_download(rid, repo_type="model", revision=revision or pinned))
-    problems = _export_problems(local)
-    if problems:
-        raise RuntimeError(f"{rid} failed verification:\n  " + "\n  ".join(problems))
+    verify_model_export(local, rid)
     log.info("Fetched %s to %s (commit %s)", rid, local, local.name)
     return local
 

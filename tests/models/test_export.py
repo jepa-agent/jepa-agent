@@ -1,5 +1,6 @@
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -7,10 +8,10 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("safetensors")
 
 from omegaconf import open_dict  # noqa: E402
-from safetensors.torch import load_file  # noqa: E402
+from safetensors.torch import load_file, save_file  # noqa: E402
 from training_helpers import smoke_train_cfg, stub_dino_hub  # noqa: E402
 
-from jepa_agent.hub import WEIGHTS_FILE, sha256_file  # noqa: E402
+from jepa_agent.hub import CONFIG_FILE, WEIGHTS_FILE, sha256_file  # noqa: E402
 from jepa_agent.models import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import load_jepa_wm, save_checkpoint  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
@@ -199,6 +200,55 @@ def test_load_jepa_wm_resolves_an_hf_model_path(checkpoint, tmp_path, monkeypatc
         model.state_dict().items(), from_ckpt.state_dict().items(), strict=True
     ):
         assert name == name_ref and torch.equal(tensor, tensor_ref)
+
+
+def test_load_jepa_wm_refuses_a_replaced_model_safetensors(checkpoint, tmp_path, monkeypatch):
+    """An ``hf://`` model path loads under the same check ``fetch`` applies:
+    a valid safetensors file with different values — what a Hub UI upload
+    that replaced the weights without touching ``config.json`` leaves — is
+    refused, not silently loaded."""
+    import huggingface_hub
+
+    out = export_weights(checkpoint, tmp_path / "export")
+    commit = "b" * 40
+    snap = tmp_path / "hub" / "models--org--jepa-agent-m" / "snapshots" / commit
+    snap.parent.mkdir(parents=True)
+    shutil.copytree(out, snap)
+    _perturb(snap / WEIGHTS_FILE)
+
+    def snapshot_download(repo_id, *, repo_type, revision):
+        assert repo_type == "model"
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    with pytest.raises(RuntimeError, match=rf"altered: {WEIGHTS_FILE}"):
+        load_jepa_wm(f"hf://org/jepa-agent-m@{commit}")
+
+
+def test_load_jepa_wm_verifies_a_local_export_dir(checkpoint, tmp_path):
+    """A local export directory is checked too, when its ``config.json``
+    records the map; one from before the map existed — nothing recorded to
+    check against — loads as it is."""
+    out = export_weights(checkpoint, tmp_path / "export")
+    _perturb(out / WEIGHTS_FILE)
+    with pytest.raises(RuntimeError, match=rf"altered: {WEIGHTS_FILE}"):
+        load_jepa_wm(out)
+
+    config = json.loads((out / CONFIG_FILE).read_text())
+    del config["sha256"]  # an export from before the map existed
+    (out / CONFIG_FILE).write_text(json.dumps(config))
+    model, ckpt = load_jepa_wm(out)
+    assert ckpt.meta == META  # provenance survives without the map
+    assert model is not None
+
+
+def _perturb(weights: Path) -> None:
+    """Rewrite a safetensors file with one tensor's values shifted: still a
+    valid, loadable file, no longer the bytes config.json records."""
+    tensors = load_file(weights)
+    key = next(iter(tensors))
+    tensors[key] = tensors[key] + 1
+    save_file(tensors, weights)
 
 
 def test_cli_exports_a_checkpoint(checkpoint, tmp_path):

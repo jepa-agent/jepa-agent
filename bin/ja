@@ -54,6 +54,17 @@ ja_python() {
 
 ja_data() { ja_python jepa_agent.hub "$@"; }
 ja_model() {
+  # Export loads the checkpoint and rebuilds the model — compute, which on a
+  # cluster belongs in a job; push and fetch are transfers and run anywhere.
+  # Inside a job (or off-cluster, where there is no login node) export runs.
+  if [[ ${1:-} = "export" ]] && command -v sbatch >/dev/null 2>&1 && [[ -z ${SLURM_JOB_ID:-} ]]; then
+    local quoted=() arg
+    for arg in "${@:2}"; do quoted+=("$(printf '%q' "$arg")"); done
+    die "model export loads the checkpoint and rebuilds the model — that is compute,
+not login-node work. Submit it instead:
+  bin/ja submit -- python -m jepa_agent.models.export ${quoted[*]}
+(a new run can export at the end of training with training.export_weights)"
+  fi
   # export goes through the export CLI; push and fetch through the Hub one.
   case ${1:-} in
     export) shift; ja_python jepa_agent.models.export "$@";;

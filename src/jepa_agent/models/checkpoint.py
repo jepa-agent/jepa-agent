@@ -160,14 +160,22 @@ def load_jepa_wm(
     ``path`` is a checkpoint file or an export directory (``model.safetensors`` +
     ``config.json``, :mod:`jepa_agent.models.export`), either given directly or
     as an ``hf://<org>/<name>[@<revision>]`` model repo, resolved to its
-    snapshot (:func:`jepa_agent.hub.resolve_model_path`).
+    snapshot (:func:`jepa_agent.hub.resolve_model_path`). An export is
+    verified against the sha256 its ``config.json`` records before anything is
+    built — an ``hf://`` one under the same check
+    :func:`jepa_agent.hub.fetch_model` applies; a local one from before the map
+    existed loads without one.
     """
     # imported here: export reads checkpoints, so the module-level import would cycle
-    from jepa_agent.hub import resolve_model_path
+    from jepa_agent.hub import is_hub_path, resolve_model_path, verify_model_export
     from jepa_agent.models.export import is_export_dir, load_export
 
     local = resolve_model_path(path)
-    ckpt = load_export(local) if is_export_dir(local) else load_checkpoint(local)
+    if is_export_dir(local):
+        verify_model_export(local, str(path), require_digests=is_hub_path(path))
+        ckpt = load_export(local)
+    else:
+        ckpt = load_checkpoint(local)
     return rebuild_model(ckpt).to(device), ckpt
 
 

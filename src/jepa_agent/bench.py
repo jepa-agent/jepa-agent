@@ -28,9 +28,10 @@ the task itself wrote, so re-running it reproduces the same record. A field
 that cannot be determined is recorded as ``{"unavailable": "<reason>"}``, never
 guessed. :func:`build_table` aggregates one manifest's records — mean ± sample
 SD over the seeds that recorded, with missing, duplicate and non-finite runs
-listed, never averaged, and each metric's gaps (the seeds whose record lacks
-it) reported — and against a baseline JSON adds per-metric deltas and
-regression flags.
+listed, never averaged, each metric's gaps (the seeds whose record lacks it)
+reported, and the checkpoint identity the records share echoed so a table
+says which weights its numbers are — and against a baseline JSON adds
+per-metric deltas and regression flags.
 
 The CLI is ``python -m jepa_agent.bench`` (``bin/ja bench``); ``run`` and the
 task-time commands work from the checkout root, like the Slurm launcher. This
@@ -1070,6 +1071,26 @@ def _load_record(path: Path, manifest: dict[str, Any], run: dict[str, Any]) -> d
     return record
 
 
+def _record_identity(record: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    """The checkpoint identity a record states: the sha256 its task verified
+    and, for an ``hf://`` checkpoint, the model repo and commit it pinned.
+    A record that states none is not a record bench wrote."""
+    provenance = record.get("provenance")
+    if not isinstance(provenance, dict):
+        provenance = {}
+    sha256 = provenance.get("checkpoint_sha256")
+    if not isinstance(sha256, str) or not sha256:
+        raise BenchError(f"{run['dir']}: the record states no checkpoint sha256")
+    identity: dict[str, Any] = {"sha256": sha256}
+    model = provenance.get("model")
+    if model is None:
+        return identity
+    if not isinstance(model, dict) or not model.get("repo") or not model.get("commit"):
+        raise BenchError(f"{run['dir']}: the record states a model without a repo and commit")
+    identity["model"] = {"repo": model["repo"], "commit": model["commit"]}
+    return identity
+
+
 def _metric_entry(pairs: list[tuple[int, float]]) -> dict[str, Any]:
     return {
         "mean": statistics.fmean([v for _, v in pairs]) if pairs else None,
@@ -1084,15 +1105,20 @@ def _metric_entry(pairs: list[tuple[int, float]]) -> dict[str, Any]:
 def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[str, Any]:
     """One row per suite/config: per metric, mean ± sample SD over the seeds
     that recorded, plus the runs that must not be averaged in and, per metric,
-    the seeds whose record lacks it."""
+    the seeds whose record lacks it. The row's ``checkpoint`` names the
+    checkpoint those records share — the identity that binds a table to the
+    weights it measured, refused when the records do not agree on one."""
     manifest = _load_manifest(Path(manifest_path))
     entries: dict[int, list[dict[str, Any] | None]] = {
         seed: [] for seed in manifest["expected_seeds"]
     }
+    identities: dict[int, dict[str, Any]] = {}
     for run in manifest["runs"]:
         path = Path(run["dir"]) / RECORD_NAME
         record = _load_record(path, manifest, run) if path.is_file() else None
         entries[run["seed"]].append(record)
+        if record is not None:  # a duplicate seed is never averaged, nor asked
+            identities[run["seed"]] = _record_identity(record, run)
 
     ok: dict[int, dict[str, Any]] = {}
     missing: list[int] = []
@@ -1105,6 +1131,18 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
             missing.append(seed)
         else:
             ok[seed] = found[0]
+
+    # one checkpoint behind the numbers: records that name two say this suite
+    # ran on more than one, and no single table can stand for it
+    checkpoint: dict[str, Any] | None = None
+    for seed in sorted(ok):
+        if checkpoint is None:
+            checkpoint = identities[seed]
+        elif identities[seed] != checkpoint:
+            raise BenchError(
+                f"the records name more than one checkpoint: seed {seed} recorded "
+                f"{identities[seed]}, the others {checkpoint}"
+            )
 
     metrics = sorted({name for record in ok.values() for name in record["metrics"]})
     non_finite: dict[str, list[int]] = {name: [] for name in metrics}
@@ -1124,6 +1162,9 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
     row: dict[str, Any] = {
         "suite": manifest["suite"],
         "config": (manifest.get("spec") or {}).get("config"),
+        # echoed so the JSON output — what a card quotes with --results — says
+        # which weights the numbers are
+        "checkpoint": checkpoint if checkpoint is not None else _unavailable("no run recorded"),
         "seeds": {
             "expected": sorted(entries),
             "recorded": sorted(ok),

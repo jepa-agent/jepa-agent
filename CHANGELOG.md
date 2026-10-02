@@ -9,23 +9,35 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 ### Added
 
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
-  `ja model export <checkpoint> <out_dir>` (the existing `export_weights`)
-  writes the export; `ja model push <out_dir> --name <name> --license <spdx>`
-  uploads `model.safetensors`, `config.json` and a card generated from it —
-  exactly those three files — to the model repo
-  `agentic-learning-ai-lab/jepa-agent-<name>` (private by default, like a
-  dataset push; the name follows `<env>-<encoder>-<arm>`, the license is
-  required and SPDX-validated, and an encoder built on DINOv2 gets the
-  DINOv2 Apache-2.0 credit in its card; a results table appears only when a
-  `ja bench table --format json` output is passed with `--results`).
-  `config.json` now records a `sha256` map of the export's own files, which
-  `push` verifies before uploading and `ja model fetch <name>[@<rev>]` after
-  downloading. `load_jepa_wm` accepts an `hf://<org>/<name>[@<rev>]` model
-  path, and a bench spec's `checkpoint.path` may be one: it is pinned to its
-  immutable commit at submit like a dataset, with the spec's `checkpoint.sha256`
-  naming `model.safetensors` and the manifest, the task's provenance and the
-  record carrying the model's repo and commit. Checkpoints now also record the
-  `env` they trained on, which the card states.
+  `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;
+  on a cluster it runs in a job — `bin/ja submit -- python -m
+  jepa_agent.models.export ...`, the command `ja model export` itself names
+  when it refuses on a login node) writes the export; `ja model push
+  <out_dir> --name <name> --license <spdx>` copies the export into a staging
+  directory, verifies that copy, and uploads `model.safetensors`,
+  `config.json` and a card generated from it — exactly those three files, so
+  a re-export running meanwhile cannot put files from two exports in one
+  repo — to the model repo `agentic-learning-ai-lab/jepa-agent-<name>`
+  (private by default, like a dataset push; the name follows
+  `<env>-<encoder>-<arm>`, the license is required and must be one token of
+  SPDX identifier characters, and an encoder built on DINOv2 gets the
+  DINOv2 Apache-2.0 credit in its card). Nothing uploaded names a local
+  filesystem path: a dataset that was local is published as its last path
+  component alone, and the card and config are scanned for local-path
+  markers before anything is sent. `config.json` now records a `sha256` map
+  of the export's own files, which `push` verifies before uploading and
+  `ja model fetch <name>[@<rev>]` — and `load_jepa_wm` on an
+  `hf://<org>/<name>[@<rev>]` model path — after resolving; a local export
+  directory is checked too when its config records the map (an export from
+  before the map existed loads without one). A
+  `ja bench table --format json` output passed with `--results` is quoted
+  in the card only after its checkpoint identity names these weights. A
+  bench spec's `checkpoint.path` may be such an `hf://` path: it is pinned
+  to its immutable commit at submit like a dataset, with the spec's
+  `checkpoint.sha256` naming `model.safetensors` and the manifest, the
+  task's provenance and the record carrying the model's repo and commit.
+  Checkpoints now also record the `env` they trained on, which the card
+  states.
 
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
   (`benchmarks/v0.1/pointmaze-cem.yaml`, now pinned to its artifacts) names
@@ -64,8 +76,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   records — mean ± sample SD per metric over the seeds that recorded, with
   missing, duplicate and non-finite runs and each metric's gaps (the seeds
   whose record lacks it) listed, never averaged, and records checked against
-  the manifest (suite, seed, schema) before they count — and against a
-  baseline JSON adds per-metric deltas and regression flags.
+  the manifest (suite, seed, schema) before they count — and echoes the
+  checkpoint identity the records share (refusing records that name more
+  than one), so a table published as a model's results is bound to the
+  weights it measured; against a baseline JSON it adds per-metric deltas and
+  regression flags.
 
 - **`bin/ja`**: one entry point instead of script paths. `ja submit` runs the
   Slurm launcher (and, where there is no Slurm, says to submit from the cluster

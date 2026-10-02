@@ -42,7 +42,11 @@ use `bin/ja`. `scripts/slurm/submit` keeps working directly.
 before you submit. `bin/ja data fetch <name>` downloads a published collection
 into `$DATASET_DIR` (also `scripts/fetch_data.py`); `bin/ja model push <export_dir>
 --name <name> --license <spdx>` publishes an exported model and `bin/ja model
-fetch <name>` fetches one (docs/design/world-model.md).
+fetch <name>` fetches one (docs/design/world-model.md). `bin/ja model export
+<checkpoint> <out_dir>` rebuilds the model — compute, so it runs in a job:
+`bin/ja submit -- python -m jepa_agent.models.export <checkpoint> <out_dir>`
+(on a login node `ja model export` refuses with that command; a new run can
+instead export at the end of training with `training.export_weights`).
 
 Slurm options go before `--` and the command after it. `submit`'s own options
 are `--sweep`, `--commands FILE`, `--max-parallel N` and `--dry-run`.
