@@ -725,7 +725,9 @@ def test_push_model_refuses_values_that_cannot_be_published(tmp_path, fake_api):
     """The published fields are validated, not blocklisted: a value that is
     not one plain token refuses the push — a path wherever it lives (/mnt,
     /tmp, a relative directory), Markdown structure the card would quote, a
-    provenance integer that is not one — whatever the field."""
+    provenance integer that is not one — and so does a value that is not what
+    its field holds: a version that is not a version, a backbone name that is
+    not an identifier, a hydra target that is not a class path."""
     src = an_export(tmp_path / "export")
     pristine = (src / CONFIG_FILE).read_text()
 
@@ -758,10 +760,35 @@ def test_push_model_refuses_values_that_cannot_be_published(tmp_path, fake_api):
         lambda config: config["checkpoint"].update(dataset={"revision": "v1"}),  # no repo
         match="but no repo",
     )
-    refuse(lambda config: config.update(jepa_agent_version="0.1.0 (scratch)"), match="version")
+    for recorded_version in (
+        "0.1.0 (scratch)",
+        "latest",
+        "hf_FAKEabcdefghijklmnopqrstuvwxyz123456",
+    ):
+        refuse(
+            lambda config, v=recorded_version: config.update(jepa_agent_version=v),
+            match="version",
+        )
+    for name in ("envs/point_maze", "stop-grad", "dinov2-vits14", "/scratch/netid/dinov2"):
+        refuse(
+            lambda config, n=name: config["model"]["encoder"].update(name=n),
+            match="backbone name",
+        )
     refuse(
-        lambda config: config["model"]["encoder"].update(name="/scratch/netid/dinov2"),
-        match="encoder.name",
+        lambda config: config["model"]["encoder"].update(
+            _target_="jepa_agent.models.encoders.Dino-V2Encoder"
+        ),
+        match="class path",
+    )
+    refuse(
+        lambda config: config["model"]["predictor"].update(
+            _target_="jepa_agent.models.predictors.9ViTPredictor"
+        ),
+        match="class path",
+    )
+    refuse(
+        lambda config: config["model"]["predictor"].update(mode="/tmp/point_maze"),
+        match="model.predictor.mode",
     )
     refuse(lambda config: config["checkpoint"].update(git_commit="main"), match="git commit")
     refuse(lambda config: config["checkpoint"].update(epoch="3"), match="epoch")
@@ -769,6 +796,87 @@ def test_push_model_refuses_values_that_cannot_be_published(tmp_path, fake_api):
     refuse(lambda config: config.update(format_version=2), match="format_version")
     assert fake_api.calls == []  # every refusal came before any create or upload
     assert sorted(p.name for p in src.parent.iterdir()) == [src.name]  # no staging leftovers
+
+
+def test_push_model_refuses_secret_shaped_values(tmp_path, fake_api):
+    """The model node is published as it stands — ``build_jepa_wm`` needs its
+    shape — so a credential planted in any of its fields survives field
+    validation; the scan over the bytes about to leave is what refuses it, in a
+    plain model-config field and in the encoder name the card quotes into
+    both files."""
+    shapes = (
+        ("hf_FAKEabcdefghijklmnopqrstuvwxyz123456", "Hugging Face token"),
+        ("sk-FAKEabcdefghijklmnopqrstuvwxyz123456", "API key"),
+        ("ghp_FAKEabcdefghijklmnopqrstuvwxyz123456", "GitHub token"),
+        ("AKIAFAKEABCDEFGHIJKLM", "access key"),
+        ("-----BEGIN", "key block"),
+        ("qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJK", "high-entropy"),
+    )
+    src = an_export(tmp_path / "export")
+    pristine = (src / CONFIG_FILE).read_text()
+
+    def refuse(mutate, match):
+        config = json.loads(pristine)
+        mutate(config)
+        (src / CONFIG_FILE).write_text(json.dumps(config))
+        with pytest.raises(ValueError, match=match):
+            hub.push_model(src, "m", "mit")
+
+    for secret, what in shapes:
+        refuse(lambda config, s=secret: config["model"].update(api_token=s), match=what)
+    for secret, what in shapes:
+        # a shape with a separator is not an identifier, so the backbone check
+        # refuses it first; the identifier-shaped ones reach the scan, which
+        # refuses them in the config and the card alike
+        match = what if secret.isidentifier() else "backbone name"
+        refuse(
+            lambda config, s=secret: config["model"]["encoder"].update(name=s),
+            match=match,
+        )
+    assert fake_api.calls == []  # every refusal came before any create or upload
+    assert sorted(p.name for p in src.parent.iterdir()) == [src.name]  # no staging leftovers
+
+
+def test_the_secret_scan_refuses_credential_shapes_wherever_they_sit(tmp_path):
+    """The scan is the backstop over the exact bytes about to leave the
+    machine: every credential shape refuses the push wherever in the bytes it
+    sits, while the digests and commits the config records — the one
+    high-entropy content these files legitimately carry — pass, and a digest
+    the config does not record does not."""
+    config = hub._published_config(
+        json.loads((an_export(tmp_path / "e") / CONFIG_FILE).read_text())
+    )
+    files = {
+        CARD: hub.model_card("m", "mit", "org/jepa-agent-m", config),
+        CONFIG_FILE: json.dumps(config, indent=2, sort_keys=True),
+    }
+    hub._refuse_secrets(files, config)  # a clean export carries nothing secret-shaped
+    for bad in (
+        "hf_FAKEabcdefghijklmnopqrstuvwxyz123456",
+        "sk-FAKEabcdefghijklmnopqrstuvwxyz123456",
+        "gho_FAKEabcdefghijklmnopqrstuvwxyz123456",
+        "ghs_FAKEabcdefghijklmnopqrstuvwxyz123456",
+        "AKIAFAKEABCDEFGHIJKLM",
+        "-----BEGIN PRIVATE KEY-----",
+        "-----BEGIN OPENSSH PRIVATE KEY-----",
+        "qwertyuiopasdfghjklzxcvbnmQWERTYUIOPASDFGHJK",
+        "c" * 41,  # not one of the digests or commits this config records
+        "d" * 64,  # digest-shaped, but not a recorded one
+    ):
+        with pytest.raises(ValueError, match=r"looks like|high-entropy"):
+            hub._refuse_secrets({CARD: f"trained with {bad}."}, config)
+
+
+def test_the_version_must_be_a_real_one():
+    """The recorded package version is validated as a version, not as a
+    token: what ``jepa_agent.__version__`` — and any canonical PEP 440
+    version — parses as, a token-shaped string does not (the strict form
+    refuses the non-canonical spellings too, like the ``v`` prefix)."""
+    for good in ("0.1.0", "0.1.0.dev0", "0.1.0.dev1+g4c7fd77", "1.0rc1", "2.0.post3", "3!1.0"):
+        hub._check_version(good, "the jepa_agent_version")
+    for bad in ("0.1.0 (scratch)", "latest", "dev", "v0.1.0"):
+        with pytest.raises(ValueError, match="PEP 440"):
+            hub._check_version(bad, "the jepa_agent_version")
 
 
 def test_push_model_publishes_only_the_allowlisted_config_fields(tmp_path, fake_api):
@@ -946,14 +1054,23 @@ def test_a_results_table_appears_only_when_one_is_given(tmp_path):
         }
     }
     card = hub.model_card("m", "mit", "org/jepa-agent-m", config, table)
-    assert "| final_eval/success_rate | 0.420 ± 0.010 (n=3) |" in card
-    assert "| final_eval/mean_dist | — |" in card  # a metric no run recorded
+    assert "| `final_eval/success_rate` | 0.420 ± 0.010 (n=3) |" in card
+    assert "| `final_eval/mean_dist` | — |" in card  # a metric no run recorded
+    # every name is inline code, so a name Markdown would otherwise render —
+    # ``__X__`` as bold — is quoted, not rendered
+    table["metrics"]["final_eval/__X__"] = {"mean": 1.0, "n": 1}
+    card = hub.model_card("m", "mit", "org/jepa-agent-m", config, table)
+    assert "| `final_eval/__X__` | 1.000 (n=1) |" in card
     bad_tables: list[dict] = [
         {},
         {"metrics": {}},
         {"metrics": {"x": {}}},
         {"metrics": "x"},
-        # a metric name or cell that would inject into the card
+        # a metric name outside the one namespace bench records, or a cell
+        # that would inject into the card
+        {"metrics": {"envs/point_maze": {"mean": 1}}},
+        {"metrics": {"__INJECTED__": {"mean": 1}}},
+        {"metrics": {"final_eval/ok-1": {"mean": 1}}},
         {"metrics": {"final_eval/ok\n## Injected": {"mean": 1}}},
         {"metrics": {"a|b": {"mean": 1}}},
         {"metrics": {"m": {"mean": 1, "n": "3 | injected"}}},
@@ -1071,7 +1188,7 @@ def test_cli_model_push_uploads_with_a_results_table(tmp_path, fake_api, capsys)
         == 0
     )
     assert fake_api.calls[0] == ("create", "agentic-learning-ai-lab/jepa-agent-m", "model", True)
-    assert "| final_eval/success_rate | 0.420 (n=3) |" in fake_api.uploaded[CARD].decode()
+    assert "| `final_eval/success_rate` | 0.420 (n=3) |" in fake_api.uploaded[CARD].decode()
 
 
 def test_cli_model_push_requires_a_name_and_a_license(tmp_path):

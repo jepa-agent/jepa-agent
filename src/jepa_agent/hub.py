@@ -19,9 +19,9 @@ An exported model (``jepa_agent.models.export``: ``model.safetensors`` +
 export into a staging directory only that push owns, verifies that copy, and
 uploads it with a card generated from the ``config.json`` it rebuilds out of
 an allowlist of validated fields — three files, none of them able to name a
-local path; :func:`fetch_model` downloads a snapshot and verifies it, and
-``load_jepa_wm`` resolves an ``hf://`` reference through
-:func:`resolve_model_path` under the same check. The CLI is
+local path or carry a credential; :func:`fetch_model` downloads a snapshot
+and verifies it, and ``load_jepa_wm`` resolves an ``hf://`` reference
+through :func:`resolve_model_path` under the same check. The CLI is
 ``python -m jepa_agent.hub`` (``scripts/fetch_data.py`` wraps it).
 This module imports no torch, so it works from a core install.
 """
@@ -578,17 +578,26 @@ def _encoder_line(model_cfg: dict) -> str:
     return f"`{head}`" + (f" (`{'`, `'.join(rest)}`)" if rest else "")
 
 
+#: the one metric namespace bench records (``jepa_agent.bench`` keeps every
+#: other log key out of a table): ``final_eval/<name>``, the name one word of
+#: identifier characters — a name that is anything else is not a metric name
+_METRIC = re.compile(r"final_eval/[A-Za-z0-9_]+")
+
+
 def _results_table(results: dict) -> str:
     """A markdown table from a ``ja bench table --format json`` output: one
     row per metric, mean ± sample SD over the seeds that recorded. Metric
-    names and cell numbers are validated, so a table cannot inject into the
-    card."""
+    names and cell numbers are validated, and each name is quoted as inline
+    code, so a table cannot inject into the card."""
     metrics = results.get("metrics")
     if not isinstance(metrics, dict) or not metrics:
         raise ValueError("the results table records no metrics")
     lines = ["| metric | mean ± sample SD |", "| --- | --- |"]
     for metric, entry in metrics.items():
-        _check_token(metric, f"the metric name {metric!r} in the results table", slashed=True)
+        if not isinstance(metric, str) or _METRIC.fullmatch(metric) is None:
+            raise ValueError(
+                f"the metric name {metric!r} in the results table is not final_eval/<name>"
+            )
         if not isinstance(entry, dict) or "mean" not in entry:
             raise ValueError(f"the results entry for {metric!r} is not a bench table metric")
         mean = entry["mean"]
@@ -606,43 +615,63 @@ def _results_table(results: dict) -> str:
                 cell += f" (n={n})"
         else:
             raise ValueError(f"the results mean for {metric!r} is not a number")
-        lines.append(f"| {metric} | {cell} |")
+        lines.append(f"| `{metric}` | {cell} |")
     return "\n".join(lines)
 
 
 #: what a published value may be built of. A token is one word of identifier
-#: characters — no whitespace, no slash, no punctuation Markdown gives meaning
-#: to; a repo id or a metric name is tokens joined by ``/`` (a repo id is
-#: ``<org>/<name>``, a bench metric ``final_eval/<name>``)
+#: characters — no whitespace, no slash, no punctuation Markdown gives
+#: meaning to
 _TOKEN = r"[A-Za-z0-9_.-]+"
-_SLASHED_TOKEN = _TOKEN + r"(?:/" + _TOKEN + r")*"
 
 
-def _check_token(value: Any, what: str, *, slashed: bool = False) -> None:
+def _check_token(value: Any, what: str) -> None:
     """A published value that can carry neither a local path nor Markdown
-    structure: one word of identifier characters, or words joined by ``/``
-    when ``slashed``. Everything the card and the published ``config.json``
-    quote is a token, which is what keeps local paths and card-content
-    injection out of what is uploaded."""
-    pattern = _SLASHED_TOKEN if slashed else _TOKEN
+    structure: one word of identifier characters, and not ``.`` or ``..``.
+    Everything the card and the published ``config.json`` quote is a token,
+    which is what keeps local paths and card-content injection out of what
+    is uploaded."""
     if (
         not isinstance(value, str)
-        or re.fullmatch(pattern, value) is None
-        or any(part in ("", ".", "..") for part in value.split("/"))
+        or re.fullmatch(_TOKEN, value) is None
+        or value in ("", ".", "..")
     ):
-        shape = (
-            "words of letters, digits, . _ - joined by /"
-            if slashed
-            else "one word of letters, digits, . _ -"
-        )
-        raise ValueError(f"{what} must be {shape}, got {value!r}")
+        raise ValueError(f"{what} must be one word of letters, digits, . _ -, got {value!r}")
+
+
+#: a version, as PEP 440's canonical form writes it — the shape
+#: ``packaging.version.Version`` round-trips, and ``jepa_agent.__version__``
+#: is
+_VERSION = re.compile(
+    r"([0-9]+!)?"  # the epoch
+    r"[0-9]+(\.[0-9]+)*"  # the release: N(.N)*
+    r"(([ab]|rc)[0-9]+)?"  # a pre-release: a1, b2, rc3
+    r"(\.post[0-9]+)?"  # a post-release
+    r"(\.dev[0-9]+)?"  # a dev release
+    r"(\+[a-z0-9]+(\.[a-z0-9]+)*)?"  # a local version: +g4c7fd77
+)
 
 
 def _check_version(value: Any, what: str) -> None:
-    """A version string: identifier characters plus ``+``, which a PEP 440
-    local version (``0.1.0.dev1+g4c7fd77``) carries."""
-    if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9.+_-]+", value) is None:
-        raise ValueError(f"{what} must be a version token, got {value!r}")
+    """A version string that is a version: a strict PEP 440 parse accepts it
+    (``0.1.0``, ``0.1.0.dev1+g4c7fd77``), and a token that is not one —
+    ``0.1.0 (scratch)``, a key — refuses the push."""
+    if not isinstance(value, str) or _VERSION.fullmatch(value) is None:
+        raise ValueError(f"{what} must be a PEP 440 version, got {value!r}")
+
+
+def _check_class_path(target: Any, what: str) -> None:
+    """A hydra ``_target_``: a dotted path of Python identifiers, so the
+    class name the card quotes from it names a class."""
+    if not isinstance(target, str) or not all(part.isidentifier() for part in target.split(".")):
+        raise ValueError(f"{what} must be a dotted Python class path, got {target!r}")
+
+
+def _check_identifier(value: Any, what: str) -> None:
+    """A name that names one Python thing — a class, a mode, a backbone id
+    like ``dinov2_vits14``: one identifier."""
+    if not isinstance(value, str) or not value.isidentifier():
+        raise ValueError(f"{what} must be a Python identifier, got {value!r}")
 
 
 def _check_hex(value: Any, what: str, length: int) -> None:
@@ -698,10 +727,13 @@ def _check_model_node(node: Any, where: str) -> None:
     needs its shape — so every key and string in it must be a token: a hydra
     target, a backbone name, a mode. A local path or Markdown structure in
     any of them refuses the push (the card quotes the encoder's class and
-    backbone name)."""
+    backbone name), and a ``_target_`` must be a dotted class path, so the
+    class name the card quotes from it is one."""
     if isinstance(node, dict):
         for key, value in node.items():
             _check_token(key, f"the key {key!r} of {where}")
+            if key == "_target_":
+                _check_class_path(value, f"the hydra target of {where}")
             _check_model_node(value, f"{where}.{key}")
     elif isinstance(node, list):
         for i, value in enumerate(node):
@@ -714,10 +746,11 @@ def _check_model_node(node: Any, where: str) -> None:
 
 def _published_config(config: Any) -> dict[str, Any]:
     """The ``config.json`` that may leave the machine, rebuilt from an
-    allowlist: the fields a published model needs, each validated by type and
-    shape, and nothing else — so no field the export recorded (or an editor
-    added) can carry a local path or anything unexamined. Refuses the push
-    when a listed field fails its check."""
+    allowlist: the fields a published model needs, each validated — by type,
+    and by what the field holds (a version that is a version, a name that
+    names a class or a backbone) — and nothing else, so no field the export
+    recorded (or an editor added) can carry a local path or anything
+    unexamined. Refuses the push when a listed field fails its check."""
     if not isinstance(config, dict):
         raise ValueError(f"{CONFIG_FILE} is not a JSON object")
     version = config.get("format_version")
@@ -732,6 +765,11 @@ def _published_config(config: Any) -> dict[str, Any]:
     model = config.get("model")
     if not isinstance(model, dict):
         raise ValueError(f"{CONFIG_FILE} records no model config")
+    encoder = model.get("encoder")
+    if isinstance(encoder, dict) and encoder.get("name") is not None:
+        # the backbone id the card quotes beside the encoder class, checked
+        # before the walk so the refusal names the field, not just the value
+        _check_identifier(encoder["name"], "the encoder's backbone name")
     _check_model_node(model, "model")
     dims: dict[str, int] = {}
     for key in ("action_dim", "proprio_dim"):
@@ -803,6 +841,49 @@ def _refuse_local_paths(files: dict[str, str]) -> None:
         for word in text.split():
             if _names_a_path(word):
                 raise ValueError(f"the {name} to upload names a local filesystem path: {word!r}")
+
+
+#: credential shapes, wherever in the bytes they sit: the token prefixes
+#: real services use, and a PEM key block header
+_SECRET_SHAPES = (
+    (re.compile(r"hf_[A-Za-z0-9]{30,}"), "a Hugging Face token"),
+    (re.compile(r"sk-[A-Za-z0-9_-]{20,}"), "an API key"),
+    (re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}"), "a GitHub token"),
+    (re.compile(r"AKIA[0-9A-Z]{16}"), "an AWS access key id"),
+    (re.compile(r"-----BEGIN"), "a key block"),
+)
+#: 40 or more characters of the base64/hex alphabet in one run: the shape
+#: of a random secret. No published value is shaped like that except the
+#: digests and commits ``config.json`` records, which the scan knows
+_HIGH_ENTROPY = re.compile(r"[A-Za-z0-9+/=]{40,}")
+
+
+def _refuse_secrets(files: dict[str, str], config: dict) -> None:
+    """Nothing uploaded may carry a credential. Every published field is
+    validated before this runs, so this is the backstop over the bytes about
+    to leave the machine: a credential shape — a token prefix, a PEM header,
+    or a high-entropy string that is not one of the digests and commits the
+    config itself records — refuses the push, wherever in the bytes it sits
+    (the model node is published as it stands, so a token planted in any of
+    its fields survives field validation; this is what catches it)."""
+    prov = config.get("checkpoint") or {}
+    dataset = prov.get("dataset") or {}
+    known = {str(value) for value in (config.get("sha256") or {}).values()}
+    known |= {
+        str(value)
+        for value in (prov.get("sha256"), prov.get("git_commit"), dataset.get("commit"))
+        if value is not None
+    }
+    for name, text in files.items():
+        for pattern, what in _SECRET_SHAPES:
+            if pattern.search(text):
+                raise ValueError(f"the {name} to upload looks like {what}")
+        for blob in _HIGH_ENTROPY.findall(text):
+            if blob not in known:
+                raise ValueError(
+                    f"the {name} to upload carries a high-entropy string that is not one "
+                    f"of its recorded digests: {blob[:16]}..."
+                )
 
 
 def _check_results_identity(results: dict, config: dict) -> None:
@@ -888,9 +969,10 @@ def push_model(
     the ``config.json`` rebuilt from the allowlist of validated fields
     (:func:`_published_config`) and a card generated from that — regenerated
     on every push so it cannot drift. Nothing uploaded names a local
-    filesystem path: every published field is a validated token, and the
-    card and config are scanned for path-looking words as a backstop before
-    anything is sent. ``results`` — a ``ja bench table --format json``
+    filesystem path or carries a credential: every published field is
+    validated, and the card and config are scanned for path-looking words
+    and secret-shaped strings as a backstop before anything is sent.
+    ``results`` — a ``ja bench table --format json``
     output — is quoted in the card only after its checkpoint identity names
     these weights. A repo that already exists keeps its visibility, so a
     public one is refused unless ``private=False`` says that is intended."""
@@ -924,9 +1006,15 @@ def push_model(
             _check_results_identity(results, config)
         rid = repo_id(name)
         (stage / CARD).write_text(model_card(name, license_id, rid, config, results))
-        _refuse_local_paths(
-            {CARD: (stage / CARD).read_text(), CONFIG_FILE: (stage / CONFIG_FILE).read_text()}
-        )
+        # the backstop over the exact bytes about to leave: every published
+        # field is validated before this, so what is left to catch is a word
+        # that names a path or a credential shape the fields missed
+        files = {
+            CARD: (stage / CARD).read_text(),
+            CONFIG_FILE: (stage / CONFIG_FILE).read_text(),
+        }
+        _refuse_local_paths(files)
+        _refuse_secrets(files, config)
         api = HfApi()
         try:
             existing = api.model_info(rid)

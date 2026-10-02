@@ -31,8 +31,17 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   that is not a plain token (a path, wherever it lives, or Markdown
   structure the card would quote) refuses the push; a dataset that was
   local is published as its last path component alone, and a final scan for
-  path-looking words backs the validation up. `config.json` now records a
-  `sha256` map of the export's own files, which `push` verifies before uploading and
+  path-looking words backs the validation up. The fields are also validated
+  by what they hold — the recorded version must parse as a PEP 440 version,
+  an encoder's backbone name must be a Python identifier (like
+  `dinov2_vits14`), a hydra `_target_` a dotted class path, and a results
+  table's metric names `final_eval/<name>` only, quoted in the card as
+  inline code — and that final scan also refuses credential shapes
+  (Hugging Face, OpenAI-style, GitHub and AWS tokens, PEM key blocks, and
+  high-entropy strings that are not the digests the config records), so a
+  secret planted in a model-config field never publishes. `config.json`
+  now records a `sha256` map of the export's own files, which `push`
+  verifies before uploading and
   `ja model fetch <name>[@<rev>]` — and `load_jepa_wm` on an
   `hf://<org>/<name>[@<rev>]` model path — after resolving; a local export
   directory is checked too when its config records the map (an export from
