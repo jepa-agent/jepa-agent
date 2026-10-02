@@ -5,6 +5,7 @@ codebase (VWorldModel) so any drift in the refactored terms is caught here.
 """
 
 import inspect
+from typing import ClassVar
 
 import pytest
 
@@ -225,6 +226,18 @@ def test_loss_is_abstract():
 
 LOSS_FIELDS = {"head", "source", "modality", "target", "detach"}
 
+# Each shipped term's own hyperparameters, reviewed by name. A declaration
+# must equal its entry, so a term cannot self-authorize a renamed shared
+# concept (``stop_gradient`` for ``detach``, say).
+TERM_PARAMS = {
+    "Covar": set(),
+    "Curv": set(),
+    "PredMSE": set(),
+    "ReconMSE": set(),
+    "SigReg": {"num_slices", "num_points", "t_max", "slice_seed", "width_scaled"},
+    "Var": set(),
+}
+
 
 def all_loss_terms():
     pending, seen = [Loss], []
@@ -237,18 +250,121 @@ def all_loss_terms():
     return seen
 
 
+def check_term_signature(cls):
+    """The constructor contract for one term: ``weight``, the ``LOSS_FIELDS``,
+    and the term's own ``params`` — nothing else, every declared name is a
+    real named argument that shadows no shared field, and the declaration
+    equals the reviewed ``TERM_PARAMS`` entry."""
+    parameters = inspect.signature(cls.__init__).parameters
+    catch_all = [
+        name
+        for name, param in parameters.items()
+        if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD)
+    ]
+    assert not catch_all, f"{cls.__name__} takes {catch_all}: every knob must be a named parameter"
+    params = set(parameters) - {"self"}
+    extra = params - LOSS_FIELDS - {"weight"} - set(cls.params)
+    assert not extra, (
+        f"{cls.__name__} adds {sorted(extra)}: use a Loss field or declare it in params"
+    )
+    stale = set(cls.params) - params
+    assert not stale, (
+        f"{cls.__name__} declares {sorted(stale)} in params but takes no such argument"
+    )
+    shadowed = set(cls.params) & (LOSS_FIELDS | {"weight"})
+    assert not shadowed, (
+        f"{cls.__name__} declares {sorted(shadowed)} in params: a shared field name "
+        "cannot name a hyperparameter"
+    )
+    allowed = TERM_PARAMS.get(cls.__name__)
+    assert allowed is not None, (
+        f"{cls.__name__} is missing from TERM_PARAMS: review its hyperparameters and add them there"
+    )
+    assert set(cls.params) == allowed, (
+        f"{cls.__name__} declares {sorted(set(cls.params))} but TERM_PARAMS allows "
+        f"{sorted(allowed)}"
+    )
+
+
 def test_terms_only_expose_the_declared_fields():
-    """A term's constructor takes ``weight`` plus fields declared on ``Loss``, nothing else."""
+    """A term's constructor takes ``weight``, the shared fields, and its own ``params``."""
     for cls in all_loss_terms():
-        params = set(inspect.signature(cls.__init__).parameters) - {"self"}
-        extra = params - LOSS_FIELDS - {"weight"}
-        assert not extra, f"{cls.__name__} adds {sorted(extra)}: use the fields on Loss"
+        check_term_signature(cls)
 
 
-@pytest.mark.parametrize(
-    "term", [PredMSE(), ReconMSE(), Var(), Covar(), Curv()], ids=lambda t: type(t).__name__
-)
-def test_term_fields_have_the_declared_types(term):
+def test_a_term_with_an_undeclared_hyperparameter_fails_the_contract():
+    class Undeclared(Loss):
+        def __init__(self, *, temperature: float = 1.0) -> None:
+            super().__init__()
+            self.temperature = temperature
+
+        def forward(self, ctx):
+            return ctx.z.sum()
+
+    with pytest.raises(AssertionError, match="temperature"):
+        check_term_signature(Undeclared)
+
+
+def test_a_stale_params_declaration_fails_the_contract():
+    class Stale(Loss):
+        params: ClassVar[tuple[str, ...]] = ("num_slices",)
+
+        def forward(self, ctx):
+            return ctx.z.sum()
+
+    with pytest.raises(AssertionError, match="num_slices"):
+        check_term_signature(Stale)
+
+
+def test_a_declared_alias_of_a_shared_concept_fails_the_allowlist():
+    class SigReg(Loss):  # shadows the shipped name so its TERM_PARAMS entry applies
+        params: ClassVar[tuple[str, ...]] = ("stop_gradient",)
+
+        def __init__(self, *, stop_gradient: bool = True) -> None:
+            super().__init__()
+            self.detach = stop_gradient
+
+        def forward(self, ctx):
+            return ctx.z.sum()
+
+    with pytest.raises(AssertionError, match="TERM_PARAMS"):
+        check_term_signature(SigReg)
+
+
+def test_a_declared_name_cannot_shadow_a_shared_field():
+    class Renamed(Loss):
+        params: ClassVar[tuple[str, ...]] = ("head",)
+
+        def __init__(self, *, head: str | None = None) -> None:
+            super().__init__()
+            self.head = head
+
+        def forward(self, ctx):
+            return ctx.z.sum()
+
+    with pytest.raises(AssertionError, match="head"):
+        check_term_signature(Renamed)
+
+
+def test_a_kwargs_catch_all_fails_the_contract():
+    class CatchAll(Loss):
+        params: ClassVar[tuple[str, ...]] = ("options",)
+
+        def __init__(self, **options) -> None:
+            super().__init__()
+            self.options = options
+
+        def forward(self, ctx):
+            return ctx.z.sum()
+
+    with pytest.raises(AssertionError, match="named parameter"):
+        check_term_signature(CatchAll)
+
+
+@pytest.mark.parametrize("cls", all_loss_terms(), ids=lambda c: c.__name__)
+def test_term_fields_have_the_declared_types(cls):
+    """The constructed term's fields: its constructor sets and coerces them."""
+    term = cls()
     assert term.head is None or isinstance(term.head, str)
     assert isinstance(term.source, LatentSource)
     assert term.modality is None or isinstance(term.modality, Modality)

@@ -217,16 +217,12 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   goal_H=25 n_evals=50 seed=100 \
   planner=cem planner.horizon_env_steps=25 planner.num_samples=200 \
   planner.topk=30 planner.var_scale=1 planner.opt_steps=10 \
-  '~planner.action_noise' '~planner.sample_type' '~planner.lr' \
   max_replans=20 agent.n_taken_env_steps=5 \
   objective=staged objective.alpha=1 objective.base=2 \
   agent=planner agent.per_sample=false agent.reuse_actions=true agent.adapt=null \
   n_plot_samples=0 decode_for_viz=false save_latents=false wandb.mode=disabled
 ```
 
-- **the three `~planner.*` deletions are required**: `plan_mpc` carries a GD-shaped
-  planner block, so `action_noise`, `sample_type` and `lr` survive the
-  `planner=cem` group swap and reach `CEMPlanner.__init__`, which rejects them
 - **open loop**: `--config-name=plan_cem`, and `max_replans=1
   agent.n_taken_env_steps=25 objective=last`
 - **GD**: `planner=gd planner.horizon_env_steps=25 planner.lr=0.1

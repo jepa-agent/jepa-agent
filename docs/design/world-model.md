@@ -105,6 +105,7 @@ class LossContext:
     z_split / z_pred_split / z_tgt_split               # cached_property, computed on first use
 
 class Loss(nn.Module, ABC):                            # one field vocabulary for every term (objectives.md)
+    params: ClassVar[tuple[str, ...]] = ()             # the term's own hyperparameters, declared by name
     head: str | None = None                            # the head this term scores; None = the latent directly
     source: LatentSource = LatentSource.Z              # the latent scored: z | z_pred
     modality: Modality | None = None                   # the observation stream scored; None = the fused latent
@@ -122,8 +123,8 @@ class Objective(nn.Module):                            # the weighted sum, nothi
         return logs
 ```
 
-The terms (`pred_mse`, `recon_mse`, `var`, `covar`, `curv`), what each field
-means, and how to add one are in [objectives.md](objectives.md).
+The terms (`pred_mse`, `recon_mse`, `var`, `covar`, `curv`, `sigreg`), what
+each field means, and how to add one are in [objectives.md](objectives.md).
 
 `build_jepa_wm(cfg, action_dim, proprio_dim)` (`jepa_agent/models/build.py`)
 derives every dependent quantity (predictor token count and width, tokenizer
