@@ -193,39 +193,111 @@ class TaskContext:
     task_spec_path: str | None = None
     segments_path: str | None = None
     env_kwargs_override: Mapping[str, Any] = field(default_factory=dict)
+    #: ``dset`` / ``random_action`` segment filters, judged by the env's
+    #: :meth:`AgentEnv.measure` of a candidate segment against its own goal frame:
+    #: every named measure of the start state at least its value
+    #: (``{"goal_distance": 0.5}``), and every named measure's mean over the
+    #: segment's frames at least its value (``{"contact": 0.2}``). With any filter
+    #: set, a start the env already calls successful is rejected too. Both empty:
+    #: unfiltered, the historical draw sequence.
+    min_start_measures: Mapping[str, float] = field(default_factory=dict)
+    min_mean_measures: Mapping[str, float] = field(default_factory=dict)
+
+
+_MAX_SEGMENT_DRAWS = 10_000
+
+
+def _named(measures: Mapping[str, np.ndarray], name: str) -> np.ndarray:
+    if name not in measures:
+        raise ValueError(f"the env has no measure {name!r}; it reports {sorted(measures)}")
+    return np.asarray(measures[name], dtype=np.float64)
+
+
+def _passes_filters(ctx: TaskContext, segments: np.ndarray) -> np.ndarray:
+    """Which ``(n, T, S)`` candidate segments pass the context's filters: a start
+    not already a success under the segment's goal (its last frame), every
+    ``min_start_measures`` measure of the start at least its value, every
+    ``min_mean_measures`` measure averaged over the frames at least its value.
+    The env judges in groups of ``num_envs`` (one segment per member), the last
+    group padded by repetition."""
+    n, b = len(segments), ctx.env.num_envs
+    keep = np.ones(n, dtype=bool)
+    for lo in range(0, n, b):
+        idx = np.arange(lo, min(lo + b, n))
+        pad = np.concatenate([idx, np.full(b - len(idx), idx[-1])])
+        group, goals = segments[pad], segments[pad, -1]
+        keep[idx] &= ~ctx.env.evaluate(group[:, 0], goals)["success"][: len(idx)]
+        if not (ctx.min_start_measures or ctx.min_mean_measures):
+            continue
+        measures = ctx.env.measure(group, goals)  # {name: (b, T)}
+        for name, floor in ctx.min_start_measures.items():
+            keep[idx] &= _named(measures, name)[: len(idx), 0] >= floor
+        for name, floor in ctx.min_mean_measures.items():
+            keep[idx] &= _named(measures, name)[: len(idx)].mean(axis=1) >= floor
+    return keep
 
 
 def _sample_traj_segment_from_dset(
     ctx: TaskContext, traj_len: int
 ) -> tuple[list[dict], list[np.ndarray], list[torch.Tensor], list[dict]]:
-    """Sample ``n_evals`` segments of ``traj_len`` frames via the global RNG."""
-    if ctx.dset is None:
-        raise ValueError("this task source samples a trajectory dataset; the run has none")
-    states = []
-    actions = []
-    observations = []
-    params = []
+    """Sample ``n_evals`` segments of ``traj_len`` frames via the global RNG.
 
+    Without filters the draw sequence is the historical one. With
+    ``min_start_measures`` or ``min_mean_measures`` set, each candidate is judged
+    against its own last frame as the goal (:func:`_passes_filters`); draws
+    happen in rounds, one per still unfilled task, each task getting at most
+    ``_MAX_SEGMENT_DRAWS`` draws.
+    """
+    dset = ctx.dset
+    if dset is None:
+        raise ValueError("this task source samples a trajectory dataset; the run has none")
     # Check if any trajectory is long enough (get_seq_length answers without
     # loading — indexing the dataset decodes every episode's video, twice)
-    if not any(ctx.dset.get_seq_length(i) >= traj_len for i in range(len(ctx.dset))):
+    if not any(dset.get_seq_length(i) >= traj_len for i in range(len(dset))):
         raise ValueError("No trajectory in the dataset is long enough.")
+    filtered = bool(ctx.min_start_measures or ctx.min_mean_measures)
 
-    # sample init_states from dset
-    for _ in range(ctx.n_evals):
-        max_offset = -1
-        while max_offset < 0:  # filter out traj that are not long enough
-            traj_id = random.randint(0, len(ctx.dset) - 1)
-            obs, act, state, traj_params = ctx.dset[traj_id]
+    def draw() -> tuple[dict, torch.Tensor, torch.Tensor, dict, int]:
+        while True:
+            traj_id = random.randint(0, len(dset) - 1)
+            obs, act, state, traj_params = dset[traj_id]
             max_offset = obs["visual"].shape[0] - traj_len
-        state_np = state.numpy()
-        offset = random.randint(0, max_offset)
-        obs = {key: arr[offset : offset + traj_len] for key, arr in obs.items()}
-        state_np = state_np[offset : offset + traj_len]
-        act = act[offset : offset + ctx.goal_H]
-        actions.append(act)
-        states.append(state_np)
-        observations.append(obs)
+            if max_offset >= 0:  # else: trajectory too short, draw again
+                return obs, act, state, traj_params, random.randint(0, max_offset)
+
+    segments: list[tuple | None] = [None] * ctx.n_evals
+    pending = list(range(ctx.n_evals))
+    for _round in range(_MAX_SEGMENT_DRAWS):
+        candidates = [draw() for _ in pending]
+        if filtered:
+            windows = np.stack([c[2][c[4] : c[4] + traj_len].numpy() for c in candidates])
+            keep = _passes_filters(ctx, windows)
+        else:
+            keep = np.ones(len(candidates), dtype=bool)
+        still = []
+        for slot, candidate, ok in zip(pending, candidates, keep, strict=True):
+            if ok:
+                segments[slot] = candidate
+            else:
+                still.append(slot)
+        pending = still
+        if not pending:
+            break
+    else:
+        raise ValueError(
+            f"no segment of {traj_len} frames passes the filters (start not already at the "
+            f"goal, min_start_measures={dict(ctx.min_start_measures)}, "
+            f"min_mean_measures={dict(ctx.min_mean_measures)}) in {_MAX_SEGMENT_DRAWS} draws "
+            "per task; relax them"
+        )
+
+    states, actions, observations, params = [], [], [], []
+    for segment in segments:
+        assert segment is not None
+        obs, act, state, traj_params, offset = segment
+        observations.append({key: arr[offset : offset + traj_len] for key, arr in obs.items()})
+        states.append(state.numpy()[offset : offset + traj_len])
+        actions.append(act[offset : offset + ctx.goal_H])
         params.append(dict(traj_params))
     return observations, states, actions, params
 

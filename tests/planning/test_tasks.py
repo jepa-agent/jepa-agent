@@ -85,6 +85,80 @@ def test_from_dset_shapes_and_replay(env):
     assert len(targets.params) == N_EVALS and all("shape" in p for p in targets.params)
 
 
+def _segment_distances(dset, goal_h):
+    """Straight-line start-to-goal distance of every goal_h-step segment of the dummy set."""
+    dists = []
+    for i in range(len(dset)):
+        _obs, _act, state, _params = dset[i]
+        for offset in range(state.shape[0] - goal_h):
+            dists.append(float(torch.linalg.vector_norm(state[offset + goal_h] - state[offset])))
+    return np.array(dists)
+
+
+def test_from_dset_without_filters_never_asks_the_env(env):
+    for member in env.envs:
+        member.evaluate = lambda state, task: (_ for _ in ()).throw(AssertionError("asked"))
+    random.seed(0)
+    targets = prepare_task_spec("dset", make_ctx(env))
+    assert targets.state_0.shape == (N_EVALS, ph.STATE_DIM)
+
+
+def test_from_dset_min_start_measure_asks_the_env(env):
+    dists = _segment_distances(ph.DummyDset(), GOAL_H)
+    threshold = float(np.median(dists[dists >= ph.SUCCESS_DIST]))
+    random.seed(0)
+    ctx = make_ctx(env, min_start_measures={"goal_distance": threshold})
+    targets = prepare_task_spec("dset", ctx)
+    distance = env.measure(targets.state_0, state_g(targets))["goal_distance"]
+    assert np.all(distance >= threshold - 1e-6)
+    assert not env.evaluate(targets.state_0, state_g(targets))["success"].any()
+    assert_reachability(targets)
+
+    # A filter also rejects starts the env already calls successful.
+    for member in env.envs:
+        member.evaluate = lambda state, task: ph.EvalResult(success=True, metrics={})
+    random.seed(0)
+    with pytest.raises(ValueError, match="passes the filters"):
+        prepare_task_spec("dset", make_ctx(env, min_start_measures={"goal_distance": 1e-6}))
+    for member in env.envs:
+        del member.evaluate
+
+    random.seed(0)
+    with pytest.raises(ValueError, match="relax them"):
+        prepare_task_spec("dset", make_ctx(env, min_start_measures={"goal_distance": 1e6}))
+
+    # An env without measures fails loudly instead of guessing.
+    for member in env.envs:
+        member.measure = lambda state, task, m=member: ph.AgentEnv.measure(m, state, task)
+    with pytest.raises(NotImplementedError, match="has no measures"):
+        prepare_task_spec("dset", make_ctx(env, min_start_measures={"goal_distance": threshold}))
+
+
+def test_from_dset_min_mean_measure_averages_over_the_segment(env):
+    dists = _segment_distances(ph.DummyDset(), GOAL_H)
+    threshold = float(np.percentile(dists, 25))  # a bar many but not all segments clear
+    random.seed(0)
+    ctx = make_ctx(env, min_mean_measures={"goal_distance": threshold})
+    targets = prepare_task_spec("dset", ctx)
+    # the dummy env is a point mass: the segment's frames are the start plus the
+    # cumulative actions, and its goal is the last of them
+    assert targets.gt_actions is not None
+    actions = targets.gt_actions.reshape(N_EVALS, -1, ph.STATE_DIM).numpy()
+    cumulative = np.concatenate(
+        [np.zeros((N_EVALS, 1, ph.STATE_DIM)), np.cumsum(actions, axis=1)], axis=1
+    )
+    frames = targets.state_0[:, None] + cumulative  # (N, GOAL_H + 1, S)
+    distance = np.linalg.norm(frames - state_g(targets)[:, None], axis=-1)
+    assert np.all(distance.mean(axis=1) >= threshold - 1e-6)
+    assert_reachability(targets)
+
+
+def test_unknown_measure_fails_loudly(env):
+    random.seed(0)
+    with pytest.raises(ValueError, match="no measure 'contact'"):
+        prepare_task_spec("dset", make_ctx(env, min_start_measures={"contact": 0.1}))
+
+
 def test_vector_measure_stacks_members(env):
     states = np.zeros((N_EVALS, 3, ph.STATE_DIM))
     tasks = np.ones((N_EVALS, ph.STATE_DIM))
