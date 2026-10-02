@@ -5,4 +5,6 @@ horizon_env_steps: 25 # imagined horizon per replan, env steps (null -> goal_H)
 topk: 30
 num_samples: 200
 var_scale: 1
+# Planners never see the env, so no per-iteration env check can stop the
+# search early on first success — every plan runs the full opt_steps.
 opt_steps: 10

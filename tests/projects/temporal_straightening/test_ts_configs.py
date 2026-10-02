@@ -1,12 +1,35 @@
 """The temporal-straightening paper configs compose on top of the packaged tree
-via hydra.searchpath — compose-only, no torch needed."""
+via hydra.searchpath. Composition needs no torch; the one test that builds a
+planner from a composed node skips when torch is absent."""
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
 
 CONFIG_DIR = Path(__file__).parents[3] / "projects" / "temporal-straightening" / "configs"
+
+GD_PLANNER_YAML = """\
+_target_: jepa_agent.planning.planners.gd.GDPlanner
+name: gd
+horizon_env_steps: 25
+action_noise: 0
+sample_type: zero
+lr: 0.1
+opt_steps: 100
+"""
+
+CEM_PLANNER_YAML = """\
+_target_: jepa_agent.planning.planners.cem.CEMPlanner
+name: cem
+horizon_env_steps: 25
+topk: 30
+num_samples: 200
+var_scale: 1
+opt_steps: 10
+"""
 
 
 def make_cfg(name, overrides=()):
@@ -67,6 +90,76 @@ def test_plan_mpc_is_closed_loop():
     assert cfg.agent.n_taken_env_steps == 5
     assert cfg.planner._target_.endswith("GDPlanner")
     assert cfg.planner.horizon_env_steps == 25
+
+
+@pytest.mark.parametrize(
+    ("name", "planner_yaml"),
+    [
+        ("plan_mpc", GD_PLANNER_YAML),
+        ("plan_gd", GD_PLANNER_YAML),
+        ("plan_cem", CEM_PLANNER_YAML),
+    ],
+)
+def test_plan_planner_node_is_exactly_the_group(name, planner_yaml):
+    """Each plan config's default planner node is byte-identical to its planner
+    group's own node: no sub-planner settings re-pinned in ``_self_`` (issue
+    #78 — re-pinned GD keys survived a ``planner=cem`` swap and reached
+    ``CEMPlanner.__init__``, which rejects them)."""
+    cfg = make_cfg(name, ["ckpt_path=/tmp/x.pt"])
+    assert OmegaConf.to_yaml(cfg.planner) == planner_yaml
+
+
+@pytest.mark.parametrize(
+    ("name", "planner", "planner_yaml"),
+    [
+        ("plan_mpc", "cem", CEM_PLANNER_YAML),
+        ("plan_gd", "cem", CEM_PLANNER_YAML),
+        ("plan_cem", "gd", GD_PLANNER_YAML),
+    ],
+)
+def test_planner_swap_takes_the_groups_own_settings(name, planner, planner_yaml):
+    """A planner swap leaves exactly the swapped-in group's keys and values:
+    GD's ``action_noise``/``sample_type``/``lr`` used to survive ``planner=cem``,
+    and GD's ``opt_steps: 100`` silently replaced CEM's 10 (issue #78)."""
+    cfg = make_cfg(name, ["ckpt_path=/tmp/x.pt", f"planner={planner}"])
+    assert OmegaConf.to_yaml(cfg.planner) == planner_yaml
+
+
+def test_plan_mpc_planner_cem_builds_a_cem_planner():
+    """The cem arm must construct: ``CEMPlanner.__init__`` rejects GD-only
+    keys, so this fails on the pre-fix ``plan_mpc`` (issue #78). Building a
+    planner imports torch; the test skips when it is absent."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("einops")
+    pytest.importorskip("tqdm")
+    import hydra
+
+    from jepa_agent.agents.action_space import ActionSpaceSpec
+    from jepa_agent.planning.planners.cem import CEMPlanner
+
+    cfg = make_cfg("plan_mpc", ["ckpt_path=/tmp/x.pt", "planner=cem"])
+    # the session's planner wiring: drop the group label, env steps -> fs
+    # actions (frameskip 1 here)
+    planner_cfg = dict(OmegaConf.to_container(cfg.planner, resolve=True))  # type: ignore[arg-type]
+    planner_cfg.pop("name")
+    planner_cfg["horizon_fs_actions"] = planner_cfg.pop("horizon_env_steps")
+    planner = hydra.utils.instantiate(
+        planner_cfg,
+        wm=torch.nn.Linear(1, 1),  # BasePlanner freezes it and reads .device
+        objective_fn=None,
+        preprocessor=None,
+        _partial_=True,
+    )(
+        action_spec=ActionSpaceSpec(
+            frameskip=1,
+            env_action_dim=2,
+            action_mean=np.zeros(2, dtype=np.float32),
+            action_std=np.ones(2, dtype=np.float32),
+        )
+    )
+    assert isinstance(planner, CEMPlanner)
+    assert planner.opt_steps == 10  # CEM's own, not the GD arm's 100
+    assert not hasattr(planner, "sample_type")  # no GD-only key survived
 
 
 @pytest.mark.parametrize(
