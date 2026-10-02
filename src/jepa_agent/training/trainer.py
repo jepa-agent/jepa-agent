@@ -45,7 +45,7 @@ from torch import nn
 from tqdm import tqdm
 
 import jepa_agent
-from jepa_agent.hub import dataset_provenance, resolve_data_path
+from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import NullRun, init_wandb
 from jepa_agent.models.base import Modality
 from jepa_agent.models.build import build_jepa_wm
@@ -205,15 +205,15 @@ class Trainer:
         data_path = cfg.dataset.get("data_path")
         resolved = None
         if data_path is not None:
-            # the main rank resolves and every rank reads its snapshot, so a moving
-            # hf:// tag cannot give ranks different data or provenance
+            # the main rank pins an hf:// tag to the commit it resolves and every
+            # rank reads that commit, from its own cache if nodes do not share one
             shared: list[str | None] = [None]
             if self.accelerator.is_main_process:
-                shared[0] = str(resolve_data_path(data_path))
+                shared[0] = pin_data_path(data_path)
             if self.accelerator.num_processes > 1:
                 broadcast_object_list(shared)
             assert shared[0] is not None
-            resolved = Path(shared[0])
+            resolved = resolve_data_path(shared[0])
         self.datasets, traj_dsets = hydra.utils.call(
             cfg.dataset,
             num_hist=cfg.model.predictor.num_hist,

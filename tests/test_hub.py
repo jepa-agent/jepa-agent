@@ -14,6 +14,7 @@ from jepa_agent.hub import (
     FETCH_RECORD,
     HubRef,
     dataset_provenance,
+    pin_data_path,
     resolve_data_path,
     verify_checksums,
     write_checksums,
@@ -55,6 +56,21 @@ def test_hub_path_resolves_through_snapshot_download(tmp_path, monkeypatch):
     monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
     assert resolve_data_path("hf://org/coll@v2") == tmp_path / "snap"
     assert calls == [("org/coll", "dataset", "v2")]
+
+
+def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):
+    commit = "a" * 40
+    snap = tmp_path / "hub" / "datasets--org--coll" / "snapshots" / commit
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision):
+        return str(snap)
+
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    assert pin_data_path("hf://org/coll@v2") == f"hf://org/coll@{commit}"
+    assert pin_data_path("hf://org/coll") == f"hf://org/coll@{commit}"
+    assert pin_data_path(tmp_path / "local") == str(tmp_path / "local")
 
 
 # -- dataset provenance -------------------------------------------------------------

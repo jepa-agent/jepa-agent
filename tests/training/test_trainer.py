@@ -247,7 +247,8 @@ def test_trainer_records_the_commit_of_the_hub_data_it_trained_on(tmp_path, monk
         cfg.dataset.data_path = "hf://org/coll@v1"
     trainer = Trainer(cfg)
 
-    assert calls == [("org/coll", "dataset", "v1")]  # resolved once, not per loader
+    # the tag is pinned to its commit, then that commit is read (not once per loader)
+    assert calls == [("org/coll", "dataset", "v1"), ("org/coll", "dataset", "deadbeef")]
     assert str(trainer.train_traj_dset.data_path) == str(snapshot)  # loaders read the snapshot
     trainer.run()
 

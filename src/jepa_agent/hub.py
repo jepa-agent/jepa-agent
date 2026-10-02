@@ -80,6 +80,17 @@ def resolve_data_path(path: str | Path) -> Path:
     return local
 
 
+def pin_data_path(path: str | Path) -> str:
+    """``path`` pinned to an immutable revision: an ``hf://`` reference is
+    resolved and returned as ``hf://<repo>@<commit>`` (unchanged when the commit
+    cannot be read from the snapshot); a local path is returned as is."""
+    text = str(path)
+    if not is_hub_path(text):
+        return text
+    commit = _snapshot_commit(resolve_data_path(text))
+    return str(HubRef(HubRef.parse(text).repo_id, commit)) if commit else text
+
+
 def _snapshot_commit(resolved: Path) -> str | None:
     """The commit a resolved Hub snapshot holds: the cache lays snapshots out
     as ``snapshots/<commit>``, so the directory's own name is the revision."""
