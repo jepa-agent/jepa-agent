@@ -59,10 +59,9 @@ over every segment of 25 env steps, one per start frame: the share of the
 segment's frames in which the agent touches the block, and how far the block
 moves between the segment's first and last state.
 
-A frame is in contact when the agent centre lies within the agent radius
-(15 px) plus 1 px of the block's polygons, read from the env's own pymunk
-bodies for the episode's shape; a segment's contact ratio is the share of its
-26 frames, start through goal, in contact. The goal frame counts because the
+Contact and the block's distances are the env's own `measure` (above), one env
+per block shape; a segment's contact ratio is the share of its 26 frames, start
+through goal, in contact. The goal frame counts because the
 contact-free segments are approach windows, the agent moving toward the block
 before the first touch, and the window whose goal frame is that first touch
 is the boundary case: counting it moves the no-contact share by about one
