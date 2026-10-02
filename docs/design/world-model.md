@@ -237,14 +237,18 @@ the model — so on a cluster it runs in a job (`bin/ja submit --
 python -m jepa_agent.models.export <checkpoint> <out_dir>`, the command
 `ja model export` names when it refuses on a login node); the trainer's
 `training.export_weights` covers new runs. Push copies the export into a
-staging directory, verifies that copy, and uploads exactly three files from
-it — `model.safetensors`, `config.json` and a card generated from it — to the
-model repo `agentic-learning-ai-lab/jepa-agent-<name>` (the name follows
-`<env>-<encoder>-<arm>`), so a re-export running while the push runs cannot
-put files from two exports in one repo; and nothing uploaded names a local
-filesystem path: a dataset that was local is published as its last path
-component alone, and the card and config are scanned for local-path markers
-before anything is sent. `ja model fetch <name>[@<rev>]` downloads one back,
+staging directory only that push owns, verifies that copy, and uploads
+exactly three files from it — `model.safetensors`, the `config.json`
+rebuilt from an allowlist of validated fields, and a card generated from
+those — to the model repo `agentic-learning-ai-lab/jepa-agent-<name>` (the
+name follows `<env>-<encoder>-<arm>`), so neither a re-export running while
+the push runs nor a second push of the same export can put files from two
+exports in one repo; and nothing uploaded names a local filesystem path:
+every published field is a validated token (a dataset that was local is
+published as its last path component alone), a value that is not one — a
+path, wherever it lives, or Markdown structure the card would quote —
+refuses the push, and a scan for path-looking words backs it up before
+anything is sent. `ja model fetch <name>[@<rev>]` downloads one back,
 verified against that `sha256` map. The license is required and must be one
 token of SPDX identifier characters (`mit`, `cc-by-4.0`), the push is private
 by default, and a DINO encoder's card credits DINOv2 (Apache-2.0, Meta); a

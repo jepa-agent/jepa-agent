@@ -16,8 +16,9 @@ written by ``push`` before upload and verified by ``fetch`` after download.
 An exported model (``jepa_agent.models.export``: ``model.safetensors`` +
 ``config.json``) publishes the same way, as the model repo
 ``agentic-learning-ai-lab/jepa-agent-<name>``: :func:`push_model` copies the
-export into a staging directory, verifies that copy, and uploads it with a
-card generated from ``config.json`` — three files, none of them naming a
+export into a staging directory only that push owns, verifies that copy, and
+uploads it with a card generated from the ``config.json`` it rebuilds out of
+an allowlist of validated fields — three files, none of them able to name a
 local path; :func:`fetch_model` downloads a snapshot and verifies it, and
 ``load_jepa_wm`` resolves an ``hf://`` reference through
 :func:`resolve_model_path` under the same check. The CLI is
@@ -33,6 +34,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +52,9 @@ FETCH_RECORD = ".jepa-agent-fetch.json"
 # hub.py owns the names so it can validate one without importing torch
 WEIGHTS_FILE = "model.safetensors"
 CONFIG_FILE = "config.json"
+# the one export format this module publishes; jepa_agent.models.export writes
+# it, and a config recording any other refuses the push and the load alike
+EXPORT_FORMAT_VERSION = 1
 _CHUNK = 1 << 20
 
 
@@ -187,10 +192,28 @@ def _check_rel(rel: str) -> None:
         raise ValueError(f"checksum path has a control character: {rel!r}")
 
 
+def _check_repo_name(name: str, what: str) -> None:
+    """A name the Hub accepts for a repo (what its client's own validator
+    enforces): identifier characters, not starting or ending with ``.`` or
+    ``-``, no ``..`` or ``--``, at most 96 characters."""
+    if (
+        not 1 <= len(name) <= 96
+        or re.fullmatch(r"[A-Za-z0-9_.-]+", name) is None
+        or name[0] in ".-"
+        or name[-1] in ".-"
+        or ".." in name
+        or "--" in name
+        or name.endswith(".git")
+    ):
+        raise ValueError(f"{what} must be a Hub repo name (letters, digits, . _ -), got {name!r}")
+
+
 def _check_name(name: str) -> None:
-    """A collection name is one path segment: it names ``dest/<name>`` and the repo."""
-    if not name or name != name.strip() or name.startswith(".") or "/" in name or "\\" in name:
-        raise ValueError(f"collection name must be a single path segment, got {name!r}")
+    """A collection name is one path segment and a Hub repo name: it names
+    ``dest/<name>`` and the repo ``<org>/jepa-agent-<name>``, so it stays
+    within the repo-name charset — no separators, whitespace or Markdown
+    punctuation can be in it."""
+    _check_repo_name(name, "the collection name")
 
 
 def _listed_files(root: Path) -> list[Path]:
@@ -557,12 +580,15 @@ def _encoder_line(model_cfg: dict) -> str:
 
 def _results_table(results: dict) -> str:
     """A markdown table from a ``ja bench table --format json`` output: one
-    row per metric, mean ± sample SD over the seeds that recorded."""
+    row per metric, mean ± sample SD over the seeds that recorded. Metric
+    names and cell numbers are validated, so a table cannot inject into the
+    card."""
     metrics = results.get("metrics")
     if not isinstance(metrics, dict) or not metrics:
         raise ValueError("the results table records no metrics")
     lines = ["| metric | mean ± sample SD |", "| --- | --- |"]
     for metric, entry in metrics.items():
+        _check_token(metric, f"the metric name {metric!r} in the results table", slashed=True)
         if not isinstance(entry, dict) or "mean" not in entry:
             raise ValueError(f"the results entry for {metric!r} is not a bench table metric")
         mean = entry["mean"]
@@ -570,51 +596,213 @@ def _results_table(results: dict) -> str:
             cell = "—"
         elif isinstance(mean, int | float) and not isinstance(mean, bool):
             cell = f"{mean:.3f}"
-            if entry.get("sd") is not None:
-                cell += f" ± {entry['sd']:.3f}"
-            if entry.get("n") is not None:
-                cell += f" (n={entry['n']})"
+            if (sd := entry.get("sd")) is not None:
+                if not isinstance(sd, int | float) or isinstance(sd, bool):
+                    raise ValueError(f"the results SD for {metric!r} is not a number")
+                cell += f" ± {sd:.3f}"
+            if (n := entry.get("n")) is not None:
+                if not isinstance(n, int) or isinstance(n, bool):
+                    raise ValueError(f"the results n for {metric!r} is not an integer")
+                cell += f" (n={n})"
         else:
             raise ValueError(f"the results mean for {metric!r} is not a number")
         lines.append(f"| {metric} | {cell} |")
     return "\n".join(lines)
 
 
-#: what marks a local filesystem path in published text: a cluster checkout and
-#: its data live under /scratch, a laptop under /Users or /home, and ~ names $HOME
-_LOCAL_MARKERS = ("/scratch", "/home", "/Users", "~")
+#: what a published value may be built of. A token is one word of identifier
+#: characters — no whitespace, no slash, no punctuation Markdown gives meaning
+#: to; a repo id or a metric name is tokens joined by ``/`` (a repo id is
+#: ``<org>/<name>``, a bench metric ``final_eval/<name>``)
+_TOKEN = r"[A-Za-z0-9_.-]+"
+_SLASHED_TOKEN = _TOKEN + r"(?:/" + _TOKEN + r")*"
 
 
-def _publishable_dataset(dataset: Any) -> dict[str, Any]:
-    """The dataset block that may leave the machine it trained on: a dataset
-    that came from the Hub (or a fetched collection) keeps the repo and commit
-    that name it exactly, and a local one is named by its last path component
-    alone — a local filesystem path is never published. Input that is already
-    one of these is returned unchanged."""
+def _check_token(value: Any, what: str, *, slashed: bool = False) -> None:
+    """A published value that can carry neither a local path nor Markdown
+    structure: one word of identifier characters, or words joined by ``/``
+    when ``slashed``. Everything the card and the published ``config.json``
+    quote is a token, which is what keeps local paths and card-content
+    injection out of what is uploaded."""
+    pattern = _SLASHED_TOKEN if slashed else _TOKEN
+    if (
+        not isinstance(value, str)
+        or re.fullmatch(pattern, value) is None
+        or any(part in ("", ".", "..") for part in value.split("/"))
+    ):
+        shape = (
+            "words of letters, digits, . _ - joined by /"
+            if slashed
+            else "one word of letters, digits, . _ -"
+        )
+        raise ValueError(f"{what} must be {shape}, got {value!r}")
+
+
+def _check_version(value: Any, what: str) -> None:
+    """A version string: identifier characters plus ``+``, which a PEP 440
+    local version (``0.1.0.dev1+g4c7fd77``) carries."""
+    if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9.+_-]+", value) is None:
+        raise ValueError(f"{what} must be a version token, got {value!r}")
+
+
+def _check_hex(value: Any, what: str, length: int) -> None:
+    """A hexadecimal digest of one length: a git commit (40) or a sha256 (64)."""
+    if not isinstance(value, str) or re.fullmatch(rf"[0-9a-fA-F]{{{length}}}", value) is None:
+        raise ValueError(f"{what} must be {length} hexadecimal characters, got {value!r}")
+
+
+def _check_repo_id(repo: Any) -> None:
+    """``<org>/<name>``, each part a Hub repo name — the shape every repo id
+    in published provenance has. Anything deeper is a path, not a repo."""
+    if not isinstance(repo, str) or repo.count("/") != 1:
+        raise ValueError(f"expected <org>/<name>, got {repo!r}")
+    org, _, name = repo.partition("/")
+    _check_repo_name(org, "the dataset provenance's repo org")
+    _check_repo_name(name, "the dataset provenance's repo name")
+
+
+def _published_dataset(dataset: Any) -> dict[str, Any] | None:
+    """The dataset provenance that may leave the machine it trained on: a
+    dataset that came from the Hub (or a fetched collection) keeps the repo
+    and commit that name it exactly, and a local one is named by its last path
+    component alone. Anything else — a local path under another key, a
+    basename with a slash in it — refuses the push; ``None`` when there is no
+    dataset provenance to publish."""
+    if dataset is None:
+        return None
     if not isinstance(dataset, dict):
-        return {}
-    out = {key: dataset[key] for key in ("repo", "revision", "commit") if dataset.get(key)}
-    if out:
+        raise ValueError(f"the dataset provenance is not a mapping: {dataset!r}")
+    if any(dataset.get(key) is not None for key in ("repo", "revision", "commit")):
+        if dataset.get("repo") is None:
+            raise ValueError("the dataset provenance names a revision or commit but no repo")
+        _check_repo_id(dataset["repo"])
+        out = {"repo": dataset["repo"]}
+        if dataset.get("revision") is not None:
+            _check_token(dataset["revision"], "the dataset provenance's revision")
+            out["revision"] = dataset["revision"]
+        if dataset.get("commit") is not None:
+            _check_hex(dataset["commit"], "the dataset provenance's commit", 40)
+            out["commit"] = dataset["commit"]
         return out
-    if dataset.get("local"):
-        return {"local": str(dataset["local"])}
-    if dataset.get("path"):
-        return {"local": Path(str(dataset["path"])).name}
-    return {}
+    local = dataset.get("local")
+    if local is None and dataset.get("path") is not None:
+        local = Path(str(dataset["path"])).name  # a local path never publishes; its basename may
+    if local is None:
+        return None
+    _check_token(local, "the dataset provenance's local name")
+    return {"local": local}
+
+
+def _check_model_node(node: Any, where: str) -> None:
+    """The architecture node is published as it stands — ``build_jepa_wm``
+    needs its shape — so every key and string in it must be a token: a hydra
+    target, a backbone name, a mode. A local path or Markdown structure in
+    any of them refuses the push (the card quotes the encoder's class and
+    backbone name)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            _check_token(key, f"the key {key!r} of {where}")
+            _check_model_node(value, f"{where}.{key}")
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            _check_model_node(value, f"{where}[{i}]")
+    elif isinstance(node, str):
+        _check_token(node, f"the value of {where}")
+    elif node is not None and not isinstance(node, int | float | bool):
+        raise ValueError(f"{where} in the model config is not config data: {node!r}")
+
+
+def _published_config(config: Any) -> dict[str, Any]:
+    """The ``config.json`` that may leave the machine, rebuilt from an
+    allowlist: the fields a published model needs, each validated by type and
+    shape, and nothing else — so no field the export recorded (or an editor
+    added) can carry a local path or anything unexamined. Refuses the push
+    when a listed field fails its check."""
+    if not isinstance(config, dict):
+        raise ValueError(f"{CONFIG_FILE} is not a JSON object")
+    version = config.get("format_version")
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version != EXPORT_FORMAT_VERSION
+    ):
+        raise ValueError(
+            f"unsupported export format_version={version!r} (expected {EXPORT_FORMAT_VERSION})"
+        )
+    model = config.get("model")
+    if not isinstance(model, dict):
+        raise ValueError(f"{CONFIG_FILE} records no model config")
+    _check_model_node(model, "model")
+    dims: dict[str, int] = {}
+    for key in ("action_dim", "proprio_dim"):
+        value = config.get(key)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f"{CONFIG_FILE}'s {key} is not an integer: {value!r}")
+        dims[key] = value
+    digests = config.get("sha256")
+    if not isinstance(digests, dict) or WEIGHTS_FILE not in digests:
+        raise ValueError(f"{CONFIG_FILE} records no sha256 for {WEIGHTS_FILE}")
+    for rel, digest in digests.items():
+        _check_rel(rel)  # the map names files inside the export, like a checksum list
+        _check_hex(digest, f"the sha256 recorded for {rel}", 64)
+    prov_in = config.get("checkpoint")
+    if not isinstance(prov_in, dict):
+        raise ValueError(f"{CONFIG_FILE} records no checkpoint provenance")
+    prov: dict[str, Any] = {}
+    if prov_in.get("sha256") is not None:
+        _check_hex(prov_in["sha256"], "the checkpoint's sha256", 64)
+        prov["sha256"] = prov_in["sha256"]
+    if prov_in.get("env") is not None:
+        _check_token(prov_in["env"], "the env the checkpoint trained on")
+        prov["env"] = prov_in["env"]
+    for key in ("epoch", "frameskip"):
+        value = prov_in.get(key)
+        if value is not None:
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f"the checkpoint's {key} is not an integer: {value!r}")
+            prov[key] = value
+    if prov_in.get("git_commit") is not None:
+        _check_hex(prov_in["git_commit"], "the git commit the checkpoint trained at", 40)
+        prov["git_commit"] = prov_in["git_commit"]
+    dataset = _published_dataset(prov_in.get("dataset"))
+    if dataset is not None:
+        prov["dataset"] = dataset
+    out: dict[str, Any] = {
+        "format_version": version,
+        "model": model,
+        **dims,
+        "sha256": digests,
+        "checkpoint": prov,
+    }
+    if (recorded_version := config.get("jepa_agent_version")) is not None:
+        _check_version(recorded_version, "the jepa_agent_version")
+        out["jepa_agent_version"] = recorded_version
+    return out
+
+
+# a Windows drive prefix (C:\ or C:/); \b keeps it off "https://" and the
+# "key": value pairs of JSON text
+_DRIVE = re.compile(r"\b[A-Za-z]:[\\/]")
+
+
+def _names_a_path(word: str) -> bool:
+    """A word that looks like a filesystem path: absolute, deeper than the
+    ``org/name`` shape published values have, home-relative, or on a drive
+    letter. A URL or an ``hf://`` reference is not one."""
+    if "~" in word or _DRIVE.search(word):
+        return True
+    return "://" not in word and (word.startswith(("/", "\\")) or len(word.split("/")) > 2)
 
 
 def _refuse_local_paths(files: dict[str, str]) -> None:
-    """Nothing uploaded may name a local filesystem path. The dataset block is
-    sanitized before this runs; this is the backstop over the bytes about to
-    leave the machine, so a local path that reaches any other field still
-    refuses the push."""
+    """Nothing uploaded may name a local filesystem path. Every published
+    field is a validated token before this runs, so this is the backstop
+    over the bytes about to leave the machine: a word that looks like a path,
+    wherever it lives, still refuses the push."""
     for name, text in files.items():
-        markers = [marker for marker in _LOCAL_MARKERS if marker in text]
-        if markers:
-            raise ValueError(
-                f"the {name} to upload names a local filesystem path "
-                f"({', '.join(markers)}); nothing under /scratch, $HOME or ~ is publishable"
-            )
+        for word in text.split():
+            if _names_a_path(word):
+                raise ValueError(f"the {name} to upload names a local filesystem path: {word!r}")
 
 
 def _check_results_identity(results: dict, config: dict) -> None:
@@ -638,17 +826,17 @@ def model_card(
     name: str, license_id: str, rid: str, config: dict, results: dict | None = None
 ) -> str:
     """The card the Hub shows for an exported model: front matter it indexes,
-    then what a reader needs. Every fact comes from the export's
-    ``config.json`` or from the push itself — a field the config does not
-    record is omitted, a results table appears only when one is given,
-    never invented, and a dataset that was local is named by its last path
-    component alone, never its path."""
+    then what a reader needs. ``config`` is the published one — the allowlist
+    :func:`_published_config` validated — so every value the card states is a
+    token that cannot carry a path or Markdown structure; a field the config
+    does not record is omitted, a results table appears only when one is
+    given, never invented."""
     _check_license(license_id)
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
     repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
     model_cfg = config.get("model") or {}
     prov = config.get("checkpoint") or {}
-    dataset = _publishable_dataset(prov.get("dataset"))
+    dataset = prov.get("dataset") or {}
     body = [f"# {name}", "", f"A [jepa-agent]({repo_url}) JEPA world model."]
     if prov.get("env"):
         body.append(f"- Environment: `{prov['env']}`.")
@@ -692,18 +880,20 @@ def push_model(
     """Card and upload the export directory ``export_dir`` as the model
     ``name``; returns the commit.
 
-    The export is copied into a staging directory, and that copy is what is
-    verified, carded and uploaded — so a re-export running while the push runs
-    cannot put files from two exports in one repo. Exactly three files are
-    uploaded: ``model.safetensors``, ``config.json`` and a card generated from
-    it, regenerated on every push so it cannot drift. Nothing uploaded names a
-    local filesystem path: the staged ``config.json``'s dataset provenance is
-    sanitized (a local dataset is named by its last path component alone) and
-    the card and config are scanned for local-path markers before anything is
-    sent. ``results`` — a ``ja bench table --format json`` output — is quoted
-    in the card only after its checkpoint identity names these weights. A repo
-    that already exists keeps its visibility, so a public one is refused unless
-    ``private=False`` says that is intended."""
+    The export is copied into a staging directory only this push owns
+    (``tempfile.mkdtemp`` next to it), and that copy is what is verified,
+    carded and uploaded — so a re-export running while the push runs cannot
+    put files from two exports in one repo, and neither can another push of
+    the same export. Exactly three files are uploaded: ``model.safetensors``,
+    the ``config.json`` rebuilt from the allowlist of validated fields
+    (:func:`_published_config`) and a card generated from that — regenerated
+    on every push so it cannot drift. Nothing uploaded names a local
+    filesystem path: every published field is a validated token, and the
+    card and config are scanned for path-looking words as a backstop before
+    anything is sent. ``results`` — a ``ja bench table --format json``
+    output — is quoted in the card only after its checkpoint identity names
+    these weights. A repo that already exists keeps its visibility, so a
+    public one is refused unless ``private=False`` says that is intended."""
     _check_name(name)  # what fetch will accept later
     _check_license(license_id)  # before any upload, card or not
     from huggingface_hub import HfApi
@@ -713,11 +903,9 @@ def push_model(
     if not src.is_dir():
         raise FileNotFoundError(src)
     # the staging copy: what is verified, carded and uploaded is one snapshot
-    # of the export, not the live directory a re-export may be replacing
-    stage = src.parent / f".{src.name}.partial"
-    if stage.exists():
-        shutil.rmtree(stage)
-    stage.mkdir(parents=True)
+    # of the export, not the live directory a re-export may be replacing — in
+    # a directory only this push owns
+    stage = Path(tempfile.mkdtemp(prefix=f".{src.name}.", dir=src.parent))
     try:
         for file_name in (WEIGHTS_FILE, CONFIG_FILE):
             source = src / file_name
@@ -727,13 +915,11 @@ def push_model(
         problems = _export_problems(stage)
         if problems:
             raise ValueError(f"{src} is not a complete export:\n  " + "\n  ".join(problems))
-        # the uploaded config carries no local path; the sha256 map it records
-        # covers model.safetensors, which sanitization does not touch
-        config = json.loads((stage / CONFIG_FILE).read_text())
-        prov = config.get("checkpoint")
-        if isinstance(prov, dict) and prov.get("dataset") is not None:
-            prov["dataset"] = _publishable_dataset(prov["dataset"])
-            (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
+        # the uploaded config carries only the allowlisted fields, validated;
+        # the sha256 map it records covers model.safetensors, which the
+        # rebuild copies unchanged
+        config = _published_config(json.loads((stage / CONFIG_FILE).read_text()))
+        (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
         if results is not None:
             _check_results_identity(results, config)
         rid = repo_id(name)

@@ -14,18 +14,25 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   jepa_agent.models.export ...`, the command `ja model export` itself names
   when it refuses on a login node) writes the export; `ja model push
   <out_dir> --name <name> --license <spdx>` copies the export into a staging
-  directory, verifies that copy, and uploads `model.safetensors`,
-  `config.json` and a card generated from it — exactly those three files, so
-  a re-export running meanwhile cannot put files from two exports in one
-  repo — to the model repo `agentic-learning-ai-lab/jepa-agent-<name>`
-  (private by default, like a dataset push; the name follows
-  `<env>-<encoder>-<arm>`, the license is required and must be one token of
-  SPDX identifier characters, and an encoder built on DINOv2 gets the
-  DINOv2 Apache-2.0 credit in its card). Nothing uploaded names a local
-  filesystem path: a dataset that was local is published as its last path
-  component alone, and the card and config are scanned for local-path
-  markers before anything is sent. `config.json` now records a `sha256` map
-  of the export's own files, which `push` verifies before uploading and
+  directory only that push owns, verifies that copy, and uploads
+  `model.safetensors`, the `config.json` it rebuilds and a card generated
+  from that — exactly those three files, so a re-export running meanwhile
+  cannot put files from two exports in one repo, and neither can two
+  pushes of one export — to the model repo
+  `agentic-learning-ai-lab/jepa-agent-<name>` (private by default, like a
+  dataset push; the name follows `<env>-<encoder>-<arm>`, the license is
+  required and must be one token of SPDX identifier characters, and an
+  encoder built on DINOv2 gets the DINOv2 Apache-2.0 credit in its card).
+  Nothing uploaded names a local filesystem path: the published
+  `config.json` is rebuilt from explicitly listed fields only — the model
+  config, the dims, the digest map, the format version and the provenance
+  (env, epoch, frameskip, git commit, dataset as a Hub repo and commit or a
+  local dataset's basename, package version) — each validated, so a value
+  that is not a plain token (a path, wherever it lives, or Markdown
+  structure the card would quote) refuses the push; a dataset that was
+  local is published as its last path component alone, and a final scan for
+  path-looking words backs the validation up. `config.json` now records a
+  `sha256` map of the export's own files, which `push` verifies before uploading and
   `ja model fetch <name>[@<rev>]` — and `load_jepa_wm` on an
   `hf://<org>/<name>[@<rev>]` model path — after resolving; a local export
   directory is checked too when its config records the map (an export from

@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -265,9 +266,9 @@ def test_a_symlink_loop_is_reported_not_raised(tmp_path):
     assert len(problems) == 1 and problems[0].split(":")[0] in ("unresolvable", "missing")
 
 
-def test_fetch_refuses_a_name_that_is_not_one_path_segment(tmp_path, fake_hub):
-    for name in ("../escaped", "a/b", ".hidden", "", " x", "a\\b"):
-        with pytest.raises(ValueError, match="single path segment"):
+def test_fetch_refuses_a_name_that_is_not_a_repo_name(tmp_path, fake_hub):
+    for name in ("../escaped", "a/b", ".hidden", "", " x", "a\\b", "a\nb", "café", "a..b"):
+        with pytest.raises(ValueError, match="Hub repo name"):
             hub.fetch(name, tmp_path / "datasets", repo="org/repo")
     assert fake_hub.calls == []
     assert not (tmp_path / "datasets").exists()
@@ -486,7 +487,7 @@ def test_push_card_names_a_custom_repo_and_keeps_an_existing_card(tmp_path, fake
 
 def test_push_refuses_a_name_fetch_would_refuse(tmp_path, fake_api):
     _publish(tmp_path / "src")
-    with pytest.raises(ValueError, match="single path segment"):
+    with pytest.raises(ValueError, match="Hub repo name"):
         hub.push(tmp_path / "src", "../escaped", "mit")
     assert fake_api.calls == []
 
@@ -575,16 +576,16 @@ def test_push_model_uploads_exactly_three_files_to_a_private_model_repo(tmp_path
     name = "pointmaze-dino_channel-base"
     assert hub.push_model(src, name, "mit") == "abc123"
     rid = "agentic-learning-ai-lab/jepa-agent-pointmaze-dino_channel-base"
-    stage = src.parent / f".{src.name}.partial"  # the staging copy, not the live dir
-    assert fake_api.calls == [
-        ("create", rid, "model", True),  # private by default, like dataset push
-        ("upload", stage, rid, "model", f"{name}: upload"),
-    ]
+    create, upload = fake_api.calls
+    assert create == ("create", rid, "model", True)  # private by default, like dataset push
+    assert upload[0] == "upload" and upload[2:] == (rid, "model", f"{name}: upload")
+    stage = Path(upload[1])  # a staging copy next to the export, not the live dir
+    assert stage.parent == src.parent and stage.name.startswith(f".{src.name}.")
     kw = fake_api.upload_kwargs
     assert kw["allow_patterns"] == sorted([WEIGHTS_FILE, CONFIG_FILE, CARD])
     assert kw["delete_patterns"] is None
     assert set(fake_api.uploaded) == {WEIGHTS_FILE, CONFIG_FILE, CARD}  # exactly three
-    assert not stage.exists()  # the staging copy is removed once uploaded
+    assert sorted(p.name for p in src.parent.iterdir()) == [src.name]  # no staging leftovers
     assert not (src / CARD).exists()  # nothing is written into the export itself
 
 
@@ -610,7 +611,7 @@ def test_push_model_uploads_the_verified_staging_copy_not_the_live_directory(
     with pytest.raises(ValueError, match=rf"altered: {WEIGHTS_FILE}"):
         hub.push_model(src, "m", "mit")
     assert fake_api.calls == []  # nothing was created or uploaded
-    assert not (src.parent / f".{src.name}.partial").exists()  # no staging leftover
+    assert sorted(p.name for p in src.parent.iterdir()) == [src.name]  # no staging leftover
 
 
 def test_push_model_keeps_an_existing_repo_and_deletes_its_stale_files(tmp_path, fake_api):
@@ -659,8 +660,8 @@ def test_push_model_refuses_a_digest_config_json_does_not_record(tmp_path, fake_
 
 def test_push_model_refuses_a_bad_name_and_a_bad_license(tmp_path, fake_api):
     src = an_export(tmp_path / "export")
-    for name in ("../escaped", "a/b", ".hidden", "", " x", "a\\b"):
-        with pytest.raises(ValueError, match="single path segment"):
+    for name in ("../escaped", "a/b", ".hidden", "", " x", "a\\b", "a\nb", "a..b"):
+        with pytest.raises(ValueError, match="Hub repo name"):
             hub.push_model(src, name, "mit")
     with pytest.raises(ValueError, match="SPDX identifier"):
         hub.push_model(src, "m", "MIT OR Apache-2.0")
@@ -720,17 +721,156 @@ def test_push_model_keeps_a_fetched_collections_repo_and_drops_its_path(tmp_path
     assert "/scratch" not in card and "/scratch" not in config_text
 
 
-def test_push_model_refuses_a_local_path_that_slips_through(tmp_path, fake_api):
-    """The scan is the backstop over what is about to be uploaded: a local
-    path that reaches the card through any other field (here the env) refuses
-    the push before anything is created or sent."""
+def test_push_model_refuses_values_that_cannot_be_published(tmp_path, fake_api):
+    """The published fields are validated, not blocklisted: a value that is
+    not one plain token refuses the push — a path wherever it lives (/mnt,
+    /tmp, a relative directory), Markdown structure the card would quote, a
+    provenance integer that is not one — whatever the field."""
+    src = an_export(tmp_path / "export")
+    pristine = (src / CONFIG_FILE).read_text()
+
+    def refuse(mutate, match):
+        config = json.loads(pristine)
+        mutate(config)
+        (src / CONFIG_FILE).write_text(json.dumps(config))
+        with pytest.raises(ValueError, match=match):
+            hub.push_model(src, "m", "mit")
+
+    for env in (
+        "/mnt/private/alice/run",  # not under /scratch, $HOME or ~: no blocklist catches it
+        "/tmp/point_maze",
+        "envs/point_maze",
+        "point maze",
+        "point_maze`\n## Injected",  # the card quotes the env
+    ):
+        refuse(lambda config, env=env: config["checkpoint"].update(env=env), match="env")
+
+    for local in ("/mnt/private/alice/datasets/point_maze", "datasets/point_maze", ".."):
+        refuse(
+            lambda config, local=local: config["checkpoint"].update(dataset={"local": local}),
+            match="local name",
+        )
+    refuse(
+        lambda config: config["checkpoint"].update(dataset={"repo": "org/jepa-agent-m/x"}),
+        match="<org>/<name>",
+    )
+    refuse(
+        lambda config: config["checkpoint"].update(dataset={"revision": "v1"}),  # no repo
+        match="but no repo",
+    )
+    refuse(lambda config: config.update(jepa_agent_version="0.1.0 (scratch)"), match="version")
+    refuse(
+        lambda config: config["model"]["encoder"].update(name="/scratch/netid/dinov2"),
+        match="encoder.name",
+    )
+    refuse(lambda config: config["checkpoint"].update(git_commit="main"), match="git commit")
+    refuse(lambda config: config["checkpoint"].update(epoch="3"), match="epoch")
+    refuse(lambda config: config.update(action_dim="two"), match="action_dim")
+    refuse(lambda config: config.update(format_version=2), match="format_version")
+    assert fake_api.calls == []  # every refusal came before any create or upload
+    assert sorted(p.name for p in src.parent.iterdir()) == [src.name]  # no staging leftovers
+
+
+def test_push_model_publishes_only_the_allowlisted_config_fields(tmp_path, fake_api):
+    """The uploaded config.json is rebuilt from validated fields — everything
+    else the export recorded (or an editor added) is dropped, so it cannot
+    carry a local path or anything unexamined."""
     src = an_export(tmp_path / "export")
     config = json.loads((src / CONFIG_FILE).read_text())
-    config["checkpoint"]["env"] = "/scratch/netid/envs/point_maze"
+    config["notes"] = {"path": "/scratch/netid/notes.txt"}
+    config["checkpoint"]["wandb_run_id"] = "abc123"
+    config["checkpoint"]["dataset"]["path"] = "/scratch/netid/datasets/point_maze"
     (src / CONFIG_FILE).write_text(json.dumps(config))
-    with pytest.raises(ValueError, match="names a local filesystem path"):
-        hub.push_model(src, "m", "mit")
-    assert fake_api.calls == []
+    hub.push_model(src, "m", "mit")
+    published = json.loads(fake_api.uploaded[CONFIG_FILE].decode())
+    assert published == {
+        "format_version": 1,
+        "jepa_agent_version": "0.1.0",
+        "model": DINO_MODEL,
+        "action_dim": 2,
+        "proprio_dim": 2,
+        "sha256": {WEIGHTS_FILE: hub.sha256_file(src / WEIGHTS_FILE)},
+        "checkpoint": {
+            "sha256": "0" * 64,
+            "env": "point_maze",
+            "epoch": 3,
+            "frameskip": 2,
+            "git_commit": "1" * 40,
+            "dataset": {"repo": "org/jepa-agent-point-maze", "commit": "2" * 40},
+        },
+    }
+
+
+def test_the_backstop_scan_refuses_any_path_looking_word():
+    """The scan is the backstop over the bytes about to leave the machine:
+    a word that looks like a path — absolute, home-relative, on a drive
+    letter, deeper than the org/name shape — refuses the push wherever a
+    validated field missed it, while a URL or an hf:// reference is not a
+    filesystem path."""
+    for bad in (
+        "/mnt/private/alice/run",
+        "/tmp/x",
+        "~/datasets/point_maze",
+        "C:\\Users\\alice\\run",
+        "netid/datasets/point_maze",
+    ):
+        with pytest.raises(ValueError, match="names a local filesystem path"):
+            hub._refuse_local_paths({CARD: f"Trained in {bad}."})
+    hub._refuse_local_paths(
+        {
+            CARD: "at `org/name`; metric `final_eval/success_rate`; see "
+            '`load_jepa_wm("hf://org/jepa-agent-m@main")` and https://github.com/org/repo'
+        }
+    )
+
+
+def test_push_model_concurrent_pushes_of_one_export_stage_independently(
+    tmp_path, fake_api, monkeypatch
+):
+    """Two pushes of one export running at once cannot hand each other's files
+    to the Hub: each stages in its own directory, verifies its own copy and
+    uploads it — not a shared staging directory the second push would replace
+    under the first."""
+    src = an_export(tmp_path / "export")
+    both_in_flight = threading.Barrier(2)
+    uploads: list[tuple[Path, dict[str, bytes]]] = []
+
+    def upload_folder(self, *, folder_path, repo_id, repo_type, commit_message, **kw):
+        both_in_flight.wait(timeout=30)  # both pushes mid-flight together
+        uploads.append(
+            (
+                Path(folder_path),
+                {
+                    p.relative_to(folder_path).as_posix(): p.read_bytes()
+                    for p in sorted(Path(folder_path).rglob("*"))
+                    if p.is_file()
+                },
+            )
+        )
+        return SimpleNamespace(oid="abc123")
+
+    monkeypatch.setattr(_FakeApi, "upload_folder", upload_folder)
+    errors: list[Exception] = []
+
+    def push() -> None:
+        try:
+            hub.push_model(src, "m", "mit")
+        except Exception as err:  # recorded and asserted on below
+            errors.append(err)
+
+    threads = [threading.Thread(target=push) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    assert len(uploads) == 2
+    assert len({stage for stage, _ in uploads}) == 2  # each push its own staging
+    expected = (src / WEIGHTS_FILE).read_bytes()
+    for _, files in uploads:  # each uploaded its own verified copy
+        assert files[WEIGHTS_FILE] == expected
+        assert set(files) == {WEIGHTS_FILE, CONFIG_FILE, CARD}
+    assert sorted(p.name for p in src.parent.iterdir()) == [src.name]  # no staging leftovers
 
 
 def test_push_model_refuses_a_digest_map_that_escapes_the_export(tmp_path, fake_api):
@@ -808,7 +948,17 @@ def test_a_results_table_appears_only_when_one_is_given(tmp_path):
     card = hub.model_card("m", "mit", "org/jepa-agent-m", config, table)
     assert "| final_eval/success_rate | 0.420 ± 0.010 (n=3) |" in card
     assert "| final_eval/mean_dist | — |" in card  # a metric no run recorded
-    bad_tables: list[dict] = [{}, {"metrics": {}}, {"metrics": {"x": {}}}, {"metrics": "x"}]
+    bad_tables: list[dict] = [
+        {},
+        {"metrics": {}},
+        {"metrics": {"x": {}}},
+        {"metrics": "x"},
+        # a metric name or cell that would inject into the card
+        {"metrics": {"final_eval/ok\n## Injected": {"mean": 1}}},
+        {"metrics": {"a|b": {"mean": 1}}},
+        {"metrics": {"m": {"mean": 1, "n": "3 | injected"}}},
+        {"metrics": {"m": {"mean": 1, "sd": "0.01 | injected"}}},
+    ]
     for bad in bad_tables:
         with pytest.raises(ValueError, match="results"):
             hub.model_card("m", "mit", "org/jepa-agent-m", config, bad)
@@ -856,8 +1006,8 @@ def test_fetch_model_refuses_a_snapshot_that_fails_verification(fake_model_hub):
 
 
 def test_fetch_model_refuses_a_name_push_would_refuse(fake_model_hub):
-    for bad in ("../escaped", "a/b", "", "a\\b"):
-        with pytest.raises(ValueError, match="single path segment"):
+    for bad in ("../escaped", "a/b", "", "a\\b", "a\nb"):
+        with pytest.raises(ValueError, match="Hub repo name"):
             hub.fetch_model(bad)
     assert fake_model_hub.calls == []
 

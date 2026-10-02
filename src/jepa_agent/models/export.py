@@ -27,12 +27,10 @@ from pathlib import Path
 from omegaconf import DictConfig, OmegaConf
 from torch import Tensor
 
-from jepa_agent.hub import CONFIG_FILE, WEIGHTS_FILE, sha256_file
+from jepa_agent.hub import CONFIG_FILE, EXPORT_FORMAT_VERSION, WEIGHTS_FILE, sha256_file
 from jepa_agent.models.checkpoint import Checkpoint, load_checkpoint, rebuild_model
 
 log = logging.getLogger(__name__)
-
-EXPORT_FORMAT_VERSION = 1
 
 #: safetensors header metadata, stable by construction; ``format`` names the
 #: file family for readers that never open ``config.json`` (e.g. jepa.cpp).
