@@ -1,5 +1,5 @@
 #!/bin/bash
-# Bare-host sibling of container_run.sbatch, for clusters without Singularity
+# Bare-host sibling of container_run.sbatch, for clusters without Apptainer
 # (FFmpeg/OSMesa/jemalloc come from micromamba prefixes on LD_LIBRARY_PATH —
 # docs/cluster.md "Running on the host").
 #

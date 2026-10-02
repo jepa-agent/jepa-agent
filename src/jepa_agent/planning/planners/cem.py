@@ -67,6 +67,13 @@ class CEMPlanner(BasePlanner):
             # and the goal latents are indexed downstream as concrete tensors.
             _zg = self.wm.encoder.split(self.wm.encode(self._cast_in(trans_obs_g)))
             z_obs_g = {k: v.float() for k, v in _zg.items() if v is not None}
+            # Encode the starting frames once for the whole plan. Every candidate
+            # in every search round starts from the same frame, so the loop below
+            # was re-encoding identical pixels opt_steps x n_evals times. Repeat
+            # the latent instead; the encoder is the expensive part.
+            # Same treatment as the goal: cast in under the full cast, no autocast --
+            # this encode runs once per plan, outside the rollout.
+            z_obs_0 = self.wm.encode(self._cast_in(trans_obs_0))
 
         n_evals = next(iter(obs_0.values())).shape[0]
         mu, sigma = self.init_mu_sigma(n_evals, warm_start)
@@ -76,10 +83,9 @@ class CEMPlanner(BasePlanner):
             # optimize individual instances
             losses = []
             for traj in range(n_evals):
-                cur_trans_obs_0 = {
-                    key: repeat(arr[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples)
-                    for key, arr in trans_obs_0.items()
-                }
+                cur_z_obs_0 = repeat(
+                    z_obs_0[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples
+                )
                 cur_z_obs_g = {
                     key: repeat(arr[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples)
                     for key, arr in z_obs_g.items()
@@ -94,9 +100,7 @@ class CEMPlanner(BasePlanner):
                 action[0] = mu[traj]  # optional: make the first one mu itself
                 with torch.no_grad(), self._amp():
                     i_z_obses = self.wm.encoder.split(
-                        self.wm.rollout(
-                            obs_0=self._cast_in(cur_trans_obs_0), act=self._cast_in(action)
-                        )
+                        self.wm.rollout_from_z(z=cur_z_obs_0, act=self._cast_in(action))
                     )
 
                 # Objective arithmetic in fp32, and OUTSIDE the autocast region

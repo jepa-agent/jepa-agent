@@ -8,6 +8,36 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Collections from the Hub**: every dataset config's `data_path` also
+  accepts `hf://<org>/<name>@<revision>`, resolved through
+  `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it
+  resolved to is logged. `scripts/fetch_data.py fetch <name>` downloads
+  `agentic-learning-ai-lab/jepa-agent-<name>` into `$DATASET_DIR/<name>` and
+  verifies its `checksums.sha256`; `push` writes the checksums and a dataset
+  card and uploads a local collection (also `python -m jepa_agent.hub`;
+  the module imports no torch, so it works from a core install). `fetch` stages the download and verifies it before replacing an older copy, and
+  refuses a repo without checksums unless told otherwise. `huggingface-hub` is a
+  core dependency.
+- **PR message format**: CONTRIBUTING.md "The PR message" and the PR template
+  fix the sections (Summary, optional Decisions, Results when an experiment,
+  a config or a reported number changes, Test plan, Checklist)
+  and what goes in each; `scripts/check_pr_message.py` checks a draft's shape.
+  `AGENTS.md` points every coding agent at `CLAUDE.md`.
+- **Cluster base image** (`containers/Dockerfile`, workflow `build-image.yml`):
+  the OS layer for containerized jobs, CUDA/cuDNN plus a minimal FFmpeg 7 built
+  from source (no GL or VA-API dependencies, so nothing shadows the driver's
+  EGL), OSMesa/EGL and jemalloc, with no Python environment inside. CI builds one OCI image per CUDA
+  variant (`cuda13.0`, the default, matching the locked torch build; `cuda12.8`) on every change to the recipe, checks it
+  under Docker and, derived into a SIF, under Apptainer, and publishes it as
+  `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>` (plus dated and
+  commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
+  `docs/cluster.md` and `scripts/torch/env.example.sh` say how. jemalloc ships in
+  the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`, which `env.sh`
+  preloads, so no per-user library is needed. Under Apptainer `--nv` the image's
+  own glvnd front ends lead `LD_LIBRARY_PATH` and the bundled NVIDIA EGL vendor
+  file lets glvnd reach the driver's `libEGL_nvidia`, so `MUJOCO_GL=egl` renders
+  on the GPU inside the image.
+
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
   with the engine plumbing separate from the task. `NewtonScene` owns the model,
@@ -112,6 +142,41 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Fused attention in the predictor** (`models/predictors/vit.py`): one
+  `scaled_dot_product_attention` call replaces matmul -> mask -> softmax ->
+  dropout -> matmul, so the fused backends never materialise the full attention
+  matrix (the CPU math fallback still does). The
+  mask must be bool (True = may attend); `Attention.forward` now raises on any
+  other dtype, because a float mask is added to the scores instead of filtering
+  them and would attend everywhere while still running. Mathematically
+  equivalent but not bit-for-bit: a fused kernel reduces in a different order,
+  measured at 1.2e-07 maximum absolute difference in eval mode, with both
+  paths in float32 -- this isolates the kernel swap and says nothing about
+  reduced precision, where the same comparison is ~3.4e-03. Attention
+  dropout now runs inside the kernel and draws from a different random stream
+  than the `nn.Dropout` it replaces -- planning is in eval mode so plans are
+  unaffected, but training with the shipped dropout of 0.1 follows a different
+  trajectory, and whether it trains equally well is untested. Checkpoints are
+  unaffected: the removed `Softmax`/`Dropout` modules carry no state and
+  `Attention.state_dict()` keys are unchanged.
+- **`JEPAWorldModel.rollout_from_z(z, act)`** (`models/jepa_wm.py`, design:
+  `docs/design/world-model.md`): rolls out from already-encoded seed latents;
+  `rollout(obs_0, act)` is now a wrapper that encodes and calls it. Planners use
+  it to encode the starting frames once per plan and repeat the latent, instead
+  of repeating the pixels and re-encoding them for every candidate -- removing
+  `opt_steps x n_evals` encoder passes per plan. The single-step-prediction
+  guard still runs before any encoding.
+- **Nothing on `$HOME` on the cluster**: `scripts/torch/env.example.sh` now points
+  each tool the stack uses at scratch by its own variable (uv, Hugging Face,
+  torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache,
+  temp and config dirs, W&B's run, cache, settings and staging dirs) and sets
+  `APPTAINER_HOME`, which the container launchers pass as `--home`, so the home a
+  containerized job sees is on scratch too; the launchers call `apptainer` by
+  name, require its four variables and create their directories, and refuse a
+  job submitted from a checkout under `$HOME`, which `--home` leaves unmounted. The XDG config and data homes are left
+  alone on purpose.
+  `docs/cluster.md` states the rule ("Nothing on $HOME") and the one-time
+  setup sources `env.sh` before the first `uv sync`.
 - **Success is judged at the end of each executed block by default** — the
   DINO-WM protocol. The episode used to OR the env's verdict at every env
   step of a block, so a trajectory that crossed the goal region mid-block
@@ -579,7 +644,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
   scikit-image PSNR/SSIM. Requires the `[eval]` extra.
 
-- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv
+- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Apptainer/uv
   contract — setup, single/array submit examples, required variables with
   failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
   to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.

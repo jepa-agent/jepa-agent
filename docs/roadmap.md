@@ -137,6 +137,9 @@ unported.]
       [`container_run.sbatch`, the array variant, `env.example.sh` /
       `job.example.sbatch` templates; contract in
       [docs/cluster.md](cluster.md)]
+- [x] The cluster base image built by CI as an OCI image per CUDA variant,
+      checked under Docker and Apptainer, and published on GHCR
+      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 
@@ -144,6 +147,10 @@ unported.]
 
 - [ ] Hub-hosted datasets and checkpoints with `snapshot_download` loaders;
       retire manual Drive links
+      [loaders resolve `hf://<org>/<name>@<rev>` paths, and
+      `scripts/fetch_data.py` fetches or publishes a collection with a checksum
+      file (`jepa_agent/hub.py`); the collections themselves are
+      still to publish — #66]
 
 ## Ongoing
 

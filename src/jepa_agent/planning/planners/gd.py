@@ -96,6 +96,12 @@ class GDPlanner(BasePlanner):
             # and the goal latents are indexed downstream as concrete tensors.
             _zg = self.wm.encoder.split(self.wm.encode(self._cast_in(trans_obs_g)))
             z_obs_g = {k: v.float() for k, v in _zg.items() if v is not None}
+            # Encode the starting frames once. They do not change across the
+            # descent, so the loop below was re-encoding the same pixels on
+            # every one of opt_steps iterations. Only the actions are optimised,
+            # so no gradient flows back through this encode.
+            # Same treatment as the goal: cast in under the full cast, no autocast.
+            z_obs_0 = self.wm.encode(self._cast_in(trans_obs_0))
 
         n_evals = next(iter(obs_0.values())).shape[0]
         actions = self.init_actions(n_evals, warm_start).to(self.device)
@@ -114,7 +120,7 @@ class GDPlanner(BasePlanner):
                 # memory saving -- casting the leaf itself would put the optimiser
                 # in bf16 for no gain.
                 i_z_obses = self.wm.encoder.split(
-                    self.wm.rollout(obs_0=self._cast_in(trans_obs_0), act=self._cast_in(actions))
+                    self.wm.rollout_from_z(z=z_obs_0, act=self._cast_in(actions))
                 )
             # Objective arithmetic in fp32. The latents are already bf16-rounded, so
             # this cannot undo their error or keep the descent direction unchanged;

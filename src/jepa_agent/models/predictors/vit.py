@@ -14,6 +14,7 @@ checks the input tiles it exactly.
 from typing import cast
 
 import torch
+import torch.nn.functional as F
 from einops import rearrange, repeat
 from torch import nn
 
@@ -61,8 +62,10 @@ class Attention(nn.Module):
         self.scale = dim_head**-0.5
 
         self.norm = nn.LayerNorm(dim)
-        self.attend = nn.Softmax(dim=-1)
-        self.dropout = nn.Dropout(dropout)
+        # Attention dropout is applied inside the fused kernel, so it is a
+        # probability here rather than an nn.Dropout module. The output
+        # projection below keeps its own nn.Dropout.
+        self.attn_dropout_p = dropout
         self.to_qkv = nn.Linear(dim, inner_dim * 3, bias=False)
         self.to_out = (
             nn.Sequential(nn.Linear(inner_dim, dim), nn.Dropout(dropout))
@@ -72,18 +75,29 @@ class Attention(nn.Module):
 
     def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
         """x: (b, n, dim); mask: (n, n) bool, True where a query may attend."""
+        if mask.dtype is not torch.bool:
+            raise TypeError(
+                "attention mask must be bool (True = may attend); a float mask is ADDED "
+                f"to the scores rather than filtering them, so {mask.dtype} would attend "
+                "everywhere while still running"
+            )
         x = self.norm(x)
 
         qkv = self.to_qkv(x).chunk(3, dim=-1)
         q, k, v = (rearrange(t, "b n (h d) -> b h n d", h=self.heads) for t in qkv)
 
-        dots = torch.matmul(q, k.transpose(-1, -2)) * self.scale
-        dots = dots.masked_fill(~mask, float("-inf"))
-
-        attn = self.attend(dots)
-        attn = self.dropout(attn)
-
-        out = torch.matmul(attn, v)
+        # One fused kernel in place of matmul -> mask -> softmax -> dropout ->
+        # matmul. The mask is bool, so it filters rather than being added. scale
+        # is stated rather than defaulted. Attention dropout now runs inside the
+        # kernel, on a different RNG stream than the nn.Dropout it replaces.
+        out = F.scaled_dot_product_attention(
+            q,
+            k,
+            v,
+            attn_mask=mask,
+            dropout_p=self.attn_dropout_p if self.training else 0.0,
+            scale=self.scale,
+        )
         out = rearrange(out, "b h n d -> b n (h d)")
         return self.to_out(out)
 

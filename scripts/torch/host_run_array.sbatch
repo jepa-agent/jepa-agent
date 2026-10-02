@@ -1,6 +1,6 @@
 #!/bin/bash
 # Bare-host sibling of container_run_array.sbatch, for clusters without
-# Singularity (FFmpeg/OSMesa/jemalloc come from micromamba prefixes on
+# Apptainer (FFmpeg/OSMesa/jemalloc come from micromamba prefixes on
 # LD_LIBRARY_PATH — docs/cluster.md "Running on the host"). One manifest
 # line per array task.
 #
@@ -20,12 +20,13 @@
 #SBATCH --mem=100G
 
 set -euo pipefail
+cd "${SLURM_SUBMIT_DIR:?}"
 : "${MANIFEST:?set MANIFEST to the command-manifest path}"
+[ -f "$MANIFEST" ] && [ -r "$MANIFEST" ] || { echo "manifest is not a readable file: $MANIFEST" >&2; exit 1; }
 
 cmd=$(sed -n "$((SLURM_ARRAY_TASK_ID + 1))p" "$MANIFEST")
-[ -n "$cmd" ] || { echo "no manifest line for task ${SLURM_ARRAY_TASK_ID}"; exit 1; }
+[ -n "$cmd" ] || { echo "no manifest line for task ${SLURM_ARRAY_TASK_ID}" >&2; exit 1; }
 
-cd "${SLURM_SUBMIT_DIR:?}"
 # jemalloc is opt-in (export JOB_LD_PRELOAD=$TS_JEMALLOC before sbatch):
 # preloading it under the full torch/CUDA stack segfaults on the gb-west
 # GPU nodes, so it is never applied implicitly.

@@ -8,6 +8,8 @@ that benchmark. Status: internal; the library changes ship in `src/jepa_agent/`.
 | change | write-up |
 |---|---|
 | Active-set planning — plan only the episodes still running | [active_set_planning.md](active_set_planning.md) |
+| Fused attention in the world-model predictor | [fused_attention.md](fused_attention.md) |
+| Encode the starting observation once per plan | [encode_start_once.md](encode_start_once.md) |
 | Reduced-precision planning, autocast (opt-in) | [reduced_precision.md](reduced_precision.md) |
 | Reduced-precision planning, whole-model cast (opt-in) | [full_cast_precision.md](full_cast_precision.md) |
 
