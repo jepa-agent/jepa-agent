@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import cached_property
+from typing import ClassVar
 
 import torch
 from torch import nn
@@ -74,8 +75,11 @@ class Loss(nn.Module, ABC):
     side, ``detach`` for the source. Every term uses the fields declared below
     for these concepts and never introduces another name for the same thing;
     a term's constructor exposes only the fields it can honor, the rest keep
-    their default (docs/design/objectives.md). The world model fails at
-    construction if a named head does not exist.
+    their default (docs/design/objectives.md). A term may also have
+    hyperparameters of its own, beyond the shared fields and ``weight``: it
+    declares their names in ``params`` and takes them as plain keyword
+    arguments, and a declared name never renames a shared field. The world
+    model fails at construction if a named head does not exist.
 
     Attributes:
         weight: multiplier in the total; 0 logs the term without training on it.
@@ -84,6 +88,7 @@ class Loss(nn.Module, ABC):
             nor logged.
     """
 
+    params: ClassVar[tuple[str, ...]] = ()  # the term's own hyperparameters, declared by name
     head: str | None = None  # the head this term scores; None = scores the latent directly
     source: LatentSource = LatentSource.Z  # the latent scored: z | z_pred
     modality: Modality | None = None  # the observation stream scored; None = the fused latent
