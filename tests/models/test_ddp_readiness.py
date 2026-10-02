@@ -59,6 +59,7 @@ RECIPES = {
         ],
         True,
     ),
+    "sigreg": ([*SMOKE, "+model/loss@model.objective.losses.sigreg=sigreg"], True),
     "frozen_decoder_attached": (
         [
             *SMOKE,

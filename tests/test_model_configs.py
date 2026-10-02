@@ -93,6 +93,14 @@ def test_loss_and_head_composition():
     assert cfg.model.heads.agg.num_tokens == 196 and cfg.model.heads.agg.in_dim == 384
 
 
+def test_sigreg_composes_with_its_hyperparameters():
+    cfg = compose_model(["+model/loss@model.objective.losses.sigreg=sigreg"])
+    term = cfg.model.objective.losses.sigreg
+    assert term._target_.endswith("SigReg")
+    assert (term.num_slices, term.num_points, term.t_max) == (256, 17, 3.0)
+    assert term.slice_seed == 0 and term.width_scaled is False and term.weight == 1.0
+
+
 @pytest.mark.parametrize(
     "head", ["vqvae", "transposed_conv", "avg_pool", "flatten_pool", "mlp_pool"]
 )
