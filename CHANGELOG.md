@@ -24,9 +24,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `scripts/pusht_segment_stats.py` and a "Dataset segments" section in
   `docs/envs/pusht.md`: per split, the agent-block contact ratio and the
   block's start-to-goal translation and rotation over every `goal_H` segment
-  of `pusht_noise` (issue #19). Train and val agree: contact in 42% / 46% of
-  frames, 12% / 6% of segments with no contact, mean block translation
-  40 / 35 px with a median near 25 px.
+  of `pusht_noise`, `pushobj` and `pushtonly`, and over the AdaJEPA task pools
+  (`--segments`, the `plan_targets.pkl` files `task_source=segments` reads)
+  (issue #19). Train and val agree in every collection; `pusht_noise` has
+  11% / 5% of segments with no contact and a mean block translation of
+  40 / 35 px, the AdaJEPA collections at most 3% and about 120 px.
 - **Collections from the Hub**: every dataset config's `data_path` also
   accepts `hf://<org>/<name>@<revision>`, resolved through
   `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it
