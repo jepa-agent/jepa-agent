@@ -31,7 +31,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import torch
 
 from jepa_agent.hub import resolve_data_path
 
@@ -100,6 +99,8 @@ def segment_measures(states: np.ndarray, contact: np.ndarray, goal_h: int) -> di
 
 def load_split(root: Path) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """Padded ``(N, T_max, 5)`` states, per-episode lengths, per-episode block shapes."""
+    import torch  # only the .pth files need it; the measures and their tests do not
+
     states = torch.load(root / "states.pth", weights_only=True).double().numpy()
     with open(root / "seq_lengths.pkl", "rb") as f:
         lengths = np.asarray(pickle.load(f), dtype=np.int64)
