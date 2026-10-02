@@ -51,6 +51,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   own glvnd front ends lead `LD_LIBRARY_PATH` and the bundled NVIDIA EGL vendor
   file lets glvnd reach the driver's `libEGL_nvidia`, so `MUJOCO_GL=egl` renders
   on the GPU inside the image.
+- **SIGReg objective term** (`jepa_agent.models.objectives.SigReg`,
+  `+model/loss@model.objective.losses.sigreg=sigreg`): LeJEPA's sketched
+  isotropic-Gaussian regularizer (Epps--Pulley statistic, arXiv:2511.08544),
+  a faithful port of the public reference implementation with values pinned
+  in tests. A loss term may declare hyperparameters of its own (`Loss.params`,
+  beyond the shared fields and `weight`); SIGReg's — slice count, integration
+  grid, `width_scaled` — are plain keyword arguments with the reference
+  defaults, and `slice_seed` (a port addition; the reference draws its
+  directions from the global RNG) seeds the per-step direction draw. Slices
+  redraw on every training forward through a checkpointed step counter, and
+  `width_scaled` optionally divides the value by the representation width.
+  Under a process group the characteristic-function means are reduced across
+  ranks before squaring and the sample count is the global one, as in the
+  reference, so distributed runs score the concatenated batch.
 
 - **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
   a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
@@ -162,6 +176,24 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `APPTAINERENV_*` (Apptainer warns on every `SINGULARITYENV_*` variable).
   `APPTAINER_TMPDIR` is no longer set; remove it from an existing `env.sh`, since
   pulls must unpack on node-local disk (`docs/cluster.md`).
+
+- **Fused attention in the predictor** (`models/predictors/vit.py`): one
+  `scaled_dot_product_attention` call replaces matmul -> mask -> softmax ->
+  dropout -> matmul, so the fused backends never materialise the full attention
+  matrix (the CPU math fallback still does). The
+  mask must be bool (True = may attend); `Attention.forward` now raises on any
+  other dtype, because a float mask is added to the scores instead of filtering
+  them and would attend everywhere while still running. Mathematically
+  equivalent but not bit-for-bit: a fused kernel reduces in a different order,
+  measured at 1.2e-07 maximum absolute difference in eval mode, with both
+  paths in float32 -- this isolates the kernel swap and says nothing about
+  reduced precision, where the same comparison is ~3.4e-03. Attention
+  dropout now runs inside the kernel and draws from a different random stream
+  than the `nn.Dropout` it replaces -- planning is in eval mode so plans are
+  unaffected, but training with the shipped dropout of 0.1 follows a different
+  trajectory, and whether it trains equally well is untested. Checkpoints are
+  unaffected: the removed `Softmax`/`Dropout` modules carry no state and
+  `Attention.state_dict()` keys are unchanged.
 - **`JEPAWorldModel.rollout_from_z(z, act)`** (`models/jepa_wm.py`, design:
   `docs/design/world-model.md`): rolls out from already-encoded seed latents;
   `rollout(obs_0, act)` is now a wrapper that encodes and calls it. Planners use
@@ -369,6 +401,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - Rewards, dones, and infos from the env boundary (`step` returns frames and
   states).
 
+### Fixed
+
+- `plan_mpc planner=cem` (and `plan_gd`/`plan_cem` under the opposite swap)
+  now builds the sub-planner with its own settings: the
+  temporal-straightening plan configs re-pinned planner keys in `_self_`, so
+  GD's `action_noise`/`sample_type`/`lr` survived a `planner=cem` group swap
+  into `CEMPlanner.__init__` (a `TypeError`) and GD's `opt_steps: 100`
+  silently replaced CEM's 10. The default arms compose exactly as before,
+  and the `encode_start_once` re-run no longer needs `~planner.*` deletions.
+
 ### Added
 
 - DM Control `reacher/hard`, `cartpole/swingup`, and `ball_in_cup/catch` as
@@ -559,7 +601,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   evaluator, no env access; `planner.eval_every` is removed (per-opt-step
   env evals and their early termination are gone; open-loop protocols that
   used it now run their full `opt_steps` — a deliberate protocol change,
-  noted in the temporal-straightening `plan_cem` config). AdaJEPA's
+  noted in `configs/planner/cem.yaml`). AdaJEPA's
   test-time adaptation is the composable `AdaJEPAAdaptation` strategy in
   `jepa_agent.agents.adajepa` (with `AdaJEPATrainer`, which moves there from
   `planning/adajepa/`). Config surface: a new `agent` group
