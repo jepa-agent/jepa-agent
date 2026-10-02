@@ -1,0 +1,14 @@
+# DM Control reacher/hard with arbitrary rendered arm-pose goals. The suite's
+# native red target is hidden so the current frame carries no second goal.
+name: dmc_reacher_hard
+kwargs:
+  # Match the collected source frames; the shared preprocessor resizes both
+  # dataset and live env observations to the model's input resolution.
+  render_size: 84
+  action_repeat: 2
+  camera_id: 0
+  hide_target: true
+  density_scale: 1.0
+  damping_scale: 1.0
+# dm_control has no gymnasium surface and MuJoCo render contexts are not fork-safe.
+sync_only: true

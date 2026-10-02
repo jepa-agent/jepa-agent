@@ -78,6 +78,7 @@ class JEPAWorldModel(nn.Module):
     def encode(self, obs) -> z                                # (b, t, p, d), observation only
     def predict(self, z, act) -> z_next                       # predictor(z, action_encoder(act))
     def rollout(self, obs_0, act) -> z                        # n seed frames, n+T actions -> (b, n+T+1, p, d)
+    def rollout_from_z(self, z, act) -> z                     # same, from already-encoded seeds; rollout wraps it
     def head(self, name, z) -> Tensor                         # heads[name](encoder.split(z))
     def decode(self, z) -> Tensor                             # head("decoder", z)
 

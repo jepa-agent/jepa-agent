@@ -91,6 +91,11 @@ class GDPlanner(BasePlanner):
         )
         with torch.no_grad():
             z_obs_g = self.wm.encoder.split(self.wm.encode(trans_obs_g))
+            # Encode the starting frames once. They do not change across the
+            # descent, so the loop below was re-encoding the same pixels on
+            # every one of opt_steps iterations. Only the actions are optimised,
+            # so no gradient flows back through this encode.
+            z_obs_0 = self.wm.encode(trans_obs_0)
 
         n_evals = next(iter(obs_0.values())).shape[0]
         actions = self.init_actions(n_evals, warm_start).to(self.device)
@@ -101,7 +106,7 @@ class GDPlanner(BasePlanner):
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
             i_z_obses = self.wm.encoder.split(
-                self.wm.rollout(obs_0=trans_obs_0, act=actions, predictor=self.predictor)
+                self.wm.rollout_from_z(z=z_obs_0, act=actions, predictor=self.predictor)
             )
             loss = self.objective_fn(i_z_obses, z_obs_g, step=step)  # (n_evals, )
             total_loss = loss.mean() * n_evals  # loss for each eval is independent

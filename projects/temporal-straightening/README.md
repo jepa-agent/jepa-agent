@@ -9,7 +9,9 @@ directory only composes configs and calls into it.
 ## Setup
 
 ```bash
-uv sync --all-extras
+# envs-metaworld and envs-rope cannot coexist (mujoco pins); drop either.
+# This project needs neither, so it matches CI's test environment.
+uv sync --all-extras --no-extra envs-rope
 export DATASET_DIR=/path/to/data   # point_maze/, point_maze_medium/, wall_single/, pusht_noise/
 # headless mujoco rendering:
 export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa

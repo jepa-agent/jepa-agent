@@ -1,0 +1,6 @@
+# OGBench maze point-maze behind OGBenchAgentEnv (MuJoCo/EGL, lazy-constructed).
+name: ogbench_point_maze
+kwargs:
+  image_size: 224
+# MuJoCo maze has no gymnasium vector surface here -> in-process vectorization only.
+sync_only: true

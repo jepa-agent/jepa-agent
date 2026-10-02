@@ -33,7 +33,9 @@ class BasePlanner(ABC):
 
     def __init__(
         self,
-        wm: Any,  # structurally a JEPAWorldModel (encode/rollout/encoder.split); dummies in tests
+        # structurally a JEPAWorldModel: encode / rollout / rollout_from_z /
+        # encoder.split. Tests pass dummies satisfying the same surface.
+        wm: Any,
         objective_fn: ObjectiveFn,
         preprocessor: Preprocessor,
         action_spec: ActionSpaceSpec,

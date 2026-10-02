@@ -58,6 +58,11 @@ class CEMPlanner(BasePlanner):
         )
         with torch.no_grad():
             z_obs_g = self.wm.encoder.split(self.wm.encode(trans_obs_g))
+            # Encode the starting frames once for the whole plan. Every candidate
+            # in every search round starts from the same frame, so the loop below
+            # was re-encoding identical pixels opt_steps x n_evals times. Repeat
+            # the latent instead; the encoder is the expensive part.
+            z_obs_0 = self.wm.encode(trans_obs_0)
 
         n_evals = next(iter(obs_0.values())).shape[0]
         mu, sigma = self.init_mu_sigma(n_evals, warm_start)
@@ -67,10 +72,9 @@ class CEMPlanner(BasePlanner):
             # optimize individual instances
             losses = []
             for traj in range(n_evals):
-                cur_trans_obs_0 = {
-                    key: repeat(arr[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples)
-                    for key, arr in trans_obs_0.items()
-                }
+                cur_z_obs_0 = repeat(
+                    z_obs_0[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples
+                )
                 cur_z_obs_g = {
                     key: repeat(arr[traj].unsqueeze(0), "1 ... -> n ...", n=self.num_samples)
                     for key, arr in z_obs_g.items()
@@ -85,7 +89,7 @@ class CEMPlanner(BasePlanner):
                 action[0] = mu[traj]  # optional: make the first one mu itself
                 with torch.no_grad():
                     i_z_obses = self.wm.encoder.split(
-                        self.wm.rollout(obs_0=cur_trans_obs_0, act=action, predictor=self.predictor)
+                        self.wm.rollout_from_z(z=cur_z_obs_0, act=action, predictor=self.predictor)
                     )
 
                 self._log_compile_status()  # once, after the first real rollout
