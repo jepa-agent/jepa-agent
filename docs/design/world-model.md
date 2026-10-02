@@ -250,7 +250,7 @@ path, wherever it lives, or Markdown structure the card would quote —
 refuses the push, and a scan for path-looking words backs it up before
 anything is sent. `ja model fetch <name>[@<rev>]` downloads one back,
 verified against that `sha256` map. The license is required and must be one
-token of SPDX identifier characters (`mit`, `cc-by-4.0`), the push is private
+of the Hub's license ids (`mit`, `cc-by-4.0`), the push is private
 by default, and a DINO encoder's card credits DINOv2 (Apache-2.0, Meta); a
 `ja bench table --format json` output passed with `--results` is quoted in
 the card only after its checkpoint identity matches the export's digests. A

@@ -395,11 +395,40 @@ def fetch(
     return target
 
 
+# License ids the Hub recognizes in a card's front matter (a subset of its list);
+# "other" is the Hub's own id for a license described in the card text.
+LICENSES = frozenset(
+    {
+        "apache-2.0",
+        "mit",
+        "bsd-2-clause",
+        "bsd-3-clause",
+        "cc0-1.0",
+        "cc-by-4.0",
+        "cc-by-sa-4.0",
+        "cc-by-nc-4.0",
+        "cc-by-nc-sa-4.0",
+        "cc-by-nd-4.0",
+        "cc-by-nc-nd-4.0",
+        "gpl-3.0",
+        "lgpl-3.0",
+        "agpl-3.0",
+        "mpl-2.0",
+        "openrail",
+        "openrail++",
+        "other",
+    }
+)
+
+
 def _check_license(license_id: str) -> None:
-    """An SPDX identifier goes into the card's YAML front matter verbatim, so it must
-    be one token of identifier characters (``mit``, ``cc-by-4.0``, ``apache-2.0``)."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", license_id):
-        raise ValueError(f"license must be an SPDX identifier, got {license_id!r}")
+    """The license goes into the card's YAML front matter verbatim, so it must be one
+    of the Hub's license ids (``mit``, ``cc-by-4.0``, ``apache-2.0``, ...)."""
+    if license_id not in LICENSES:
+        raise ValueError(
+            f"license must be one of the Hub's license ids ({', '.join(sorted(LICENSES))}), "
+            f"got {license_id!r}"
+        )
 
 
 def dataset_card(name: str, license_id: str, rid: str, manifest: dict | None) -> str:
@@ -1081,7 +1110,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("push", help="checksum, add a card, and upload a local collection")
     p.add_argument("dir", type=Path)
     p.add_argument("--name", required=True)
-    p.add_argument("--license", required=True, dest="license_id", help="SPDX id, e.g. cc-by-4.0")
+    p.add_argument(
+        "--license", required=True, dest="license_id", help="Hub license id, e.g. cc-by-4.0"
+    )
     p.add_argument("--repo", default=None)
     p.add_argument("--public", action="store_true", help="a public repo (default: private)")
     p.add_argument("--message", default=None)
@@ -1091,7 +1122,7 @@ def main(argv: list[str] | None = None) -> int:
     p = msub.add_parser("push", help="card and upload an export directory as a model repo")
     p.add_argument("dir", type=Path)
     p.add_argument("--name", required=True)
-    p.add_argument("--license", required=True, dest="license_id", help="SPDX id, e.g. mit")
+    p.add_argument("--license", required=True, dest="license_id", help="Hub license id, e.g. mit")
     p.add_argument("--public", action="store_true", help="a public repo (default: private)")
     p.add_argument("--message", default=None)
     p.add_argument(

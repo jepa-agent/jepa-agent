@@ -449,9 +449,9 @@ def fake_api(monkeypatch):
     return _FakeApi
 
 
-def test_the_card_refuses_a_license_that_is_not_one_spdx_token():
-    for bad in ("mit\nprivate: true", "MIT OR Apache-2.0", "", " mit", "-x"):
-        with pytest.raises(ValueError, match="SPDX identifier"):
+def test_the_card_refuses_a_license_the_hub_does_not_know():
+    for bad in ("mit\nprivate: true", "MIT OR Apache-2.0", "", " mit", "-x", "mit-ish", "MIT"):
+        with pytest.raises(ValueError, match="license ids"):
             hub.dataset_card("pushobj", bad, "org/repo", None)
     assert "license: cc-by-4.0" in hub.dataset_card("pushobj", "cc-by-4.0", "org/repo", None)
 
@@ -495,7 +495,7 @@ def test_push_refuses_a_name_fetch_would_refuse(tmp_path, fake_api):
 def test_push_checks_the_license_even_when_a_card_exists(tmp_path, fake_api):
     _publish(tmp_path / "src")
     (tmp_path / "src" / "README.md").write_text("---\nlicense: mit\n---\nexisting card\n")
-    with pytest.raises(ValueError, match="SPDX identifier"):
+    with pytest.raises(ValueError, match="license ids"):
         hub.push(tmp_path / "src", "pushobj", "MIT OR Apache-2.0")
     assert fake_api.calls == []
 
@@ -663,9 +663,9 @@ def test_push_model_refuses_a_bad_name_and_a_bad_license(tmp_path, fake_api):
     for name in ("../escaped", "a/b", ".hidden", "", " x", "a\\b", "a\nb", "a..b"):
         with pytest.raises(ValueError, match="Hub repo name"):
             hub.push_model(src, name, "mit")
-    with pytest.raises(ValueError, match="SPDX identifier"):
+    with pytest.raises(ValueError, match="license ids"):
         hub.push_model(src, "m", "MIT OR Apache-2.0")
-    with pytest.raises(ValueError, match="SPDX identifier"):
+    with pytest.raises(ValueError, match="license ids"):
         hub.push_model(src, "m", "mit\nprivate: true")
     assert fake_api.calls == []
 

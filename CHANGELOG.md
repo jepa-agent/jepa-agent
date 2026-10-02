@@ -21,7 +21,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   pushes of one export — to the model repo
   `agentic-learning-ai-lab/jepa-agent-<name>` (private by default, like a
   dataset push; the name follows `<env>-<encoder>-<arm>`, the license is
-  required and must be one token of SPDX identifier characters, and an
+  required and must be one of the Hub's license ids, and an
   encoder built on DINOv2 gets the DINOv2 Apache-2.0 credit in its card).
   Nothing uploaded names a local filesystem path: the published
   `config.json` is rebuilt from explicitly listed fields only — the model
