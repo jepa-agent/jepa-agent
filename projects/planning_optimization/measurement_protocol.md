@@ -1,7 +1,76 @@
-# Pooled encoder: measurement protocol, noise floor and machine variation
+# Measurement protocol: what each encoder's baseline costs, and what the timing supports
 
-Each change's own write-up carries a `The same change on the pooled encoder` section.
-Everything common to all four is here, so a correction lands once.
+This document holds what the four write-ups share: the patch-encoder baseline, then
+the pooled grid's protocol, noise floor and machine variation.
+
+## The patch-encoder baseline
+
+PushT, dataset goals, 50 episodes, seeds 100 / 101 / 102, one A100. Every change's
+patch-encoder table is measured against this.
+
+| Cell | replans | seconds per replan | episode-replans | total planning |
+| --- | --- | --- | --- | --- |
+| closed loop, CEM | 20 | 1164 s (50 live) → 93 s (4 live) | 386 | 149.9 min |
+| closed loop, GD | 20 | 141 s (50 live) → 33 s (11 live) | 492 | 23.6 min |
+| open loop, CEM | 1 | 1166 s, the one replan | 50 | 19.4 min |
+| open loop, GD | 1 | 142 s, the one replan | 50 | 2.4 min |
+
+Episode-replans are per seed, the mean of three; total planning is the 3-seed mean.
+Total planning is a computed aggregate, not a separate stopwatch reading: it is the
+summed `t_act_s` behind the per-unit column, so `total = s / episode-replan ×
+episode-replans` holds by construction. Every total in these write-ups is that
+aggregate.
+
+- **a replan is not a fixed cost**: active-set planning stops planning for an episode
+  once it finishes, so one call takes 1164 s with 50 live episodes and 93 s with 4.
+  Open loop's single replan costs the same as closed loop's first, since both plan 50
+- **episode-replans is a sum, not a product**: it adds the live episodes at each
+  replan, so closed loop + CEM is 386 and not 20 × 50 = 1000
+- **closed loop costs 7.7x (CEM) and 9.8x (GD) open loop** in total planning time,
+  despite a similar per-unit cost
+- **the cheaper planner does more total work**: GD runs 492 episode-replans against
+  CEM's 386, because at 0.733 success against 0.920 fewer of its episodes retire
+
+### What `s / episode-replan` supports
+
+`t_act_s` summed over replans, divided by the live episodes summed over the same
+replans.
+
+- **the per-unit cost holds as the batch shrinks**: per-replan time falls from 1164 s at
+  50 live episodes to 93 s at 4 while the cost per live episode holds at 23.25–23.28 —
+  a 0.13% spread over a 12.5x change in batch size
+- **GD per-unit figures compare cleanly only at matched retirement**: GD's cost per
+  live episode drifts about 7% as the active set shrinks, 2.82 s at 50 episodes against
+  3.02 s at 11. When two arms retire episodes differently, a GD per-unit difference
+  under about 7% cannot be attributed to the change; when their active sets match
+  replan by replan, the drift is the same on both sides. It is a limit of the per-unit
+  column, not of the totals
+- **the patch grid has no unbiased repeatability control**: six same-arm re-run pairs
+  exist there and agree to 0.089%, but they were filtered to pairs that agreed, so that
+  figure is a selected best case and not a floor. The pooled grid ran an unselected
+  control — see the noise floor below
+- **total planning excludes the simulator**: `t_act_s` times `agent.act` and nothing
+  else — the timer stops before `episode.step`, so **environment stepping is
+  excluded** and a run's wall clock is longer
+- **a total is only comparable when the workload is**: a change that moves success
+  alters how many episode-replans an arm plans, and an arm retiring sooner plans less.
+  Each write-up says whether its own totals are workload-matched
+- **dividing by `n_active` does not make arms strictly speed-comparable**: it reports
+  amortised time per active episode-replan under each arm's realised workload, which
+  normalises exposure — an arm whose episodes retire sooner is not credited for the
+  planning it never did. But retirement changes the distribution of batch sizes, and
+  batch size affects GPU efficiency and fixed-overhead amortisation; batch size can
+  even change kernel output, as the encode-once write-up documents. Exact speed
+  attribution would need matching `n_active` trajectories, or timings conditioned on
+  batch size
+- **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in every
+  closed loop cell and 85–94% in open loop. The excluded remainder is recorded as
+  `env_and_other_s`
+- **the timer does not synchronise the GPU**: `time.perf_counter()` lets CUDA work
+  launched inside `agent.act` land outside the timed region. A synchronised wall clock
+  agreed with these figures to within 1.5 percentage points
+
+## Pooled encoder
 
 - **different model, not a setting**: 1 token per frame; the patch encoder keeps 196
 - **comparable to**: the pooled baseline and the other pooled arms, nothing else
@@ -15,16 +84,15 @@ named here with the version it refers to.
 | term | what it is | version |
 | --- | --- | --- |
 | `main` | the unchanged library, the reference for every **patch-encoder** comparison | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) |
-| baseline (pooled) | the unchanged **pooled** configuration, run as an arm of this grid alongside the changed ones -- NOT `main` | `6edafa73`, local only, cannot be linked |
+| baseline (pooled) | the unchanged **pooled** configuration, run as an arm of this grid alongside the changed ones -- NOT `main` | [`c08b6110`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c08b6110) |
 | arm | one configuration in the grid: the baseline, or the baseline plus exactly one change | same commit as the baseline |
 | patch / pooled encoder | 196 tokens per frame against 1; different models, not settings | — |
 
 - **why the pooled baseline is not `main`**: every pooled arm runs at one commit, so a
   comparison isolates the change rather than the difference between two branches. The
   patch documents do compare against `main`, at the commit pinned above
-- **why one of them cannot be linked**: the pooled grid ran from a local branch that was
-  never pushed, so there is no URL to point at. Stating that is more use than a link
-  that would 404
+- **the pooled timings are not reproducible from this repository**: use them as
+  reported figures, not as a target to re-measure against
 
 ## What was run
 
@@ -36,17 +104,17 @@ named here with the version it refers to.
 | checkpoint | one, pinned by digest, verified per cell |
 | closed loop | 20 replans x 5 env steps, staged objective |
 | open loop | 1 replan x 25 env steps, terminal objective |
-| commit | `6edafa73`, the same for every arm (see Terms above) |
+| commit | public [`c08b6110`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c08b6110) plus timing instrumentation, the same for every arm (see Terms above) |
 
-- **objective differs by loop on purpose**: matches the original protocol. An earlier attempt ran open loop against the staged objective and was discarded
+- **the objective differs by loop**: as in the original protocol
 
 ## Re-running these numbers
 
 | | |
 | --- | --- |
 | checkpoint | the pooled world model trained for this work, `model_latest.pt`, md5 `b45cfc3c3e1ccd0d5071d64d8afba0cf` (548 MB) |
-| commit | `6edafa73` for every arm (see Terms) |
-| arm branches | baseline on the pooled ladder; one branch per change, each the baseline plus that one change |
+| commit | public [`c08b6110`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c08b6110) plus timing instrumentation, for every arm (see Terms) |
+| arms | the pooled baseline, and the baseline plus each single change |
 | accelerator | A100 80GB, enforced -- a timed run refuses to start on anything else |
 | seeds | 100 / 101 / 102, 50 episodes each |
 
@@ -60,23 +128,19 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
 
 - **open loop instead**: `--config-name=plan_cem` (or `plan_gd`) with `max_replans=1
   agent.n_taken_env_steps=25 objective=last`
-- **the arm is the branch, plus a flag where the change has one**: reduced precision adds
+- **each arm is the baseline plus one change, and a flag where it has one**: reduced precision adds
   `planner.precision=bf16` and the compiled predictor `planner.compile=true`; the
   latent-entry rollout and fused attention carry no flag, because the change is in the
   code rather than in a setting
 - **reporting must be off**: `n_plot_samples=0 decode_for_viz=false save_latents=false`.
   Left on, a run measures video encoding -- 25.468 GB against 0.468 GB on one cell
-- **this is a rerun recipe, not a reproduction**: the arm branches are local and the
-  timed runs went through an unpublished profiling wrapper. The wrapper only wraps the
-  same `run_planning` the command above calls, so the recipe re-creates the *run*, but
-  it cannot re-create the *timings* -- instrumentation affects synchronisation, and the
-  arm code is not published. Re-creating an arm means applying that one change to the
-  pooled baseline, which for each change is the diff of its own pull request
+- **the command alone cannot reproduce the timings**: each arm also needs its
+  change's implementation
 
 ## Noise floor
 
 Two byte-identical baselines, launched independently in one submission, 3 seeds each.
-Whatever separates them is the instrument.
+Their differences estimate combined run-to-run and placement variation.
 
 | cell | baseline A | baseline B | floor | worst paired seed |
 | --- | --- | --- | --- | --- |
@@ -104,7 +168,7 @@ denotes the mean over the three seeds, and subscript *s* a single seed.
 | worst paired seed | max over *s* of \|A_s / B_s − 1\| |
 | threshold | 2 × worst paired seed |
 - **the rule did not pre-specify ratio orientation**: |baseline/arm − 1| and |arm/baseline − 1| differ. A borderline case takes the conservative verdict rather than the division that clears it; its identity and figures are recorded only in the relevant change write-up
-- **for future work**: restate the rule on a symmetric measure, |log(arm / baseline)|, which removes the choice. That is a revised convention, not a relabelling — every floor and threshold has to be recomputed in the same measure, and this borderline cell could land either side
+- **a symmetric measure would give different thresholds**: on |log(arm / baseline)| every floor and threshold changes, and the borderline cell could land either side
 
 ## Machine variation, and what was verified
 
@@ -122,8 +186,7 @@ every host sampled more than once stayed within 3%.
 | --- | --- |
 | pool composition | **9 of 43** A100 hosts are the 64-CPU / 512 GB variant |
 | all in | the same entitlement lanes, so the scheduler draws from one mixed pool |
-| verified | the hardware split, the CPU commitment, and the deviations above |
-| **not** verified | that either caused the slowdown — one observation per slow host |
+| cause | **unknown** — one observation per slow host, so neither the hardware variant nor the CPU commitment is shown to cause the slowdown |
 | exclusions | none. Dropping slow runs selects on the outcome, and the floor was measured under the same exposure |
 | what matters | **asymmetry** — an arm meeting more slow hosts than its baseline. Flagged per arm where it occurred |
 
@@ -131,16 +194,14 @@ every host sampled more than once stayed within 3%.
 
 | | speed and memory | objective and per-round cost |
 | --- | --- | --- |
-| branches | the arm branches | one instrumented branch per arm, **not published** |
 | seeds | 3 | 1 |
 | control | yes | none |
 | status | the measurement | descriptive diagnostic |
 
-- **why split**: the round timer measures inside the region a speed comparison measures; the launcher refuses the two modes together
-- **the instrumented code is not on the remote**: it is two commits taken from a local
-  measurement branch plus one hand-applied call site, so the objective and per-round
-  columns are **not reproducible from this branch**. They are reported as descriptive
-  diagnostics for that reason as much as for the single seed
+- **why split**: timing each round adds work inside the region a speed comparison measures, so the two are never run together
+- **the instrumented objective and per-round measurements are not reproducible from
+  the published repository**: they are reported as descriptive diagnostics for that
+  reason as much as for the single seed
 - **hard rule**: no timing figure may be sourced from the instrumented pass. It corroborates the speed numbers and cannot revise them
 
 ## What these numbers are not
