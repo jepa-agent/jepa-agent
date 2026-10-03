@@ -6,6 +6,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Security
+
+- **Advisory review workflow**: the review job runs only when the PR head is a
+  branch of this repo, so a fork PR on the public repo gets no review job
+  (issue #66).
+
 ### Added
 
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
