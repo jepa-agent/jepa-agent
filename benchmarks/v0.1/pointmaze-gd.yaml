@@ -1,7 +1,7 @@
 # v0.1 planning benchmark (issue #76): the temporal-straightening point-maze
 # open-loop GD planning (plan_gd: one 25-step plan, executed in full). Same
-# checkpoint and task file as pointmaze-cem.yaml, so the three point-maze
-# suites differ only in the planning protocol.
+# checkpoint and task file as pointmaze-cem.yaml; the suites differ only in
+# their planning config.
 suite: pointmaze-gd
 entry: projects/temporal-straightening/plan.py
 config: plan_gd

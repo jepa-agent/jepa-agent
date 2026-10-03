@@ -10,7 +10,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - **Point-maze GD and MPC suites** (`benchmarks/v0.1/pointmaze-gd.yaml`,
   `pointmaze-mpc.yaml`): the CEM suite's checkpoint and task file under the
-  open-loop GD and closed-loop MPC protocols.
+  open-loop GD and closed-loop MPC protocols (MPC with the paper's
+  every-frame objective).
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
   (`benchmarks/v0.1/pointmaze-cem.yaml`, now pinned to its artifacts) names
   the entry point and config, dataset (one revision, which
