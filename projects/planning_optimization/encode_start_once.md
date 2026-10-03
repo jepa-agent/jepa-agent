@@ -24,7 +24,8 @@ replans with 5 env steps per executed replan; `open loop` is 1 replan, 25 steps.
   seed, and the same per-replan `n_active` sequence
 - **CEM gains more than GD**: CEM scores 200 candidates per replan, so the removed
   repeat-encoding is a bigger share; a GD replan is ~8x cheaper to begin with
-- **+16 MB**: the cached encoding, held for the length of a plan
+- **+16 MB**: most likely the cached encoding, which is held for the length of a plan;
+  the cause is not measured
 
 ![latent-entry rollout, patch encoder](assets/patch_encode_once.png)
 
@@ -34,17 +35,34 @@ latent-entry rollout. Memory is not plotted: this document reports it as a
 +16 MB delta rather than an absolute. The success panel is descriptive; three seeds do not
 support reading a few points as a result.*
 
+### How much work each cell actually does
+
+What the unchanged baseline costs, and what this timing metric does and does not
+support, are in [measurement_protocol.md](measurement_protocol.md) -- including
+why a replan is not a fixed cost and when GD per-unit figures compare cleanly. The
+table below gives this change's workload against that baseline.
+
+| Cell | episode-replans, `main` → this | total planning, `main` → this |
+| --- | --- | --- |
+| closed loop, CEM | 386 → 386 | 149.9 → 142.3 min |
+| closed loop, GD | 492 → 492 | 23.6 → 23.0 min |
+| open loop, CEM | 50 → 50 | 19.4 → 18.4 min |
+| open loop, GD | 50 → 50 | 2.4 → 2.3 min |
+
+- **the totals are workload-matched**: both arms plan the same number of
+  episode-replans in every cell, so each total compares the same amount of planning
+
 ## The same change on the pooled encoder
 
-Second model, 1 token per frame against 196. Protocol, floor, caveats and the
+This section uses a second model, which encodes each frame as 1 token instead of 196. Protocol, floor, caveats and the
 definition of "baseline" in this section -- which is the unchanged pooled arm,
-not `main` -- and how to re-run: `measurement_protocol.md`. This row compares the
-baseline against the latent-entry rollout at commit `6edafa73`, the same commit for
-both, with no flag: the change is in the code on the arm branch. 3 seeds, A100, cold-inclusive.
+not `main` -- and how to re-run: [measurement_protocol.md](measurement_protocol.md). This row compares the
+baseline against the latent-entry rollout, both at the same commit, with no flag.
+Each cell is 3 seeds on an A100, and the timings include the first, cold call.
 
 ![latent-entry rollout against baseline](assets/pooled_encode_once.png)
 
-*The table above, plotted: seconds per episode planned on a log scale, peak memory,
+*The table below, plotted: seconds per episode planned on a log scale, peak memory,
 and mean success rate, baseline against latent-entry rollout, for all four cells. Dots on the
 success panel are the three individual seeds: that panel is descriptive, and the
 design does not support reading a few points of difference as a result. 3 seeds, A100.*
@@ -56,13 +74,13 @@ design does not support reading a few points of difference as a result. 3 seeds,
 | closed loop, GD | 0.1664 → 0.1405 | 1.18x | 0.509 → 0.508 | 0.567 → 0.567 |
 | open loop, GD | 0.1282 → 0.1252 | inside floor | 0.509 → 0.500 | 0.207 → 0.207 |
 
-- **largest win of the four**, on both speed and memory, in the CEM cells
+- **the CEM cells gain most**: 7.16x and 6.46x faster, peak memory 1.070 → 0.500 GB
 - **open loop + GD**: 1.02x sits inside that cell's 9.95% floor; not a result
 - **placement caveat**: open loop + CEM met the 64-CPU host on 2 of 3 runs against the baseline's 0, if host placement affects timing, that imbalance may confound this cell; direction and size were not established
 
 ### Objective agreement, instrumented pass
 
-Bitwise equal to the baseline at full stored precision, 1 seed, 2 of 4 cells:
+In one seed, the recorded objective was bitwise equal in two of four cells:
 
 | cell | baseline | this arm | |
 | --- | --- | --- | --- |
@@ -73,11 +91,11 @@ Bitwise equal to the baseline at full stored precision, 1 seed, 2 of 4 cells:
 
 - **what it adds**: the recorded scalar objective was bitwise equal in these runs. That does not establish equivalent trajectories, episode-level outcomes, or general equivalence
 - **scope**: 2 cells, 1 seed, no control — an observation about these runs, not equivalence
-- **the CEM-cell mismatch**: material, not rounding, and unexplained. Random draw order is an untested candidate, named here only to say it was not ruled out
+- **the CEM-cell mismatch**: material, not rounding, and unexplained. Random draw order remains an untested possible cause
 
 ### Corroboration from the instrumented pass
 
-A separate untimed run on an instrumented branch measured the per-round cost. It is
+A separate untimed, instrumented run measured the per-round cost. It is
 single-seed and uncontrolled, so it corroborates the table above and cannot revise it.
 These values are descriptive: do not use them to compare changes or to revise the
 controlled timing result.
@@ -122,9 +140,13 @@ Three-seed means. Lower `state_dist` is better.
   matches to three decimals everywhere and `state_dist` matches to two except
   closed loop + CEM, which moves 78.68 → 78.33 — the already-failed episodes whose drift is
   traced above. Matching a rounded table is not exactness
-### How stable are the timings?
+- **`Peak memory` and `peak reserved` measure different things**: `Peak memory` is the
+  most GPU memory held by live tensors during planning (`torch.cuda.max_memory_allocated()`);
+  `peak reserved` is the most the allocator held, including freed memory it keeps cached
+  (`torch.cuda.max_memory_reserved()`). The +16 MB is the first. The second can fall while
+  the first rises, as in the CEM cells here (13.79 → 13.71 GB)
 
-Two different quantities, kept apart because they answer different questions.
+### How stable are the timings?
 
 **Re-run agreement** — the same arm, loop, planner, precision and seed, run again
 as a separate job on a different node. Six such pairs exist across the grid.
@@ -132,14 +154,14 @@ as a separate job on a different node. Six such pairs exist across the grid.
 | | |
 |---|---|
 | Largest observed difference in `s / episode-replan` | **0.089%** (median 0.047%) over 6 pairs |
-| How the pairs were chosen | matched first on recorded metadata — arm, loop, planner, precision, seed, post-objective-fix job set — then **filtered to those whose outputs came out bit-identical** |
+| How the pairs were chosen | matched on arm, loop, planner, precision and seed, then **filtered to those whose outputs came out bit-identical** |
 | Why that matters | that second filter is a **selection**, so this figure is optimistic: any pair that diverged for any reason was dropped. It is the largest difference among six surviving CEM pairs, not a bound; further re-runs could exceed it |
 | Coverage | all six are CEM cells. GD re-run agreement is **not measured at all**, and GD's cross-seed spread is wider, so it may well be worse |
 
 **Cross-seed consistency** — the three seeds are three different workloads, so the
 spread below mixes workload variation with timing noise. It is not repeatability.
 
-| Cell | `main` per seed | this branch per seed | CoV | delta |
+| Cell | `main` per seed | this change per seed | CoV | delta |
 |---|---|---|---|---|
 | closed loop, CEM | 23.298/23.268/23.299 | 22.106/22.090/22.095 | 0.1% / 0.0% | −5.1% |
 | closed loop, GD | 2.882/2.874/2.870 | 2.818/2.804/2.803 | 0.2% / 0.3% | −2.3% |
@@ -159,30 +181,16 @@ spread below mixes workload variation with timing noise. It is not repeatability
 
 ## What the timing metric counts
 
-- **`s / episode-replan` = `t_act_s` summed over replans / `n_active` summed over
-  the same replans.** `t_act_s` times `agent.act` and nothing else — the timer
-  stops before `episode.step`, so **environment stepping is excluded**
-- dividing by `n_active` reports **amortised time per active episode-replan under
-  each arm's realised workload**. It normalises exposure — an arm whose episodes
-  retire sooner is not credited for the planning it never did — but it does
-  **not** make arms with different retirement patterns strictly speed-comparable:
-  retirement changes the distribution of batch sizes, and batch size affects GPU
-  efficiency and fixed-overhead amortisation. The encode-once batch-shape finding
-  shows batch size can even change kernel output. Exact speed attribution would
-  need matching `n_active` trajectories, or timings conditioned on batch size
-- **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in
-  every closed loop cell and 85–94% in open loop. The excluded remainder is recorded as
-  `env_and_other_s`
-- **caveat**: `time.perf_counter()` does not synchronise the GPU, so CUDA work
-  launched inside `agent.act` can land outside the timed region. A synchronised
-  wall clock agreed with these figures to within 1.5 percentage points
+What `s / episode-replan` measures, why dividing by `n_active` does not make arms with
+different retirement patterns strictly speed-comparable, how much of the run the timer
+covers, and the unsynchronised-GPU caveat: see **What `s / episode-replan` supports**
+in [measurement_protocol.md](measurement_protocol.md). The batch-shape finding below is
+the documented case of batch size changing kernel output.
 
 ## Reference values, and what they are not
 
 - the ± figures come from an **unpaired** two-proportion formula (1.96 SE at n=150):
   0.061 closed loop + CEM, 0.100 closed loop + GD, 0.104 and 0.113 open loop
-- the **formula** was fixed before the results; its **values** depend on the observed
-  baseline rate, so they were not knowable in advance
 - the comparison is structurally **paired** — a seed gives both arms the same
   episodes — but no per-episode outcomes are logged, so the within-pair covariance
   is unknown and these values do not describe this design's sensitivity
@@ -200,7 +208,7 @@ spread below mixes workload variation with timing noise. It is not repeatability
 | open loop | `plan_cem` / `plan_gd`, 1 replan, 25 env steps, `objective=last` |
 | CEM | `num_samples=200`, `topk=30`, `opt_steps=10`, `horizon_env_steps=25` |
 | GD | `opt_steps=100`, `lr=0.1`, Adam + cosine, `horizon_env_steps=25` |
-| Commits compared | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) (`main`; every bare `main` in this document is that commit) against [`4239510`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/4239510e4e83efcb25cb233a98f65bf9b7592546) — *Encode the starting frames once per plan, not once per candidate*. The branch has moved since: `main` was merged in afterwards, so these rows describe the branch at `4239510` and not its head |
+| Commits compared | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) (`main`; every bare `main` in this document is that commit) against [`4239510`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/4239510e4e83efcb25cb233a98f65bf9b7592546) — *Encode the starting frames once per plan, not once per candidate*. These rows describe that commit; later code may differ |
 | Hardware | One A100 80 GB |
 | Checkpoint | DINO-WM released PushT world model, converted: `pusht_wm.pt`, md5 `0f50e253f5dfe4b4f4acff4085fcd46b` |
 | PyTorch / CUDA | 2.13.0+cu130 / 13.0 |
