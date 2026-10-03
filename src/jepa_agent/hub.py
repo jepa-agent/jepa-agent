@@ -204,15 +204,13 @@ def repo_id(name: str, org: str = ORG) -> str:
     return f"{org}/{PREFIX}{name}"
 
 
-def _commit_of(rid: str, revision: str | None) -> str | None:
-    """The commit the revision names, or None when the Hub cannot be asked."""
+def commit_of(rid: str, revision: str | None) -> str:
+    """The commit the revision names, as the Hub says. Raises when the Hub
+    cannot be asked — offline, no access, a revision the repo does not have —
+    so a caller that needs the commit can refuse."""
     from huggingface_hub import HfApi
 
-    try:
-        return str(HfApi().dataset_info(rid, revision=revision).sha)
-    except Exception as err:  # offline or no access: the fetch itself still verified
-        log.warning("Could not record the commit of %s: %s", rid, err)
-        return None
+    return str(HfApi().dataset_info(rid, revision=revision).sha)
 
 
 def fetch(
@@ -240,7 +238,12 @@ def fetch(
     if stage.exists():
         shutil.rmtree(stage)
     dest.mkdir(parents=True, exist_ok=True)
-    commit = _commit_of(rid, revision)
+    commit: str | None
+    try:
+        commit = commit_of(rid, revision)
+    except Exception as err:  # offline or no access: the fetch itself still verified
+        log.warning("Could not record the commit of %s: %s", rid, err)
+        commit = None
     try:
         # download the commit the revision named at this moment, so the record and the
         # files agree even when an unpinned revision advances meanwhile

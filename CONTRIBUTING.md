@@ -44,25 +44,43 @@ diff changes, edit the message. Review discussion stays in comments.
   and the command that reproduces them. Not run yet: say so and what is pending.
 - **Test plan**: what ran beyond CI, where, and the result. Commands in code
   formatting, cluster jobs by ID. If CI covers everything, say so.
-- **Checklist**: the template's four boxes, ticked; a box may carry a note.
+- **Checklist**: the template's four top-level `- [x]` boxes, ticked; a box may carry a note.
 - Other sections go between Summary and Test plan. No review history, no changelog copy, no title repeated as a
   heading, no people or dates ("the launchers now require", not who asked or
   when). Delete the template's comments; the checker rejects any HTML comment.
   Under about 40 non-blank lines; the checker warns past 40 and refuses more
   than 60.
 
+Draft the body in a file and check it before opening or updating the PR:
+
 ```bash
-python scripts/check_pr_message.py --title "..." --body-file body.md \
-    --files $(git diff --name-only origin/main...HEAD)
+uv run python scripts/check_pr_message.py --title "describe the change" --body-file body.md
 ```
 
-checks the shape (sections, order, ticked boxes, title length, a Results
-section when the changed files call for one) before the PR opens; `--pr N`
-checks an open one and reads its file list itself. A missing issue link, a body
-past 40 lines, and a missing Results section on a diff that touches `projects/`
-or a `configs/*.yaml` file are warnings; everything else is an error. Without
-`--files` the Results check is skipped, and it only sees paths: a reported
-number elsewhere is yours to notice. It cannot judge the prose.
+Optionally, include changed files to enable the Results warning. In Bash 4.4 or
+newer, preserve each path using NUL delimiters and a quoted array:
+
+```bash
+mapfile -d '' -t changed_files < <(git diff --name-only -z origin/main...HEAD)
+uv run python scripts/check_pr_message.py --title "describe the change" --body-file body.md \
+    --files "${changed_files[@]}"
+```
+
+The diff command lists committed changes; include any uncommitted paths in
+`--files` when checking earlier. Put `--files` last: every following argument is
+a literal filename, even `--help` or `--`. Quote any paths you add manually.
+To check an existing PR from this checkout, use `uv run python scripts/check_pr_message.py --pr N`
+(requires authenticated `gh`). Checking a local draft needs only Python's
+standard library, with no GitHub access or training dependencies.
+
+This is a local helper, **not a CI gate**. It checks title, sections, order,
+nonempty content, checklist boxes, leftover comments, and length, not prose
+quality. Missing issue links, 41–60 non-blank lines, and a missing Results
+section when a changed path is under `projects/` or is a YAML file under
+`configs/` are warnings; other findings are errors. Warnings exit successfully.
+Without `--files`, the Results warning is skipped. The path heuristic includes
+`.yaml` and `.yml`; reported numbers elsewhere are the author's responsibility.
+Fenced examples count as content, never headings, checklist boxes, or comments.
 
 ## Style
 
