@@ -10,7 +10,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - **Release docs**: `RELEASING.md` covers versioning and cutting a release; release
   notes come from the version's CHANGELOG section. The go-public procedure moves to
-  the lab wiki, and the repo docs no longer describe the private mirror.
+  the private ops docs, and the repo docs no longer describe the private mirror.
 
 ### Added
 

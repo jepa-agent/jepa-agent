@@ -60,7 +60,7 @@ troubleshooting: [docs/cluster.md](docs/cluster.md).
 
 Private now → **public at first release, with `main`'s full git history** (so: public-repo
 hygiene from day 1, enforced by gitleaks and pre-commit). The release procedure, and where
-unpublished work lives afterwards, are on the lab wiki: Publishing → Releasing code.
+unpublished work lives afterwards, are in the private `jepa-agent-ops` repo.
 
 ## Contributing
 
