@@ -8,9 +8,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Security
 
-- **Advisory review workflow**: the review job runs only when the PR head is a
-  branch of this repo, so a fork PR on the public repo gets no review job
-  (issue #66).
+- **Advisory review workflow**: a fork PR is no longer reviewed automatically
+  when it opens; a maintainer adds the review label to run it (issue #66).
+  Branches of this repo are reviewed on open as before.
 
 ### Added
 

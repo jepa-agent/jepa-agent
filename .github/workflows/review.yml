@@ -2,11 +2,11 @@ name: advisory-review
 # The agent-session reviewer (reads the PR head read-only). Runs on PR
 # open/reopen and the review label, not every push.
 #
-# Fork safety (#66): the job runs only when the PR head is a branch of this
-# repo, so a fork PR on the public repo gets no review job — a maintainer
-# pushes the branch here to get one. The labeled path relies on the label
-# itself: applying a label already requires triage access on this repo, and
-# with the head check the code under review was pushed by someone with write.
+# Fork PRs (#66): a branch of this repo is reviewed when the PR opens; a fork
+# PR is reviewed only when a maintainer adds the review label (adding a label
+# needs triage access), so a fork never spends the review budget or meets the
+# job's secrets without a maintainer looking first. Label events always
+# review the head at that moment: re-add the label after new fork pushes.
 #
 # terra (hermes, openai-direct) is the sole advisory reviewer: the opus
 # advisory job is sunset (2026-08-26) — terra converges where opus
@@ -26,12 +26,13 @@ permissions:
   pull-requests: write
 jobs:
   advisory:
-    # label events only run the review for the explicit re-request label
-    # (the kernel now writes outerloop:*; the old label still re-requests)
+    # open/reopen: branches of this repo only; label events: the review label
+    # only (the kernel now writes outerloop:*; the old label still works)
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      (github.event.action != 'labeled' ||
-      contains(fromJSON('["outerloop:review", "autoresearch:review"]'), github.event.label.name))
+      (github.event.action == 'labeled' &&
+      contains(fromJSON('["outerloop:review", "autoresearch:review"]'), github.event.label.name)) ||
+      (github.event.action != 'labeled' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
     uses: outerloop-science/outerloop/.github/workflows/advisory-review-agent.yml@main
     with:
       # the kernel's bot identity flipped with the org move; earlier PRs and
