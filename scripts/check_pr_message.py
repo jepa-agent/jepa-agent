@@ -1,25 +1,15 @@
 """Check a pull request message against CONTRIBUTING.md, "The PR message".
 
-    python scripts/check_pr_message.py --title "..." --body-file body.md \\
-        --files $(git diff --name-only origin/main...HEAD)
-    python scripts/check_pr_message.py --pr 67
-
-Checks the shape only: title, the sections and their order, ticked checklist
-boxes, leftover comments, length, and a Results section when the changed files
-touch projects/ or a configs/*.yaml file (the file list comes from --files or
-from gh). Fenced code is content, never structure. Exit 1 on any error;
-warnings do not fail. It cannot judge the prose.
-
-Markdown is parsed approximately: a fence is indented at most three spaces and
-closes on a matching delimiter; four spaces open a code block unless the line
-continues a list; tabs count as four spaces; code indented inside a list item
-is read as part of the list.
+Use --title TITLE --body-file PATH for a draft, or --pr N with authenticated gh.
+Optional --files must come last; all following arguments are literal paths.
+Exit 1 on shape errors; warnings do not fail. This does not judge the prose.
 """
+
+# Copyright (c) 2026 Agentic Learning AI Lab, New York University (MIT; see LICENSE).
 
 from __future__ import annotations
 
 import argparse
-import itertools
 import json
 import re
 import subprocess
@@ -31,19 +21,17 @@ ISSUE_REF = re.compile(r"\b(Closes|Part of)\s+#\d+")
 MAX_TITLE = 72
 TARGET_LINES = 40
 MAX_LINES = 60
-LIST = r"(?:[-*+]|\d+[.)])"
-BOX = re.compile(rf"^\s*{LIST}\s+\[([ xX])\]\s*(.*)$")
-ITEM = re.compile(rf"^\s*{LIST}\s")
-BULLET = re.compile(rf"^ {{0,3}}{LIST}\s")
+BOX = re.compile(r"^- \[([ xX])\]\s+(.*)$")
+BULLET = re.compile(r"^ {0,3}[-*+]\s")
 NOT_PROSE = re.compile(r"^\s*(#|\||\x00)|^ {4,}")
 ISSUE_ONLY = re.compile(r"^\s*(?:(?:Closes|Part of)\s+#\d+|and|[,.\s])+$")
-EXPERIMENT_PATH = re.compile(r"^projects/|(^|/)configs/.*\.yaml$")
-NO_RESULTS = "the diff touches projects/ or configs/*.yaml: add a Results section, or say why not"
+EXPERIMENT_PATH = re.compile(r"^projects/|(^|/)configs/.*\.ya?ml$", re.DOTALL)
+NO_RESULTS = "the diff touches projects/ or YAML configs: add a Results section, or say why not"
 CHECKLIST_TOPICS = {
-    "secrets": r"secrets",
-    "500 KB": r"500\s*kb",
-    "uv.lock": r"uv\.lock",
-    "CHANGELOG": r"changelog",
+    "secrets": r"No secrets\b",
+    "500 KB": r"No binaries\b.*500\s*KB\b",
+    "uv.lock": r"`?uv\.lock\b",
+    "CHANGELOG": r"CHANGELOG\b",
 }
 
 
@@ -91,26 +79,6 @@ def mask_fences(lines: list[str]) -> list[str]:
     return out
 
 
-def boxes_in(lines: list[str]) -> list[re.Match[str]]:
-    """Task boxes in a section: at up to three spaces, or nested under a list item.
-
-    Four or more spaces of indentation open an indented code block, unless the
-    line continues a list.
-    """
-    out: list[re.Match[str]] = []
-    in_list = False
-    for line in lines:
-        indent = len(line) - len(line.lstrip(" "))
-        item = ITEM.match(line) is not None
-        if item and (indent <= 3 or in_list):
-            if m := BOX.match(line):
-                out.append(m)
-            in_list = True
-        else:
-            in_list = in_list and indent > 0
-    return out
-
-
 def body_of(lines: list[str], heads: list[tuple[int, str]], name: str) -> list[str]:
     for k, (start, head) in enumerate(heads):
         if head == name:
@@ -142,9 +110,9 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
         errors.append(f"body has {len(nonblank)} non-blank lines, max {MAX_LINES}")
     elif len(nonblank) > TARGET_LINES:
         warnings.append(f"body has {len(nonblank)} non-blank lines; aim under {TARGET_LINES}")
-    if lines and lines[0].startswith("# "):
+    if nonblank and nonblank[0].startswith("# "):
         errors.append("body starts with a top-level heading (the title repeated)")
-    elif nonblank and not nonblank[0].startswith("## "):
+    elif nonblank and nonblank[0].rstrip() != "## Summary":
         errors.append("body must start with '## Summary', nothing before it")
     if any("<!--" in line for line in lines):  # a comment shown inside a fence is content
         errors.append("HTML comments left in the body (the template's, or any other)")
@@ -187,46 +155,68 @@ def check(title: str, body: str, files: list[str] | None = None) -> tuple[list[s
             warnings.append(
                 "no issue reference in Summary (Closes #N or Part of #N, when there is one)"
             )
-    if "Results" not in names and any(EXPERIMENT_PATH.search(f) for f in files or []):
+    if "Results" not in names and any(
+        EXPERIMENT_PATH.search(f.removeprefix("./")) for f in files or []
+    ):
         warnings.append(NO_RESULTS)
     if "Checklist" in names:
-        boxes = boxes_in(body_of(lines, heads, "Checklist"))
+        boxes = [m for line in body_of(lines, heads, "Checklist") if (m := BOX.match(line))]
         unticked = [m for m in boxes if m.group(1) == " "]
         if unticked:
             errors.append(f"{len(unticked)} checklist box(es) unticked")
         ticked = [m.group(2) for m in boxes if m.group(1) != " "]
-        candidates = {
-            topic: [i for i, text in enumerate(ticked) if re.search(pattern, text, re.I)]
-            for topic, pattern in CHECKLIST_TOPICS.items()
-        }
-        for topic, found in candidates.items():
-            if not found:
+        for topic, pattern in CHECKLIST_TOPICS.items():
+            if not any(re.match(pattern, text, re.I) for text in ticked):
                 errors.append(f"Checklist lacks a ticked box about {topic}")
-        if all(candidates.values()) and not any(
-            len(set(pick)) == len(pick) for pick in itertools.product(*candidates.values())
-        ):
-            errors.append("Checklist needs a separate ticked box for each of the four topics")
     return errors, warnings
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--pr", help="check an open pull request through gh")
+    parser.add_argument("--pr", type=int, help="check an existing pull request through gh")
     parser.add_argument("--title")
     parser.add_argument("--body-file")
-    parser.add_argument("--files", nargs="+", help="changed paths, for the Results check")
-    args = parser.parse_args()
-    if args.pr:
-        out = subprocess.check_output(["gh", "pr", "view", args.pr, "--json", "title,body,files"])
-        data = json.loads(out)
-        title, body = data["title"], data["body"] or ""
-        files = [f["path"] for f in data["files"]]
-    elif args.title is not None and args.body_file:
-        with open(args.body_file, encoding="utf-8") as f:
-            title, body = args.title, f.read()
-        files = args.files or []
-    else:
-        parser.error("give --pr N, or --title and --body-file")
+    parser.add_argument(
+        "--files",
+        nargs=argparse.REMAINDER,
+        help="changed paths for Results; must be last (all following arguments are paths)",
+    )
+    argv = sys.argv[1:]
+    file_args = None
+    if "--files" in argv:
+        start = argv.index("--files") + 1
+        # Even REMAINDER treats a bare -- specially. Keep the entire file list
+        # out of argparse so option-like filenames cannot change the invocation.
+        file_args, argv = argv[start:], argv[:start]
+    args = parser.parse_args(argv)
+    if file_args is not None:
+        args.files = file_args
+    if args.pr is not None and (
+        args.title is not None or args.body_file is not None or args.files is not None
+    ):
+        parser.error("--pr cannot be combined with --title, --body-file, or --files")
+    try:
+        if args.pr is not None:
+            if args.pr < 1:
+                parser.error("--pr must be a positive number")
+            out = subprocess.check_output(
+                ["gh", "pr", "view", str(args.pr), "--json", "title,body,files"],
+                text=True,
+                stderr=subprocess.PIPE,
+            )
+            data = json.loads(out)
+            title, body = data["title"], data["body"] or ""
+            files = [f["path"] for f in data["files"]]
+        elif args.title is not None and args.body_file:
+            with open(args.body_file, encoding="utf-8") as f:
+                title, body = args.title, f.read()
+            files = args.files
+        else:
+            parser.error("give --pr N, or --title and --body-file")
+    except subprocess.CalledProcessError as exc:
+        parser.error(f"gh failed: {exc.stderr.strip()}")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.error(f"could not read PR message: {exc}")
     errors, warnings = check(title, body, files)
     for error in errors:
         print(f"error: {error}")

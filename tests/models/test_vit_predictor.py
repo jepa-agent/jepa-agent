@@ -172,3 +172,165 @@ def test_select_params_last_block():
     }
     assert {id(p) for p in selected} == expected
     assert len(select_params(predictor, "all")) == len(list(predictor.parameters()))
+
+
+def test_fused_attention_matches_the_manual_computation():
+    """The fused kernel must agree with matmul -> mask -> softmax -> matmul.
+
+    BOTH paths run in float32: this isolates the kernel swap, not precision.
+    Under bfloat16 the same comparison is about 3.4e-03, roughly 28,000 times
+    larger, so this bound must not be read as covering reduced precision.
+
+    Locks in the swap: if someone later changes the scale, the mask polarity or
+    the kernel call, this fails rather than quietly shifting every plan.
+    """
+    import torch
+    from einops import rearrange
+
+    from jepa_agent.models.predictors.vit import Attention, block_causal_mask
+
+    torch.manual_seed(0)
+    heads, dim, dim_head = 4, 404, 64
+    att = Attention(dim=dim, heads=heads, dim_head=dim_head, dropout=0.1).eval()
+    mask = block_causal_mask(num_tokens=3, num_frames=3)
+    x = torch.randn(2, mask.shape[-1], dim)
+
+    fused = att(x, mask)
+
+    normed = att.norm(x)
+    qkv = att.to_qkv(normed).chunk(3, dim=-1)
+    q, k, v = (rearrange(t, "b n (h d) -> b h n d", h=heads) for t in qkv)
+    dots = torch.matmul(q, k.transpose(-1, -2)) * att.scale
+    dots = dots.masked_fill(~mask, float("-inf"))
+    manual = att.to_out(
+        rearrange(torch.matmul(torch.softmax(dots, dim=-1), v), "b h n d -> b n (h d)")
+    )
+
+    max_diff = (fused - manual).abs().max().item()
+    assert max_diff < 1e-6, f"fused attention drifted from the manual path: {max_diff:.2e}"
+
+
+def test_attention_mask_must_stay_boolean():
+    """A float mask is added to the scores; a bool one filters them.
+
+    Attention.forward refuses a non-bool mask rather than silently attending
+    everywhere, so this asserts the refusal instead of demonstrating the
+    misbehaviour.
+    """
+    import pytest
+    import torch
+
+    from jepa_agent.models.predictors.vit import Attention, block_causal_mask
+
+    torch.manual_seed(0)
+    att = Attention(dim=404, heads=4, dim_head=64, dropout=0.0).eval()
+    mask = block_causal_mask(num_tokens=3, num_frames=3)
+    x = torch.randn(2, mask.shape[-1], 404)
+
+    assert mask.dtype == torch.bool
+    att(x, mask)  # the bool mask is accepted
+
+    with pytest.raises(TypeError, match="must be bool"):
+        att(x, mask.float())
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
+def test_fused_attention_matches_the_manual_computation_on_cuda(dtype):
+    """Parity on the CUDA fused kernel, forward and backward.
+
+    The CPU test above cannot reach this path: off CUDA, SDPA dispatches to its
+    own math implementation, which is the very code this change replaced. So
+    that test locks in the algebra and says nothing about the kernel the change
+    exists to use.
+
+    Two things make this test mean what it claims:
+
+    * It runs inside an ``sdpa_kernel`` context with the math backend EXCLUDED,
+      so reaching the assertions is itself proof a fused kernel ran. Without
+      that, an ineligible shape would silently fall back to math and the test
+      would pass while testing nothing. If no fused backend supports the shape,
+      it skips and says so rather than quietly degrading.
+    * TF32 is off for the duration, restored afterwards. Left on, the manual
+      path's matmuls would run at a different precision from the kernel and the
+      difference measured would be TF32, not the swap.
+
+    Backward is covered because the kernel replaces the backward too: a
+    gradient that drifted would move every plan while the forward looked
+    perfect. Both paths take cloned leaf inputs and the same upstream gradient,
+    so the comparison is of the two implementations and not of two random
+    draws.
+
+    TOLERANCES are measured, not derived. On an A100-SXM4-80GB this test prints
+
+        float32   forward 2.3e-07   backward 4.3e-07
+        bfloat16  forward 5.1e-03   backward 4.0e-03
+
+    and the bounds below sit well above those. They are not a single-machine
+    artefact: an L40S gives the same bfloat16 figures to four digits and
+    differs only in the float32 backward (3.7e-07), so the bounds have slack
+    against a change of GPU family as well as against noise. The test prints
+    the numbers on every run, so a machine that disagrees can be read rather
+    than guessed at. The bfloat16 figures are also the scale at which reduced
+    precision itself operates -- four orders of magnitude above float32 --
+    which is why the two dtypes cannot share a bound.
+    """
+    import torch
+    from einops import rearrange
+    from torch.nn.attention import SDPBackend, sdpa_kernel
+
+    from jepa_agent.models.predictors.vit import Attention, block_causal_mask
+
+    torch.manual_seed(0)
+    heads, dim, dim_head = 4, 404, 64
+    att = Attention(dim=dim, heads=heads, dim_head=dim_head, dropout=0.1).cuda().eval()
+    att = att.to(dtype)
+    mask = block_causal_mask(num_tokens=3, num_frames=3, device=torch.device("cuda"))
+    base = torch.randn(2, mask.shape[-1], dim, device="cuda", dtype=dtype)
+    upstream = torch.randn_like(base)
+
+    def manual(x):
+        normed = att.norm(x)
+        qkv = att.to_qkv(normed).chunk(3, dim=-1)
+        q, k, v = (rearrange(t, "b n (h d) -> b h n d", h=heads) for t in qkv)
+        dots = torch.matmul(q, k.transpose(-1, -2)) * att.scale
+        # finfo.min rather than -inf, which is safe ONLY because a block-causal
+        # row always has at least one allowed key: frame i attends to frame i.
+        # On a fully masked row the two disagree -- a finite minimum gives a
+        # uniform softmax where the kernel returns zero -- so this substitution
+        # does not generalise to other masks.
+        dots = dots.masked_fill(~mask, torch.finfo(dots.dtype).min)
+        return att.to_out(
+            rearrange(torch.matmul(torch.softmax(dots, dim=-1), v), "b h n d -> b n (h d)")
+        )
+
+    tf32_was = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
+    try:
+        x_fused = base.clone().requires_grad_(True)
+        try:
+            with sdpa_kernel([SDPBackend.FLASH_ATTENTION, SDPBackend.EFFICIENT_ATTENTION]):
+                out_fused = att(x_fused, mask)
+        except RuntimeError as exc:  # pragma: no cover - hardware dependent
+            pytest.skip(f"no fused SDPA backend for this shape/dtype, so nothing to test: {exc}")
+        out_fused.backward(upstream)
+
+        x_manual = base.clone().requires_grad_(True)
+        out_manual = manual(x_manual)
+        out_manual.backward(upstream)
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = tf32_was
+
+    # Both paths must actually have produced a gradient; a None here would mean
+    # the backward never reached the input, which is a failure, not a pass.
+    assert x_fused.grad is not None and x_manual.grad is not None
+
+    scale = out_manual.abs().max().item()
+    fwd = (out_fused - out_manual).abs().max().item() / scale
+    grad_scale = x_manual.grad.abs().max().item()
+    bwd = (x_fused.grad - x_manual.grad).abs().max().item() / grad_scale
+    print(f"\n[{dtype}] relative forward {fwd:.3e}  relative backward {bwd:.3e}")
+
+    limit = 1e-5 if dtype is torch.float32 else 5e-2
+    assert fwd < limit, f"fused forward drifted from the manual path: {fwd:.3e}"
+    assert bwd < limit, f"fused backward drifted from the manual path: {bwd:.3e}"

@@ -7,7 +7,7 @@ reusable; a project directory holds only what is specific to that paper.
 
 - `projects/<short-name>/` contains: `README.md` (title, authors, venue/status),
   `configs/` composing on the packaged tree, and thin entry-point scripts. No
-  library code; cluster launchers stay in `scripts/torch/`.
+  library code; cluster launchers stay in `scripts/slurm/`.
 - Projects import from `jepa_agent` only — **never from another project**. When two
   projects need the same code, promote it into `src/jepa_agent/` via a normal PR.
 - Project configs reach the packaged base via:

@@ -1,0 +1,9 @@
+# SIGReg: LeJEPA's sketched isotropic-Gaussian regularizer (Epps--Pulley
+# statistic) on the fused latent.
+_target_: jepa_agent.models.objectives.SigReg
+num_slices: 256 # random projection directions drawn per training forward
+num_points: 17 # trapezoidal grid points over [0, t_max]
+t_max: 3.0 # integration bound of the statistic
+slice_seed: 0 # directions of the first forward; +1 per training forward
+width_scaled: false # true: divide the value by the latent width
+weight: 1.0 # multiplier in the total loss; 0 logs the term without training on it
