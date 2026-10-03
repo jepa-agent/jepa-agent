@@ -1,7 +1,7 @@
 # Security and repo hygiene
 
 `main`'s full git history becomes public at first release and **can never be
-rewritten afterward** (it is shared with the private `-dev` repo). Prevention is the
+rewritten afterward**. Prevention is the
 only defense — hence gitleaks in pre-commit and CI, and the 500 KB file blocker.
 
 ## Never commit

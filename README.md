@@ -59,9 +59,8 @@ troubleshooting: [docs/cluster.md](docs/cluster.md).
 ## Lifecycle
 
 Private now → **public at first release, with `main`'s full git history** (so: public-repo
-hygiene from day 1, enforced by gitleaks and pre-commit). After that, unpublished research
-continues on branches of the private `jepa-agent-dev` repo and lands in the public repo once
-it can be public. Details and exact workflow: [RELEASING.md](RELEASING.md).
+hygiene from day 1, enforced by gitleaks and pre-commit). The release procedure, and where
+unpublished work lives afterwards, are on the lab wiki: Publishing → Releasing code.
 
 ## Contributing
 

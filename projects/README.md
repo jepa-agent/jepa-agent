@@ -20,6 +20,5 @@ reusable; a project directory holds only what is specific to that paper.
 
 ## Unpublished work
 
-Unpublished projects live on `proj/<name>` branches pushed **only to the private
-`-dev` mirror** (see RELEASING.md). On public `main`, this directory contains
-released projects only.
+Unpublished projects stay on `proj/<name>` branches until their paper is out. On
+`main`, this directory contains released projects only.

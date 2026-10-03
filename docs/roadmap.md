@@ -165,7 +165,7 @@ unported.]
 
 ## Ongoing
 
-- Consolidate other ongoing lab research onto `proj/<name>` branches of the `-dev`
-  mirror as it matures toward release.
+- Consolidate other ongoing lab research onto `proj/<name>` branches as it
+  matures toward release.
 - Robot deployment: a real-robot interface implements the same `AgentEnv` Protocol;
   no code until hardware plans are concrete.

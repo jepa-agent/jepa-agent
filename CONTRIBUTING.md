@@ -12,8 +12,7 @@ uv run pre-commit install
 - `main` is protected: all changes land via PR with green CI.
 - Branch off `main`: `feat/<topic>`, `fix/<topic>`, or `proj/<name>` for paper projects.
 - **Merge commits only — squash and rebase merges are disabled at the repo level.**
-  Commit hashes must stay shared with the private `-dev` mirror after the public flip
-  (see RELEASING.md); rewriting history breaks that permanently.
+  History is never rewritten: commit hashes are permanent once public.
 - Keep long-lived branches fresh with `git merge main`, never rebase.
 - Never force-push a shared branch.
 
@@ -118,4 +117,4 @@ Every ported or new component lands with tests in the appropriate tier.
 ## Confidentiality
 
 Research is confidential until published. See SECURITY.md for the never-commit list —
-remember that today's private history becomes public at first release.
+remember that `main`'s history becomes public at first release.
