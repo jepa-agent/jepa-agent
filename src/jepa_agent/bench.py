@@ -621,7 +621,13 @@ def _snapshot_text(spec: SuiteSpec) -> str:
     )
 
 
-def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool = False) -> Path:
+def run_suite(
+    spec_path: Path,
+    *,
+    bench_dir: Path | None = None,
+    dry_run: bool = False,
+    max_parallel: int | None = None,
+) -> Path:
     """Verify the spec's pins, then submit one array, a task per evaluation seed.
 
     An ``hf://`` dataset is resolved to its immutable commit here, before
@@ -634,7 +640,11 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
     the array exists finds the manifest its begin needs, its job ids filled in
     by an atomic replace once submit answers. The launcher receives the
     resolved bench root as ``BENCH_DIR``, so it binds exactly the directory the
-    runs use. Returns the manifest's path."""
+    runs use. ``max_parallel`` caps the array's concurrency — a launch-time
+    choice, so no spec field carries it — and the manifest records it. Returns
+    the manifest's path."""
+    if max_parallel is not None and max_parallel < 1:
+        raise BenchError(f"--max-parallel must be positive, not {max_parallel}")
     spec = load_spec(spec_path, expand=True)
     spec_path = spec_path.resolve()
     checkout = Path.cwd()
@@ -678,6 +688,7 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
         "bash",
         "scripts/slurm/submit",
         *(["--dry-run"] if dry_run else []),
+        *(["--max-parallel", str(max_parallel)] if max_parallel is not None else []),
         "--commands",
         str(commands),
         "--output",
@@ -698,6 +709,7 @@ def run_suite(spec_path: Path, *, bench_dir: Path | None = None, dry_run: bool =
         "job_ids": _unavailable("pending: submit has not returned yet"),
         "commit": _commit(checkout),
         "commands": str(commands),
+        "max_parallel": max_parallel,
     }
     path = run_root / MANIFEST_NAME
     _write_json(path, manifest)
@@ -1240,6 +1252,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("spec", type=Path, help="the suite spec YAML")
     p.add_argument("--bench-dir", type=Path, default=None, help="overrides $BENCH_DIR and $SCRATCH")
     p.add_argument("--dry-run", action="store_true", help="print the submission without making it")
+    p.add_argument(
+        "--max-parallel",
+        type=int,
+        metavar="N",
+        default=None,
+        help="cap the array's concurrency; no cap by default",
+    )
 
     p = sub.add_parser("begin", help="verify a run's pins and stamp its execution provenance")
     p.add_argument("--run", type=Path, required=True, help="the run directory")
@@ -1261,7 +1280,14 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     try:
         if args.command == "run":
-            print(run_suite(args.spec, bench_dir=args.bench_dir, dry_run=args.dry_run))
+            print(
+                run_suite(
+                    args.spec,
+                    bench_dir=args.bench_dir,
+                    dry_run=args.dry_run,
+                    max_parallel=args.max_parallel,
+                )
+            )
         elif args.command == "begin":
             print(begin(args.run))
         elif args.command == "end":

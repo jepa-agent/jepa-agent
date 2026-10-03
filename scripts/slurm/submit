@@ -3,12 +3,13 @@
 #   scripts/slurm/submit [sbatch options] -- command [args...]
 #   scripts/slurm/submit --sweep [sbatch options] -- python train.py a=1,2
 #   scripts/slurm/submit --commands FILE [sbatch options]
-# Own flags: --dry-run, --max-parallel N (default 16). See docs/cluster.md.
+# Own flags: --dry-run, --max-parallel N (cap array concurrency; no cap by
+# default). See docs/cluster.md.
 set -euo pipefail
 # shellcheck source=scripts/slurm/common.sh
 source "$(dirname "$0")/common.sh"
 check_env
-dry=0 sweep=0 commands='' max_parallel=16
+dry=0 sweep=0 commands='' max_parallel=
 opts=() cmd=()
 output=
 while (($#)); do
@@ -17,7 +18,12 @@ while (($#)); do
     --sweep) sweep=1; shift;;
     --commands|--max-parallel)
       (($# >= 2)) || fail "$1 needs a value"
-      if [[ $1 = --commands ]]; then commands=$2; else max_parallel=$2; fi
+      if [[ $1 = --commands ]]; then
+        commands=$2
+      else
+        max_parallel=$2
+        [[ $max_parallel =~ ^[1-9][0-9]*$ ]] || fail "--max-parallel must be positive"
+      fi
       shift 2;;
     --) shift; cmd=("$@"); break;;
     --output|-o)
@@ -28,7 +34,6 @@ while (($#)); do
     *) opts+=("$1"); shift;;
   esac
 done
-[[ $max_parallel =~ ^[1-9][0-9]*$ ]] || fail "--max-parallel must be positive"
 [[ -z $commands || ( $sweep = 0 && ${#cmd[@]} = 0 ) ]] ||
   fail "--commands cannot be combined with --sweep or a command"
 [[ -n $commands || ${#cmd[@]} -gt 0 ]] || fail "provide -- <command...> or --commands FILE"
@@ -65,7 +70,9 @@ if ((array)); then
   ((n > 0)) || fail "commands file is empty"
   echo "$n commands ($MANIFEST):"
   head -n 3 "$MANIFEST"
-  opts+=("--array=0-$((n-1))%$max_parallel")
+  throttle=
+  [[ -n $max_parallel ]] && throttle="%$max_parallel"
+  opts+=("--array=0-$((n-1))$throttle")
   script=scripts/slurm/run_array.sbatch
   cmd=()
 fi

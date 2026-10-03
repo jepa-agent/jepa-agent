@@ -615,7 +615,7 @@ def test_run_submits_one_array_and_writes_the_manifest(cluster, tmp_path):
             "--parsable",
             "--gres=gpu:1",
             "--time=4:00:00",
-            "--array=0-2%16",
+            "--array=0-2",
             "scripts/slurm/run_array.sbatch",
         ]
     ]
@@ -782,9 +782,76 @@ def test_run_defaults_sbatch_options_when_the_spec_has_none(cluster, tmp_path):
     assert calls[0][2:] == [
         "--parsable",
         *bench.DEFAULT_SBATCH,
-        "--array=0-2%16",
+        "--array=0-2",
         "scripts/slurm/run_array.sbatch",
     ]
+
+
+def a_recording_submit(cluster) -> Path:
+    """Wrap scripts/slurm/submit with a shim that logs its own arguments, one
+    per line, then runs the real launcher it displaced."""
+    checkout, _, _ = cluster
+    real = checkout / "scripts/slurm/submit"
+    moved = checkout / "scripts/slurm/submit.real"
+    shutil.move(real, moved)
+    log = checkout.parent / "submit.argv"
+    real.write_text(
+        "#!/bin/bash\n"
+        f"printf '%s\\n' \"$@\" >> {shlex.quote(str(log))}\n"
+        f'exec bash {shlex.quote(str(moved))} "$@"\n'
+    )
+    return log
+
+
+@pytest.mark.parametrize(
+    ("cap", "array", "recorded"),
+    [([], "--array=0-2", None), (["--max-parallel", "4"], "--array=0-2%4", 4)],
+)
+def test_run_caps_the_array_concurrency(cluster, tmp_path, cap, array, recorded):
+    """--max-parallel is a launch-time choice: it reaches submit's own flags
+    and the manifest, never the spec's sbatch list; without it the array runs
+    unthrottled."""
+    checkout, env, _ = cluster
+    argv = a_recording_submit(cluster)
+    spec = write_spec(checkout)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), *cap, cwd=checkout, env=env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+
+    calls = [json.loads(line) for line in Path(env["SBATCH_LOG"]).read_text().splitlines()]
+    assert array in calls[0]  # the cap reached the array option submit built
+    assert json.loads((root / "manifest.json").read_text())["max_parallel"] == recorded
+    assert argv.read_text().splitlines() == [  # the submit command line itself
+        *cap,
+        "--commands",
+        str(root / "commands.txt"),
+        "--output",
+        f"{root}/slurm-%A_%a.out",
+        "--parsable",
+        "--gres=gpu:1",
+        "--time=4:00:00",
+    ]
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_run_refuses_a_max_parallel_that_is_not_positive(cluster, tmp_path, value):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    result = run_cli(
+        "run",
+        str(spec),
+        "--bench-dir",
+        str(tmp_path / "bench"),
+        "--max-parallel",
+        value,
+        cwd=checkout,
+        env=env,
+        ok=False,
+    )
+    assert "--max-parallel must be positive" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
+    assert not (tmp_path / "bench").exists()  # and nothing was created
 
 
 def test_run_records_the_commit_and_the_dirty_tree(cluster, tmp_path):

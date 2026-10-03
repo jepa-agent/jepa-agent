@@ -18,8 +18,10 @@ bin/ja submit|data|doctor                        # cluster and Hub entry point (
 ```
 
 Slurm jobs: `source env.sh`, then `bin/ja submit [sbatch options] -- python ...`;
-sweeps with `--sweep`, never `sbatch` loops. Never build the venv or pull the image by
-hand on the cluster; `submit` does both ([docs/cluster.md](docs/cluster.md)).
+sweeps with `--sweep`, never `sbatch` loops. Arrays run unthrottled by default;
+pass `--max-parallel N` only when the array would crowd a shared quota. Never
+build the venv or pull the image by hand on the cluster; `submit` does both
+([docs/cluster.md](docs/cluster.md)).
 
 ## Layout
 

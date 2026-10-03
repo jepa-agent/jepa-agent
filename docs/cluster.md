@@ -66,8 +66,11 @@ bin/ja submit --dry-run -- python projects/adajepa/train.py
   directory `bin/ja` was called in.
 - Logs go to `outputs/slurm/%x-%j.out` (`%x-%A_%a.out` for arrays) unless you
   pass `--output`; prep logs to `outputs/slurm/prep-%j.out`.
-- Sweeps and command files run as one Slurm array, at most 16 tasks at a time
-  (`--max-parallel N`). Use them instead of calling `sbatch` in a loop.
+- Sweeps and command files run as one Slurm array, unthrottled by default —
+  Slurm's per-user QOS already bounds how many of your jobs run at once. Pass
+  `--max-parallel N` when the array would crowd a shared quota (e.g. many GPU
+  tasks while other jobs of yours need the same QOS). Use them instead of
+  calling `sbatch` in a loop.
 - In a sweep, `key=[a,b]` and quoted values such as `'b="x,y"'` are single
   values, not lists to expand.
 
@@ -92,7 +95,8 @@ digest the manifest records, writes the full
 `manifest.json` before submitting — a task the scheduler starts the moment the
 array exists needs it, and the job ids are filled in once submit answers — and
 submits one array, a task per seed, each in its own run directory under
-`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`. Each task stamps an
+`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`; `--max-parallel N` caps
+that array's concurrency and is recorded in the manifest. Each task stamps an
 execution provenance file before its entry starts (the verified digests,
 `uv.lock`, the image the job runs, the commit — best-effort — and the start
 time) and, right after the entry returns, the end time and the dataset the
