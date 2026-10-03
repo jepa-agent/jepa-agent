@@ -110,7 +110,6 @@ class GDPlanner(BasePlanner):
             )
             loss = self.objective_fn(i_z_obses, z_obs_g, step=step)  # (n_evals, )
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
-            self._log_compile_status()  # once, after the first real rollout+backward
             total_loss.backward()
             optimizer.step()
             if scheduler is not None:

@@ -92,7 +92,6 @@ class CEMPlanner(BasePlanner):
                         self.wm.rollout_from_z(z=cur_z_obs_0, act=action, predictor=self.predictor)
                     )
 
-                self._log_compile_status()  # once, after the first real rollout
                 loss = self.objective_fn(i_z_obses, cur_z_obs_g, step=step)
                 topk_idx = torch.argsort(loss)[: self.topk]
                 topk_action = action[topk_idx]
