@@ -9,6 +9,9 @@
 ## Cutting a release
 
 1. PR: bump `__version__`, move `[Unreleased]` entries under the new version heading.
-2. After merge: `git tag vX.Y.Z && git push origin vX.Y.Z`, then
-   `gh release create vX.Y.Z --notes-file notes.md`, where `notes.md` is the
-   version's CHANGELOG section.
+2. After merge, tag and publish with the version's CHANGELOG section as notes:
+   ```bash
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   awk '/^## \[X.Y.Z\]/{f=1; next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
+   gh release create vX.Y.Z --notes-file notes.md
+   ```
