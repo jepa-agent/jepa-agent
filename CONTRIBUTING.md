@@ -19,7 +19,10 @@ uv run pre-commit install
 
 ## Pull requests
 
-- All five CI checks must pass: `lint`, `types`, `test`, `lock`, `gitleaks`.
+- All six required CI checks must pass: `lint`, `types`, `test`, `test-extras`,
+  `lock`, `gitleaks`; the `wheel` job also runs on every PR (it builds the wheel
+  and proves it from a clean install via `scripts/ci/wheel_smoke.py`) but is not
+  yet in the required list.
 - Every PR needs an approving review from a code owner (`.github/CODEOWNERS`),
   who are auto-requested. Your own approval doesn't count, even as a code owner.
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
@@ -96,10 +99,13 @@ Fenced examples count as content, never headings, checklist boxes, or comments.
 | --- | --- | --- | --- |
 | unit | *(none)* | CI, every PR | `uv run pytest` |
 | env | `@pytest.mark.env` | CI (headless sims); self-skips if extra not installed | included in `uv run pytest` |
-| slow | `@pytest.mark.slow` | nightly / manual | `uv run pytest -m slow` |
+| slow | `@pytest.mark.slow` | nightly workflow on main; manual | `uv run pytest -m slow` |
 | gpu | `@pytest.mark.gpu` | cluster only, never CI | `uv run pytest -m gpu` |
 
 Every ported or new component lands with tests in the appropriate tier.
+The nightly workflow ([.github/workflows/nightly.yml](.github/workflows/nightly.yml))
+runs the slow tier and the wheel smoke on main daily, with the same extras as
+`test-extras`.
 
 ## Dependencies
 

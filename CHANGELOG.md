@@ -8,6 +8,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Wheel CI and nightly tier** (issue #66): the `wheel` job builds the wheel,
+  installs it into fresh venvs (the core, then the `train` extra on CPU) and runs
+  `scripts/ci/wheel_smoke.py`. The smoke imports the package, composes the `train`
+  config through `pkg://jepa_agent.configs` and takes one step through a tiny
+  world model. A nightly workflow runs the `slow` tier and the wheel smoke on main.
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
   (`benchmarks/v0.1/pointmaze-cem.yaml`, now pinned to its artifacts) names
   the entry point and config, dataset (one revision, which
