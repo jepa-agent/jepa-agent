@@ -22,6 +22,7 @@ import sys
 import tempfile
 import zipfile
 from importlib.metadata import version as installed_version
+from importlib.util import find_spec
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -141,11 +142,13 @@ def smoke(stage: str) -> None:
     assert not cfg.model.heads.decoder  # model/head@...=none composes to an empty node
     print(f"[{stage}] jepa_agent {jepa_agent.__version__} imported from {installed}")
 
-    try:
-        import torch
-    except ImportError:
+    if stage == "core":
+        # The core install has no torch; the model build needs the train extra.
+        assert find_spec("torch") is None, "the core install pulled in torch"
         print(f"[{stage}] core install: no torch, skipping the model build")
         return
+
+    import torch
 
     from jepa_agent.models.build import build_jepa_wm
     from jepa_agent.models.jepa_wm import JEPAWorldModel
