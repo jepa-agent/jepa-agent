@@ -207,6 +207,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   (random `split_ratio` or named `episode_split`). Dataset configs
   `configs/dataset/metaworld_<slug>.yaml` (×50); `tests/data/test_metaworld_dataset.py`
   is sim-free (synthetic collection).
+- **Compiled planner predictor** (opt-in, `planners/base.py`): `compile: true` on
+  `CEMPlanner` or `GDPlanner` runs the world-model predictor through
+  `torch.compile`. The compiled wrapper belongs to the planner and is passed to
+  `rollout_from_z` per call, so a world model shared with another planner keeps
+  its eager predictor. Write-up: `projects/planning_optimization/compiled_predictor.md`.
 
 ### Changed
 

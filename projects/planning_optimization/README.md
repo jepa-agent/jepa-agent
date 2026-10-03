@@ -10,6 +10,7 @@ that benchmark. Status: internal; the library changes ship in `src/jepa_agent/`.
 | Active-set planning — plan only the episodes still running | [active_set_planning.md](active_set_planning.md) |
 | Fused attention in the world-model predictor | [fused_attention.md](fused_attention.md) |
 | Encode the starting observation once per plan | [encode_start_once.md](encode_start_once.md) |
+| Compiling the predictor (opt-in) | [compiled_predictor.md](compiled_predictor.md) |
 
 `plot_time_per_replan.py` renders the per-replan timing figure from the
 `per_iter_logs.json` files a benchmark run leaves behind.

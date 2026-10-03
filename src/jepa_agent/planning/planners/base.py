@@ -8,8 +8,9 @@ loop, no env, no evaluator. Env feedback reaches a planner only through the
 evaluated in the env by the eval layer, once per episode.
 """
 
+import logging
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -20,6 +21,8 @@ from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.objectives import ObjectiveFn
+
+log = logging.getLogger(__name__)
 
 
 class BasePlanner(ABC):
@@ -51,6 +54,38 @@ class BasePlanner(ABC):
         self.logging_prefix = "plan_0"
         #: appended to per-replan log names — the per-sample protocol sets "_s<i>"
         self.logging_suffix = ""
+        self.compile = False
+        #: this planner's own predictor, passed to every rollout it makes. None
+        #: means "whatever the world model holds", which is the uncompiled case.
+        self.predictor: torch.nn.Module | None = None
+
+    def _init_compile(self, compile: bool = False) -> None:
+        """Opt-in ``torch.compile`` of the world model's predictor, for THIS planner.
+
+        A planner calls this explicitly from its own constructor, never via
+        forwarded ``**kwargs``, so a planner that does not call it cannot be
+        switched to compile by an unrelated keyword argument.
+
+        The compiled module is kept on the planner and handed to each rollout,
+        rather than assigned onto ``wm.predictor``. Assigning would change a
+        world model the caller may hand to another planner, and that planner
+        would then run compiled while its own setting said otherwise -- which
+        is exactly the comparison this option exists to measure. Nothing here
+        mutates the world model, so a planner always runs what it configured
+        and ``state_dict()`` never grows ``_orig_mod.`` prefixes.
+        """
+        self.compile = compile
+        predictor = getattr(self.wm, "predictor", None)
+        if not compile or predictor is None:
+            return
+        # No suppress_errors: a genuine compilation failure should raise rather
+        # than fall back to eager while compile=True was explicitly requested,
+        # which would look like a speedup had been applied when none was. Graph
+        # breaks are normal and are not raised.
+        # torch.compile is typed as returning a bare callable; at runtime it
+        # returns an OptimizedModule, which is the nn.Module the rollout expects.
+        self.predictor = cast(torch.nn.Module, torch.compile(predictor, dynamic=True))
+        log.info("%s: torch.compile'd predictor (dynamic=True)", type(self).__name__)
 
     def _begin_plan(self, step: int | None) -> None:
         """Per-replan log naming: ``plan_<step><suffix>``."""
