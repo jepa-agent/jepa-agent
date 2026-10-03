@@ -1,0 +1,1918 @@
+"""jepa_agent.bench: suite specs, submission, tasks, records, and tables.
+
+The submission tests run the real ``scripts/slurm/submit`` against the fake
+sbatch of the cluster fixture (tests/conftest.py); the task tests drive the
+generated task lines by hand; one test runs a whole line end to end through
+``bash -c`` against a tiny hydra entry, and one runs the first line inside the
+sbatch stub itself, before submit returns. The tests that resolve a dataset
+revision run ``run_suite`` in this process, so the mocked Hub of ``a_hub``
+answers the one call submit makes. No torch is needed anywhere.
+"""
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from jepa_agent import bench
+from jepa_agent.hub import sha256_file
+
+ROOT = Path(__file__).resolve().parents[1]
+
+#: a minimal planning entry: the config keys bench pins, hydra's chdir, and
+#: final_eval metrics that depend on the seed and one override
+TINY_ENTRY = '''\
+"""A tiny planning entry for tests: composes a config, logs final metrics."""
+import json
+import sys
+
+import hydra
+from omegaconf import DictConfig
+
+
+@hydra.main(config_path="configs", config_name="plan_cem", version_base="1.3")
+def main(cfg: DictConfig) -> None:
+    if cfg.seed == 102:  # the failing seed: a failed entry must leave no record
+        sys.exit(3)
+    with open("logs.json", "w") as f:
+        f.write(
+            json.dumps(
+                {"final_eval/success_rate": cfg.seed % 10 / 100, "final_eval/mean_dist": 1.5}
+            )
+            + "\\n"
+        )
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+TINY_CONFIG = """\
+seed: 0
+ckpt_path: null
+task_source: dset
+task_spec_path: null
+n_evals: 50
+dataset:
+  data_path: /data/point_maze
+hydra:
+  job:
+    chdir: true
+"""
+
+
+def spec_body(checkout: Path) -> dict:
+    """A valid suite spec around real files in ``checkout``, digests included."""
+    for rel, content in (
+        ("projects/dummy/plan.py", "# a planning entry point\n"),
+        ("tasks/task_spec.npz", b"tasks"),
+        ("checkpoints/model.pt", b"weights"),
+    ):
+        path = checkout / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
+    return {
+        "suite": "pointmaze",
+        "entry": "projects/dummy/plan.py",
+        "config": "plan_cem",
+        "overrides": ["env=point_maze", "n_evals=50"],
+        "dataset": {"data_path": "/data/point_maze", "revision": "v1"},
+        "tasks": {
+            "file": "tasks/task_spec.npz",
+            "sha256": sha256_file(checkout / "tasks/task_spec.npz"),
+        },
+        "checkpoint": {
+            "path": "checkpoints/model.pt",
+            "sha256": sha256_file(checkout / "checkpoints/model.pt"),
+        },
+        "eval_seeds": [100, 101, 102],
+        "sbatch": ["--gres=gpu:1", "-t", "4:00:00"],
+    }
+
+
+def dump_spec(checkout: Path, body: dict) -> Path:
+    path = checkout / "spec.yaml"
+    path.write_text(json.dumps(body, indent=2) + "\n")
+    return path
+
+
+def write_spec(checkout: Path, **changes) -> Path:
+    body = spec_body(checkout)
+    body.update(changes)
+    return dump_spec(checkout, body)
+
+
+def a_tiny_entry(checkout: Path) -> None:
+    """The tiny planning entry and its config, which the specs point at."""
+    (checkout / "projects/dummy/plan.py").write_text(TINY_ENTRY)
+    configs = checkout / "projects/dummy/configs"
+    configs.mkdir()
+    (configs / "plan_cem.yaml").write_text(TINY_CONFIG)
+
+
+def run_cli(*args: str, cwd: Path, env=None, ok: bool = True) -> subprocess.CompletedProcess:
+    result = subprocess.run(
+        [sys.executable, "-m", "jepa_agent.bench", *args],
+        cwd=str(cwd),
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+    if ok:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1, (result.returncode, result.stdout, result.stderr)
+    return result
+
+
+def record_env(**extra: str) -> dict:
+    """The environment a task runs in: no image, unless a test provides one."""
+    env = {name: value for name, value in os.environ.items() if name not in ("SIF", "JEPA_IMAGE")}
+    env.update(extra)
+    return env
+
+
+# -- the suite spec ----------------------------------------------------------------
+
+
+def test_the_example_spec_loads(monkeypatch):
+    """The pinned suite, with the variables its paths name set: the digests it
+    pins are asserted here, the files themselves verified only by `run`."""
+    monkeypatch.setenv("DATASET_DIR", "/scratch/user/datasets")
+    monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
+    spec = bench.load_spec(ROOT / "benchmarks" / "v0.1" / "pointmaze-cem.yaml", expand=True)
+    assert spec.suite == "pointmaze-cem"
+    assert spec.entry == "projects/temporal-straightening/plan.py"
+    assert spec.config == "plan_cem"
+    assert spec.overrides == ["env=point_maze", "dataset=point_maze", "n_evals=50"]
+    assert spec.data_path == "/scratch/user/datasets/point_maze/umaze"
+    assert spec.revision is None
+    assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-cem/task_spec.npz"
+    assert spec.task_sha256 == "3d14b9987a50bcb03f2f8f42439865d6cdaac65bfdd8c9123d910963c8f2ceac"
+    assert spec.ckpt_path == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-cem/model.pt"
+    assert spec.ckpt_sha256 == "cd5bfb750d0753f82db36516efdcd6e33b7b71ba5a62d1ce9d89b465dceef582"
+    assert spec.eval_seeds == [100, 101, 102]
+    assert spec.sbatch == ["--gres=gpu:1", "--time=4:00:00"]
+    assert spec.expanded_from == {
+        "dataset.data_path": "${DATASET_DIR}/point_maze/umaze",
+        "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-cem/task_spec.npz",
+        "checkpoint.path": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-cem/model.pt",
+    }
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["suite", "entry", "config", "overrides", "dataset", "tasks", "checkpoint", "eval_seeds"],
+)
+def test_a_spec_needs_every_field(tmp_path, field):
+    body = spec_body(tmp_path)
+    del body[field]
+    with pytest.raises(bench.BenchError, match=field):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+@pytest.mark.parametrize(
+    ("where", "value"),
+    [
+        ("suite", ""),
+        ("suite", "a/b"),
+        ("suite", ".hidden"),
+        ("entry", 7),
+        ("config", {}),
+        ("overrides", "env=point_maze"),
+        ("overrides", ["env=point_maze", 3]),
+        ("dataset", "/data"),
+        ("dataset", {"revision": "v1"}),  # data_path missing
+        ("dataset", {"data_path": "/d", "revision": 3}),
+        ("dataset", {"data_path": "/d", "revision": ""}),
+        ("dataset", {"data_path": "/d", "tag": "v1"}),
+        ("dataset", {"data_path": "hf://orgonly", "revision": None}),
+        ("tasks", "tasks.npz"),
+        ("tasks", {"file": "tasks.npz"}),  # sha256 missing
+        ("tasks", {"file": "tasks.npz", "sha256": "not-a-digest"}),
+        ("tasks", {"file": "tasks.npz", "sha256": 123456789012345678901234567890}),
+        ("tasks", {"file": "", "sha256": "0" * 64}),
+        ("checkpoint", {"path": "model.pt"}),  # sha256 missing
+        ("checkpoint", {"path": "model.pt", "sha256": "abc"}),
+        ("eval_seeds", []),
+        ("eval_seeds", "100,101"),
+        ("eval_seeds", [100, "101"]),
+        ("eval_seeds", [100, True]),
+        ("eval_seeds", [100, 100]),
+        ("sbatch", "--gres=gpu:1"),
+        ("sbatch", ["--gres=gpu:1", 4]),
+    ],
+)
+def test_a_spec_rejects_malformed_fields(tmp_path, where, value):
+    body = spec_body(tmp_path)
+    body[where] = value
+    with pytest.raises(bench.BenchError):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+@pytest.mark.parametrize(
+    ("where", "value"),
+    [
+        ("suite", "maze\n"),
+        ("entry", "plan.py\r"),
+        ("dataset", {"data_path": "/data\n", "revision": None}),
+        ("tasks", {"file": "tasks\n.npz", "sha256": "0" * 64}),
+        ("overrides", ["env=point_maze\n"]),
+        ("sbatch", ["--mem=64G\n"]),
+    ],
+)
+def test_a_spec_rejects_line_breaks(tmp_path, where, value):
+    """A commands file holds one task per line; a line break would split one."""
+    body = spec_body(tmp_path)
+    body[where] = value
+    with pytest.raises(bench.BenchError, match="line break"):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+@pytest.mark.parametrize(
+    ("where", "value"),
+    [
+        ("suite", "ma'ze"),
+        ("dataset", {"data_path": "/da'ta", "revision": None}),
+        ("tasks", {"file": "ta'sks.npz", "sha256": "0" * 64}),
+        ("checkpoint", {"path": "mod'el.pt", "sha256": "0" * 64}),
+    ],
+)
+def test_a_spec_rejects_values_bench_cannot_quote_for_hydra(tmp_path, where, value):
+    """Bench quotes the values it generates as hydra strings; a single quote
+    cannot be carried that way."""
+    body = spec_body(tmp_path)
+    body[where] = value
+    with pytest.raises(bench.BenchError, match="single quote"):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+def test_a_spec_rejects_unknown_fields(tmp_path):
+    body = spec_body(tmp_path)
+    body["eval_seed"] = [100]  # a typo for eval_seeds
+    with pytest.raises(bench.BenchError, match="eval_seed"):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+def test_a_spec_that_is_not_a_mapping_is_refused(tmp_path):
+    path = tmp_path / "spec.yaml"
+    path.write_text("- suite\n- entry\n")
+    with pytest.raises(bench.BenchError, match="mapping"):
+        bench.load_spec(path)
+
+
+def test_a_missing_spec_file_fails_clearly(tmp_path):
+    with pytest.raises(bench.BenchError, match="cannot read"):
+        bench.load_spec(tmp_path / "absent.yaml")
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "seed=5",
+        "+seed=5",
+        " seed=5",  # whitespace must not slip the check
+        "ckpt_path=/x.pt",
+        "task_source=dset",
+        "task_spec_path=/x.npz",
+        "dataset.data_path=/d",
+        "hydra.run.dir=/x",
+        "~seed",
+    ],
+)
+def test_a_spec_cannot_override_what_bench_pins(tmp_path, override):
+    body = spec_body(tmp_path)
+    body["overrides"] = ["env=point_maze", override]
+    with pytest.raises(bench.BenchError, match="bench pins from the spec"):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+def test_a_spec_without_sbatch_takes_the_default(tmp_path):
+    body = spec_body(tmp_path)
+    del body["sbatch"]
+    spec = bench.load_spec(dump_spec(tmp_path, body))
+    assert spec.sbatch == bench.DEFAULT_SBATCH
+
+
+def test_a_spec_sbatch_list_takes_resource_options(tmp_path):
+    body = spec_body(tmp_path)
+    body["sbatch"] = [
+        "--mem=64G",
+        "--partition=cpu",
+        "--cpus-per-task=8",
+        "-t",
+        "1:00:00",
+        "-q",
+        "high",
+        "--comment",
+        "bench",
+        "--gres=gpu:1",
+    ]
+    spec = bench.load_spec(dump_spec(tmp_path, body))
+    assert spec.sbatch == [
+        "--mem=64G",
+        "--partition=cpu",
+        "--cpus-per-task=8",
+        "--time=1:00:00",
+        "--qos=high",
+        "--comment=bench",
+        "--gres=gpu:1",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("sbatch", "normalized"),
+    [
+        # submit would read the bare --dry-run as its own flag; one token keeps
+        # the comment a comment
+        (["--comment", "--dry-run"], ["--comment=--dry-run"]),
+        (["-t4:00:00"], ["--time=4:00:00"]),
+        (["--time", "4:00:00"], ["--time=4:00:00"]),
+    ],
+)
+def test_a_spec_sbatch_value_that_looks_like_an_option_stays_a_value(tmp_path, sbatch, normalized):
+    body = spec_body(tmp_path)
+    body["sbatch"] = sbatch
+    spec = bench.load_spec(dump_spec(tmp_path, body))
+    assert spec.sbatch == normalized
+
+
+@pytest.mark.parametrize(
+    "sbatch",
+    [
+        ["--commands", "/other/commands.txt"],  # would replace the generated tasks
+        ["--output=elsewhere.out"],
+        ["--array=0-1"],
+        ["--dry-run"],
+        ["--max-parallel", "2"],
+        ["--sweep"],
+        ["-J", "name"],
+        ["--dependency=afterok:1"],
+        ["--mem"],  # a value is missing
+        ["--gres=gpu:1", "stray"],
+        [""],
+    ],
+)
+def test_a_spec_sbatch_list_is_resource_options_only(tmp_path, sbatch):
+    body = spec_body(tmp_path)
+    body["sbatch"] = sbatch
+    with pytest.raises(bench.BenchError, match=r"not allowed|not an option name|needs a value"):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+@pytest.mark.parametrize(
+    ("data_path", "revision", "expected_path", "expected_revision"),
+    [
+        ("hf://org/name", "v1", "hf://org/name@v1", "v1"),
+        ("hf://org/name@v1", "v1", "hf://org/name@v1", "v1"),
+        ("hf://org/name@v1", None, "hf://org/name@v1", "v1"),
+        ("/data/point_maze", "v1", "/data/point_maze", "v1"),  # local: kept, unverified
+    ],
+)
+def test_one_dataset_revision_authority(
+    tmp_path, data_path, revision, expected_path, expected_revision
+):
+    """dataset.revision is the authority: set, an hf:// path gets it appended;
+    unset, a revision pinned in the path is the one recorded."""
+    spec = bench.load_spec(
+        write_spec(tmp_path, dataset={"data_path": data_path, "revision": revision})
+    )
+    assert spec.data_path == expected_path
+    assert spec.revision == expected_revision
+
+
+def test_a_revision_conflicting_with_the_data_path_is_refused(tmp_path):
+    body = spec_body(tmp_path)
+    body["dataset"] = {"data_path": "hf://org/name@v2", "revision": "v1"}
+    with pytest.raises(bench.BenchError, match="conflicts"):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+# -- ${NAME} in spec paths -----------------------------------------------------------
+
+
+def a_spec_naming_variables(artifacts: Path) -> dict:
+    """The three path sections of a spec whose paths name environment
+    variables, around real files under ``artifacts``."""
+    for name, content in (("task_spec.npz", b"tasks"), ("model.pt", b"weights")):
+        path = artifacts / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    return {
+        "dataset": {"data_path": "${DATASET_DIR}/point_maze/umaze", "revision": None},
+        "tasks": {
+            "file": "${JEPA_ARTIFACTS}/task_spec.npz",
+            "sha256": sha256_file(artifacts / "task_spec.npz"),
+        },
+        "checkpoint": {
+            "path": "${JEPA_ARTIFACTS}/model.pt",
+            "sha256": sha256_file(artifacts / "model.pt"),
+        },
+    }
+
+
+def test_run_expands_each_path_field_from_the_submitting_shell(cluster, tmp_path):
+    """A committed spec names no user's directories: `${NAME}` in the three
+    path fields is expanded against the submitting shell, and the manifest and
+    the spec snapshot record both texts."""
+    checkout, env, _ = cluster
+    artifacts = tmp_path / "artifacts"
+    datasets = tmp_path / "datasets"
+    spec = write_spec(checkout, **a_spec_naming_variables(artifacts))
+    env = {**env, "DATASET_DIR": str(datasets), "JEPA_ARTIFACTS": str(artifacts)}
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+
+    manifest = json.loads((root / "manifest.json").read_text())
+    assert manifest["spec"]["data_path"] == str(datasets / "point_maze/umaze")
+    assert manifest["spec"]["task_file"] == str(artifacts / "task_spec.npz")
+    assert manifest["spec"]["ckpt_path"] == str(artifacts / "model.pt")
+    assert manifest["spec"]["expanded_from"] == {
+        "dataset.data_path": "${DATASET_DIR}/point_maze/umaze",
+        "tasks.file": "${JEPA_ARTIFACTS}/task_spec.npz",
+        "checkpoint.path": "${JEPA_ARTIFACTS}/model.pt",
+    }
+    assert manifest["dataset"]["commit"]["unavailable"] == (
+        "local data path: the revision is not verified"
+    )  # the expanded path is what runs, and it is a local one
+
+    for line in (root / "commands.txt").read_text().splitlines():
+        assert f"dataset.data_path='{datasets / 'point_maze/umaze'}'" in shlex.split(line)
+        assert f"task_spec_path='{artifacts / 'task_spec.npz'}'" in shlex.split(line)
+        assert f"ckpt_path='{artifacts / 'model.pt'}'" in shlex.split(line)
+
+    # the snapshot holds the expanded paths and the originals, and loading it
+    # again — expanded or not — changes nothing
+    snapshot = bench.load_spec(root / "spec.yaml")
+    assert snapshot.ckpt_path == str(artifacts / "model.pt")
+    assert snapshot.expanded_from["checkpoint.path"] == "${JEPA_ARTIFACTS}/model.pt"
+    assert bench.load_spec(root / "spec.yaml", expand=True) == snapshot
+
+
+def test_a_task_runs_the_whole_line_without_the_variables(cluster, tmp_path):
+    """The whole task chain — begin, the entry, end, record — runs on the
+    snapshot's expanded paths, with the variables the spec named absent from
+    the task's environment."""
+    checkout, env, _ = cluster
+    artifacts = tmp_path / "artifacts"
+    spec = write_spec(checkout, overrides=["n_evals=50"], **a_spec_naming_variables(artifacts))
+    a_tiny_entry(checkout)
+    submit_env = {
+        **env,
+        "DATASET_DIR": str(tmp_path / "datasets"),
+        "JEPA_ARTIFACTS": str(artifacts),
+    }
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=submit_env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    line = (root / "commands.txt").read_text().splitlines()[0]
+
+    done = subprocess.run(
+        ["bash", "-c", line], cwd=checkout, env=env, text=True, capture_output=True
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    record = json.loads((root / "seed100" / "record.json").read_text())
+    assert record["config"]["ckpt_path"] == str(artifacts / "model.pt")
+    assert record["config"]["task_spec_path"] == str(artifacts / "task_spec.npz")
+    assert record["config"]["dataset"]["data_path"] == str(tmp_path / "datasets/point_maze/umaze")
+    assert record["provenance"]["task_sha256"] == sha256_file(artifacts / "task_spec.npz")
+    assert record["provenance"]["checkpoint_sha256"] == sha256_file(artifacts / "model.pt")
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["unset", "empty"])
+def test_run_refuses_a_path_whose_variable_is_unset_or_empty(cluster, tmp_path, value):
+    checkout, env, _ = cluster
+    artifacts = tmp_path / "artifacts"
+    spec = write_spec(checkout, **a_spec_naming_variables(artifacts))
+    submit_env = {**env, "DATASET_DIR": str(tmp_path / "datasets")}
+    if value is not None:
+        submit_env["JEPA_ARTIFACTS"] = value
+    result = run_cli(
+        "run",
+        str(spec),
+        "--bench-dir",
+        str(tmp_path / "bench"),
+        cwd=checkout,
+        env=submit_env,
+        ok=False,
+    )
+    assert "tasks.file" in result.stderr and "${JEPA_ARTIFACTS}" in result.stderr
+    assert "unset or empty" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
+    assert not (tmp_path / "bench").exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "$JEPA_ARTIFACTS/model.pt",  # $NAME, not ${NAME}
+        "${jepa_artifacts}/model.pt",  # lowercase: no variable bench expands
+        "/artifacts/a$.pt",  # a literal $ mid-path
+    ],
+)
+def test_a_dollar_that_is_not_a_name_is_refused(tmp_path, monkeypatch, path):
+    monkeypatch.setenv("JEPA_ARTIFACTS", "/artifacts")
+    body = spec_body(tmp_path)
+    body["checkpoint"] = {"path": path, "sha256": "0" * 64}
+    with pytest.raises(bench.BenchError, match="not part of a \\$\\{NAME\\}"):
+        bench.load_spec(dump_spec(tmp_path, body), expand=True)
+
+
+def test_a_variable_value_bench_cannot_quote_is_refused(tmp_path, monkeypatch):
+    """The expanded value is what a task's command line carries, so a variable
+    with a single quote in its value is refused, like a quoted spec path."""
+    monkeypatch.setenv("DATASET_DIR", "/datasets")
+    monkeypatch.setenv("JEPA_ARTIFACTS", "/art'ifacts")
+    spec = write_spec(tmp_path, **a_spec_naming_variables(tmp_path / "artifacts"))
+    with pytest.raises(bench.BenchError, match="single quote"):
+        bench.load_spec(spec, expand=True)
+
+
+def test_an_hf_data_path_is_not_expanded(tmp_path, monkeypatch):
+    """An hf:// path names a repo, not a file: it keeps whatever it says,
+    variables and all."""
+    monkeypatch.setenv("DATASET_DIR", "/datasets")
+    body = spec_body(tmp_path)
+    body["dataset"] = {"data_path": "hf://org/name", "revision": "v1"}
+    spec = bench.load_spec(dump_spec(tmp_path, body), expand=True)
+    assert spec.data_path == "hf://org/name@v1"
+    assert spec.revision == "v1"
+    assert "dataset.data_path" not in spec.expanded_from
+
+
+def test_a_spec_rejects_malformed_expanded_from(tmp_path):
+    body = spec_body(tmp_path)
+    body["expanded_from"] = {"suite": "${A}"}
+    with pytest.raises(bench.BenchError, match="names unknown field"):
+        bench.load_spec(dump_spec(tmp_path, body))
+    body["expanded_from"] = {"tasks.file": 7}
+    with pytest.raises(bench.BenchError, match=r"expanded_from must map"):
+        bench.load_spec(dump_spec(tmp_path, body))
+
+
+# -- running a suite ----------------------------------------------------------------
+
+
+def test_run_submits_one_array_and_writes_the_manifest(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    bench_dir = tmp_path / "bench"
+    result = run_cli("run", str(spec), "--bench-dir", str(bench_dir), cwd=checkout, env=env)
+    manifest_path = Path(result.stdout.strip().splitlines()[-1])
+    assert manifest_path.name == "manifest.json"
+    root = manifest_path.parent
+    assert root.parent == bench_dir / "pointmaze"
+
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["schema"] == 1
+    assert manifest["suite"] == "pointmaze"
+    assert manifest["spec_snapshot"] == str(root / "spec.yaml")
+    assert manifest["spec_sha256"] == sha256_file(root / "spec.yaml")
+    # the snapshot is a rewrite of the spec, not a copy of its bytes, and loads
+    # back to the spec that was submitted
+    assert bench.load_spec(root / "spec.yaml") == bench.load_spec(spec)
+    assert manifest["spec"] == {
+        "suite": "pointmaze",
+        "entry": "projects/dummy/plan.py",
+        "config": "plan_cem",
+        "overrides": ["env=point_maze", "n_evals=50"],
+        "data_path": "/data/point_maze",
+        "revision": "v1",
+        "task_file": "tasks/task_spec.npz",
+        "task_sha256": sha256_file(checkout / "tasks/task_spec.npz"),
+        "ckpt_path": "checkpoints/model.pt",
+        "ckpt_sha256": sha256_file(checkout / "checkpoints/model.pt"),
+        "eval_seeds": [100, 101, 102],
+        "sbatch": ["--gres=gpu:1", "--time=4:00:00"],
+        "expanded_from": {},
+    }
+    assert manifest["expected_seeds"] == [100, 101, 102]
+    assert [(run["seed"], run["dir"]) for run in manifest["runs"]] == [
+        (seed, str(root / f"seed{seed}")) for seed in (100, 101, 102)
+    ]
+    assert manifest["job_ids"] == ["12345"]
+    assert manifest["commit"] == {
+        "sha": {"unavailable": "git rev-parse HEAD failed in the checkout"},
+        "dirty": {"unavailable": "git status failed in the checkout"},
+        "best_effort": True,
+    }  # the fixture checkout is no git repo
+    assert manifest["commands"] == str(root / "commands.txt")
+
+    calls = [json.loads(line) for line in Path(env["SBATCH_LOG"]).read_text().splitlines()]
+    assert calls == [
+        [
+            "--output",
+            f"{root}/slurm-%A_%a.out",
+            "--parsable",
+            "--gres=gpu:1",
+            "--time=4:00:00",
+            "--array=0-2",
+            "scripts/slurm/run_array.sbatch",
+        ]
+    ]
+    # submit copies the commands file into the bench root, next to the runs
+    copied = next(p for p in root.glob("commands.*") if p.name != "commands.txt")
+    assert copied.read_text() == (root / "commands.txt").read_text()
+
+
+def test_run_commands_one_task_per_seed(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    result = run_cli("run", str(spec), "--bench-dir", str(tmp_path), cwd=checkout, env=env)
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    lines = (root / "commands.txt").read_text().splitlines()
+    assert len(lines) == 3
+    parsed = [shlex.split(line) for line in lines]  # what bash -c will execute
+    ckpt = str(checkout / "checkpoints/model.pt")
+    task = str(checkout / "tasks/task_spec.npz")
+    for seed, words in zip((100, 101, 102), parsed, strict=True):
+        run_dir = root / f"seed{seed}"
+        assert words == [
+            "python",
+            "-m",
+            "jepa_agent.bench",
+            "begin",
+            "--run",
+            str(run_dir),
+            "&&",
+            "python",
+            "projects/dummy/plan.py",
+            "--config-name=plan_cem",
+            "env=point_maze",
+            "n_evals=50",
+            f"ckpt_path='{ckpt}'",  # quoted for hydra, then for the shell
+            "task_source=file",
+            f"task_spec_path='{task}'",
+            "dataset.data_path='/data/point_maze'",
+            f"seed={seed}",
+            f"hydra.run.dir='{run_dir}'",
+            "&&",
+            "python",
+            "-m",
+            "jepa_agent.bench",
+            "end",
+            "--run",
+            str(run_dir),
+            "&&",
+            "python",
+            "-m",
+            "jepa_agent.bench",
+            "record",
+            "--run",
+            str(run_dir),
+        ]
+        assert run_dir.is_dir()
+
+
+def test_run_quotes_paths_with_spaces(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    bench_dir = tmp_path / "bench dir"
+    result = run_cli("run", str(spec), "--bench-dir", str(bench_dir), cwd=checkout, env=env)
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    line = (root / "commands.txt").read_text().splitlines()[0]
+    # shlex.split must reconstruct one argument per token, not split on the space
+    run_dir = str(root / "seed100")
+    words = shlex.split(line)
+    assert run_dir in words
+    assert f"hydra.run.dir='{run_dir}'" in words
+
+
+def test_run_refuses_a_digest_mismatch_before_submitting(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    (checkout / "tasks/task_spec.npz").write_bytes(b"tampered")
+    bench_dir = tmp_path / "bench"
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(bench_dir), cwd=checkout, env=env, ok=False
+    )
+    assert "fails its pin" in result.stderr
+    assert "task file" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
+    assert not bench_dir.exists()  # and nothing was created
+
+
+def test_run_refuses_a_missing_pinned_file_before_submitting(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    (checkout / "checkpoints/model.pt").unlink()
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env, ok=False
+    )
+    assert "does not exist" in result.stderr and "checkpoint" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()
+
+
+def test_run_refuses_a_missing_entry_point(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    (checkout / "projects/dummy/plan.py").unlink()
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env, ok=False
+    )
+    assert "entry point does not exist" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()
+
+
+def test_run_needs_the_checkout_or_a_bench_dir(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    result = run_cli("run", str(spec), cwd=elsewhere, env=env, ok=False)
+    assert "run from the checkout root" in result.stderr
+
+    env_without = dict(env)
+    env_without.pop("BENCH_DIR", None)
+    env_without.pop("SCRATCH", None)
+    result = run_cli("run", str(spec), cwd=checkout, env=env_without, ok=False)
+    assert "nowhere to put runs" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()
+
+    env_scratch = dict(env_without)
+    env_scratch["SCRATCH"] = str(tmp_path / "scratch")
+    run_cli("run", str(spec), cwd=checkout, env=env_scratch)
+    assert (tmp_path / "scratch/jepa-bench/pointmaze").is_dir()
+
+
+def test_run_refuses_a_spec_outside_the_checkout_and_the_bench_root(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    moved = elsewhere / "spec.yaml"
+    shutil.move(str(spec), moved)
+    result = run_cli(
+        "run", str(moved), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env, ok=False
+    )
+    assert "must live in the checkout or under the bench root" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()
+
+
+def test_run_dry_run_submits_nothing_but_writes_everything_else(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    bench_dir = tmp_path / "bench"
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(bench_dir), "--dry-run", cwd=checkout, env=env
+    )
+    assert not Path(env["SBATCH_LOG"]).exists()
+    assert "sbatch" in result.stdout  # submit echoes the submission it did not make
+    manifest_path = Path(result.stdout.strip().splitlines()[-1])
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["job_ids"]["unavailable"] == "dry run: nothing was submitted"
+    assert manifest["expected_seeds"] == [100, 101, 102]
+    assert (manifest_path.parent / "commands.txt").is_file()
+
+
+def test_run_defaults_sbatch_options_when_the_spec_has_none(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, sbatch=None)
+    run_cli("run", str(spec), "--bench-dir", str(tmp_path), cwd=checkout, env=env)
+    calls = [json.loads(line) for line in Path(env["SBATCH_LOG"]).read_text().splitlines()]
+    assert calls[0][2:] == [
+        "--parsable",
+        *bench.DEFAULT_SBATCH,
+        "--array=0-2",
+        "scripts/slurm/run_array.sbatch",
+    ]
+
+
+def a_recording_submit(cluster) -> Path:
+    """Wrap scripts/slurm/submit with a shim that logs its own arguments, one
+    per line, then runs the real launcher it displaced."""
+    checkout, _, _ = cluster
+    real = checkout / "scripts/slurm/submit"
+    moved = checkout / "scripts/slurm/submit.real"
+    shutil.move(real, moved)
+    log = checkout.parent / "submit.argv"
+    real.write_text(
+        "#!/bin/bash\n"
+        f"printf '%s\\n' \"$@\" >> {shlex.quote(str(log))}\n"
+        f'exec bash {shlex.quote(str(moved))} "$@"\n'
+    )
+    return log
+
+
+@pytest.mark.parametrize(
+    ("cap", "array", "recorded"),
+    [([], "--array=0-2", None), (["--max-parallel", "4"], "--array=0-2%4", 4)],
+)
+def test_run_caps_the_array_concurrency(cluster, tmp_path, cap, array, recorded):
+    """--max-parallel is a launch-time choice: it reaches submit's own flags
+    and the manifest, never the spec's sbatch list; without it the array runs
+    unthrottled."""
+    checkout, env, _ = cluster
+    argv = a_recording_submit(cluster)
+    spec = write_spec(checkout)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), *cap, cwd=checkout, env=env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+
+    calls = [json.loads(line) for line in Path(env["SBATCH_LOG"]).read_text().splitlines()]
+    assert array in calls[0]  # the cap reached the array option submit built
+    assert json.loads((root / "manifest.json").read_text())["max_parallel"] == recorded
+    assert argv.read_text().splitlines() == [  # the submit command line itself
+        *cap,
+        "--commands",
+        str(root / "commands.txt"),
+        "--output",
+        f"{root}/slurm-%A_%a.out",
+        "--parsable",
+        "--gres=gpu:1",
+        "--time=4:00:00",
+    ]
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_run_refuses_a_max_parallel_that_is_not_positive(cluster, tmp_path, value):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    result = run_cli(
+        "run",
+        str(spec),
+        "--bench-dir",
+        str(tmp_path / "bench"),
+        "--max-parallel",
+        value,
+        cwd=checkout,
+        env=env,
+        ok=False,
+    )
+    assert "--max-parallel must be positive" in result.stderr
+    assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
+    assert not (tmp_path / "bench").exists()  # and nothing was created
+
+
+def test_run_records_the_commit_and_the_dirty_tree(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    git = ["git", "-C", str(checkout)]
+    identity = ["-c", "user.email=b@bench", "-c", "user.name=bench"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, *identity, "add", "-A"], check=True)
+    subprocess.run([*git, *identity, "commit", "-q", "-m", "bench"], check=True)
+    sha = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, text=True, capture_output=True
+    ).stdout.strip()
+
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    manifest = json.loads(Path(result.stdout.strip().splitlines()[-1]).read_text())
+    assert manifest["commit"]["sha"] == sha
+    assert manifest["commit"]["dirty"] is False
+
+    (checkout / "uncommitted.txt").write_text("dirty\n")
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    manifest = json.loads(Path(result.stdout.strip().splitlines()[-1]).read_text())
+    assert manifest["commit"]["sha"] == sha
+    assert manifest["commit"]["dirty"] is True
+
+
+def a_two_id_sbatch(cluster, first_id, second_id):
+    """A fake sbatch that prints a different job id per call: a stale venv makes
+    submit queue a prep job before the array, so two ids reach stdout."""
+    _, env, _ = cluster
+    fake = Path(env["PATH"].split(":")[0]) / "sbatch"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import json, os, sys\n"
+        "with open(os.environ['SBATCH_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "n = sum(1 for _ in open(os.environ['SBATCH_LOG']))\n"
+        f"ids = {first_id}, {second_id}\n"
+        "print(f'{ids[0] if n == 1 else ids[1]};cluster')\n"
+    )
+    fake.chmod(0o755)
+
+
+def test_run_records_the_array_job_id_when_submit_prints_two(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    (checkout / ".venv/.jepa-sync-stamp").unlink()  # a stale venv: prep job first
+    a_two_id_sbatch(cluster, 1001, 1002)
+    result = run_cli("run", str(spec), "--bench-dir", str(tmp_path), cwd=checkout, env=env)
+    manifest = json.loads(Path(result.stdout.strip().splitlines()[-1]).read_text())
+    calls = [json.loads(line) for line in Path(env["SBATCH_LOG"]).read_text().splitlines()]
+    assert len(calls) == 2  # the prep job, then the array
+    assert calls[1][-1] == "scripts/slurm/run_array.sbatch"
+    assert manifest["job_ids"] == ["1002"]  # the array's id, not the prep job's
+
+
+def test_run_writes_the_manifest_when_no_job_id_parses(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    fake = Path(env["PATH"].split(":")[0]) / "sbatch"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import json, os, sys\n"
+        "with open(os.environ['SBATCH_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "print('submitted, somehow without an id')\n"
+    )
+    fake.chmod(0o755)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path), cwd=checkout, env=env, ok=False
+    )
+    assert result.returncode == 1
+    assert Path(env["SBATCH_LOG"]).exists()  # the array was submitted
+    manifests = list(tmp_path.rglob(bench.MANIFEST_NAME))
+    assert len(manifests) == 1  # and its manifest was not lost
+    manifest = json.loads(manifests[0].read_text())
+    assert manifest["job_ids"]["unavailable"] == "no job id in submit's output"
+    assert manifest["expected_seeds"] == [100, 101, 102]
+    assert str(manifests[0]) in result.stderr
+
+
+def test_run_writes_the_manifest_before_a_task_can_start(cluster, tmp_path):
+    """A task the scheduler starts the moment the array exists must find the
+    manifest its begin needs: this sbatch runs the first task line itself,
+    before submit returns."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, overrides=["n_evals=50"])  # the tiny config takes it
+    a_tiny_entry(checkout)
+    fake = Path(env["PATH"].split(":")[0]) / "sbatch"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import json, os, subprocess, sys\n"
+        "with open(os.environ['SBATCH_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "line = open(os.environ['MANIFEST']).read().splitlines()[0]\n"
+        "task = subprocess.run(['bash', '-c', line])\n"
+        "print('12345;cluster')\n"
+        "sys.exit(task.returncode)\n"
+    )
+    fake.chmod(0o755)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    record = json.loads((root / "seed100" / "record.json").read_text())
+    assert record["seed"] == 100  # begin through record all ran, inside submit
+    assert record["metrics"] == {"final_eval/success_rate": 0.0, "final_eval/mean_dist": 1.5}
+    assert json.loads((root / "manifest.json").read_text())["job_ids"] == ["12345"]
+
+
+def test_run_submits_with_the_resolved_bench_root_as_bench_dir(cluster, tmp_path):
+    """The launcher binds $BENCH_DIR into the container, so submit must receive
+    the resolved root the runs use — the --bench-dir value or the $SCRATCH
+    fallback — not whatever env.sh set or left unset."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    record = tmp_path / "bench_dirs.log"
+    fake = Path(env["PATH"].split(":")[0]) / "sbatch"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import os\n"
+        f"with open({str(record)!r}, 'a') as f:\n"
+        "    f.write(os.environ.get('BENCH_DIR', '') + '\\n')\n"
+        "print('12345;cluster')\n"
+    )
+    fake.chmod(0o755)
+
+    bench_dir = tmp_path / "bench"
+    run_cli("run", str(spec), "--bench-dir", str(bench_dir), cwd=checkout, env=env)
+
+    fallback = dict(env)
+    fallback.pop("BENCH_DIR", None)
+    fallback.pop("SCRATCH", None)
+    fallback["SCRATCH"] = str(tmp_path / "scratch")
+    run_cli("run", str(spec), cwd=checkout, env=fallback)
+
+    assert record.read_text().splitlines() == [
+        str(bench_dir.resolve()),
+        str((tmp_path / "scratch" / "jepa-bench").resolve()),
+    ]
+
+
+def test_run_records_a_failed_submission_in_the_manifest(cluster, tmp_path):
+    """The manifest is written before submit runs, so a submit that fails must
+    not leave it claiming the ids are still pending."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    fake = Path(env["PATH"].split(":")[0]) / "sbatch"
+    fake.write_text(
+        f"#!{shutil.which('python3')}\n"
+        "import sys\n"
+        "sys.stderr.write('sbatch: invalid partition\\n')\n"
+        "sys.exit(1)\n"
+    )
+    fake.chmod(0o755)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path), cwd=checkout, env=env, ok=False
+    )
+    assert "submit failed (1)" in result.stderr
+    manifests = list(tmp_path.rglob(bench.MANIFEST_NAME))
+    assert len(manifests) == 1  # the manifest exists, and tells what happened
+    manifest = json.loads(manifests[0].read_text())
+    assert manifest["job_ids"]["unavailable"] == "submit failed (1): no array was submitted"
+
+
+def a_hub(monkeypatch, sha: str = "b" * 40, error: Exception | None = None) -> list[tuple]:
+    """The Hub as ``run_suite`` asks it: ``dataset_info`` answers one commit, or
+    one error, and records what it was asked."""
+    import huggingface_hub
+
+    calls = []
+
+    class Api:
+        def dataset_info(self, repo_id, *, revision=None):
+            calls.append((repo_id, revision))
+            if error is not None:
+                raise error
+            return SimpleNamespace(sha=sha)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    return calls
+
+
+def run_suite_here(cluster, monkeypatch, spec: Path, bench_dir: Path) -> Path:
+    """``bench run`` in this process, from the checkout on the cluster fixture's
+    login node — where the Hub the revision is resolved against can be mocked
+    (``run_cli`` runs a subprocess no monkeypatch reaches)."""
+    checkout, env, _ = cluster
+    monkeypatch.chdir(checkout)
+    monkeypatch.setattr(os, "environ", env)
+    return bench.run_suite(spec, bench_dir=bench_dir)
+
+
+@pytest.mark.parametrize(
+    ("revision", "asked", "recorded_revision"),
+    [
+        ("v1", [("org/name", "v1")], "v1"),  # the pinned tag
+        (None, [("org/name", None)], {"unavailable": "not pinned in the spec"}),  # default branch
+        # a file digest's 64 hex characters are not a commit id: a revision to ask of the Hub
+        ("a" * 64, [("org/name", "a" * 64)], "a" * 64),
+    ],
+)
+def test_run_resolves_the_dataset_revision_to_a_commit_at_submit(
+    cluster, tmp_path, monkeypatch, revision, asked, recorded_revision
+):
+    """What the runs use is fixed at submit: an ``hf://`` revision — or the
+    repo's default branch, when the spec pins none — is resolved once, on the
+    login node, and every seed's command line and the manifest carry the
+    commit, so a revision that moves later changes nothing a run depends on."""
+    checkout, _, _ = cluster
+    spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": revision})
+    calls = a_hub(monkeypatch, "b" * 40)
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == asked  # resolved once, not once per seed
+    root = manifest_path.parent
+    for line in (root / "commands.txt").read_text().splitlines():
+        assert f"dataset.data_path='hf://org/name@{'b' * 40}'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["dataset"] == {
+        "revision": recorded_revision,
+        "commit": "b" * 40,
+    }
+
+
+def test_run_takes_a_commit_id_revision_as_the_commit_without_asking_the_hub(
+    cluster, tmp_path, monkeypatch
+):
+    """A revision that already is a commit id is immutable: submit takes it as
+    the resolved commit with no Hub call, so a commit-pinned spec still submits
+    offline."""
+    checkout, _, _ = cluster
+    spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": "a" * 40})
+    calls = a_hub(monkeypatch, error=OSError("offline"))  # any call would fail the run
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == []
+    root = manifest_path.parent
+    line = (root / "commands.txt").read_text().splitlines()[0]
+    assert f"dataset.data_path='hf://org/name@{'a' * 40}'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["dataset"] == {
+        "revision": "a" * 40,
+        "commit": "a" * 40,
+    }
+
+    run_dir = run_task(checkout, root / "seed100", seed=100, final={"success_rate": 0.42})
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env())
+    record = json.loads((run_dir / "record.json").read_text())
+    assert record["provenance"]["dataset"] == {"revision": "a" * 40, "commit": "a" * 40}
+
+
+def test_run_carries_local_data_without_a_hub_call(cluster, tmp_path, monkeypatch):
+    """A local data path is carried as it is: no Hub call, and its revision is
+    recorded unverified."""
+    checkout, _, _ = cluster
+    spec = write_spec(checkout)  # /data/point_maze, revision v1
+    calls = a_hub(monkeypatch, error=OSError("offline"))  # any call would fail the run
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == []
+    root = manifest_path.parent
+    for line in (root / "commands.txt").read_text().splitlines():
+        assert "dataset.data_path='/data/point_maze'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["dataset"] == {
+        "revision": "v1",
+        "commit": {"unavailable": "local data path: the revision is not verified"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("sha", "error", "fragment"),
+    [
+        ("b" * 40, OSError("offline"), "cannot resolve the dataset revision"),
+        ("a" * 64, None, "not a commit id"),
+    ],
+)
+def test_run_refuses_when_the_revision_does_not_resolve(
+    cluster, tmp_path, monkeypatch, sha, error, fragment
+):
+    """The revision is resolved before anything runs: a Hub that cannot be
+    asked, or answers with something that is not a commit id, refuses the run
+    before anything is submitted or created."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": "v1"})
+    a_hub(monkeypatch, sha=sha, error=error)
+    with pytest.raises(bench.BenchError, match=fragment):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
+    assert not (tmp_path / "bench").exists()  # and nothing was created
+
+
+# -- a task: begin and end ----------------------------------------------------------
+
+
+def a_submitted_suite(cluster, tmp_path, *, spec_changes=None):
+    """A run root as `bench run` leaves it (fake Slurm): the manifest, the spec
+    snapshot, and one run directory per seed, ready for a task."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, **(spec_changes or {}))
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    return checkout, Path(result.stdout.strip().splitlines()[-1]).parent
+
+
+def a_run(run_dir: Path, *, seed: int = 100, final: dict | None = None):
+    """The entry's artifacts in the run directory: the config hydra resolved
+    and the metrics logs it wrote."""
+    (run_dir / ".hydra").mkdir(parents=True)
+    (run_dir / ".hydra/config.yaml").write_text(f"seed: {seed}\ngoal_H: 25\n")
+    entries = [{"step": 1, "mpc/success_rate": 0.1}]
+    if final is not None:
+        entries.append({f"final_eval/{name}": value for name, value in final.items()})
+    (run_dir / "logs.json").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    return run_dir
+
+
+def run_task(
+    checkout: Path, run_dir: Path, *, seed: int = 100, final: dict | None = None, env=None
+):
+    """Drive one task's chain by hand: begin, the entry's artifacts, end."""
+    env = record_env() if env is None else env
+    run_cli("begin", "--run", str(run_dir), cwd=checkout, env=env)
+    a_run(run_dir, seed=seed, final=final)
+    run_cli("end", "--run", str(run_dir), cwd=checkout, env=env)
+    return run_dir
+
+
+def test_begin_verifies_the_pins_again_where_the_task_runs(cluster, tmp_path):
+    """The queue can outlive a pinned file: whatever changed since submit fails
+    the task before its entry starts, so nothing records against it."""
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    (checkout / "checkpoints/model.pt").write_bytes(b"retrained")
+    result = run_cli(
+        "begin", "--run", str(root / "seed100"), cwd=checkout, env=record_env(), ok=False
+    )
+    assert "fails its pin" in result.stderr and "checkpoint" in result.stderr
+    assert not (root / "seed100" / "provenance.json").exists()
+
+    (checkout / "checkpoints/model.pt").unlink()
+    result = run_cli(
+        "begin", "--run", str(root / "seed100"), cwd=checkout, env=record_env(), ok=False
+    )
+    assert "does not exist" in result.stderr
+
+
+def test_begin_stamps_the_execution_provenance(cluster, tmp_path):
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    image = "registry.example/team/base@sha256:" + "a" * 64
+    env = record_env(JEPA_IMAGE=image, SIF="/scratch/image.sif")
+    result = run_cli("begin", "--run", str(root / "seed100"), cwd=checkout, env=env)
+    assert result.stdout.strip() == str(root / "seed100" / "provenance.json")
+    provenance = json.loads((root / "seed100" / "provenance.json").read_text())
+    assert provenance["schema"] == 1
+    assert provenance["seed"] == 100
+    assert provenance["task_sha256"] == sha256_file(checkout / "tasks/task_spec.npz")
+    assert provenance["checkpoint_sha256"] == sha256_file(checkout / "checkpoints/model.pt")
+    assert provenance["uv_lock_sha256"] == sha256_file(checkout / "uv.lock")
+    assert provenance["image"] == {"ref": image, "sif": "/scratch/image.sif"}
+    assert provenance["commit"]["sha"]["unavailable"]  # the fixture checkout is no git repo
+    assert provenance["start"] > 0
+    assert "end" not in provenance  # the entry has not run yet
+
+
+def test_end_stamps_the_time_and_the_pinned_dataset(cluster, tmp_path):
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    run_dir = root / "seed100"
+    result = run_cli("end", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert bench.PROVENANCE_NAME in result.stderr  # no begin: no provenance file
+
+    run_cli("begin", "--run", str(run_dir), cwd=checkout, env=record_env())
+    started = json.loads((run_dir / "provenance.json").read_text())["start"]
+    run_cli("end", "--run", str(run_dir), cwd=checkout, env=record_env())
+    provenance = json.loads((run_dir / "provenance.json").read_text())
+    assert provenance["end"] >= started
+    assert provenance["dataset"] == {  # the spec's dataset, as the manifest pinned it
+        "revision": "v1",
+        "commit": {"unavailable": "local data path: the revision is not verified"},
+    }
+
+
+# -- recording a run ----------------------------------------------------------------
+
+
+def test_record_writes_the_full_record(cluster, tmp_path):
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    git = ["git", "-C", str(checkout)]
+    identity = ["-c", "user.email=b@bench", "-c", "user.name=bench"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, *identity, "add", "-A"], check=True)
+    subprocess.run([*git, *identity, "commit", "-q", "-m", "bench"], check=True)
+    sha = subprocess.run(
+        [*git, "rev-parse", "HEAD"], check=True, text=True, capture_output=True
+    ).stdout.strip()
+    image = "registry.example/team/base@sha256:" + "a" * 64
+    env = record_env(JEPA_IMAGE=image, SIF="/scratch/image.sif")
+    run_dir = run_task(
+        checkout,
+        root / "seed100",
+        seed=100,
+        final={"success_rate": 0.42, "mean_dist": 0.5},
+        env=env,
+    )
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=env)
+    assert result.stdout.strip() == str(run_dir / "record.json")
+
+    record = json.loads((run_dir / "record.json").read_text())
+    assert record["schema"] == 1
+    assert record["suite"] == "pointmaze"
+    assert record["seed"] == 100
+    assert record["run_dir"] == str(run_dir)
+    assert record["metrics"] == {
+        "final_eval/success_rate": 0.42,
+        "final_eval/mean_dist": 0.5,
+    }
+    assert record["config"] == {"seed": 100, "goal_H": 25}
+    provenance = record["provenance"]
+    assert provenance["task_sha256"] == sha256_file(checkout / "tasks/task_spec.npz")
+    assert provenance["checkpoint_sha256"] == sha256_file(checkout / "checkpoints/model.pt")
+    assert provenance["uv_lock_sha256"] == sha256_file(checkout / "uv.lock")
+    assert provenance["image"] == {"ref": image, "sif": "/scratch/image.sif"}
+    assert provenance["commit"] == {"sha": sha, "dirty": False, "best_effort": True}
+    assert provenance["dataset"]["revision"] == "v1"
+    assert (
+        provenance["dataset"]["commit"]["unavailable"]
+        == "local data path: the revision is not verified"
+    )
+    assert provenance["eval_seed"] == 100
+    assert 0 <= provenance["wall_time_s"] < 60
+    assert not [p for p in run_dir.iterdir() if p.name.startswith("record.json.")]  # no temp left
+
+
+def test_record_marks_undeterminable_fields_unavailable(cluster, tmp_path):
+    checkout, root = a_submitted_suite(
+        cluster,
+        tmp_path,
+        spec_changes={"dataset": {"data_path": "/data/point_maze", "revision": None}},
+    )
+    (checkout / "uv.lock").unlink()
+    env = record_env()  # no SIF, no JEPA_IMAGE, and the checkout is no git repo
+    run_dir = run_task(checkout, root / "seed100", seed=100, final={"success_rate": 0.42}, env=env)
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=env)
+    provenance = json.loads((run_dir / "record.json").read_text())["provenance"]
+    assert provenance["uv_lock_sha256"]["unavailable"] == f"no {checkout / 'uv.lock'}"
+    assert provenance["image"]["ref"]["unavailable"]
+    assert provenance["image"]["sif"]["unavailable"] == "SIF is not set"
+    assert provenance["commit"]["sha"]["unavailable"]
+    assert provenance["commit"]["dirty"]["unavailable"]
+    assert provenance["commit"]["best_effort"] is True  # the marker stays either way
+    assert provenance["dataset"]["revision"]["unavailable"] == "not pinned in the spec"
+    assert provenance["dataset"]["commit"]["unavailable"]
+
+
+def test_record_refuses_a_run_without_final_metrics(cluster, tmp_path):
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    run_dir = run_task(checkout, root / "seed100", final=None)
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert "no final_eval" in result.stderr
+    assert not (run_dir / "record.json").exists()
+
+    (run_dir / "logs.json").write_text("not json\n")
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert "malformed line" in result.stderr
+
+    (run_dir / "logs.json").unlink()
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert "did not run" in result.stderr
+
+
+def test_record_refuses_a_run_directory_whose_seed_differs(cluster, tmp_path):
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    run_dir = run_task(checkout, root / "seed100", seed=101, final={"success_rate": 0.42})
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert "ran with seed 101, not 100" in result.stderr
+    assert not (run_dir / "record.json").exists()
+
+
+def test_record_refuses_a_seed_it_cannot_verify(cluster, tmp_path):
+    """The seed a record claims is the one the resolved config says it ran
+    with — a string, a missing seed or an unreadable config will not do."""
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    run_dir = run_task(checkout, root / "seed100", final={"success_rate": 0.42})
+    for config in ("seed: '100'\n", "goal_H: 25\n"):
+        (run_dir / ".hydra/config.yaml").write_text(config)
+        result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+        assert "no integer seed" in result.stderr
+        assert not (run_dir / "record.json").exists()
+    (run_dir / ".hydra/config.yaml").write_text("seed: [broken\n")
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert "no resolved config" in result.stderr
+
+
+def test_record_refuses_a_run_that_did_not_run_through_bench(cluster, tmp_path):
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    run_dir = root / "seed100"
+    a_run(run_dir, seed=100, final={"success_rate": 0.42})
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert bench.PROVENANCE_NAME in result.stderr  # no provenance: no begin
+
+    run_cli("begin", "--run", str(run_dir), cwd=checkout, env=record_env())  # but no end
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert "no start and end time" in result.stderr
+
+    result = run_cli("record", "--run", str(tmp_path), cwd=checkout, env=record_env(), ok=False)
+    assert "not a bench run directory" in result.stderr
+
+
+def test_record_reads_the_snapshot_not_the_submitted_spec(cluster, tmp_path):
+    """Editing or deleting the spec after submitting cannot change what a run
+    is judged against: record reads the run root's digest-checked copy."""
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    spec = checkout / "spec.yaml"
+    run_dir = run_task(checkout, root / "seed100", final={"success_rate": 0.42})
+    spec.write_text("suite: tampered\n")  # the original is mutable; the snapshot is not
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env())
+    assert json.loads((run_dir / "record.json").read_text())["suite"] == "pointmaze"
+
+    spec.unlink()
+    again = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env()).stdout
+    assert again.strip() == str(run_dir / "record.json")
+
+
+def test_record_refuses_an_edited_spec_snapshot(cluster, tmp_path):
+    checkout, root = a_submitted_suite(cluster, tmp_path)
+    run_dir = run_task(checkout, root / "seed100", final={"success_rate": 0.42})
+    (root / "spec.yaml").write_text("suite: tampered\n")  # between end and record
+    result = run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env(), ok=False)
+    assert "fails its pin" in result.stderr
+    assert not (run_dir / "record.json").exists()
+
+
+def test_record_names_the_commit_resolved_at_submit(cluster, tmp_path, monkeypatch):
+    """What a record names is fixed at submit: end and record read the manifest,
+    so a tag that moves while the run evaluates — in the shared Hub cache
+    another job's download left, or on the Hub itself — cannot change it."""
+    checkout, _, _ = cluster
+    spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": "v1"})
+    a_hub(monkeypatch, "b" * 40)  # what the tag named at submit
+    root = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench").parent
+    # the tag moves after submit: in the shared cache's ref, and on the Hub
+    refs = tmp_path / "moved" / "hub" / "datasets--org--name" / "refs"
+    refs.mkdir(parents=True)
+    refs.joinpath("v1").write_text("c" * 40 + "\n")
+    a_hub(monkeypatch, "c" * 40)
+    task_env = record_env(HF_HOME=str(tmp_path / "moved"))
+    run_dir = run_task(
+        checkout, root / "seed100", seed=100, final={"success_rate": 0.42}, env=task_env
+    )
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=task_env)
+    record = json.loads((run_dir / "record.json").read_text())
+    assert record["provenance"]["dataset"] == {"revision": "v1", "commit": "b" * 40}
+
+    # and re-recording reproduces it, whatever the tag says now
+    before = (run_dir / "record.json").read_text()
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=task_env)
+    assert (run_dir / "record.json").read_text() == before
+
+
+# -- the table ----------------------------------------------------------------------
+
+
+def write_manifest(root: Path, seeds: list[int], *, runs: list[dict] | None = None) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "schema": bench.SCHEMA,
+        "suite": "pointmaze",
+        "spec": {"config": "plan_cem"},
+        "expected_seeds": seeds,
+        "runs": runs
+        if runs is not None
+        else [{"seed": s, "dir": str(root / f"seed{s}")} for s in seeds],
+    }
+    path = root / "manifest.json"
+    path.write_text(json.dumps(manifest) + "\n")
+    return path
+
+
+def write_record(
+    run_dir: Path, metrics: dict, *, seed: int = 100, suite: str = "pointmaze", schema=bench.SCHEMA
+) -> Path:
+    run_dir.mkdir(parents=True, exist_ok=True)
+    path = run_dir / "record.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schema": schema,
+                "suite": suite,
+                "seed": seed,
+                "metrics": {f"final_eval/{name}": value for name, value in metrics.items()},
+            }
+        )
+        + "\n"
+    )
+    return path
+
+
+def test_table_means_and_sample_sd(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100, 101, 102])
+    for seed, value in zip((100, 101, 102), (0.4, 0.5, 0.6), strict=True):
+        write_record(root / f"seed{seed}", {"success_rate": value}, seed=seed)
+    row = bench.build_table(manifest)
+    assert row["suite"] == "pointmaze"
+    assert row["config"] == "plan_cem"
+    assert row["seeds"] == {
+        "expected": [100, 101, 102],
+        "recorded": [100, 101, 102],
+        "missing": [],
+        "duplicate": [],
+    }
+    assert row["non_finite"] == {"final_eval/success_rate": []}
+    entry = row["metrics"]["final_eval/success_rate"]
+    assert entry["mean"] == pytest.approx(0.5)
+    assert entry["sd"] == pytest.approx(0.1)  # the sample SD, not the population one
+    assert entry["n"] == 3
+    assert entry["values"] == [
+        {"seed": 100, "value": 0.4},
+        {"seed": 101, "value": 0.5},
+        {"seed": 102, "value": 0.6},
+    ]
+
+
+def test_a_single_seed_has_no_sample_sd(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    entry = bench.build_table(manifest)["metrics"]["final_eval/success_rate"]
+    assert entry == {
+        "mean": 0.4,
+        "sd": None,
+        "n": 1,
+        "values": [{"seed": 100, "value": 0.4}],
+        "delta": None,
+        "regression": None,
+    }
+
+
+def test_table_reports_missing_duplicate_and_non_finite_runs_without_averaging(tmp_path):
+    root = tmp_path / "root"
+    runs = [
+        {"seed": 100, "dir": str(root / "seed100")},
+        {"seed": 101, "dir": str(root / "seed101")},  # no record: missing
+        {"seed": 102, "dir": str(root / "seed102")},
+        {"seed": 103, "dir": str(root / "seed103")},
+        {"seed": 103, "dir": str(root / "seed103-alt")},  # listed twice: duplicate
+        {"seed": 104, "dir": str(root / "seed104")},
+    ]
+    manifest = write_manifest(root, [100, 101, 102, 103, 104], runs=runs)
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    write_record(root / "seed102", {"success_rate": float("nan")}, seed=102)  # non-finite
+    write_record(root / "seed103", {"success_rate": 0.99}, seed=103)  # a duplicate: never averaged
+    write_record(root / "seed103-alt", {"success_rate": 0.99}, seed=103)
+    write_record(root / "seed104", {"success_rate": 0.6}, seed=104)
+    row = bench.build_table(manifest)
+    # 102 recorded a run, just not a finite value for this metric
+    assert row["seeds"]["recorded"] == [100, 102, 104]
+    assert row["seeds"]["missing"] == [101]
+    assert row["seeds"]["duplicate"] == [103]
+    assert row["non_finite"] == {"final_eval/success_rate": [102]}
+    entry = row["metrics"]["final_eval/success_rate"]
+    assert entry["mean"] == pytest.approx(0.5) and entry["n"] == 2
+
+
+def test_table_skips_a_record_that_lacks_a_metric(tmp_path):
+    """A record without a metric contributes to neither its mean nor its
+    non-finite list; its seed is reported as that metric's gap."""
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100, 101])
+    write_record(root / "seed100", {"success_rate": 0.4, "mean_dist": 0.5}, seed=100)
+    write_record(root / "seed101", {"success_rate": 0.6}, seed=101)  # no mean_dist
+    row = bench.build_table(manifest)
+    assert row["metrics"]["final_eval/success_rate"]["n"] == 2
+    assert row["metrics"]["final_eval/mean_dist"] == {
+        "mean": 0.5,
+        "sd": None,
+        "n": 1,
+        "values": [{"seed": 100, "value": 0.5}],
+        "delta": None,
+        "regression": None,
+    }
+    assert row["non_finite"]["final_eval/mean_dist"] == []
+    assert row["metric_gaps"] == {
+        "final_eval/success_rate": [],
+        "final_eval/mean_dist": [101],
+    }
+    md = run_cli("table", str(manifest), cwd=tmp_path).stdout
+    assert "- metric gaps (not averaged): final_eval/mean_dist: seeds 101" in md
+    assert "final_eval/mean_dist:101" in bench.render_csv(row).splitlines()[1]
+
+
+def test_table_counts_an_expected_seed_the_manifest_does_not_run_as_missing(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100, 101], runs=[{"seed": 100, "dir": str(root / "seed100")}])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    row = bench.build_table(manifest)
+    assert row["seeds"] == {
+        "expected": [100, 101],
+        "recorded": [100],
+        "missing": [101],  # not dropped from the denominator
+        "duplicate": [],
+    }
+
+
+def test_table_refuses_a_record_that_is_not_its_run(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    run = root / "seed100"
+    write_record(run, {"success_rate": 0.4}, seed=100, suite="other")
+    with pytest.raises(bench.BenchError, match="suite"):
+        bench.build_table(manifest)
+    write_record(run, {"success_rate": 0.4}, seed=101)
+    with pytest.raises(bench.BenchError, match="records seed"):
+        bench.build_table(manifest)
+    write_record(run, {"success_rate": 0.4}, seed=100, schema=2)
+    with pytest.raises(bench.BenchError, match="record schema"):
+        bench.build_table(manifest)
+    (run / "record.json").write_text("not json\n")
+    with pytest.raises(bench.BenchError, match="cannot read"):
+        bench.build_table(manifest)
+
+
+def test_table_refuses_one_record_counted_for_two_seeds(tmp_path):
+    root = tmp_path / "root"
+    shared = root / "shared"
+    manifest = write_manifest(
+        root,
+        [100, 101],
+        runs=[{"seed": 100, "dir": str(shared)}, {"seed": 101, "dir": str(shared)}],
+    )
+    write_record(shared, {"success_rate": 0.4}, seed=100)
+    with pytest.raises(bench.BenchError, match="two runs"):
+        bench.build_table(manifest)
+
+
+def test_table_refuses_a_run_the_manifest_does_not_expect(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100], runs=[{"seed": 101, "dir": str(root / "seed101")}])
+    with pytest.raises(bench.BenchError, match="expected seeds"):
+        bench.build_table(manifest)
+
+
+def test_table_refuses_a_malformed_manifest(tmp_path):
+    path = tmp_path / "manifest.json"
+    path.write_text("{\n")
+    with pytest.raises(bench.BenchError, match="cannot read"):
+        bench.build_table(path)
+    path.write_text(json.dumps({"runs": []}) + "\n")
+    with pytest.raises(bench.BenchError, match="manifest schema"):
+        bench.build_table(path)
+
+
+def test_table_baseline_deltas_and_regressions(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100, 101])
+    write_record(root / "seed100", {"success_rate": 0.4, "mean_dist": 0.9}, seed=100)
+    write_record(root / "seed101", {"success_rate": 0.6, "mean_dist": 1.1}, seed=101)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "metrics": {
+                    "final_eval/success_rate": {"mean": 0.7},
+                    "final_eval/mean_dist": {"mean": 0.85},
+                },
+                "thresholds": {
+                    "final_eval/success_rate": {"threshold": 0.05, "higher_is_better": True},
+                    "final_eval/mean_dist": {"threshold": 0.2, "higher_is_better": False},
+                },
+            }
+        )
+        + "\n"
+    )
+    row = bench.build_table(manifest, baseline)
+    success = row["metrics"]["final_eval/success_rate"]
+    assert success["mean"] == pytest.approx(0.5)
+    assert success["delta"] == pytest.approx(-0.2)
+    assert success["regression"] is True  # 0.2 below the baseline, past 0.05
+    dist = row["metrics"]["final_eval/mean_dist"]
+    assert dist["mean"] == pytest.approx(1.0)
+    assert dist["delta"] == pytest.approx(0.15)
+    assert dist["regression"] is False  # 0.15 above the baseline, inside 0.2
+    assert row["thresholds"] == json.loads(baseline.read_text())["thresholds"]
+
+
+def test_table_without_a_threshold_has_no_regression_verdict(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"metrics": {"final_eval/success_rate": {"mean": 0.9}}}) + "\n")
+    row = bench.build_table(manifest, baseline)
+    entry = row["metrics"]["final_eval/success_rate"]
+    assert entry["delta"] == pytest.approx(-0.5)
+    assert entry["regression"] is None  # the baseline set no threshold
+
+
+def test_a_zero_threshold_is_a_threshold(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "metrics": {"final_eval/success_rate": {"mean": 0.5}},
+                "thresholds": {
+                    "final_eval/success_rate": {"threshold": 0, "higher_is_better": True}
+                },
+            }
+        )
+        + "\n"
+    )
+    entry = bench.build_table(manifest, baseline)["metrics"]["final_eval/success_rate"]
+    assert entry["delta"] == pytest.approx(-0.1)
+    assert entry["regression"] is True  # any drop at all is past a zero threshold
+
+
+@pytest.mark.parametrize("mean", [float("nan"), float("inf"), True, "0.4", [0.4]])
+def test_table_refuses_a_baseline_mean_that_is_not_a_finite_number(tmp_path, mean):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"metrics": {"final_eval/success_rate": {"mean": mean}}}) + "\n")
+    with pytest.raises(bench.BenchError, match="finite mean"):
+        bench.build_table(manifest, baseline)
+
+
+@pytest.mark.parametrize(
+    "threshold",
+    [
+        {"higher_is_better": True},
+        {"threshold": 0.1, "higher_is_better": "yes"},
+        {"threshold": "0.1", "higher_is_better": True},
+        {"threshold": True, "higher_is_better": True},
+        {"threshold": -0.1, "higher_is_better": True},
+        {"threshold": float("nan"), "higher_is_better": True},
+        {"threshold": float("inf"), "higher_is_better": True},
+        {},
+    ],
+)
+def test_table_refuses_a_malformed_baseline_threshold(tmp_path, threshold):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "metrics": {"final_eval/success_rate": {"mean": 0.9}},
+                "thresholds": {"final_eval/success_rate": threshold},
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(bench.BenchError, match="threshold"):
+        bench.build_table(manifest, baseline)
+
+
+def test_a_threshold_is_validated_without_a_delta(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "metrics": {"final_eval/success_rate": {"mean": 0.9}},
+                # a threshold for a metric no run emits and no baseline means
+                "thresholds": {"final_eval/gone": {"threshold": -1, "higher_is_better": True}},
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(bench.BenchError, match="threshold"):
+        bench.build_table(manifest, baseline)
+
+
+def test_table_keeps_a_metric_the_runs_dropped_visible(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "metrics": {
+                    "final_eval/success_rate": {"mean": 0.5},
+                    "final_eval/mean_dist": {"mean": 0.9},
+                },
+                "thresholds": {
+                    "final_eval/success_rate": {"threshold": 0.05, "higher_is_better": True},
+                    "final_eval/mean_dist": {"threshold": 0.2, "higher_is_better": False},
+                },
+            }
+        )
+        + "\n"
+    )
+    row = bench.build_table(manifest, baseline)
+    # no run emits it: an empty column, not a silently dropped metric
+    assert row["metrics"]["final_eval/mean_dist"] == {
+        "mean": None,
+        "sd": None,
+        "n": 0,
+        "values": [],
+        "delta": None,
+        "regression": None,
+    }
+    assert row["metric_gaps"]["final_eval/mean_dist"] == [100]
+    md = run_cli("table", str(manifest), "--baseline", str(baseline), cwd=tmp_path).stdout
+    assert "— |  |" in md
+    assert "final_eval/mean_dist: seed 100" in md or "final_eval/mean_dist: seeds 100" in md
+
+
+def test_table_refuses_something_that_is_not_a_baseline(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(json.dumps({"metrics": 4}) + "\n")
+    with pytest.raises(bench.BenchError, match="not a baseline"):
+        bench.build_table(manifest, baseline)
+    baseline.write_text("{\n")
+    with pytest.raises(bench.BenchError, match="cannot read"):
+        bench.build_table(manifest, baseline)
+    baseline.write_text(json.dumps({"metrics": 4}) + "\n")
+    with pytest.raises(bench.BenchError, match="not a bench manifest"):
+        bench.build_table(baseline)
+
+
+def test_table_formats_md_csv_and_json(tmp_path):
+    root = tmp_path / "root"
+    runs = [
+        {"seed": 100, "dir": str(root / "seed100")},
+        {"seed": 101, "dir": str(root / "seed101")},  # missing
+    ]
+    manifest = write_manifest(root, [100, 101], runs=runs)
+    write_record(root / "seed100", {"success_rate": 0.42}, seed=100)
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(
+        json.dumps(
+            {
+                "metrics": {"final_eval/success_rate": {"mean": 0.5}},
+                "thresholds": {
+                    "final_eval/success_rate": {"threshold": 0.05, "higher_is_better": True}
+                },
+            }
+        )
+        + "\n"
+    )
+
+    md = run_cli("table", str(manifest), "--baseline", str(baseline), cwd=tmp_path).stdout
+    assert md.splitlines()[:3] == [
+        "| suite | config | final_eval/success_rate | Δ final_eval/success_rate |",
+        "| --- | --- | --- | --- |",
+        "| pointmaze | plan_cem | 0.420 (n=1) | -0.080 (regression) |",
+    ]
+    assert "- missing (no record): 101" in md
+    assert "- recorded 1 of 2 seeds: 100" in md
+
+    csv_table = run_cli(
+        "table", str(manifest), "--baseline", str(baseline), "--format", "csv", cwd=tmp_path
+    ).stdout
+    assert csv_table.splitlines() == [
+        "suite,config,seeds_expected,seeds_recorded,seeds_missing,seeds_duplicate,non_finite,"
+        "metric_gaps,final_eval/success_rate mean,final_eval/success_rate sd,"
+        "final_eval/success_rate n,final_eval/success_rate delta,"
+        "final_eval/success_rate regression",
+        "pointmaze,plan_cem,100 101,100,101,,,,0.42,,1,-0.08,true",
+    ]
+
+    as_json = run_cli(
+        "table", str(manifest), "--baseline", str(baseline), "--format", "json", cwd=tmp_path
+    ).stdout
+    row = json.loads(as_json)
+    assert row["metrics"]["final_eval/success_rate"]["delta"] == pytest.approx(-0.08)
+    assert row["thresholds"]["final_eval/success_rate"]["higher_is_better"] is True
+    # a table's own output is a baseline: comparing against itself gives no delta
+    same = tmp_path / "same.json"
+    same.write_text(as_json)
+    row = bench.build_table(manifest, same)
+    assert row["metrics"]["final_eval/success_rate"]["delta"] == pytest.approx(0.0)
+    assert row["metrics"]["final_eval/success_rate"]["regression"] is False
+
+
+def test_table_marks_non_finite_cells(tmp_path):
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100, 101])
+    write_record(root / "seed100", {"success_rate": float("nan")}, seed=100)
+    write_record(root / "seed101", {"success_rate": float("inf")}, seed=101)
+    md = run_cli("table", str(manifest), cwd=tmp_path).stdout
+    assert "| pointmaze | plan_cem | — |  |" in md  # empty cell: no baseline
+    assert "- non-finite (not averaged): final_eval/success_rate: seeds 100, 101" in md
+
+
+# -- end to end: one submitted task line --------------------------------------------
+
+
+def test_a_generated_task_line_runs_end_to_end(cluster, tmp_path):
+    """A task line, run the way run_array.sbatch runs it (bash -c, from the
+    checkout): the shell and hydra quoting survive a comma in every generated
+    path, the array index selects its seed, a failed entry records nothing,
+    and re-recording reproduces the same record."""
+    checkout, env, _ = cluster
+    task = checkout / "tasks/task,file.npz"  # a comma: one literal hydra value
+    ckpt = checkout / "checkpoints/model,latest.pt"
+    for path, content in ((task, b"tasks"), (ckpt, b"weights")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    spec = write_spec(
+        checkout,
+        overrides=["n_evals=7"],
+        dataset={"data_path": "/data/point_maze", "revision": None},
+        tasks={"file": "tasks/task,file.npz", "sha256": sha256_file(task)},
+        checkpoint={"path": "checkpoints/model,latest.pt", "sha256": sha256_file(ckpt)},
+        eval_seeds=[100, 101, 102],
+    )
+    a_tiny_entry(checkout)  # the entry, not the stub
+    image = "registry.example/team/base@sha256:" + "a" * 64
+    task_env = record_env(JEPA_IMAGE=image, SIF="/scratch/image.sif")
+    bench_dir = tmp_path / "bench,dir"
+    result = run_cli("run", str(spec), "--bench-dir", str(bench_dir), cwd=checkout, env=env)
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    commands = (root / "commands.txt").read_text().splitlines()
+    assert len(commands) == 3
+
+    # array task 1: the line run_array.sbatch selects for SLURM_ARRAY_TASK_ID=1
+    done = subprocess.run(
+        ["bash", "-c", commands[1]], cwd=checkout, env=task_env, text=True, capture_output=True
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    run_dir = root / "seed101"
+    record = json.loads((run_dir / "record.json").read_text())
+    assert record["suite"] == "pointmaze"
+    assert record["seed"] == 101
+    assert record["metrics"] == {"final_eval/success_rate": 0.01, "final_eval/mean_dist": 1.5}
+    assert record["config"]["seed"] == 101
+    assert record["config"]["n_evals"] == 7  # the spec's override reached the entry
+    assert record["config"]["task_spec_path"] == str(task)  # the comma survived hydra
+    assert record["config"]["ckpt_path"] == str(ckpt)
+    provenance = record["provenance"]
+    assert provenance["task_sha256"] == sha256_file(task)
+    assert provenance["checkpoint_sha256"] == sha256_file(ckpt)
+    assert provenance["image"] == {"ref": image, "sif": "/scratch/image.sif"}
+    assert provenance["eval_seed"] == 101
+    assert provenance["wall_time_s"] >= 0
+
+    # a failed entry records nothing: task 2's entry exits 3
+    failed = subprocess.run(
+        ["bash", "-c", commands[2]], cwd=checkout, env=task_env, text=True, capture_output=True
+    )
+    assert failed.returncode == 3
+    assert not (root / "seed102" / "record.json").exists()
+    stamped = json.loads((root / "seed102" / "provenance.json").read_text())
+    assert "end" not in stamped  # the chain stopped at the entry
+
+    # re-running record reproduces the same record, wall time included
+    before = (run_dir / "record.json").read_text()
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=task_env)
+    assert (run_dir / "record.json").read_text() == before
+
+    md = run_cli("table", str(root / "manifest.json"), cwd=checkout, env=task_env).stdout
+    assert "- recorded 1 of 3 seeds: 101" in md
+    assert "- missing (no record): 100, 102" in md

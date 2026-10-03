@@ -18,7 +18,7 @@ export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa
 ```
 
 On SLURM, `source env.sh` (includes the mujoco variables) and wrap any command
-below with `scripts/torch/container_run.sbatch` ([docs/cluster.md](../../docs/cluster.md)).
+below with `scripts/slurm/submit --` ([docs/cluster.md](../../docs/cluster.md)).
 
 ## Training
 

@@ -27,6 +27,7 @@ class CEMPlanner(BasePlanner):
         action_spec,
         wandb_run=None,
         precision="fp32",
+        compile=False,
     ):
         super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
         self.horizon_fs_actions = horizon_fs_actions
@@ -34,7 +35,10 @@ class CEMPlanner(BasePlanner):
         self.num_samples = num_samples
         self.var_scale = var_scale
         self.opt_steps = opt_steps
+        # precision first: bf16-full casts the model in place, and compile should trace
+        # the model as it will run
         self._init_acceleration(precision=precision)
+        self._init_compile(compile=compile)
 
     def init_mu_sigma(self, n_evals, warm_start=None):
         """warm_start: (B, T, action_dim); truncated to horizon_fs_actions when
@@ -100,7 +104,9 @@ class CEMPlanner(BasePlanner):
                 action[0] = mu[traj]  # optional: make the first one mu itself
                 with torch.no_grad(), self._amp():
                     i_z_obses = self.wm.encoder.split(
-                        self.wm.rollout_from_z(z=cur_z_obs_0, act=self._cast_in(action))
+                        self.wm.rollout_from_z(
+                            z=cur_z_obs_0, act=self._cast_in(action), predictor=self.predictor
+                        )
                     )
 
                 # Objective arithmetic in fp32, and OUTSIDE the autocast region

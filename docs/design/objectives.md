@@ -34,6 +34,7 @@ class LossContext:
     z_split / z_pred_split / z_tgt_split                # cached_property, computed on first use
 
 class Loss(nn.Module, ABC):
+    params: ClassVar[tuple[str, ...]] = ()  # the term's own hyperparameters, declared by name
     head: str | None = None                 # the head this term scores; None = scores the latent directly
     source: LatentSource = LatentSource.Z   # the latent scored: z | z_pred
     modality: Modality | None = None        # the observation stream scored; None = the fused latent
@@ -56,6 +57,14 @@ A term scores a **source** latent, possibly through a **head**, against a
 a term never introduces another word for the same thing. Its constructor
 exposes only the fields it can honor, and a field with a single legal value
 is set in the class body, not offered as a knob.
+
+A term may also have hyperparameters of its own — knobs of its math, not of
+the shared concepts (`sigreg`'s slice count, say). It takes them as plain
+keyword arguments with its reference defaults and declares their names in
+`params` on `Loss`; every declared name must be a real constructor argument,
+and none may rename a concept a shared field already covers. The contract
+tests hold each declaration to a reviewed allowlist, `TERM_PARAMS`, so a
+renamed shared concept cannot self-authorize.
 
 The gradient knob is named after the side it cuts:
 
@@ -82,6 +91,7 @@ construction, like a term that names a missing head.
 | `recon_mse`, `pred_recon_mse` | `decoder` | `z` / `z_pred` | `visual` | none: pixels | true / false | `head`, `source`, `modality`, `detach` |
 | `var`, `covar` | none | `z` | fused | none | false | nothing |
 | `curv` | `agg` or none | `z` | `visual` | none | false | `head` |
+| `sigreg` | none | `z` | fused | none | false | its five `params` |
 
 What each term trains under the shipped defaults (`model/objective=jepa`):
 
@@ -92,6 +102,7 @@ What each term trains under the shipped defaults (`model/objective=jepa`):
 | `pred_recon_mse`, weight 0 | `decoder(z_pred)` vs the predicted frames | nothing; logged |
 | `var`, `covar` | `z` | encoder |
 | `curv` | `heads[agg](z)` or `z[visual]` per token | encoder, plus the `agg` head |
+| `sigreg` | `z` against the isotropic Gaussian | encoder |
 
 `detach` on a term and `trainable` on a head are separate: `trainable` says
 whether the head's own parameters train, `detach` whether the loss through
@@ -99,9 +110,12 @@ the head also reaches the encoder. The default reconstruction trains the
 decoder on detached latents; a frozen head with an attached term trains the
 representation through it.
 
-Two tests pin the contract (`tests/models/test_objective_terms.py`): every
-`Loss` subclass in the package takes only `weight` plus declared fields, and
-each field holds the declared type on every shipped term.
+Tests pin the contract (`tests/models/test_objective_terms.py`): every `Loss`
+subclass in the package takes only `weight`, the declared fields, and its own
+`params` as named arguments (a `**kwargs` catch-all is refused); every
+declared name is a real constructor argument that shadows no shared field;
+the declarations equal the reviewed `TERM_PARAMS` allowlist; and each field
+holds the declared type on every shipped term.
 
 ## The terms
 
@@ -126,6 +140,14 @@ each field holds the declared type on every shipped term.
   per visual token; with a pooling head, on the pooled global feature (the
   paper's `aggcos`). The head name must match a registered head, checked at
   construction.
+- `SigReg(num_slices=256, num_points=17, t_max=3.0, slice_seed=0, width_scaled=False)`
+  (`objectives/sigreg.py`) — LeJEPA's sketched isotropic-Gaussian regularizer:
+  the Epps--Pulley statistic of the latents' projections onto random unit
+  directions, which enforces zero mean and unit variance along every slice,
+  so it needs no separate mean or variance term. Directions redraw on every
+  training forward from a checkpointed step counter; under a process group
+  the statistic reduces across ranks before squaring, so every rank scores
+  the whole batch.
 
 ## Configs
 
@@ -198,7 +220,9 @@ need a group too, and the trainer's coverage check says so at startup.
 2. Use the declared fields for the concepts they name. Set fixed sides in the
    class body (`source = LatentSource.Z_PRED`) and expose the live ones as
    keyword-only constructor arguments. A new concept gets a new field on
-   `Loss`, with its one-line meaning, not a private name on one term.
+   `Loss`, with its one-line meaning, not a private name on one term;
+   hyperparameters of the term's own math become keyword arguments declared
+   in `params`.
 3. Set `self.head` when the term reads a head, so construction can check it
    and the trainer can schedule it.
 4. Export it from `models/objectives/__init__.py`, add a `model/loss/<name>.yaml`

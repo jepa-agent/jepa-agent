@@ -30,6 +30,7 @@ class GDPlanner(BasePlanner):
         scheduler_eta_min=0.0,
         adamw_weight_decay=0.01,
         precision="fp32",
+        compile=False,
     ):
         super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
         self.horizon_fs_actions = horizon_fs_actions
@@ -41,7 +42,10 @@ class GDPlanner(BasePlanner):
         self.use_cosine_scheduler = use_cosine_scheduler
         self.scheduler_eta_min = scheduler_eta_min
         self.adamw_weight_decay = adamw_weight_decay
+        # precision first: bf16-full casts the model in place, and compile should trace
+        # the model as it will run
         self._init_acceleration(precision=precision)
+        self._init_compile(compile=compile)
 
     def init_actions(self, n_evals, warm_start=None):
         """Initialize, extend, or truncate actions to (b, horizon_fs_actions,
@@ -120,7 +124,9 @@ class GDPlanner(BasePlanner):
                 # memory saving -- casting the leaf itself would put the optimiser
                 # in bf16 for no gain.
                 i_z_obses = self.wm.encoder.split(
-                    self.wm.rollout_from_z(z=z_obs_0, act=self._cast_in(actions))
+                    self.wm.rollout_from_z(
+                        z=z_obs_0, act=self._cast_in(actions), predictor=self.predictor
+                    )
                 )
             # Objective arithmetic in fp32. The latents are already bf16-rounded, so
             # this cannot undo their error or keep the descent direction unchanged;

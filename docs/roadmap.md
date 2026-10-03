@@ -131,12 +131,23 @@ unported.]
       [trainer/accelerate/per-module optimizers done; submitit
       eval-jobs-during-training still open — in practice superseded by
       dependency-gated SLURM eval arrays (`--dependency=afterok` +
-      `container_run_array.sbatch`)]
-- [x] Committed launchers under `scripts/torch/` for the lab SLURM accounts and
-      the workstation
-      [`container_run.sbatch`, the array variant, `env.example.sh` /
-      `job.example.sbatch` templates; contract in
-      [docs/cluster.md](cluster.md)]
+      `run_array.sbatch`)]
+- [x] `scripts/slurm/submit`: one command for Slurm + Apptainer jobs and sweeps;
+      it pulls the pinned image and syncs the venv in a CPU prep job when stale
+      [docs/cluster.md](cluster.md)
+- [x] `bin/ja`: one entry point for the launcher, Hub data, benchmarks and
+      setup checks (`ja submit`, `ja data`, `ja bench`, `ja doctor`); it finds
+      the checkout from its own path, so a PATH symlink works
+- [x] `ja bench` (#76): reproducible planning benchmarks — a suite spec pins
+      the entry, config, dataset, tasks and checkpoint (digest-verified at
+      submit and again when each task starts), one submitted array per run (a
+      task per eval seed), a versioned record with the execution provenance its
+      task stamped, and a strict table (mean ± sample SD over seeds; missing,
+      duplicate and non-finite runs and each metric's gaps — the seeds whose
+      record lacks the metric — listed, never averaged; baselines give deltas
+      and regression flags)
+      [the second suite's pins, clean snapshots for runs and weekly scheduling
+      are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
       (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")

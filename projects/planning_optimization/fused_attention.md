@@ -1,12 +1,12 @@
 # Fused attention
 
-**Change**: the world-model predictor's attention runs as one fused PyTorch kernel
-instead of four hand-written steps (score, mask, normalise, weight). Same maths,
-different execution.
+**Change**: the world-model predictor's attention runs as PyTorch's fused scaled
+dot-product attention (SDPA) instead of four hand-written steps (score, mask,
+normalise, weight). Same maths, different execution.
 
 **Result**: about a third less time and roughly half to two-thirds less memory, in
-every cell, with pooled success unchanged. The largest win of the four changes
-measured.
+every cell. Pooled success is unchanged in three of four cells; closed loop with GD
+moves 0.567 to 0.553.
 
 ## Results
 
@@ -37,17 +37,37 @@ mean success rate with the three individual seeds as dots. Patch encoder, `main`
 fused attention. The success panel is descriptive; three seeds do not
 support reading a few points as a result.*
 
+### How much work each cell actually does
+
+What the unchanged baseline costs, and what this timing metric does and does not
+support, are in [measurement_protocol.md](measurement_protocol.md) -- including
+why a replan is not a fixed cost and when GD per-unit figures compare cleanly. The
+table below gives this change's workload against that baseline.
+
+| Cell | episode-replans, `main` → this | total planning, `main` → this |
+| --- | --- | --- |
+| closed loop, CEM | 386 → 386 | 149.9 → 102.4 min |
+| closed loop, GD | 492 → 489 | 23.6 → 15.6 min |
+| open loop, CEM | 50 → 50 | 19.4 → 13.3 min |
+| open loop, GD | 50 → 50 | 2.4 → 1.6 min |
+
+- **closed loop + GD is not workload-matched**: this change moves the per-seed
+  outcomes there (0.78/0.70/0.72 → 0.80/0.68/0.72) despite the unchanged three-seed
+  mean, so the arms plan different numbers of episode-replans. Read that row's total
+  as cost, not as a speed comparison. The other three cells match exactly
+
 ## The same change on the pooled encoder
 
-Second model, 1 token per frame against 196. Protocol, floor, caveats and the
-definition of "baseline" in this section -- which is the unchanged pooled arm,
-not `main` -- and how to re-run: `measurement_protocol.md`. This row compares the
-baseline against fused attention at commit `6edafa73`, the same commit for both, with
-no flag: the change is in the code on the arm branch. 3 seeds, A100, cold-inclusive.
+This section uses a second model, which encodes each frame as 1 token instead of 196.
+Protocol, floor, caveats and the definition of "baseline" in this section -- which is
+the unchanged pooled arm, not `main` -- and how to re-run:
+[measurement_protocol.md](measurement_protocol.md). This row compares the baseline
+against fused attention, both at the same commit, with no flag. Each cell is 3 seeds
+on an A100, and the timings include the first, cold call.
 
 ![fused attention against baseline](assets/pooled_sdpa.png)
 
-*The table above, plotted: seconds per episode planned on a log scale, peak memory,
+*The table below, plotted: seconds per episode planned on a log scale, peak memory,
 and mean success rate, baseline against fused attention, for all four cells. Dots on the
 success panel are the three individual seeds: that panel is descriptive, and the
 design does not support reading a few points of difference as a result. 3 seeds, A100.*
@@ -72,7 +92,7 @@ Success unchanged except closed loop + GD, 0.567 → 0.553.
 
 ### Corroboration from the instrumented pass
 
-A separate untimed run on an instrumented branch measured the per-round cost. It is
+A separate untimed, instrumented run measured the per-round cost. It is
 single-seed and uncontrolled, so it corroborates the table above and cannot revise it.
 These values are descriptive: do not use them to compare changes or to revise the
 controlled timing result.
@@ -87,9 +107,8 @@ controlled timing result.
 ## Which kernel runs
 
 - **measured, not inferred**: torch 2.13 exposes no way to ask which backend it
-  would pick, so an earlier guessed answer was discarded. A predictor-sized
-  attention call is profiled and identified from the GPU op that executes; the
-  check refuses to report on zero or multiple matches
+  would pick, so a predictor-sized attention call is profiled and identified from
+  the GPU op that executes; the check refuses to report on zero or multiple matches
 - **result**: the memory-efficient implementation, at both precisions
 
 ## Agreement at the kernel, measured separately
@@ -117,24 +136,25 @@ fallback, so these rows are about the fused path.
 
 | planner | full precision | reduced precision | paired change |
 | --- | --- | --- | --- |
-| sampling | 0.94 / 0.94 / 0.88 | 0.94 / 0.98 / 0.88 | **+0.013** |
-| gradient | 0.78 / 0.72 / 0.70 | 0.66 / 0.68 / 0.66 | **-0.067** |
+| CEM | 0.94 / 0.94 / 0.88 | 0.94 / 0.98 / 0.88 | **+0.013** |
+| GD | 0.78 / 0.72 / 0.70 | 0.66 / 0.68 / 0.66 | **-0.067** |
 
 Success rate at seeds 100 / 101 / 102.
 
-- **the sampling planner shows no degradation**: identical at two seeds, four
-  points higher at the third
-- **the gradient planner is lower in all three seed pairs**, by 12, 4 and 4
-  points, a paired mean of **-6.7**
+- **CEM shows no degradation**: identical at two seeds, four points higher at the
+  third
+- **GD is lower in all three seed pairs**, by 12, 4 and 4 points, a paired mean of
+  **-6.7**
 - **consistent but unresolved**: the estimand is that paired mean, not the
   individual deltas. Three pairs all falling the same way is suggestive and no
   more -- a two-sided sign test on three pairs gives 0.25 whatever the sizes --
   and no episode-level paired analysis was run, which would need matching
   episode identities first
 - **it is not independent of the reduced-precision write-up**, which reports the
-  same direction for the gradient planner on its own. This shows the kernel
-  change does not rescue that, not that the kernel change causes it
-- **speed, for context**: sampling 99 -> 25 min and gradient 16 -> 5 min per run,
+  same direction for GD on its own. This result is consistent with that; it does not
+  test whether fused attention alters the effect, because there is no unfused arm in
+  the table above
+- **speed, for context**: CEM 99 -> 25 min and GD 16 -> 5 min per run,
   so the reduced-precision speedup survives the kernel change
 
 ## Does it change planner outputs?
@@ -180,9 +200,8 @@ Three-seed means. Lower `state_dist` is better.
   with the numerical divergence above rather than a quality trend
 - **reserved memory falls as far as allocated does**, so the saving is real and
   not an allocator artefact
-### How stable are the timings?
 
-Two different quantities, kept apart because they answer different questions.
+### How stable are the timings?
 
 **Re-run agreement** — the same arm, loop, planner, precision and seed, run again
 as a separate job on a different node. Six such pairs exist across the grid.
@@ -190,14 +209,14 @@ as a separate job on a different node. Six such pairs exist across the grid.
 | | |
 |---|---|
 | Largest observed difference in `s / episode-replan` | **0.089%** (median 0.047%) over 6 pairs |
-| How the pairs were chosen | matched first on recorded metadata — arm, loop, planner, precision, seed, post-objective-fix job set — then **filtered to those whose outputs came out bit-identical** |
+| How the pairs were chosen | matched on arm, loop, planner, precision and seed, then **filtered to those whose outputs came out bit-identical** |
 | Why that matters | that second filter is a **selection**, so this figure is optimistic: any pair that diverged for any reason was dropped. It is the largest difference among six surviving CEM pairs, not a bound; further re-runs could exceed it |
 | Coverage | all six are CEM cells. GD re-run agreement is **not measured at all**, and GD's cross-seed spread is wider, so it may well be worse |
 
 **Cross-seed consistency** — the three seeds are three different workloads, so the
 spread below mixes workload variation with timing noise. It is not repeatability.
 
-| Cell | `main` per seed | this branch per seed | CoV | delta |
+| Cell | `main` per seed | this change per seed | CoV | delta |
 |---|---|---|---|---|
 | closed loop, CEM | 23.298/23.268/23.299 | 15.901/15.896/15.895 | 0.1% / 0.0% | −31.7% |
 | closed loop, GD | 2.882/2.874/2.870 | 1.907/1.917/1.901 | 0.2% / 0.4% | −33.6% |
@@ -215,30 +234,15 @@ spread below mixes workload variation with timing noise. It is not repeatability
 
 ## What the timing metric counts
 
-- **`s / episode-replan` = `t_act_s` summed over replans / `n_active` summed over
-  the same replans.** `t_act_s` times `agent.act` and nothing else — the timer
-  stops before `episode.step`, so **environment stepping is excluded**
-- dividing by `n_active` reports **amortised time per active episode-replan under
-  each arm's realised workload**. It normalises exposure — an arm whose episodes
-  retire sooner is not credited for the planning it never did — but it does
-  **not** make arms with different retirement patterns strictly speed-comparable:
-  retirement changes the distribution of batch sizes, and batch size affects GPU
-  efficiency and fixed-overhead amortisation. Batch size can even change
-  kernel output. Exact speed attribution would
-  need matching `n_active` trajectories, or timings conditioned on batch size
-- **it covers almost the whole run anyway**: planning is 98–99.8% of wall time in
-  every closed loop cell and 85–94% in open loop. The excluded remainder is recorded as
-  `env_and_other_s`
-- **caveat**: `time.perf_counter()` does not synchronise the GPU, so CUDA work
-  launched inside `agent.act` can land outside the timed region. A synchronised
-  wall clock agreed with these figures to within 1.5 percentage points
+What `s / episode-replan` measures, why dividing by `n_active` does not make arms with
+different retirement patterns strictly speed-comparable, how much of the run the timer
+covers, and the unsynchronised-GPU caveat: see **What `s / episode-replan` supports**
+in [measurement_protocol.md](measurement_protocol.md).
 
 ## Reference values, and what they are not
 
 - the ± figures come from an **unpaired** two-proportion formula (1.96 SE at n=150):
   0.061 closed loop + CEM, 0.100 closed loop + GD, 0.104 and 0.113 open loop
-- the **formula** was fixed before the results; its **values** depend on the observed
-  baseline rate, so they were not knowable in advance
 - the comparison is structurally **paired** — a seed gives both arms the same
   episodes — but no per-episode outcomes are logged, so the within-pair covariance
   is unknown and these values do not describe this design's sensitivity
@@ -256,7 +260,7 @@ spread below mixes workload variation with timing noise. It is not repeatability
 | open loop | `plan_cem` / `plan_gd`, 1 replan, 25 env steps, `objective=last` |
 | CEM | `num_samples=200`, `topk=30`, `opt_steps=10`, `horizon_env_steps=25` |
 | GD | `opt_steps=100`, `lr=0.1`, Adam + cosine, `horizon_env_steps=25` |
-| Commits compared | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) (`main`; every bare `main` in this document is that commit) against [`47f747d`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/47f747d11a3d07c071a3be43f849cc186c8ba10d) — *Use the fused attention kernel in the predictor*. The branch has moved since: `main` was merged in afterwards, so these rows describe the branch at `47f747d` and not its head |
+| Commits compared | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) (`main`; every bare `main` in this document is that commit) against [`47f747d`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/47f747d11a3d07c071a3be43f849cc186c8ba10d) — *Use the fused attention kernel in the predictor*. These rows describe that commit; later code may differ |
 | Hardware | One A100 80 GB |
 | Checkpoint | DINO-WM released PushT world model, converted: `pusht_wm.pt`, md5 `0f50e253f5dfe4b4f4acff4085fcd46b` |
 | PyTorch / CUDA | 2.13.0+cu130 / 13.0 |
