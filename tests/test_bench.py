@@ -167,6 +167,20 @@ def test_the_example_spec_loads(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "path", sorted((ROOT / "benchmarks").glob("*/*.yaml")), ids=lambda p: p.stem
+)
+def test_every_committed_suite_loads(monkeypatch, path):
+    """Each suite is named after its file and points at a real entry and config."""
+    monkeypatch.setenv("DATASET_DIR", "/scratch/user/datasets")
+    monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
+    spec = bench.load_spec(path, expand=True)
+    assert spec.suite == path.stem
+    entry = ROOT / spec.entry
+    assert entry.is_file()
+    assert (entry.parent / "configs" / f"{spec.config}.yaml").is_file()
+
+
+@pytest.mark.parametrize(
     "field",
     ["suite", "entry", "config", "overrides", "dataset", "tasks", "checkpoint", "eval_seeds"],
 )
