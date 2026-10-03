@@ -22,24 +22,31 @@ to `jepa-agent-dev` and stays private.
 
 **After the flip, `main`'s history is immutable**: it is shared by both repos,
 and a rewrite would split them for good. Prevention (gitleaks in pre-commit and
-CI) is the real defense; the audit below is the last check.
+CI) is the real defense; the audit in step 4 is the last check.
 
-1. **Freeze merges** (announce in the lab).
-2. **Audit `main`'s history** on a fresh clone. Only `main` and release tags go
-   public, so audit exactly those:
+1. **Freeze merges** (announce in the lab). Only the release-prep PRs of steps
+   2 and 3 merge from here on.
+2. **Editorial pass over all docs**: remove the confidential banner, check for
+   unpublished project codenames, internal links, broad-permission share links.
+3. **Release prep**: add `CITATION.cff`, swap the README to the public version,
+   bump `__version__` and the CHANGELOG, then tag `v0.1.0` on the merged `main`
+   (`git tag v0.1.0 && git push origin v0.1.0`). The GitHub Release itself is
+   created on the public repo in step 9.
+4. **Audit exactly what goes public**, on a fresh clone of `main` and the tag.
+   Steps 7 and 9 push from this same clone.
    ```bash
    git clone --single-branch --branch main git@github.com:agentic-learning-ai-lab/jepa-agent.git audit && cd audit
+   git fetch origin tag v0.1.0
    gitleaks git --no-banner --redact .
    # large objects that slipped past the hook:
-   git rev-list --objects main \
+   git rev-list --objects main v0.1.0 \
      | git cat-file --batch-check='%(objecttype) %(objectname) %(objectsize) %(rest)' \
      | awk '$1=="blob" && $3>500000 {print $3, $4}' | sort -rn
-   # manual greps: tokens, netids, home paths, reviewer names
+   # commit messages: merge commits carry PR titles and branch names
+   git log --format='%an %ae%n%s%n%b' main > messages.txt
+   # manual greps over files and messages.txt: tokens, netids, home paths,
+   # reviewer names, unpublished project codenames
    ```
-3. **Editorial pass over all docs**: remove the confidential banner, check for
-   unpublished project codenames, internal links, broad-permission share links.
-4. **Release prep**: add `CITATION.cff`, swap the README to the public version,
-   cut `v0.1.0` per the steps above.
 5. **Rename this repo**:
    `gh repo rename jepa-agent-dev -R agentic-learning-ai-lab/jepa-agent`.
    GitHub redirects the old name to the renamed repo until a new repo takes the
@@ -53,17 +60,31 @@ CI) is the real defense; the audit below is the last check.
    ```
    Also update anything that names the repo: CI calls to this repo's
    workflows, scripts, docs.
-7. **Create the public repo and push `main` and the release tags only**:
+7. **Create the public repo and push `main` and the release tag only**, from
+   the audit clone:
    ```bash
    gh repo create agentic-learning-ai-lab/jepa-agent --public
    git push git@github.com:agentic-learning-ai-lab/jepa-agent.git main v0.1.0
    ```
    Name each ref. Never `--mirror` or `--all`: they push every research branch.
-8. **Set up the public repo**: branch protection
-   (`scripts/setup_branch_protection.sh agentic-learning-ai-lab/jepa-agent`),
-   Actions secrets, CODEOWNERS, labels, secret scanning and push protection.
-   Issues and open PRs stay on `-dev`; reopen the ones meant for the public repo
-   there. Issue numbers (`#76`) in old commit messages still refer to `-dev`.
+8. **Set up the public repo**:
+   - merge commits only, as in CONTRIBUTING:
+     `gh repo edit agentic-learning-ai-lab/jepa-agent --enable-merge-commit --enable-squash-merge=false --enable-rebase-merge=false`
+   - branch protection:
+     `scripts/setup_branch_protection.sh agentic-learning-ai-lab/jepa-agent`
+   - Actions secrets, labels, secret scanning and push protection
+   - disable any workflow that cannot run there yet (for example the advisory
+     review while its reusable workflow is private), so public PRs do not show
+     a check that always fails
+
+   Issues and open PRs stay on `-dev`. Re-file on the public repo the ones that
+   belong there (GitHub cannot transfer an issue from a private repo to a public
+   one). Issue numbers (`#76`) in old commit messages still refer to `-dev`.
+9. **Publish the release** on the public repo:
+   `gh release create v0.1.0 --repo agentic-learning-ai-lab/jepa-agent --notes-from-tag`.
+10. **Set up the sync of `dev`'s `main`** (next section): give its identity a
+    bypass on `-dev`'s `main` protection for pushes only, and check that the
+    first run fast-forwards.
 
 ## Two repos after the flip
 
@@ -88,8 +109,10 @@ git fetch origin && git merge origin/main
 
 **Syncing `dev`'s `main`.** A scheduled job in `jepa-agent-dev` fetches the
 public `main` and fast-forwards its own `main`. It pushes `main` only, by name,
-and fails if `dev`'s `main` has a commit the public one lacks. Nothing merges
-into `dev`'s `main` directly.
+and fails if `dev`'s `main` has a commit the public one lacks. Nothing else
+writes to `dev`'s `main`: its branch protection still requires reviewed PRs, and
+only the sync's identity may bypass it to push (step 10 above). A PR merged on
+`dev`'s `main` would add a commit the public repo lacks and stop the sync.
 
 **Landing work in the public `main`.** The repos are not forks of each other,
 so a PR cannot go from `dev` to the public repo: push a branch to the public

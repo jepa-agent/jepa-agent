@@ -60,8 +60,8 @@ troubleshooting: [docs/cluster.md](docs/cluster.md).
 
 Private now → **public at first release, with `main`'s full git history** (so: public-repo
 hygiene from day 1, enforced by gitleaks and pre-commit). After that, unpublished research
-continues on branches of the private `jepa-agent-dev` repo and lands in the public repo at
-paper release. Details and exact workflow: [RELEASING.md](RELEASING.md).
+continues on branches of the private `jepa-agent-dev` repo and lands in the public repo once
+it can be public. Details and exact workflow: [RELEASING.md](RELEASING.md).
 
 ## Contributing
 
