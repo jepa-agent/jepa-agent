@@ -11,7 +11,8 @@
 1. PR: bump `__version__`, move `[Unreleased]` entries under the new version heading.
 2. After merge, tag and publish with the version's CHANGELOG section as notes:
    ```bash
-   git tag vX.Y.Z && git push origin vX.Y.Z
-   awk '/^## \[X.Y.Z\]/{f=1; next} /^## \[/{f=0} f' CHANGELOG.md > notes.md
-   gh release create vX.Y.Z --notes-file notes.md
+   V=0.1.0   # the version being released
+   git tag "v$V" && git push origin "v$V"
+   awk -v v="$V" 'index($0, "## [" v "]") == 1 {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > notes.md
+   test -s notes.md && gh release create "v$V" --notes-file notes.md
    ```
