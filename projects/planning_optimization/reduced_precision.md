@@ -95,11 +95,12 @@ support reading a few points as a result.*
 
 ## The same change on the pooled encoder
 
-Second model, 1 token per frame against 196. Protocol, floor, caveats and the
-definition of "baseline" in this section -- which is the unchanged pooled arm,
-not `main` -- and how to re-run: `measurement_protocol.md`. This row compares the
-baseline against reduced precision at commit `6edafa73`, the same commit for both, with
-`planner.precision=bf16`. 3 seeds, A100, cold-inclusive.
+This section uses a second model, which encodes each frame as 1 token instead of 196.
+Protocol, floor, caveats, the commit, and the definition of "baseline" in this section --
+which is the unchanged pooled arm, not `main` -- and how to re-run:
+[measurement_protocol.md](measurement_protocol.md). This row compares the baseline against
+reduced precision, both at the same commit, with `planner.precision=bf16`. Each cell is
+3 seeds on an A100, and the timings include the first, cold call.
 
 ![reduced precision against baseline](assets/pooled_bf16.png)
 

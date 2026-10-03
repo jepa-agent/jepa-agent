@@ -209,9 +209,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   is sim-free (synthetic collection).
 - **Reduced-precision planner rollouts** (opt-in, `planners/base.py`): `CEMPlanner`
   and `GDPlanner` take `precision`: `fp32` (default), `bf16` (autocast over the
-  rollout) or `bf16-full` (casts the world model's weights in place, and the
-  planner's inputs with them). The objective, the top-k ranking and GD's action
-  tensor stay fp32; off CUDA both modes warn and run fp32. Write-ups:
+  rollout) or `bf16-full` (plans with a private bf16 copy of the world model,
+  refreshed from it at every plan, and casts the planner's inputs; the shared
+  model stays fp32 for reporting and adaptation). The objective, the top-k ranking
+  and GD's action tensor stay fp32; off CUDA both modes warn and run fp32. Write-ups:
   `projects/planning_optimization/reduced_precision.md`, `full_cast_precision.md`.
 - **Compiled planner predictor** (opt-in, `planners/base.py`): `compile: true` on
   `CEMPlanner` or `GDPlanner` runs the world-model predictor through

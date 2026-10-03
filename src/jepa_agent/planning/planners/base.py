@@ -9,6 +9,7 @@ evaluated in the env by the eval layer, once per episode.
 """
 
 import contextlib
+import copy
 import logging
 from abc import ABC, abstractmethod
 from typing import Any, cast
@@ -91,10 +92,22 @@ class BasePlanner(ABC):
         #: "Input type (float) and bias type (BFloat16)" crash.
         self._full_bf16 = precision == "bf16-full" and on_cuda
         if self._full_bf16:
-            # Module.to() MUTATES in place: this planner now owns the model's dtype
-            # and any caller sharing the same object sees bf16 weights. No fp32
-            # duplicate is kept on the GPU -- keeping one would defeat the saving.
-            self.wm = self.wm.to(torch.bfloat16)
+            # Plan with a private bf16 copy. Module.to() works in place, and the
+            # world model is shared with reporting and test-time adaptation, which
+            # feed it fp32; casting the shared object breaks both. The fp32 original
+            # stays where its owner put it, costing about one model's worth of memory.
+            self._source_wm = self.wm
+            self.wm = copy.deepcopy(self._source_wm).to(torch.bfloat16)
+
+    def _refresh_full_cast(self) -> None:
+        """Under ``bf16-full``, copy the shared model's current weights into the
+        private bf16 copy. Called first in every ``plan()``, so changes made to the
+        shared model between plans -- test-time adaptation, and its ``restore()`` --
+        reach the planner. Copies into the existing tensors, so a compiled
+        predictor keeps tracing the same ones."""
+        if getattr(self, "_full_bf16", False):
+            with torch.no_grad():
+                self.wm.load_state_dict(self._source_wm.state_dict(), strict=True)
 
     def _cast_in(self, x):
         """Cast rollout/encode inputs to bf16 under the full cast, else identity.

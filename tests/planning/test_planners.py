@@ -381,16 +381,6 @@ def test_bf16_full_casts_the_model_but_keeps_the_objective_and_leaf_fp32(
     # optimisation steps, so a spy that overwrites would let a run that used the
     # wrong dtype on 99 of them pass on the strength of the final call.
     seen: dict[str, list] = {"act_in": [], "z_in": [], "rollout": [], "objective": [], "goal": []}
-    inner_rollout = wm.rollout_from_z
-
-    def spy_rollout(z, act, predictor=None):
-        seen["act_in"].append(act.dtype)
-        seen["z_in"].append(z.dtype)
-        out = inner_rollout(z=z, act=act, predictor=predictor)
-        seen["rollout"].append(out.dtype)
-        return out
-
-    monkeypatch.setattr(wm, "rollout_from_z", spy_rollout)
 
     inner_objective = create_objective_fn(alpha=1.0, base=1.0, mode="last")
 
@@ -409,6 +399,22 @@ def test_bf16_full_casts_the_model_but_keeps_the_objective_and_leaf_fp32(
     planner = factory(precision="bf16-full", wm=wm, objective_fn=spy_objective)
     assert planner.precision == "bf16-full"
     assert planner._full_bf16 is True, "the cast did not engage on CUDA"
+    # The planner casts its own copy; the model it was handed -- shared with
+    # reporting and adaptation -- must stay fp32.
+    assert planner.wm is not wm, "bf16-full must plan with a private copy"
+    assert all(p.dtype is torch.float32 for p in wm.parameters()), "the shared model was cast"
+
+    # spy on the copy the planner actually rolls out with
+    inner_rollout = planner.wm.rollout_from_z
+
+    def spy_rollout(z, act, predictor=None):
+        seen["act_in"].append(act.dtype)
+        seen["z_in"].append(z.dtype)
+        out = inner_rollout(z=z, act=act, predictor=predictor)
+        seen["rollout"].append(out.dtype)
+        return out
+
+    monkeypatch.setattr(planner.wm, "rollout_from_z", spy_rollout)
     params = list(planner.wm.parameters())
     # without this the dtype check below is vacuously true for a parameterless model
     assert params, "the stand-in has no parameters, so the cast assertion proves nothing"
@@ -644,3 +650,31 @@ def test_planner_repeats_the_latent_on_the_batch_axis(kind, monkeypatch):
     )
     for i in range(expected_batch):
         assert torch.allclose(z_seen[i], z_start[0], atol=1e-6)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("factory", [make_gd, make_cem], ids=["gd", "cem"])
+def test_bf16_full_refreshes_its_copy_from_the_shared_model_each_plan(factory):
+    """The private bf16 copy must follow the shared model.
+
+    Test-time adaptation changes the shared model between plans. A copy taken once
+    at construction would plan with stale weights and silently ignore adaptation,
+    so each plan() copies the current weights in -- into the same tensors, which a
+    compiled predictor keeps tracing.
+    """
+    if not torch.cuda.is_available():  # pragma: no cover - guarded by the gpu marker
+        pytest.skip("needs CUDA")
+    wm = _MatmulWorldModel().cuda()
+    planner = factory(precision="bf16-full", wm=wm, opt_steps=1)
+    copy_param = planner.wm.dummy
+    goal = ObsGoal(make_obs([[0.6, -0.3]]))
+
+    planner.plan(make_context([[0.0, 0.0]]), goal)
+    with torch.no_grad():
+        wm.dummy.add_(1.5)  # what an adaptation step does to the shared model
+    planner.plan(make_context([[0.0, 0.0]]), goal)
+
+    assert planner.wm.dummy is copy_param, "the refresh replaced the copy's tensors"
+    assert planner.wm.dummy.dtype is torch.bfloat16
+    assert torch.equal(planner.wm.dummy, wm.dummy.to(torch.bfloat16)), "the copy is stale"
+    assert wm.dummy.dtype is torch.float32, "the shared model was cast"

@@ -54,6 +54,7 @@ class CEMPlanner(BasePlanner):
         return mu, sigma
 
     def plan(self, context, goal, warm_start=None, step=None):
+        self._refresh_full_cast()
         self._begin_plan(step)
         obs_0 = self._context_obs(context)
         trans_obs_0 = move_to_device(self.preprocessor.transform_obs(obs_0), self.device)

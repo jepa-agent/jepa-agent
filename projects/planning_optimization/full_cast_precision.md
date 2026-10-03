@@ -26,10 +26,13 @@ reduced precision, so more precision is lost, which is why it is a separate opt-
 
 ## Caveats — read before switching it on
 
-- **it mutates the model in place.** `Module.to()` is in-place, so the planner takes ownership of
-  the world model's dtype and **any caller sharing that object sees bf16 weights**. There is no
-  per-planner scoping and no fp32 copy is kept — keeping one would defeat the saving. Autocast,
-  by contrast, is a context manager that leaves the model alone
+- **the planner casts its own copy.** The world model it is given is shared with reporting and
+  test-time adaptation, which feed it fp32, so the planner plans with a private bf16 copy and
+  leaves the shared model fp32. The copy is refreshed from the shared model at every plan, so
+  adaptation reaches it. Keeping the fp32 original costs about one model's size, 0.22 GB for this
+  checkpoint
+- **the memory figures below were measured with the cast applied to the shared model**, before
+  the private copy. With the copy, peak memory is higher by about that 0.22 GB
 - **the model cast alone crashes**: the observation pipeline still produces fp32, so inputs must
   be cast too. The input cast is gated on whether the model was *actually* cast, not on the
   precision string — gating on the string would cast inputs off-CUDA while the model stayed fp32,
@@ -55,19 +58,19 @@ per cell). Up to 20 replans, 5 environment steps per executed replan, goal horiz
 
 | | autocast (`bf16`) | full cast (`bf16-full`) |
 |---|---|---|
+| commit, each against its own fp32 baseline | [`dd029b8`](https://github.com/agentic-learning-ai-lab/jepa-agent/commit/dd029b8) | [`ac74862`](https://github.com/agentic-learning-ai-lab/jepa-agent/commit/ac74862) |
 | success, CEM | 0.920 → 0.913 (−0.007) | 0.920 → **0.927** (+0.007) |
 | success, GD | 0.733 → 0.700 (−0.033) | 0.733 → **0.673** (−0.060) |
 | s / replan, CEM | 23.30 → 10.77 (−53.8%) | 23.29 → **8.35** (−64.1%) |
 | s / replan, GD | 2.88 → 1.30 (−54.9%) | 2.87 → **0.97** (−66.1%) |
 | peak memory, CEM | 13.2 → 13.7 GB (**+4.0%**) | 13.2 → **6.7** GB (−49.2%) |
 | peak memory, GD | 44.1 → 48.4 GB (**+9.8%**) | 44.1 → **22.1** GB (−49.9%) |
-| mutates the shared model | no | **yes, in place** |
+| extra model in memory | no | the fp32 original, ~0.22 GB |
 
 - **The two are alternatives, not additions**: settings of one option, and autocast is skipped
   under the full cast because the weights are already bf16
 - **The full cast is ahead on time and memory in every cell**, and behind on gradient-planner
-  success. The clearest practical difference is not numerical: autocast leaves the model object
-  alone, the full cast mutates it
+  success
 
 ## Why the gradient planner pays and the search planner does not
 
@@ -110,10 +113,9 @@ learning rate would be expected to show.
 | | |
 |---|---|
 | **Turn it on when** | planning memory is the binding constraint, or throughput is and the search planner is in use — it is the only setting here that reduces the footprint |
-| **Leave it off when** | the run is a reported result or a baseline others compare against; or the world model object is shared with anything that expects fp32 weights |
-| **Prefer autocast when** | the model must not be mutated |
+| **Leave it off when** | the run is a reported result or a baseline others compare against |
 | **You gain** | 64–66% less planning time; roughly half the peak memory |
-| **You pay** | the model is cast in place, and every caller sharing it sees bf16 weights |
+| **You pay** | a second copy of the model in memory, ~0.22 GB here |
 | **You may pay** | gradient-planner success: 0.733 → 0.673 here. The search planner showed no cost |
 | **Setup cost** | none — one config value, no build step, no first-call penalty |
 
