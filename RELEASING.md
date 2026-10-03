@@ -10,7 +10,8 @@
 
 1. PR: bump `__version__`, move `[Unreleased]` entries under the new version heading.
 2. After merge: `git tag vX.Y.Z && git push origin vX.Y.Z`, then
-   `gh release create vX.Y.Z --notes-from-tag` (or paste the changelog section).
+   `gh release create vX.Y.Z --notes-file notes.md`, where `notes.md` is the
+   version's CHANGELOG section.
 
 ## Going public
 
@@ -80,11 +81,12 @@ CI) is the real defense; the audit in step 4 is the last check.
    Issues and open PRs stay on `-dev`. Re-file on the public repo the ones that
    belong there (GitHub cannot transfer an issue from a private repo to a public
    one). Issue numbers (`#76`) in old commit messages still refer to `-dev`.
-9. **Publish the release** on the public repo:
-   `gh release create v0.1.0 --repo agentic-learning-ai-lab/jepa-agent --notes-from-tag`.
-10. **Set up the sync of `dev`'s `main`** (next section): give its identity a
-    bypass on `-dev`'s `main` protection for pushes only, and check that the
-    first run fast-forwards.
+9. **Publish the release** on the public repo, with the version's CHANGELOG
+   section as `notes.md`:
+   `gh release create v0.1.0 --repo agentic-learning-ai-lab/jepa-agent --notes-file notes.md`.
+10. **Set up the sync of `dev`'s `main`** (next section; the workflow is
+    #99): give its identity a bypass on `-dev`'s `main` protection for pushes
+    only, and check that the first run fast-forwards.
 
 ## Two repos after the flip
 
