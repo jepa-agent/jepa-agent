@@ -6,6 +6,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Changed
+
+- **Release plan** (`RELEASING.md`, issue #66): the public repo is a new repo that
+  receives only `main` and release tags; this repo becomes the private
+  `jepa-agent-dev`. Documents the rename-and-repoint order, the one-way sync of
+  `dev`'s `main`, and how to land a finished piece of unpublished work.
+
 ### Added
 
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec

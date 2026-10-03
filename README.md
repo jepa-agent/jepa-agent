@@ -58,10 +58,10 @@ troubleshooting: [docs/cluster.md](docs/cluster.md).
 
 ## Lifecycle
 
-Private now → **public at first release, with full git history** (so: public-repo hygiene
-from day 1, enforced by gitleaks and pre-commit). After the flip, unpublished research
-continues on branches of the private `jepa-agent-dev` mirror and merges here at paper
-release. Details and exact workflow: [RELEASING.md](RELEASING.md).
+Private now → **public at first release, with `main`'s full git history** (so: public-repo
+hygiene from day 1, enforced by gitleaks and pre-commit). After that, unpublished research
+continues on branches of the private `jepa-agent-dev` repo and lands in the public repo at
+paper release. Details and exact workflow: [RELEASING.md](RELEASING.md).
 
 ## Contributing
 
