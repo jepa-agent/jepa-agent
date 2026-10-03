@@ -142,8 +142,7 @@ CUDA/cuDNN, FFmpeg 7, the EGL/GL front ends, OSMesa, jemalloc and uv. Python
 dependencies live in `.venv`; system libraries and bundled tools live in the
 image. `containers/IMAGE` pins its digest; an image update is a PR that changes
 that line, and the next `submit` pulls it. Set `SIF` in `env.sh` to use a
-specific image file instead. Until an image with uv is published and pinned,
-prep stops with a message saying so.
+specific image file instead.
 
 | variant | use when |
 | --- | --- |
@@ -194,7 +193,6 @@ anything that must last belongs in the project space or on the Hub.
 | `path under $HOME: ...` | the checkout or a path in `env.sh` is under `$HOME` |
 | `venv stamp changed or missing; resubmit` | `uv.lock`, `pyproject.toml`, `.python-version` or `JEPA_SYNC_ARGS` changed after submitting; submit again |
 | `put %-patterns in the file name` | `--output` has a `%` pattern in its directory |
-| prep job fails on a missing `uv` | the pinned image predates uv; update `containers/IMAGE` |
 | dataloader memory grows until the job is killed | `APPTAINERENV_LD_PRELOAD` (jemalloc) removed from `env.sh` |
 | GL context errors from mujoco | `MUJOCO_GL` not `egl` on a GPU node (use `osmesa` only on CPU nodes) |
 
