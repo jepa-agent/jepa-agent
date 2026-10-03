@@ -166,18 +166,40 @@ def test_the_example_spec_loads(monkeypatch):
     }
 
 
+#: each committed suite and the planning config it must run, so a suite cannot
+#: quietly report another protocol's numbers under its name
+SUITE_CONFIGS = {
+    "pointmaze-cem": "plan_cem",
+    "pointmaze-gd": "plan_gd",
+    "pointmaze-mpc": "plan_mpc",
+}
+
+
 @pytest.mark.parametrize(
     "path", sorted((ROOT / "benchmarks").glob("*/*.yaml")), ids=lambda p: p.stem
 )
-def test_every_committed_suite_loads(monkeypatch, path):
-    """Each suite is named after its file and points at a real entry and config."""
+def test_every_committed_suite_composes(monkeypatch, tmp_path, path):
+    """Each suite's task line composes: its config with the spec's overrides and
+    the ones `run` adds, exactly as the array task passes them."""
+    from hydra import compose, initialize_config_dir
+
     monkeypatch.setenv("DATASET_DIR", "/scratch/user/datasets")
     monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
     spec = bench.load_spec(path, expand=True)
     assert spec.suite == path.stem
-    entry = ROOT / spec.entry
-    assert entry.is_file()
-    assert (entry.parent / "configs" / f"{spec.config}.yaml").is_file()
+    assert spec.config == SUITE_CONFIGS[spec.suite]
+    argv = shlex.split(
+        bench.task_command(spec, ROOT, spec.eval_seeds[0], tmp_path / "run", spec.data_path)
+    )
+    start = argv.index(spec.entry)
+    args = argv[start + 1 : argv.index("&&", start)]
+    assert args[0] == f"--config-name={spec.config}"
+    overrides = [a for a in args[1:] if not a.startswith("hydra.")]
+    config_dir = (ROOT / spec.entry).parent / "configs"
+    with initialize_config_dir(config_dir=str(config_dir), version_base="1.3"):
+        cfg = compose(config_name=spec.config, overrides=overrides)
+    assert cfg.task_source == "file"
+    assert cfg.seed == spec.eval_seeds[0]
 
 
 @pytest.mark.parametrize(
