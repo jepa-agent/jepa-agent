@@ -172,6 +172,15 @@ SUITE_CONFIGS = {
     "pointmaze-cem": "plan_cem",
     "pointmaze-gd": "plan_gd",
     "pointmaze-mpc": "plan_mpc",
+    "tworoom-gd": "plan_gd",
+    "tworoom-mpc": "plan_mpc",
+    "tworoom-cem": "plan_cem",
+    "pointmaze-medium-gd": "plan_gd",
+    "pointmaze-medium-mpc": "plan_mpc",
+    "pointmaze-medium-cem": "plan_cem",
+    "pusht-gd": "plan_gd",
+    "pusht-mpc": "plan_mpc",
+    "pusht-cem": "plan_cem",
 }
 
 
