@@ -18,7 +18,6 @@ reusable; a project directory holds only what is specific to that paper.
       - pkg://jepa_agent.configs
   ```
 
-## Unpublished work
+## Scope
 
-Unpublished projects stay on `proj/<name>` branches until their paper is out. On
-`main`, this directory contains released projects only.
+This directory holds released projects: each one's paper is public.
