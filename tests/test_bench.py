@@ -21,7 +21,7 @@ from types import SimpleNamespace
 import pytest
 
 from jepa_agent import bench
-from jepa_agent.hub import sha256_file
+from jepa_agent.hub import WEIGHTS_FILE, sha256_file
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1021,19 +1021,32 @@ def test_run_records_a_failed_submission_in_the_manifest(cluster, tmp_path):
     assert manifest["job_ids"]["unavailable"] == "submit failed (1): no array was submitted"
 
 
-def a_hub(monkeypatch, sha: str = "b" * 40, error: Exception | None = None) -> list[tuple]:
-    """The Hub as ``run_suite`` asks it: ``dataset_info`` answers one commit, or
-    one error, and records what it was asked."""
+def a_hub(
+    monkeypatch,
+    dataset_sha: str = "b" * 40,
+    model_sha: str = "c" * 40,
+    error: Exception | None = None,
+) -> list[tuple]:
+    """The Hub as ``run_suite`` asks it: ``dataset_info`` and ``model_info``
+    each answer their own commit (distinct, so a repo-type swap cannot pass
+    unnoticed), or one error, and every call records the repo type it asked
+    about."""
     import huggingface_hub
 
     calls = []
 
     class Api:
         def dataset_info(self, repo_id, *, revision=None):
-            calls.append((repo_id, revision))
+            calls.append(("dataset", repo_id, revision))
             if error is not None:
                 raise error
-            return SimpleNamespace(sha=sha)
+            return SimpleNamespace(sha=dataset_sha)
+
+        def model_info(self, repo_id, *, revision=None):
+            calls.append(("model", repo_id, revision))
+            if error is not None:
+                raise error
+            return SimpleNamespace(sha=model_sha)
 
     monkeypatch.setattr(huggingface_hub, "HfApi", Api)
     return calls
@@ -1052,10 +1065,10 @@ def run_suite_here(cluster, monkeypatch, spec: Path, bench_dir: Path) -> Path:
 @pytest.mark.parametrize(
     ("revision", "asked", "recorded_revision"),
     [
-        ("v1", [("org/name", "v1")], "v1"),  # the pinned tag
-        (None, [("org/name", None)], {"unavailable": "not pinned in the spec"}),  # default branch
+        ("v1", [("dataset", "org/name", "v1")], "v1"),  # the pinned tag
+        (None, [("dataset", "org/name", None)], {"unavailable": "not pinned in the spec"}),
         # a file digest's 64 hex characters are not a commit id: a revision to ask of the Hub
-        ("a" * 64, [("org/name", "a" * 64)], "a" * 64),
+        ("a" * 64, [("dataset", "org/name", "a" * 64)], "a" * 64),
     ],
 )
 def test_run_resolves_the_dataset_revision_to_a_commit_at_submit(
@@ -1122,25 +1135,168 @@ def test_run_carries_local_data_without_a_hub_call(cluster, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize(
-    ("sha", "error", "fragment"),
+    ("dataset_sha", "error", "fragment"),
     [
         ("b" * 40, OSError("offline"), "cannot resolve the dataset revision"),
         ("a" * 64, None, "not a commit id"),
     ],
 )
 def test_run_refuses_when_the_revision_does_not_resolve(
-    cluster, tmp_path, monkeypatch, sha, error, fragment
+    cluster, tmp_path, monkeypatch, dataset_sha, error, fragment
 ):
     """The revision is resolved before anything runs: a Hub that cannot be
     asked, or answers with something that is not a commit id, refuses the run
     before anything is submitted or created."""
     checkout, env, _ = cluster
     spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": "v1"})
-    a_hub(monkeypatch, sha=sha, error=error)
+    a_hub(monkeypatch, dataset_sha=dataset_sha, error=error)
     with pytest.raises(bench.BenchError, match=fragment):
         run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
     assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted
     assert not (tmp_path / "bench").exists()  # and nothing was created
+
+
+# -- an hf:// checkpoint --------------------------------------------------------------
+
+
+MODEL_REPO = "org/jepa-agent-pointmaze-dino-base"
+MODEL_COMMIT = "c" * 40
+
+
+def a_model_snapshot(monkeypatch, tmp_path, commit: str = MODEL_COMMIT) -> SimpleNamespace:
+    """A model repo's snapshot, as the tasks see it: the ``model.safetensors``
+    a spec can pin. snapshot_download answers only that repo, as a model, at
+    the pinned commit, and records what it was asked for."""
+    import huggingface_hub
+
+    snap = tmp_path / "hub" / "models--org--jepa-agent-pointmaze-dino-base" / "snapshots" / commit
+    snap.mkdir(parents=True)
+    (snap / WEIGHTS_FILE).write_bytes(b"weights")
+    calls = []
+
+    def snapshot_download(repo_id, *, repo_type, revision):
+        assert repo_type == "model", "a model repo must be downloaded as one"
+        assert repo_id == MODEL_REPO, f"downloaded {repo_id}, not the pinned model repo"
+        assert revision == commit, f"downloaded revision {revision!r}, not the pinned commit"
+        calls.append((repo_id, repo_type, revision))
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    return SimpleNamespace(snap=snap, calls=calls)
+
+
+def an_hf_checkpoint(snap: Path) -> dict:
+    """The checkpoint section of a spec pinning the snapshot's weights."""
+    return {"path": f"hf://{MODEL_REPO}", "sha256": sha256_file(snap / WEIGHTS_FILE)}
+
+
+def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
+    cluster, tmp_path, monkeypatch
+):
+    """What a run loads is fixed at submit: an ``hf://`` checkpoint names a model
+    repo, whose revision is resolved once — to its immutable commit, never a
+    movable tag — whose snapshot's ``model.safetensors`` (the file the spec's
+    sha256 names) is digest-checked against that pin, and whose repo and commit
+    every task's command line pins and the manifest, provenance and record
+    carry."""
+    checkout, _, _ = cluster
+    calls = a_hub(monkeypatch)  # the model repo's commit, distinct from any dataset's
+    hub_repo = a_model_snapshot(monkeypatch, tmp_path)
+    spec = write_spec(checkout, checkpoint=an_hf_checkpoint(hub_repo.snap))
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == [("model", MODEL_REPO, None)]  # the model revision, resolved once
+    assert hub_repo.calls == [(MODEL_REPO, "model", MODEL_COMMIT)]  # the pinned commit
+    root = manifest_path.parent
+    pinned = f"hf://{MODEL_REPO}@{MODEL_COMMIT}"
+    for line in (root / "commands.txt").read_text().splitlines():
+        assert f"ckpt_path='{pinned}'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["model"] == {
+        "repo": MODEL_REPO,
+        "commit": MODEL_COMMIT,
+    }
+
+    # the task chain runs in this process, against the mocked Hub
+    run_dir = root / "seed100"
+    bench.begin(run_dir)
+    a_run(run_dir, seed=100, final={"success_rate": 0.42})
+    bench.end(run_dir)
+    bench.write_record(run_dir)
+    record = json.loads((run_dir / "record.json").read_text())
+    assert record["provenance"]["model"] == {"repo": MODEL_REPO, "commit": MODEL_COMMIT}
+    assert record["provenance"]["checkpoint_sha256"] == sha256_file(hub_repo.snap / WEIGHTS_FILE)
+
+
+def test_run_refuses_an_hf_checkpoint_that_fails_its_pin(cluster, tmp_path, monkeypatch):
+    """The model's ``model.safetensors`` is digest-checked before anything is
+    submitted or created, like a local checkpoint file."""
+    checkout, env, _ = cluster
+    a_hub(monkeypatch)
+    a_model_snapshot(monkeypatch, tmp_path)
+    spec = write_spec(checkout, checkpoint={"path": f"hf://{MODEL_REPO}", "sha256": "0" * 64})
+    with pytest.raises(bench.BenchError, match=f"{WEIGHTS_FILE} sha256"):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert not Path(env["SBATCH_LOG"]).exists()
+    assert not (tmp_path / "bench").exists()
+
+
+@pytest.mark.parametrize(
+    ("error", "fragment"),
+    [
+        (OSError("offline"), "cannot resolve the model revision"),
+        (None, "not a commit id"),  # the Hub answers with a file digest
+    ],
+)
+def test_run_refuses_when_the_model_revision_does_not_resolve(
+    cluster, tmp_path, monkeypatch, error, fragment
+):
+    checkout, env, _ = cluster
+    calls = a_hub(monkeypatch, model_sha="a" * 64, error=error)
+    spec = write_spec(checkout, checkpoint={"path": f"hf://{MODEL_REPO}", "sha256": "0" * 64})
+    with pytest.raises(bench.BenchError, match=fragment):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert calls == [("model", MODEL_REPO, None)]
+    assert not Path(env["SBATCH_LOG"]).exists()
+
+
+def test_begin_re_verifies_the_pinned_model_where_the_task_runs(cluster, tmp_path, monkeypatch):
+    """A queue can outlive a pinned model's cache: begin re-resolves the commit
+    the manifest pinned and re-checks the digest, so a corrupt snapshot fails
+    the task before its entry starts — and a manifest that names no model
+    cannot be run against an ``hf://`` spec."""
+    checkout, _, _ = cluster
+    a_hub(monkeypatch)
+    hub_repo = a_model_snapshot(monkeypatch, tmp_path)
+    spec = write_spec(checkout, checkpoint=an_hf_checkpoint(hub_repo.snap))
+    root = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench").parent
+    (hub_repo.snap / WEIGHTS_FILE).write_bytes(b"tampered in the cache")
+    with pytest.raises(bench.BenchError, match=f"{WEIGHTS_FILE} sha256"):
+        bench.begin(root / "seed100")
+    assert not (root / "seed100" / "provenance.json").exists()
+
+    (hub_repo.snap / WEIGHTS_FILE).write_bytes(b"weights")
+    manifest = json.loads((root / "manifest.json").read_text())
+    del manifest["model"]
+    (root / "manifest.json").write_text(json.dumps(manifest))
+    with pytest.raises(bench.BenchError, match="records no model"):
+        bench.begin(root / "seed100")
+
+
+def test_a_local_checkpoint_records_no_model(cluster, tmp_path):
+    """A local checkpoint carries no repo: the manifest and the record say so,
+    rather than naming something they cannot know."""
+    checkout, env, _ = cluster
+    spec = write_spec(checkout)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path / "bench"), cwd=checkout, env=env
+    )
+    root = Path(result.stdout.strip().splitlines()[-1]).parent
+    assert json.loads((root / "manifest.json").read_text())["model"] is None
+    run_dir = root / "seed100"
+    run_cli("begin", "--run", str(run_dir), cwd=checkout, env=record_env())
+    a_run(run_dir, seed=100, final={"success_rate": 0.42})
+    run_cli("end", "--run", str(run_dir), cwd=checkout, env=record_env())
+    run_cli("record", "--run", str(run_dir), cwd=checkout, env=record_env())
+    assert json.loads((run_dir / "record.json").read_text())["provenance"]["model"] is None
 
 
 # -- a task: begin and end ----------------------------------------------------------
@@ -1389,13 +1545,13 @@ def test_record_names_the_commit_resolved_at_submit(cluster, tmp_path, monkeypat
     another job's download left, or on the Hub itself — cannot change it."""
     checkout, _, _ = cluster
     spec = write_spec(checkout, dataset={"data_path": "hf://org/name", "revision": "v1"})
-    a_hub(monkeypatch, "b" * 40)  # what the tag named at submit
+    a_hub(monkeypatch, dataset_sha="b" * 40)  # what the tag named at submit
     root = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench").parent
     # the tag moves after submit: in the shared cache's ref, and on the Hub
     refs = tmp_path / "moved" / "hub" / "datasets--org--name" / "refs"
     refs.mkdir(parents=True)
     refs.joinpath("v1").write_text("c" * 40 + "\n")
-    a_hub(monkeypatch, "c" * 40)
+    a_hub(monkeypatch, dataset_sha="c" * 40)
     task_env = record_env(HF_HOME=str(tmp_path / "moved"))
     run_dir = run_task(
         checkout, root / "seed100", seed=100, final={"success_rate": 0.42}, env=task_env
@@ -1430,7 +1586,14 @@ def write_manifest(root: Path, seeds: list[int], *, runs: list[dict] | None = No
 
 
 def write_record(
-    run_dir: Path, metrics: dict, *, seed: int = 100, suite: str = "pointmaze", schema=bench.SCHEMA
+    run_dir: Path,
+    metrics: dict,
+    *,
+    seed: int = 100,
+    suite: str = "pointmaze",
+    schema=bench.SCHEMA,
+    checkpoint_sha256: str = "0" * 64,
+    model: dict | None = None,
 ) -> Path:
     run_dir.mkdir(parents=True, exist_ok=True)
     path = run_dir / "record.json"
@@ -1441,11 +1604,74 @@ def write_record(
                 "suite": suite,
                 "seed": seed,
                 "metrics": {f"final_eval/{name}": value for name, value in metrics.items()},
+                "provenance": {"checkpoint_sha256": checkpoint_sha256, "model": model},
             }
         )
         + "\n"
     )
     return path
+
+
+def test_table_names_the_checkpoint_its_records_share(tmp_path):
+    """A table's numbers are bound to the checkpoint its records loaded: the
+    row echoes the identity they share — the sha256 the tasks verified, and
+    the model repo and commit when the checkpoint was an ``hf://`` one — so a
+    card quoting the table can be checked against the weights."""
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100, 101])
+    sha = "d" * 64
+    for seed in (100, 101):
+        write_record(root / f"seed{seed}", {"success_rate": 0.4}, seed=seed, checkpoint_sha256=sha)
+    row = bench.build_table(manifest)
+    assert row["checkpoint"] == {"sha256": sha}
+    model = {"repo": MODEL_REPO, "commit": "e" * 40}
+    write_record(
+        root / "seed100", {"success_rate": 0.4}, seed=100, checkpoint_sha256=sha, model=model
+    )
+    write_record(
+        root / "seed101", {"success_rate": 0.6}, seed=101, checkpoint_sha256=sha, model=model
+    )
+    row = bench.build_table(manifest)
+    assert row["checkpoint"] == {"sha256": sha, "model": model}
+    as_json = run_cli("table", str(manifest), "--format", "json", cwd=tmp_path).stdout
+    assert json.loads(as_json)["checkpoint"] == {"sha256": sha, "model": model}
+
+
+def test_table_refuses_records_that_do_not_share_one_checkpoint(tmp_path):
+    """Records over two checkpoints are not one suite's numbers: no single
+    table can stand for them, so the table is refused."""
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100, 101])
+    write_record(root / "seed100", {"success_rate": 0.4}, seed=100, checkpoint_sha256="a" * 64)
+    write_record(root / "seed101", {"success_rate": 0.6}, seed=101, checkpoint_sha256="b" * 64)
+    with pytest.raises(bench.BenchError, match="more than one checkpoint"):
+        bench.build_table(manifest)
+    # the model block is part of the identity: the same sha256 reached
+    # through a second repo is still two identities
+    write_record(
+        root / "seed101",
+        {"success_rate": 0.6},
+        seed=101,
+        checkpoint_sha256="a" * 64,
+        model={"repo": "org/jepa-agent-other", "commit": "e" * 40},
+    )
+    with pytest.raises(bench.BenchError, match="more than one checkpoint"):
+        bench.build_table(manifest)
+
+
+def test_table_refuses_a_record_that_states_no_checkpoint(tmp_path):
+    """A record without the checkpoint its task verified is not a record
+    bench wrote; the table cannot bind it to anything."""
+    root = tmp_path / "root"
+    manifest = write_manifest(root, [100])
+    run_dir = root / "seed100"
+    run_dir.mkdir(parents=True)
+    (run_dir / "record.json").write_text(
+        json.dumps({"schema": bench.SCHEMA, "suite": "pointmaze", "seed": 100, "metrics": {}})
+        + "\n"
+    )
+    with pytest.raises(bench.BenchError, match="states no checkpoint sha256"):
+        bench.build_table(manifest)
 
 
 def test_table_means_and_sample_sd(tmp_path):
