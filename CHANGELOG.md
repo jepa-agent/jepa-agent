@@ -16,8 +16,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 ### Added
 
 - **v0.1 benchmark suites** (`benchmarks/v0.1/`): point-maze umaze, point-maze
-  medium, two-room and PushT, each under open-loop GD, closed-loop MPC (with the
-  paper's every-frame objective) and open-loop CEM. Each environment's suites
+  medium, two-room and PushT, each under open-loop GD, closed-loop MPC (the paper's every-frame
+  objective; PushT: staged) and open-loop CEM. Each environment's suites
   share one pinned temporal-straightening baseline checkpoint and task file. The
   umaze suites read DINO-WM's point_maze release at `${DATASET_DIR}/point_maze`.
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec

@@ -166,21 +166,22 @@ def test_the_example_spec_loads(monkeypatch):
     }
 
 
-#: each committed suite and the planning config it must run, so a suite cannot
-#: quietly report another protocol's numbers under its name
-SUITE_CONFIGS = {
-    "pointmaze-cem": "plan_cem",
-    "pointmaze-gd": "plan_gd",
-    "pointmaze-mpc": "plan_mpc",
-    "tworoom-gd": "plan_gd",
-    "tworoom-mpc": "plan_mpc",
-    "tworoom-cem": "plan_cem",
-    "pointmaze-medium-gd": "plan_gd",
-    "pointmaze-medium-mpc": "plan_mpc",
-    "pointmaze-medium-cem": "plan_cem",
-    "pusht-gd": "plan_gd",
-    "pusht-mpc": "plan_mpc",
-    "pusht-cem": "plan_cem",
+#: each committed suite's protocol: planning config, env, objective mode and its
+#: alpha. A suite cannot quietly report another protocol's numbers under its name.
+SUITE_PROTOCOLS = {
+    "pointmaze-gd": ("plan_gd", "point_maze", "last", 0),
+    "pointmaze-mpc": ("plan_mpc", "point_maze", "all", 0),
+    "pointmaze-cem": ("plan_cem", "point_maze", "last", 0),
+    "tworoom-gd": ("plan_gd", "tworoom", "last", 0),
+    "tworoom-mpc": ("plan_mpc", "tworoom", "all", 0),
+    "tworoom-cem": ("plan_cem", "tworoom", "last", 0),
+    "pointmaze-medium-gd": ("plan_gd", "point_maze_medium", "last", 0),
+    "pointmaze-medium-mpc": ("plan_mpc", "point_maze_medium", "all", 0),
+    "pointmaze-medium-cem": ("plan_cem", "point_maze_medium", "last", 0),
+    # PushT uses the paper repo's settings: alpha=1 open-loop, staged for MPC
+    "pusht-gd": ("plan_gd", "pusht", "last", 1),
+    "pusht-mpc": ("plan_mpc", "pusht", "staged", 1),
+    "pusht-cem": ("plan_cem", "pusht", "last", 1),
 }
 
 
@@ -196,7 +197,8 @@ def test_every_committed_suite_composes(monkeypatch, tmp_path, path):
     monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
     spec = bench.load_spec(path, expand=True)
     assert spec.suite == path.stem
-    assert spec.config == SUITE_CONFIGS[spec.suite]
+    config, env, mode, alpha = SUITE_PROTOCOLS[spec.suite]
+    assert spec.config == config
     argv = shlex.split(
         bench.task_command(spec, ROOT, spec.eval_seeds[0], tmp_path / "run", spec.data_path)
     )
@@ -209,6 +211,7 @@ def test_every_committed_suite_composes(monkeypatch, tmp_path, path):
         cfg = compose(config_name=spec.config, overrides=overrides)
     assert cfg.task_source == "file"
     assert cfg.seed == spec.eval_seeds[0]
+    assert (cfg.env.name, cfg.objective.mode, cfg.objective.alpha) == (env, mode, alpha)
 
 
 @pytest.mark.parametrize(

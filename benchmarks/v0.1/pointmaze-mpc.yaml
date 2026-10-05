@@ -1,7 +1,8 @@
 # v0.1 planning benchmark (issue #76): the temporal-straightening point-maze
 # closed-loop MPC (plan_mpc: the GD sub-planner, replanning every 5 executed
 # actions, up to 20 replans). Same checkpoint and task file as
-# pointmaze-cem.yaml; the suites differ only in their planning config. As in
+# pointmaze-cem.yaml; the suites differ only in their planning config (and MPC's
+# longer time limit). As in
 # the paper, MPC's objective matches every rollout frame (objective=all), while
 # GD and CEM match the last frame only.
 suite: pointmaze-mpc

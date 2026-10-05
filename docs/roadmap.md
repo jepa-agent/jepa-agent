@@ -146,8 +146,8 @@ unported.]
       duplicate and non-finite runs and each metric's gaps — the seeds whose
       record lacks the metric — listed, never averaged; baselines give deltas
       and regression flags)
-      [point-maze CEM, GD and MPC suites are pinned; clean snapshots for runs
-      and weekly scheduling are the follow-up]
+      [the v0.1 suites (point-maze, two-room, PushT; GD, MPC and CEM) are
+      pinned; clean snapshots for runs and weekly scheduling are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
       (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")
