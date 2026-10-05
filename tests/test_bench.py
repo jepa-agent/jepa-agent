@@ -151,18 +151,18 @@ def test_the_example_spec_loads(monkeypatch):
     assert spec.entry == "projects/temporal-straightening/plan.py"
     assert spec.config == "plan_cem"
     assert spec.overrides == ["env=point_maze", "dataset=point_maze", "n_evals=50"]
-    assert spec.data_path == "/scratch/user/datasets/point_maze/umaze"
+    assert spec.data_path == "/scratch/user/datasets/point_maze"
     assert spec.revision is None
-    assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-cem/task_spec.npz"
-    assert spec.task_sha256 == "3d14b9987a50bcb03f2f8f42439865d6cdaac65bfdd8c9123d910963c8f2ceac"
-    assert spec.ckpt_path == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-cem/model.pt"
-    assert spec.ckpt_sha256 == "cd5bfb750d0753f82db36516efdcd6e33b7b71ba5a62d1ce9d89b465dceef582"
+    assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/task_spec.npz"
+    assert spec.task_sha256 == "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
+    assert spec.ckpt_path == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/model.pt"
+    assert spec.ckpt_sha256 == "a19be023c99e90857edb8f0215e769c2c12071d4cd85494f853effde69a583c8"
     assert spec.eval_seeds == [100, 101, 102]
     assert spec.sbatch == ["--gres=gpu:1", "--time=4:00:00"]
     assert spec.expanded_from == {
-        "dataset.data_path": "${DATASET_DIR}/point_maze/umaze",
-        "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-cem/task_spec.npz",
-        "checkpoint.path": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-cem/model.pt",
+        "dataset.data_path": "${DATASET_DIR}/point_maze",
+        "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz",
+        "checkpoint.path": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/model.pt",
     }
 
 
@@ -450,7 +450,7 @@ def a_spec_naming_variables(artifacts: Path) -> dict:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
     return {
-        "dataset": {"data_path": "${DATASET_DIR}/point_maze/umaze", "revision": None},
+        "dataset": {"data_path": "${DATASET_DIR}/point_maze", "revision": None},
         "tasks": {
             "file": "${JEPA_ARTIFACTS}/task_spec.npz",
             "sha256": sha256_file(artifacts / "task_spec.npz"),
@@ -477,11 +477,11 @@ def test_run_expands_each_path_field_from_the_submitting_shell(cluster, tmp_path
     root = Path(result.stdout.strip().splitlines()[-1]).parent
 
     manifest = json.loads((root / "manifest.json").read_text())
-    assert manifest["spec"]["data_path"] == str(datasets / "point_maze/umaze")
+    assert manifest["spec"]["data_path"] == str(datasets / "point_maze")
     assert manifest["spec"]["task_file"] == str(artifacts / "task_spec.npz")
     assert manifest["spec"]["ckpt_path"] == str(artifacts / "model.pt")
     assert manifest["spec"]["expanded_from"] == {
-        "dataset.data_path": "${DATASET_DIR}/point_maze/umaze",
+        "dataset.data_path": "${DATASET_DIR}/point_maze",
         "tasks.file": "${JEPA_ARTIFACTS}/task_spec.npz",
         "checkpoint.path": "${JEPA_ARTIFACTS}/model.pt",
     }
@@ -490,7 +490,7 @@ def test_run_expands_each_path_field_from_the_submitting_shell(cluster, tmp_path
     )  # the expanded path is what runs, and it is a local one
 
     for line in (root / "commands.txt").read_text().splitlines():
-        assert f"dataset.data_path='{datasets / 'point_maze/umaze'}'" in shlex.split(line)
+        assert f"dataset.data_path='{datasets / 'point_maze'}'" in shlex.split(line)
         assert f"task_spec_path='{artifacts / 'task_spec.npz'}'" in shlex.split(line)
         assert f"ckpt_path='{artifacts / 'model.pt'}'" in shlex.split(line)
 
@@ -528,7 +528,7 @@ def test_a_task_runs_the_whole_line_without_the_variables(cluster, tmp_path):
     record = json.loads((root / "seed100" / "record.json").read_text())
     assert record["config"]["ckpt_path"] == str(artifacts / "model.pt")
     assert record["config"]["task_spec_path"] == str(artifacts / "task_spec.npz")
-    assert record["config"]["dataset"]["data_path"] == str(tmp_path / "datasets/point_maze/umaze")
+    assert record["config"]["dataset"]["data_path"] == str(tmp_path / "datasets/point_maze")
     assert record["provenance"]["task_sha256"] == sha256_file(artifacts / "task_spec.npz")
     assert record["provenance"]["checkpoint_sha256"] == sha256_file(artifacts / "model.pt")
 
