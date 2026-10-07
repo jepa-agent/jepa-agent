@@ -15,6 +15,8 @@ the numbers here and the planner's segment filters share one definition.
 ``task_source=segments`` reads them, one ``goal_H`` segment each) as further
 columns, so the tasks a project plans on can be read against its training data.
 
+The JSON report (``--out``) also carries the sha256 of every input file read.
+
 Usage::
 
     python scripts/pusht_segment_stats.py                      # $DATASET_DIR/pusht_noise
@@ -23,6 +25,7 @@ Usage::
 """
 
 import argparse
+import hashlib
 import json
 import os
 import pickle
@@ -34,6 +37,14 @@ import numpy as np
 from jepa_agent.hub import resolve_data_path
 
 PERCENTILES = (5, 50, 95)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def env_for(shape: str, envs: dict[str, Any]) -> Any:
@@ -117,7 +128,10 @@ def aggregate(
 def split_stats(root: Path, goal_h: int, envs: dict[str, Any]) -> dict[str, Any]:
     states, lengths, shapes = load_split(root)
     trajs = [(ep[:n], shape) for ep, n, shape in zip(states, lengths, shapes, strict=True)]
-    return aggregate(trajs, goal_h, envs, episodes=len(lengths))
+    out = aggregate(trajs, goal_h, envs, episodes=len(lengths))
+    names = ("states.pth", "seq_lengths.pkl", "shapes.pkl")
+    out["inputs"] = {name: sha256(root / name) for name in names if (root / name).exists()}
+    return out
 
 
 def segments_stats(path: Path, envs: dict[str, Any]) -> dict[str, Any]:
@@ -135,6 +149,8 @@ def segments_stats(path: Path, envs: dict[str, Any]) -> dict[str, Any]:
     episodes = len({seg.get("ep_idx", i) for i, seg in enumerate(data["segments"])})
     out = aggregate(trajs, goal_h, envs, episodes=episodes)
     out["goal_H"] = goal_h
+    out["seed"] = data.get("seed")  # the pool sampler's seed, when it recorded one
+    out["inputs"] = {path.name: sha256(path)}
     return out
 
 

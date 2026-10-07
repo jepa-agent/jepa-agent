@@ -2,7 +2,9 @@
 measures, on a stub env; the contact geometry itself is the env's
 (tests/envs/test_pusht.py)."""
 
+import hashlib
 import importlib.util
+import pickle
 from pathlib import Path
 
 import numpy as np
@@ -59,6 +61,18 @@ def test_aggregate_pools_segments_and_shares():
     assert out["contact_ratio"]["mean"] == 0.5
     assert out["block_translation"]["mean"] == 3.0  # 6 px for the moving episode, 0 for the other
     assert out["block_translation"]["p95"] == 6.0
+
+
+def test_segments_stats_reads_a_pool_with_its_seed_and_checksum(tmp_path):
+    t = np.arange(4, dtype=np.float64)
+    seg = np.stack([t * 0 + 1, t * 0, t, t * 0, t * 0], axis=1)
+    pool = tmp_path / "val_T" / "plan_targets.pkl"
+    pool.parent.mkdir()
+    with open(pool, "wb") as f:
+        pickle.dump({"traj_len": 3, "seed": 42, "segments": [{"states": seg, "shape": "T"}]}, f)
+    out = stats.segments_stats(pool, {"T": StubEnv()})
+    assert out["goal_H"] == 3 and out["seed"] == 42 and out["segments"] == 1
+    assert out["inputs"] == {"plan_targets.pkl": hashlib.sha256(pool.read_bytes()).hexdigest()}
 
 
 def test_markdown_lists_one_column_per_split():
