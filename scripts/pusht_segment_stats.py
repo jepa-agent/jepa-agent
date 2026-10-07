@@ -15,7 +15,9 @@ the numbers here and the planner's segment filters share one definition.
 ``task_source=segments`` reads them, one ``goal_H`` segment each) as further
 columns, so the tasks a project plans on can be read against its training data.
 
-The JSON report (``--out``) also carries the sha256 of every input file read.
+The JSON report (``--out``) also carries the sha256 of every input file read,
+contact by frame index, the start frames of the contact-free segments, and the
+contact figures with the goal frame left out.
 
 Usage::
 
@@ -37,6 +39,13 @@ import numpy as np
 from jepa_agent.hub import resolve_data_path
 
 PERCENTILES = (5, 50, 95)
+SEGMENT_MEASURES = (
+    "contact_ratio",
+    "contact_ratio_without_goal",
+    "start_frame",
+    "block_translation",
+    "block_rotation",
+)
 
 
 def sha256(path: Path) -> str:
@@ -62,12 +71,14 @@ def segment_measures(env: Any, states: np.ndarray, goal_h: int) -> dict[str, np.
     """One value per segment of ``goal_h`` env steps: start frame ``s`` in
     ``[0, T - goal_h)``, goal frame ``s + goal_h``. Contact comes from the env's
     per-frame ``contact`` measure (the goal does not enter it) and is counted over
-    the ``goal_h + 1`` frames from the start through the goal; the block's
-    translation and rotation are the env's ``block_distance`` and
-    ``block_rotation`` of each start against its goal frame."""
+    the ``goal_h + 1`` frames from the start through the goal
+    (``contact_ratio_without_goal``: the ``goal_h`` frames before it); the
+    block's translation and rotation are the env's ``block_distance`` and
+    ``block_rotation`` of each start against its goal frame; ``start_frame`` is
+    the segment's start index in the trajectory."""
     n = len(states) - goal_h
     if n <= 0:
-        return {k: np.zeros(0) for k in ("contact_ratio", "block_translation", "block_rotation")}
+        return {k: np.zeros(0) for k in SEGMENT_MEASURES}
     starts = np.arange(n)
     ends = starts + goal_h
     contact = np.asarray(env.measure(states, states[0])["contact"], dtype=np.float64)
@@ -75,6 +86,8 @@ def segment_measures(env: Any, states: np.ndarray, goal_h: int) -> dict[str, np.
     pair = env.measure(states[starts], states[ends])
     return {
         "contact_ratio": (cum[ends + 1] - cum[starts]) / (goal_h + 1),
+        "contact_ratio_without_goal": (cum[ends] - cum[starts]) / goal_h,
+        "start_frame": starts.astype(np.float64),
         "block_translation": np.asarray(pair["block_distance"], dtype=np.float64),
         "block_rotation": np.asarray(pair["block_rotation"], dtype=np.float64),
     }
@@ -100,22 +113,42 @@ def aggregate(
     trajs: list[tuple[np.ndarray, str]], goal_h: int, envs: dict[str, Any], episodes: int
 ) -> dict[str, Any]:
     """Measures over every ``goal_h`` segment of each ``(states, shape)``
-    trajectory, pooled: counts, the frame-level contact share, the share of
-    contact-free segments, and mean and percentiles per measure."""
+    trajectory, pooled: counts, the frame-level contact share overall and by
+    frame index, the share of contact-free segments with and without the goal
+    frame, the start frames of the contact-free ones, and mean and percentiles
+    per measure."""
     per_traj = []
-    frames = frames_in_contact = 0
+    frames = 0
+    longest = max(len(traj) for traj, _ in trajs)
+    in_contact, present = np.zeros(longest), np.zeros(longest)
     for traj, shape in trajs:
         env = env_for(shape, envs)
         frames += len(traj)
-        frames_in_contact += int(np.asarray(env.measure(traj, traj[0])["contact"]).sum())
+        contact = np.asarray(env.measure(traj, traj[0])["contact"], dtype=np.float64)
+        in_contact[: len(traj)] += contact
+        present[: len(traj)] += 1
         per_traj.append(segment_measures(env, traj, goal_h))
     measures = {k: np.concatenate([m[k] for m in per_traj]) for k in per_traj[0]}
+    no_contact = measures["contact_ratio"] == 0
     out: dict[str, Any] = {
         "episodes": episodes,
         "frames": frames,
-        "segments": len(measures["contact_ratio"]),
-        "frame_contact_share": frames_in_contact / frames,
-        "no_contact_segment_share": float((measures["contact_ratio"] == 0).mean()),
+        "segments": len(no_contact),
+        "frame_contact_share": float(in_contact.sum() / frames),
+        "no_contact_segment_share": float(no_contact.mean()),
+        "no_contact_segment_share_without_goal": float(
+            (measures["contact_ratio_without_goal"] == 0).mean()
+        ),
+        # share of the trajectories still running at frame t that touch the block there
+        "contact_share_by_frame": [
+            round(float(c / n), 4) for c, n in zip(in_contact, present, strict=True)
+        ],
+        "no_contact_start_frame": {
+            f"p{q}": float(np.percentile(measures["start_frame"][no_contact], q))
+            for q in PERCENTILES
+        }
+        if no_contact.any()
+        else None,
     }
     for name, values in measures.items():
         out[name] = {
@@ -148,6 +181,8 @@ def segments_stats(path: Path, envs: dict[str, Any]) -> dict[str, Any]:
     ]
     episodes = len({seg.get("ep_idx", i) for i, seg in enumerate(data["segments"])})
     out = aggregate(trajs, goal_h, envs, episodes=episodes)
+    # every pool segment is its own trajectory, starting at its frame 0
+    del out["no_contact_start_frame"], out["start_frame"]
     out["goal_H"] = goal_h
     out["seed"] = data.get("seed")  # the pool sampler's seed, when it recorded one
     out["inputs"] = {path.name: sha256(path)}
@@ -169,7 +204,11 @@ def markdown(report: dict[str, Any]) -> str:
         ("segments", lambda s: f"{s['segments']:,} of {s.get('goal_H', report['goal_H'])} steps"),
         ("contact ratio, mean over segments", lambda s: f"{s['contact_ratio']['mean']:.2f}"),
         ("frames with agent-block contact", lambda s: f"{s['frame_contact_share']:.0%}"),
-        ("segments with no contact", lambda s: f"{s['no_contact_segment_share']:.0%}"),
+        ("segments with no contact", lambda s: f"{s['no_contact_segment_share']:.1%}"),
+        (
+            "segments with no contact, goal frame left out",
+            lambda s: f"{s['no_contact_segment_share_without_goal']:.1%}",
+        ),
         ("block translation start to goal", lambda s: _dist(s["block_translation"], "px", 1)),
         ("block rotation start to goal", lambda s: _dist(s["block_rotation"], "rad", 2)),
     ]

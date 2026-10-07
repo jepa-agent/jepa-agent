@@ -8,6 +8,7 @@ import pickle
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 _spec = importlib.util.spec_from_file_location(
     "pusht_segment_stats",
@@ -44,6 +45,9 @@ def test_segment_measures_count_contact_and_block_motion():
     states = np.stack([agent_x, t * 0, 3.0 * t, t * 0, 0.1 * t], axis=1)
     out = stats.segment_measures(StubEnv(), states, goal_h=4)
     np.testing.assert_allclose(out["contact_ratio"], [3 / 5, 2 / 5])
+    # without the goal frame: frames 0-3 (2 of 4) and 1-4 (2 of 4)
+    np.testing.assert_allclose(out["contact_ratio_without_goal"], [2 / 4, 2 / 4])
+    np.testing.assert_allclose(out["start_frame"], [0, 1])
     np.testing.assert_allclose(out["block_translation"], [12.0, 12.0])
     np.testing.assert_allclose(out["block_rotation"], [0.4, 0.4])
     assert all(len(v) == 0 for v in stats.segment_measures(StubEnv(), states[:4], 4).values())
@@ -61,6 +65,23 @@ def test_aggregate_pools_segments_and_shares():
     assert out["contact_ratio"]["mean"] == 0.5
     assert out["block_translation"]["mean"] == 3.0  # 6 px for the moving episode, 0 for the other
     assert out["block_translation"]["p95"] == 6.0
+    assert out["contact_share_by_frame"] == [0.5] * 7
+    # the resting episode's four segments start at frames 0-3
+    assert out["no_contact_start_frame"] == pytest.approx({"p5": 0.15, "p50": 1.5, "p95": 2.85})
+
+
+def test_goal_frame_and_frame_index_figures():
+    # Contact only at frame 3, the first touch: the window ending there counts as a
+    # contact segment only when its goal frame counts.
+    agent_x = np.array([-1.0, -1.0, -1.0, 1.0, -1.0])
+    traj = np.stack([agent_x] + [np.zeros(5)] * 4, axis=1)
+    short = traj[:3]  # still running at frames 0-2 only
+    out = stats.aggregate([(traj, "T"), (short, "T")], goal_h=3, envs={"T": StubEnv()}, episodes=2)
+    assert out["segments"] == 2  # starts 0 and 1 of the long trajectory
+    assert out["no_contact_segment_share"] == 0.0
+    assert out["no_contact_segment_share_without_goal"] == 0.5  # the start-0 window
+    assert out["contact_share_by_frame"] == [0.0, 0.0, 0.0, 1.0, 0.0]
+    assert out["no_contact_start_frame"] is None
 
 
 def test_segments_stats_reads_a_pool_with_its_seed_and_checksum(tmp_path):
@@ -73,6 +94,7 @@ def test_segments_stats_reads_a_pool_with_its_seed_and_checksum(tmp_path):
     out = stats.segments_stats(pool, {"T": StubEnv()})
     assert out["goal_H"] == 3 and out["seed"] == 42 and out["segments"] == 1
     assert out["inputs"] == {"plan_targets.pkl": hashlib.sha256(pool.read_bytes()).hexdigest()}
+    assert "start_frame" not in out and "no_contact_start_frame" not in out
 
 
 def test_markdown_lists_one_column_per_split():
@@ -82,6 +104,7 @@ def test_markdown_lists_one_column_per_split():
         "segments": 4,
         "frame_contact_share": 0.5,
         "no_contact_segment_share": 0.25,
+        "no_contact_segment_share_without_goal": 0.5,
         "contact_ratio": {"mean": 0.5, "p5": 0.0, "p50": 0.5, "p95": 1.0},
         "block_translation": {"mean": 3.0, "p5": 0.0, "p50": 3.0, "p95": 6.0},
         "block_rotation": {"mean": 0.1, "p5": 0.0, "p50": 0.1, "p95": 0.2},
@@ -89,4 +112,4 @@ def test_markdown_lists_one_column_per_split():
     text = stats.markdown({"goal_H": 3, "splits": {"train": column, "val": column}})
     assert text.splitlines()[0] == "| | train | val |"
     assert "| segments | 4 of 3 steps | 4 of 3 steps |" in text
-    assert "50%" in text and "25%" in text
+    assert "50%" in text and "25.0%" in text and "50.0%" in text
