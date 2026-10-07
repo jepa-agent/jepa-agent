@@ -21,7 +21,7 @@ import json
 import pickle
 import random
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -380,8 +380,12 @@ def from_random_state(ctx: TaskContext) -> TaskSpec:
     """Random start states from the env's start distribution and goals from its
     task distribution, both under the sampled trajectories' per-episode params
     (the dataset's only contribution here: a two-room task crosses the
-    episode's wall, not the constructor's)."""
-    _observations, _states, _actions, params = _sample_traj_segment_from_dset(ctx, traj_len=2)
+    episode's wall, not the constructor's). The segment filters do not apply:
+    the drawn segment only lends its params."""
+    unfiltered = replace(ctx, min_start_measures={}, min_mean_measures={})
+    _observations, _states, _actions, params = _sample_traj_segment_from_dset(
+        unfiltered, traj_len=2
+    )
 
     state_0 = ctx.env.sample_random_start_state(ctx.eval_seed, params)
     state_g = ctx.env.sample_random_goal_state(ctx.eval_seed, state_0, params)

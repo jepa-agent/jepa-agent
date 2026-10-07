@@ -233,6 +233,23 @@ def test_from_file_round_trip(env, tmp_path):
     assert loaded.params == targets.params
 
 
+def test_from_random_state_ignores_the_segment_filters(env):
+    """The filters belong to dset and random_action. random_state's two-frame
+    segment only lends its params, so even an impossible floor changes nothing
+    and the env is never asked for a measure."""
+    random.seed(0)
+    plain = prepare_task_spec("random_state", make_ctx(env))
+    for member in env.envs:
+        member.measure = lambda state, task: (_ for _ in ()).throw(AssertionError("asked"))
+    random.seed(0)
+    impossible = {"goal_distance": 1e6}
+    ctx = make_ctx(env, min_start_measures=impossible, min_mean_measures=impossible)
+    filtered = prepare_task_spec("random_state", ctx)
+    assert np.array_equal(plain.state_0, filtered.state_0)
+    assert np.array_equal(state_g(plain), state_g(filtered))
+    assert plain.params == filtered.params
+
+
 def test_saved_spec_has_no_pickled_objects(env, tmp_path):
     random.seed(0)
     targets = prepare_task_spec("random_state", make_ctx(env))  # gt_actions is None
