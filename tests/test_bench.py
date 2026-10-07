@@ -1047,6 +1047,9 @@ def a_hub(
     calls = []
 
     class Api:
+        def auth_check(self, repo_id, *, repo_type=None):
+            pass
+
         def dataset_info(self, repo_id, *, revision=None):
             calls.append(("dataset", repo_id, revision))
             if error is not None:
@@ -1287,6 +1290,9 @@ def test_run_refuses_an_hf_checkpoint_the_hub_names_no_digest_for(
     import huggingface_hub
 
     class Api:
+        def auth_check(self, repo_id, *, repo_type=None):
+            pass
+
         def model_info(self, repo_id, *, revision=None, files_metadata=False):
             if not files_metadata:
                 return SimpleNamespace(sha=MODEL_COMMIT)
@@ -1301,6 +1307,36 @@ def test_run_refuses_an_hf_checkpoint_the_hub_names_no_digest_for(
     assert hub_repo.calls == []  # the refusal came without a download
     assert not Path(env["SBATCH_LOG"]).exists()
     assert not (tmp_path / "bench").exists()
+
+
+def test_run_refuses_an_hf_checkpoint_this_user_cannot_download(cluster, tmp_path, monkeypatch):
+    """A gated repo shows its file metadata, digest included, to anyone, so a
+    matching digest is not enough: the run is refused when the Hub says this
+    user cannot download from the repo, before anything is submitted."""
+    import huggingface_hub
+
+    class Api:
+        def auth_check(self, repo_id, *, repo_type=None):
+            raise PermissionError(f"{repo_id} is gated")
+
+        def model_info(self, repo_id, *, revision=None, files_metadata=False):
+            return SimpleNamespace(
+                sha=MODEL_COMMIT,
+                siblings=[
+                    SimpleNamespace(
+                        rfilename=WEIGHTS_FILE, lfs=SimpleNamespace(sha256=_MODEL_WEIGHTS_SHA)
+                    )
+                ],
+            )
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    hub_repo = a_model_snapshot(monkeypatch, tmp_path)
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, checkpoint=an_hf_checkpoint(hub_repo.snap))
+    with pytest.raises(bench.BenchError, match="is gated"):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert hub_repo.calls == []
+    assert not Path(env["SBATCH_LOG"]).exists()
 
 
 @pytest.mark.parametrize(

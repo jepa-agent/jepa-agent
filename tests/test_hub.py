@@ -538,6 +538,9 @@ def a_model_info(monkeypatch, siblings) -> list[tuple]:
     calls = []
 
     class Api:
+        def auth_check(self, repo_id, *, repo_type=None):
+            pass
+
         def model_info(self, repo_id, *, revision=None, files_metadata=False):
             calls.append((repo_id, revision, files_metadata))
             if files_metadata:

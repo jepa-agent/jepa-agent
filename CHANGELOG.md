@@ -298,7 +298,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **`ja bench run`** checks an `hf://` checkpoint's pin against the sha256 the
   Hub records for `model.safetensors` at the pinned commit, without downloading
   the model on the login node. Each task still hashes the real file where it
-  runs. A repo whose weights are missing or not LFS-tracked is refused.
+  runs. A repo you can't download from (e.g. gated), or whose weights are
+  missing or not LFS-tracked, is refused.
 - **`ja model push`** stages its copy of the export in the default temp
   directory (`$TMPDIR`), so an export in a read-only folder can be pushed.
 - **`scripts/slurm/submit`**: `--sweep` and `--commands` arrays no longer run at most 16 tasks at a time; they run unthrottled unless `--max-parallel N` is given.

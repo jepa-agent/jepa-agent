@@ -337,11 +337,16 @@ def lfs_sha256(rid: str, revision: str | None, filename: str) -> str:
     """The sha256 the Hub records for ``filename`` in the model repo ``rid``
     at ``revision``: the digest of its LFS object, read from the repo's file
     metadata, with nothing downloaded. Raises when the Hub cannot be asked,
-    when the repo holds no ``filename``, or when that file is not LFS-tracked
-    (a file outside LFS has no digest to name)."""
+    when this user cannot download from the repo (e.g. a gated repo whose
+    terms were not accepted), when the repo holds no ``filename``, or when that
+    file is not LFS-tracked (a file outside LFS has no digest to name)."""
     from huggingface_hub import HfApi
 
-    info: Any = HfApi().model_info(rid, revision=revision, files_metadata=True)
+    api = HfApi()
+    # a gated repo shows its metadata to anyone, so the digest alone does not
+    # prove the tasks will be able to download the weights
+    api.auth_check(rid, repo_type="model")
+    info: Any = api.model_info(rid, revision=revision, files_metadata=True)
     for sibling in info.siblings or []:
         if sibling.rfilename == filename:
             if sibling.lfs is None:
