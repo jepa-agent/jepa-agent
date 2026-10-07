@@ -9,6 +9,7 @@ revision run ``run_suite`` in this process, so the mocked Hub of ``a_hub``
 answers the one call submit makes. No torch is needed anywhere.
 """
 
+import hashlib
 import json
 import os
 import shlex
@@ -1021,16 +1022,26 @@ def test_run_records_a_failed_submission_in_the_manifest(cluster, tmp_path):
     assert manifest["job_ids"]["unavailable"] == "submit failed (1): no array was submitted"
 
 
+#: the bytes a model snapshot's ``model.safetensors`` holds, and their digest —
+#: what the Hub's file metadata reports for it and a spec's checkpoint.sha256 pins
+_MODEL_WEIGHTS = b"weights"
+_MODEL_WEIGHTS_SHA = hashlib.sha256(_MODEL_WEIGHTS).hexdigest()
+
+
 def a_hub(
     monkeypatch,
     dataset_sha: str = "b" * 40,
     model_sha: str = "c" * 40,
+    weights_sha: str = _MODEL_WEIGHTS_SHA,
     error: Exception | None = None,
 ) -> list[tuple]:
     """The Hub as ``run_suite`` asks it: ``dataset_info`` and ``model_info``
     each answer their own commit (distinct, so a repo-type swap cannot pass
-    unnoticed), or one error, and every call records the repo type it asked
-    about."""
+    unnoticed), or one error, and every call records the repo type and
+    revision it asked about. A ``model_info`` asked for file metadata — the
+    file list at the pinned commit — answers the LFS sha256 of
+    ``model.safetensors``, by default the digest of the bytes
+    ``a_model_snapshot`` writes."""
     import huggingface_hub
 
     calls = []
@@ -1042,10 +1053,19 @@ def a_hub(
                 raise error
             return SimpleNamespace(sha=dataset_sha)
 
-        def model_info(self, repo_id, *, revision=None):
+        def model_info(self, repo_id, *, revision=None, files_metadata=False):
             calls.append(("model", repo_id, revision))
             if error is not None:
                 raise error
+            if files_metadata:
+                return SimpleNamespace(
+                    sha=model_sha,
+                    siblings=[
+                        SimpleNamespace(
+                            rfilename=WEIGHTS_FILE, lfs=SimpleNamespace(sha256=weights_sha)
+                        )
+                    ],
+                )
             return SimpleNamespace(sha=model_sha)
 
     monkeypatch.setattr(huggingface_hub, "HfApi", Api)
@@ -1171,7 +1191,7 @@ def a_model_snapshot(monkeypatch, tmp_path, commit: str = MODEL_COMMIT) -> Simpl
 
     snap = tmp_path / "hub" / "models--org--jepa-agent-pointmaze-dino-base" / "snapshots" / commit
     snap.mkdir(parents=True)
-    (snap / WEIGHTS_FILE).write_bytes(b"weights")
+    (snap / WEIGHTS_FILE).write_bytes(_MODEL_WEIGHTS)
     calls = []
 
     def snapshot_download(repo_id, *, repo_type, revision):
@@ -1195,17 +1215,20 @@ def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
 ):
     """What a run loads is fixed at submit: an ``hf://`` checkpoint names a model
     repo, whose revision is resolved once — to its immutable commit, never a
-    movable tag — whose snapshot's ``model.safetensors`` (the file the spec's
-    sha256 names) is digest-checked against that pin, and whose repo and commit
-    every task's command line pins and the manifest, provenance and record
-    carry."""
+    movable tag — whose ``model.safetensors`` (the file the spec's sha256
+    names) is checked against the digest the Hub records for it at that
+    commit, with nothing downloaded, and whose repo and commit every task's
+    command line pins and the manifest, provenance and record carry."""
     checkout, _, _ = cluster
     calls = a_hub(monkeypatch)  # the model repo's commit, distinct from any dataset's
     hub_repo = a_model_snapshot(monkeypatch, tmp_path)
     spec = write_spec(checkout, checkpoint=an_hf_checkpoint(hub_repo.snap))
     manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
-    assert calls == [("model", MODEL_REPO, None)]  # the model revision, resolved once
-    assert hub_repo.calls == [(MODEL_REPO, "model", MODEL_COMMIT)]  # the pinned commit
+    assert calls == [
+        ("model", MODEL_REPO, None),  # the model revision, resolved once
+        ("model", MODEL_REPO, MODEL_COMMIT),  # the weights digest, at that commit
+    ]
+    assert hub_repo.calls == []  # the pin was checked without a download
     root = manifest_path.parent
     pinned = f"hf://{MODEL_REPO}@{MODEL_COMMIT}"
     for line in (root / "commands.txt").read_text().splitlines():
@@ -1218,6 +1241,7 @@ def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
     # the task chain runs in this process, against the mocked Hub
     run_dir = root / "seed100"
     bench.begin(run_dir)
+    assert hub_repo.calls == [(MODEL_REPO, "model", MODEL_COMMIT)]  # the task's download
     a_run(run_dir, seed=100, final={"success_rate": 0.42})
     bench.end(run_dir)
     bench.write_record(run_dir)
@@ -1227,14 +1251,54 @@ def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
 
 
 def test_run_refuses_an_hf_checkpoint_that_fails_its_pin(cluster, tmp_path, monkeypatch):
-    """The model's ``model.safetensors`` is digest-checked before anything is
-    submitted or created, like a local checkpoint file."""
+    """The model's ``model.safetensors`` is digest-checked against the sha256
+    the Hub records before anything is submitted or created, like a local
+    checkpoint file — with nothing downloaded."""
     checkout, env, _ = cluster
-    a_hub(monkeypatch)
-    a_model_snapshot(monkeypatch, tmp_path)
+    a_hub(monkeypatch)  # the Hub records the digest of the snapshot's weights
+    hub_repo = a_model_snapshot(monkeypatch, tmp_path)
     spec = write_spec(checkout, checkpoint={"path": f"hf://{MODEL_REPO}", "sha256": "0" * 64})
     with pytest.raises(bench.BenchError, match=f"{WEIGHTS_FILE} sha256"):
         run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert hub_repo.calls == []  # the refusal came without a download
+    assert not Path(env["SBATCH_LOG"]).exists()
+    assert not (tmp_path / "bench").exists()
+
+
+@pytest.mark.parametrize(
+    ("siblings", "fragment"),
+    [
+        pytest.param([], "holds no model.safetensors", id="no-weights-file"),
+        pytest.param(
+            [SimpleNamespace(rfilename=WEIGHTS_FILE, lfs=None)],
+            "not LFS-tracked",
+            id="not-lfs-tracked",
+        ),
+    ],
+)
+def test_run_refuses_an_hf_checkpoint_the_hub_names_no_digest_for(
+    cluster, tmp_path, monkeypatch, siblings, fragment
+):
+    """The pin compares against the sha256 the Hub records for
+    ``model.safetensors`` as an LFS file at the pinned commit: a repo that
+    holds no such file, or holds it outside LFS, records no digest to compare
+    against, so the run is refused before anything is submitted — or
+    downloaded."""
+    import huggingface_hub
+
+    class Api:
+        def model_info(self, repo_id, *, revision=None, files_metadata=False):
+            if not files_metadata:
+                return SimpleNamespace(sha=MODEL_COMMIT)
+            return SimpleNamespace(sha=MODEL_COMMIT, siblings=siblings)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    hub_repo = a_model_snapshot(monkeypatch, tmp_path)
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, checkpoint=an_hf_checkpoint(hub_repo.snap))
+    with pytest.raises(bench.BenchError, match=fragment):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert hub_repo.calls == []  # the refusal came without a download
     assert not Path(env["SBATCH_LOG"]).exists()
     assert not (tmp_path / "bench").exists()
 
@@ -1273,7 +1337,7 @@ def test_begin_re_verifies_the_pinned_model_where_the_task_runs(cluster, tmp_pat
         bench.begin(root / "seed100")
     assert not (root / "seed100" / "provenance.json").exists()
 
-    (hub_repo.snap / WEIGHTS_FILE).write_bytes(b"weights")
+    (hub_repo.snap / WEIGHTS_FILE).write_bytes(_MODEL_WEIGHTS)
     manifest = json.loads((root / "manifest.json").read_text())
     del manifest["model"]
     (root / "manifest.json").write_text(json.dumps(manifest))

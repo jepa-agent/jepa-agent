@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import tempfile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -526,6 +527,62 @@ def test_push_refuses_an_existing_public_repo_unless_public_is_intended(tmp_path
     assert [c[0] for c in fake_api.calls] == ["upload"]  # exists: no create
 
 
+# -- the Hub's model-file metadata --------------------------------------------------
+
+
+def a_model_info(monkeypatch, siblings) -> list[tuple]:
+    """The model-repo side of the Hub: ``model_info`` answers the repo's
+    commit and, asked with ``files_metadata``, the file list it was given."""
+    import huggingface_hub
+
+    calls = []
+
+    class Api:
+        def model_info(self, repo_id, *, revision=None, files_metadata=False):
+            calls.append((repo_id, revision, files_metadata))
+            if files_metadata:
+                return SimpleNamespace(sha="c" * 40, siblings=list(siblings))
+            return SimpleNamespace(sha="c" * 40)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    return calls
+
+
+def test_lfs_sha256_reads_the_digest_the_hub_records(monkeypatch):
+    """The sha256 of a repo's LFS file as the Hub itself records it, read from
+    the repo's file metadata at the named revision — what bench checks a
+    checkpoint pin against at submit, with nothing downloaded."""
+    digest = "d" * 64
+    calls = a_model_info(
+        monkeypatch,
+        [
+            SimpleNamespace(rfilename="config.json", lfs=None),
+            SimpleNamespace(rfilename=WEIGHTS_FILE, lfs=SimpleNamespace(sha256=digest)),
+        ],
+    )
+    assert hub.lfs_sha256("org/m", "c" * 40, WEIGHTS_FILE) == digest
+    assert calls == [("org/m", "c" * 40, True)]
+
+
+@pytest.mark.parametrize(
+    "siblings",
+    [
+        [],  # the repo holds nothing but its metadata
+        [SimpleNamespace(rfilename="other.bin", lfs=SimpleNamespace(sha256="d" * 64))],
+    ],
+)
+def test_lfs_sha256_refuses_a_file_the_repo_does_not_hold(monkeypatch, siblings):
+    a_model_info(monkeypatch, siblings)
+    with pytest.raises(ValueError, match=f"holds no {WEIGHTS_FILE}"):
+        hub.lfs_sha256("org/m", "c" * 40, WEIGHTS_FILE)
+
+
+def test_lfs_sha256_refuses_a_file_that_is_not_lfs_tracked(monkeypatch):
+    a_model_info(monkeypatch, [SimpleNamespace(rfilename=WEIGHTS_FILE, lfs=None)])
+    with pytest.raises(ValueError, match="not LFS-tracked"):
+        hub.lfs_sha256("org/m", "c" * 40, WEIGHTS_FILE)
+
+
 # -- exported models ----------------------------------------------------------------
 
 
@@ -579,8 +636,8 @@ def test_push_model_uploads_exactly_three_files_to_a_private_model_repo(tmp_path
     create, upload = fake_api.calls
     assert create == ("create", rid, "model", True)  # private by default, like dataset push
     assert upload[0] == "upload" and upload[2:] == (rid, "model", f"{name}: upload")
-    stage = Path(upload[1])  # a staging copy next to the export, not the live dir
-    assert stage.parent == src.parent and stage.name.startswith(f".{src.name}.")
+    stage = Path(upload[1])  # a private staging copy, not the live directory
+    assert stage.name.startswith(f".{src.name}.") and stage.parent != src.parent
     kw = fake_api.upload_kwargs
     assert kw["allow_patterns"] == sorted([WEIGHTS_FILE, CONFIG_FILE, CARD])
     assert kw["delete_patterns"] is None
@@ -612,6 +669,29 @@ def test_push_model_uploads_the_verified_staging_copy_not_the_live_directory(
         hub.push_model(src, "m", "mit")
     assert fake_api.calls == []  # nothing was created or uploaded
     assert sorted(p.name for p in src.parent.iterdir()) == [src.name]  # no staging leftover
+
+
+def test_push_model_stages_where_it_can_write_when_the_export_parent_is_read_only(
+    tmp_path, fake_api, monkeypatch
+):
+    """The shared benchmark artifacts can be a read-only mount: the staging
+    copy goes in the default temp location (``$TMPDIR``), which a push can
+    always write, and nothing is written beside the export either way."""
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    monkeypatch.setenv("TMPDIR", str(staging))
+    monkeypatch.setattr(tempfile, "tempdir", None)  # mkdtemp re-reads TMPDIR
+    src = an_export(tmp_path / "export")
+    mode = tmp_path.stat().st_mode & 0o777
+    tmp_path.chmod(0o555)  # the read-only artifacts directory
+    try:
+        assert hub.push_model(src, "m", "mit") == "abc123"
+        assert set(fake_api.uploaded) == {WEIGHTS_FILE, CONFIG_FILE, CARD}
+    finally:
+        tmp_path.chmod(mode)
+    upload = next(call for call in fake_api.calls if call[0] == "upload")
+    assert Path(upload[1]).is_relative_to(staging)  # staged in the default temp location
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["export", "staging"]
 
 
 def test_push_model_keeps_an_existing_repo_and_deletes_its_stale_files(tmp_path, fake_api):

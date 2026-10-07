@@ -333,6 +333,26 @@ def commit_of(rid: str, revision: str | None, repo_type: str = "dataset") -> str
     return str(info.sha)
 
 
+def lfs_sha256(rid: str, revision: str | None, filename: str) -> str:
+    """The sha256 the Hub records for ``filename`` in the model repo ``rid``
+    at ``revision``: the digest of its LFS object, read from the repo's file
+    metadata, with nothing downloaded. Raises when the Hub cannot be asked,
+    when the repo holds no ``filename``, or when that file is not LFS-tracked
+    (a file outside LFS has no digest to name)."""
+    from huggingface_hub import HfApi
+
+    info: Any = HfApi().model_info(rid, revision=revision, files_metadata=True)
+    for sibling in info.siblings or []:
+        if sibling.rfilename == filename:
+            if sibling.lfs is None:
+                raise ValueError(
+                    f"{filename} in {rid}@{revision} is not LFS-tracked, "
+                    "so the Hub records no sha256 for it"
+                )
+            return str(sibling.lfs.sha256).lower()
+    raise ValueError(f"{rid}@{revision} holds no {filename}")
+
+
 def fetch(
     name: str,
     dest: Path,
@@ -1027,9 +1047,10 @@ def push_model(
     """Card and upload the export directory ``export_dir`` as the model
     ``name``; returns the commit.
 
-    The export is copied into a staging directory only this push owns
-    (``tempfile.mkdtemp`` next to it), and that copy is what is verified,
-    carded and uploaded — so a re-export running while the push runs cannot
+    The export is copied into a staging directory only this push owns — in
+    the default temp location, which the push can always write even when the
+    export sits under a read-only folder — and that copy is what is verified,
+    carded and uploaded, so a re-export running while the push runs cannot
     put files from two exports in one repo, and neither can another push of
     the same export. Exactly three files are uploaded: ``model.safetensors``,
     the ``config.json`` rebuilt from the allowlist of validated fields
@@ -1052,8 +1073,9 @@ def push_model(
         raise FileNotFoundError(src)
     # the staging copy: what is verified, carded and uploaded is one snapshot
     # of the export, not the live directory a re-export may be replacing — in
-    # a directory only this push owns
-    stage = Path(tempfile.mkdtemp(prefix=f".{src.name}.", dir=src.parent))
+    # a directory only this push owns, in the default temp location so a
+    # read-only export folder is no obstacle
+    stage = Path(tempfile.mkdtemp(prefix=f".{src.name}."))
     try:
         for file_name in (WEIGHTS_FILE, CONFIG_FILE):
             source = src / file_name
