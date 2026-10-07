@@ -233,6 +233,8 @@ class PointMazeAgentEnv(AgentEnv):
         which understates it whenever a wall lies between the two. Both take
         ``(*, S)`` states (position in the first two coordinates) and return
         ``(*)``; a position inside a wall is an error."""
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.measure() judges a goal state; got None")
         lead = np.asarray(state).shape[:-1]
         states = np.asarray(state, dtype=np.float64)[..., :2].reshape(-1, 2)
         goals = np.broadcast_to(np.asarray(task, dtype=np.float64)[..., :2], (len(states), 2))

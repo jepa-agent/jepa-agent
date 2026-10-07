@@ -182,6 +182,13 @@ def test_medium_geodesic_does_not_pass_a_diagonal_wall_pinch():
     env.close()
 
 
+def test_measure_needs_a_goal():
+    env = PointMazeAgentEnv(maze="u_maze")
+    with pytest.raises(TypeError, match="got None"):
+        env.measure(np.array([0.8, 0.8, 0.0, 0.0]), None)
+    env.close()
+
+
 def test_start_and_goal_samplers_umaze():
     env = PointMazeAgentEnv(maze="u_maze")
     init = env.sample_random_start_state(seed=3)
