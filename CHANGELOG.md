@@ -8,6 +8,61 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **`ja model`** (issue #84): publish and fetch exported models on the Hub.
+  `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;
+  on a cluster it runs in a job — `bin/ja submit -- python -m
+  jepa_agent.models.export ...`, the command `ja model export` itself names
+  when it refuses on a login node) writes the export; `ja model push
+  <out_dir> --name <name> --license <spdx>` copies the export into a staging
+  directory only that push owns, verifies that copy, and uploads
+  `model.safetensors`, the `config.json` it rebuilds and a card generated
+  from that — exactly those three files, so a re-export running meanwhile
+  cannot put files from two exports in one repo, and neither can two
+  pushes of one export — to the model repo
+  `agentic-learning-ai-lab/jepa-agent-<name>` (private by default, like a
+  dataset push; the name follows `<env>-<encoder>-<arm>`, the license is
+  required and must be one of the Hub's license ids, and an
+  encoder built on DINOv2 gets the DINOv2 Apache-2.0 credit in its card).
+  Nothing uploaded names a local filesystem path: the published
+  `config.json` is rebuilt from explicitly listed fields only — the model
+  config, the dims, the digest map, the format version and the provenance
+  (env, epoch, frameskip, git commit, dataset as a Hub repo and commit or a
+  local dataset's basename, package version) — each validated, so a value
+  that is not a plain token (a path, wherever it lives, or Markdown
+  structure the card would quote) refuses the push; a dataset that was
+  local is published as its last path component alone, and a final scan for
+  path-looking words backs the validation up. The fields are also validated
+  by what they hold — the recorded version must parse as a PEP 440 version,
+  an encoder's backbone name must be a Python identifier (like
+  `dinov2_vits14`), a hydra `_target_` a dotted class path inside the
+  `jepa_agent` package, and a results
+  table's metric names `final_eval/<name>` only, quoted in the card as
+  inline code — and that final scan also refuses credential shapes
+  (Hugging Face, OpenAI-style, GitHub and AWS tokens, PEM key blocks, and
+  high-entropy strings that are not the digests the config records), so a
+  secret planted in a model-config field never publishes. `config.json`
+  now records a `sha256` map of the export's own files, which `push`
+  verifies before uploading and
+  `ja model fetch <name>[@<rev>]` — and `load_jepa_wm` on an
+  `hf://<org>/<name>[@<rev>]` model path — after resolving; a local export
+  directory is checked too when its config records the map (an export from
+  before the map existed loads without one). What a config may build is
+  checked the same way on both sides: before anything is built from an
+  export, the model node is validated (`hub.check_model_config`, the one
+  check push and load share) — every `_target_` must be a class inside the
+  `jepa_agent` package and no string may carry a hydra interpolation or
+  resolver (`${...}`) — because the sha256 map covers the weights, not the
+  config, and what the config names is instantiated; a `.pt` checkpoint is
+  a file only our trainer writes and loads without the check. A
+  `ja bench table --format json` output passed with `--results` is quoted
+  in the card only after its checkpoint identity names these weights. A
+  bench spec's `checkpoint.path` may be such an `hf://` path: it is pinned
+  to its immutable commit at submit like a dataset, with the spec's
+  `checkpoint.sha256` naming `model.safetensors` and the manifest, the
+  task's provenance and the record carrying the model's repo and commit.
+  Checkpoints now also record the `env` they trained on, which the card
+  states.
+
 - **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
   (`benchmarks/v0.1/pointmaze-cem.yaml`, now pinned to its artifacts) names
   the entry point and config, dataset (one revision, which
@@ -45,8 +100,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   records — mean ± sample SD per metric over the seeds that recorded, with
   missing, duplicate and non-finite runs and each metric's gaps (the seeds
   whose record lacks it) listed, never averaged, and records checked against
-  the manifest (suite, seed, schema) before they count — and against a
-  baseline JSON adds per-metric deltas and regression flags.
+  the manifest (suite, seed, schema) before they count — and echoes the
+  checkpoint identity the records share (refusing records that name more
+  than one), so a table published as a model's results is bound to the
+  weights it measured; against a baseline JSON it adds per-metric deltas and
+  regression flags.
 
 - **`bin/ja`**: one entry point instead of script paths. `ja submit` runs the
   Slurm launcher (and, where there is no Slurm, says to submit from the cluster
@@ -74,6 +132,22 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   kept only if each named measure of its start, or its mean over the segment's
   frames, clears the value, and a start already at the goal is rejected; with
   both empty the draws are unchanged.
+
+- **Exported weights**: `export_weights(checkpoint, out_dir)`
+  (`jepa_agent/models/export.py`, also
+  `python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
+  finished run's model as `model.safetensors` + `config.json` — the exact
+  state dict `load_jepa_wm` rebuilds from the checkpoint, the model config,
+  `action_dim`/`proprio_dim`, and provenance (the checkpoint's sha256, its
+  epoch, frameskip, and the git commit and dataset it recorded; checkpoints
+  now record both, the dataset's resolved Hub commit included). The output is
+  deterministic, and `load_jepa_wm` accepts an export directory like a
+  checkpoint file, building the same model. `training.export_weights: true`
+  makes the trainer write `export/` at the end of a successful run (off by
+  default; the final state is checkpointed first when the save cadence did
+  not reach it, and training checkpoints stay `torch.save`, so exact resume is
+  unchanged). `safetensors` is now an explicit `train` dependency.
+  Publishing to the Hub stays a separate, explicit step.
 - **Collections from the Hub**: every dataset config's `data_path` also
   accepts `hf://<org>/<name>@<revision>`, resolved through
   `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it
@@ -219,6 +293,18 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   (random `split_ratio` or named `episode_split`). Dataset configs
   `configs/dataset/metaworld_<slug>.yaml` (×50); `tests/data/test_metaworld_dataset.py`
   is sim-free (synthetic collection).
+- **Reduced-precision planner rollouts** (opt-in, `planners/base.py`): `CEMPlanner`
+  and `GDPlanner` take `precision`: `fp32` (default), `bf16` (autocast over the
+  rollout) or `bf16-full` (plans with a private bf16 copy of the world model,
+  refreshed from it at every plan, and casts the planner's inputs; the shared
+  model stays fp32 for reporting and adaptation). The objective, the top-k ranking
+  and GD's action tensor stay fp32; off CUDA both modes warn and run fp32. Write-ups:
+  `projects/planning_optimization/reduced_precision.md`, `full_cast_precision.md`.
+- **Compiled planner predictor** (opt-in, `planners/base.py`): `compile: true` on
+  `CEMPlanner` or `GDPlanner` runs the world-model predictor through
+  `torch.compile`. The compiled wrapper belongs to the planner and is passed to
+  `rollout_from_z` per call, so a world model shared with another planner keeps
+  its eager predictor. Write-up: `projects/planning_optimization/compiled_predictor.md`.
 
 ### Changed
 

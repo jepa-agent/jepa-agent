@@ -42,6 +42,7 @@ class Checkpoint:
     proprio_dim: int
     optim_state_dicts: dict[str, dict[str, Any]] | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    jepa_agent_version: str | None = None
 
 
 def _component_state_dicts(model: JEPAWorldModel) -> dict[str, dict[str, torch.Tensor]]:
@@ -112,6 +113,7 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
         proprio_dim=payload["proprio_dim"],
         optim_state_dicts=payload.get("optim_state_dicts"),
         meta=payload.get("meta", {}),
+        jepa_agent_version=payload.get("jepa_agent_version"),
     )
 
 
@@ -135,18 +137,49 @@ def load_component_state(module: torch.nn.Module, state_dict: Mapping[str, Any])
     module.load_state_dict(kept, strict=True)
 
 
-def load_jepa_wm(
-    path: str | Path, device: str | torch.device = "cpu"
-) -> tuple[JEPAWorldModel, Checkpoint]:
-    """Rebuild the model from the stored config and load every component strictly."""
-    ckpt = load_checkpoint(path)
+def rebuild_model(ckpt: Checkpoint) -> JEPAWorldModel:
+    """The model a checkpoint describes, every component loaded strictly.
+
+    Shared by loading and exporting, so what an export holds is exactly what
+    :func:`load_jepa_wm` builds.
+    """
     model = build_jepa_wm(ckpt.config, action_dim=ckpt.action_dim, proprio_dim=ckpt.proprio_dim)
     for name, state_dict in ckpt.state_dicts.items():
         module = getattr(model, name, None)
         if not isinstance(module, torch.nn.Module):
             raise ValueError(f"Checkpoint has state for '{name}' but the built model does not")
         load_component_state(module, state_dict)
-    return model.to(device), ckpt
+    return model
+
+
+def load_jepa_wm(
+    path: str | Path, device: str | torch.device = "cpu"
+) -> tuple[JEPAWorldModel, Checkpoint]:
+    """Rebuild the model from the stored config and load every component strictly.
+
+    ``path`` is a checkpoint file or an export directory (``model.safetensors`` +
+    ``config.json``, :mod:`jepa_agent.models.export`), either given directly or
+    as an ``hf://<org>/<name>[@<revision>]`` model repo, resolved to its
+    snapshot (:func:`jepa_agent.hub.resolve_model_path`). An export is
+    verified against the sha256 its ``config.json`` records — an ``hf://``
+    one under the same check :func:`jepa_agent.hub.fetch_model` applies, a
+    local one from before the map existed without one — and its model config
+    validated (:func:`jepa_agent.hub.check_model_config`: a config changed
+    after its weights were recorded can otherwise name code to run) before
+    anything is built. A checkpoint file is a file only our trainer writes,
+    whose config records what it built, and loads without either.
+    """
+    # imported here: export reads checkpoints, so the module-level import would cycle
+    from jepa_agent.hub import is_hub_path, resolve_model_path, verify_model_export
+    from jepa_agent.models.export import is_export_dir, load_export
+
+    local = resolve_model_path(path)
+    if is_export_dir(local):
+        verify_model_export(local, str(path), require_digests=is_hub_path(path))
+        ckpt = load_export(local)
+    else:
+        ckpt = load_checkpoint(local)
+    return rebuild_model(ckpt).to(device), ckpt
 
 
 # -- format v1 upgrade --------------------------------------------------------

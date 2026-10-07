@@ -8,8 +8,11 @@ loop, no env, no evaluator. Env feedback reaches a planner only through the
 evaluated in the env by the eval layer, once per episode.
 """
 
+import contextlib
+import copy
+import logging
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -20,6 +23,8 @@ from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.planning.objectives import ObjectiveFn
+
+log = logging.getLogger(__name__)
 
 
 class BasePlanner(ABC):
@@ -51,6 +56,127 @@ class BasePlanner(ABC):
         self.logging_prefix = "plan_0"
         #: appended to per-replan log names — the per-sample protocol sets "_s<i>"
         self.logging_suffix = ""
+        self.precision = "fp32"
+        self.compile = False
+        #: this planner's own predictor, passed to every rollout it makes. None
+        #: means "whatever the world model holds", which is the uncompiled case.
+        self.predictor: torch.nn.Module | None = None
+
+    def _init_acceleration(self, precision: str = "fp32") -> None:
+        """Opt-in reduced precision: a planner calls this explicitly from its own
+        constructor (never via forwarded ``**kwargs``), so a planner that never
+        calls it can't be switched by an unrelated keyword argument.
+
+        ``bf16``       autocast the rollout; parameters stay fp32.
+        ``bf16-full``  cast the parameters themselves, and the inputs with them.
+
+        The two are different trades. Autocast leaves normalisation and the rest
+        holding fp32 activations, which is why it can RAISE peak memory; casting
+        the model makes those activations bf16 too. It also loses more precision,
+        so it is a separate opt-in rather than a better default.
+        """
+        if precision not in ("fp32", "bf16", "bf16-full"):
+            raise ValueError(f"precision must be fp32|bf16|bf16-full, got {precision!r}")
+        self.precision = precision
+        on_cuda = torch.device(self.device).type == "cuda"
+        if precision != "fp32" and not on_cuda:
+            log.warning(
+                "%s: precision=%s has no effect off-CUDA (device=%s); running fp32.",
+                type(self).__name__,
+                precision,
+                self.device,
+            )
+        #: the single source of truth for the full cast. Inputs are cast only when
+        #: the MODEL was actually cast -- gating them on the string alone would cast
+        #: inputs off-CUDA while the model stayed fp32, which is exactly the
+        #: "Input type (float) and bias type (BFloat16)" crash.
+        self._full_bf16 = precision == "bf16-full" and on_cuda
+        if self._full_bf16:
+            # Plan with a private bf16 copy. Module.to() works in place, and the
+            # world model is shared with reporting and test-time adaptation, which
+            # feed it fp32; casting the shared object breaks both. The fp32 original
+            # stays where its owner put it, costing about one model's worth of memory.
+            self._source_wm = self.wm
+            self.wm = copy.deepcopy(self._source_wm).to(torch.bfloat16)
+
+    def _refresh_full_cast(self) -> None:
+        """Under ``bf16-full``, copy the shared model's current weights into the
+        private bf16 copy. Called first in every ``plan()``, so changes made to the
+        shared model between plans -- test-time adaptation, and its ``restore()`` --
+        reach the planner. Copies into the existing tensors, so a compiled
+        predictor keeps tracing the same ones."""
+        if getattr(self, "_full_bf16", False):
+            with torch.no_grad():
+                self.wm.load_state_dict(self._source_wm.state_dict(), strict=True)
+
+    def _cast_in(self, x):
+        """Cast rollout/encode inputs to bf16 under the full cast, else identity.
+
+        Floating tensors ONLY. A dict here can also carry integer indices or
+        boolean masks, and casting those corrupts them.
+        """
+        if not getattr(self, "_full_bf16", False):
+            return x
+        if isinstance(x, dict):
+            return {k: self._cast_in(v) for k, v in x.items()}
+        if torch.is_tensor(x) and x.is_floating_point():
+            return x.to(torch.bfloat16)
+        return x
+
+    def _amp(self) -> contextlib.AbstractContextManager:
+        """Autocast context for the rollout when precision='bf16' (CUDA only).
+        A no-op context otherwise, so callers can wrap the rollout unconditionally.
+
+        Returns a no-op for ``bf16-full`` as well: the weights are already bf16,
+        so autocast on top would be redundant.
+        """
+        if (
+            self.precision == "bf16"
+            and torch.cuda.is_available()
+            and torch.device(self.device).type == "cuda"
+        ):
+            return torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+        return contextlib.nullcontext()
+
+    @staticmethod
+    def _fp32(z_dct: dict[str, torch.Tensor | None]) -> dict[str, torch.Tensor | None]:
+        """Cast latents to fp32 so the objective's own arithmetic runs in fp32.
+
+        This does NOT undo bf16 rounding: the latents arrive already rounded and
+        the cast cannot recover what they lost, so it cannot stop a near-tie from
+        swapping or a gradient from shifting. What it buys is that the reduction
+        over the horizon, and the ranking built on it, are not themselves
+        computed in bf16.
+        """
+        return {k: (v.float() if v is not None else None) for k, v in z_dct.items()}
+
+    def _init_compile(self, compile: bool = False) -> None:
+        """Opt-in ``torch.compile`` of the world model's predictor, for THIS planner.
+
+        A planner calls this explicitly from its own constructor, never via
+        forwarded ``**kwargs``, so a planner that does not call it cannot be
+        switched to compile by an unrelated keyword argument.
+
+        The compiled module is kept on the planner and handed to each rollout,
+        rather than assigned onto ``wm.predictor``. Assigning would change a
+        world model the caller may hand to another planner, and that planner
+        would then run compiled while its own setting said otherwise -- which
+        is exactly the comparison this option exists to measure. Nothing here
+        mutates the world model, so a planner always runs what it configured
+        and ``state_dict()`` never grows ``_orig_mod.`` prefixes.
+        """
+        self.compile = compile
+        predictor = getattr(self.wm, "predictor", None)
+        if not compile or predictor is None:
+            return
+        # No suppress_errors: a genuine compilation failure should raise rather
+        # than fall back to eager while compile=True was explicitly requested,
+        # which would look like a speedup had been applied when none was. Graph
+        # breaks are normal and are not raised.
+        # torch.compile is typed as returning a bare callable; at runtime it
+        # returns an OptimizedModule, which is the nn.Module the rollout expects.
+        self.predictor = cast(torch.nn.Module, torch.compile(predictor, dynamic=True))
+        log.info("%s: torch.compile'd predictor (dynamic=True)", type(self).__name__)
 
     def _begin_plan(self, step: int | None) -> None:
         """Per-replan log naming: ``plan_<step><suffix>``."""
