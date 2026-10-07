@@ -98,10 +98,11 @@ class AgentEnv(ABC):
     def measure(self, state: np.ndarray, task: Any) -> dict[str, np.ndarray]:
         """This env's named measures of ``(*, S)`` states against ``task``, each
         ``(*)``, in the env's own units. Opt-in; the default raises. Every env
-        that opts in reports ``"goal_distance"``, the distance from the state to
-        satisfying the task (a maze answers with the path around its walls); an
-        env whose criterion is "within tolerance" implements :meth:`evaluate` as
-        ``goal_distance <= tolerance`` so the two agree. The other keys are the
+        that opts in reports ``"goal_distance"``, how far the state is from the
+        task's goal (a maze answers with the path around its walls). It is a
+        measure, not the success test, and need not agree with :meth:`evaluate`
+        at its threshold: PointMaze judges success by the straight line, and
+        PushT's success also needs the block's rotation. The other keys are the
         env's own (PushT: the block's distance and rotation to its goal pose, and
         whether the agent touches the block). A measure may depend on the
         episode's knobs as the last :meth:`reset` left them (PushT's contact uses

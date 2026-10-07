@@ -81,8 +81,9 @@ class SyntheticTrajDataset(TrajDataset):
     """In-memory trajectories with the (obs, act, state, params) contract and
     the stats attributes planning/goal code reads."""
 
-    def __init__(self, n_traj: int = 4, traj_len: int = 12, seed: int = 0):
+    def __init__(self, n_traj: int = 4, traj_len: int = 12, seed: int = 0, data_path=None):
         g = torch.Generator().manual_seed(seed)
+        self.data_path = data_path  # the root the loader was handed, like real datasets
         self.action_dim = 2
         self.proprio_dim = 2
         self.state_dim = 2
@@ -114,10 +115,12 @@ def load_synthetic_dataset(
     frameskip: int = 1,
     n_traj: int = 4,
     traj_len: int = 12,
+    data_path: str | None = None,
 ):
-    """Hydra-callable stand-in for a dataset loader (same return contract)."""
-    train = SyntheticTrajDataset(n_traj=n_traj, traj_len=traj_len, seed=0)
-    val = SyntheticTrajDataset(n_traj=2, traj_len=traj_len, seed=1)
+    """Hydra-callable stand-in for a dataset loader (same return contract,
+    ``data_path`` included — accepted, stored, and otherwise ignored)."""
+    train = SyntheticTrajDataset(n_traj=n_traj, traj_len=traj_len, seed=0, data_path=data_path)
+    val = SyntheticTrajDataset(n_traj=2, traj_len=traj_len, seed=1, data_path=data_path)
     num_frames = num_hist + num_pred
     slicers = {
         "train": TrajSlicerDataset(train, num_frames, frameskip),

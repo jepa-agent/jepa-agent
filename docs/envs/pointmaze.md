@@ -51,7 +51,9 @@ together, with a CHANGELOG entry.
 around the walls, straight when the goal is in view, from a visibility graph
 over the wall-cell corners built once per maze; and `straight_distance`, the
 straight line, which understates the geodesic whenever a wall lies between the
-two. Success stays the straight-line test; within its 0.5 tolerance no unit
-wall fits between two points, so there the two agree. A position inside a wall
+two. A point where two wall cells touch only at a corner has no width, so the
+geodesic goes around it. `goal_distance` is a measure, not the success test:
+success stays the straight-line test, and near a wall corner a success can sit
+slightly more than 0.5 from its goal along the maze. A position inside a wall
 is an error. With the `dset` task source, `min_start_measures: {goal_distance: d}`
 keeps only segments whose start lies at least `d` along the maze from its goal.

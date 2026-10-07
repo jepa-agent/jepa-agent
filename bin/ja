@@ -1,5 +1,5 @@
 #!/bin/bash
-# jepa-agent's one entry point (issue #76): submit, data, bench, doctor.
+# jepa-agent's one entry point (issue #76): submit, data, model, bench, doctor.
 # Call it as bin/ja or symlink it onto PATH (~/.local/bin/ja) — it finds the
 # checkout from its own real path, then runs everything from the checkout root.
 set -euo pipefail
@@ -27,6 +27,7 @@ usage: ja <subcommand> [arguments]
 
   submit [args...]   submit a Slurm job, sweep or commands file (scripts/slurm/submit)
   data [args...]     fetch, verify or publish Hub collections (jepa_agent.hub)
+  model [args...]    export, publish or fetch trained models on the Hub
   bench [args...]    run planning benchmark suites, build their tables (jepa_agent.bench)
   doctor             check the checkout, venv, image and cluster setup
   help               show this help
@@ -52,6 +53,25 @@ ja_python() {
 }
 
 ja_data() { ja_python jepa_agent.hub "$@"; }
+ja_model() {
+  # Export loads the checkpoint and rebuilds the model — compute, which on a
+  # cluster belongs in a job; push and fetch are transfers and run anywhere.
+  # Inside a job (or off-cluster, where there is no login node) export runs.
+  if [[ ${1:-} = "export" ]] && command -v sbatch >/dev/null 2>&1 && [[ -z ${SLURM_JOB_ID:-} ]]; then
+    local quoted=() arg
+    for arg in "${@:2}"; do quoted+=("$(printf '%q' "$arg")"); done
+    die "model export loads the checkpoint and rebuilds the model — that is compute,
+not login-node work. Submit it instead:
+  bin/ja submit -- python -m jepa_agent.models.export ${quoted[*]}
+(a new run can export at the end of training with training.export_weights)"
+  fi
+  # export goes through the export CLI; push and fetch through the Hub one.
+  case ${1:-} in
+    export) shift; ja_python jepa_agent.models.export "$@";;
+    push|fetch) ja_python jepa_agent.hub model "$@";;
+    *) usage >&2; exit 2;;
+  esac
+}
 ja_bench() { ja_python jepa_agent.bench "$@"; }
 
 # -- doctor -----------------------------------------------------------------------
@@ -246,6 +266,7 @@ ja_doctor() {
 case ${1:-} in
   submit) shift; ja_submit "$@";;
   data) shift; ja_data "$@";;
+  model) shift; ja_model "$@";;
   bench) shift; ja_bench "$@";;
   doctor) shift; [[ $# = 0 ]] || { usage >&2; exit 2; }; ja_doctor;;
   help|-h|--help|"") usage;;

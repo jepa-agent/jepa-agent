@@ -38,7 +38,8 @@ together, with a CHANGELOG entry.
 ## Measures
 
 `measure(state, goal)` reports, in pixels and radians: `goal_distance`, the
-agent-plus-block position gap that success thresholds at 20 px;
+agent-plus-block position gap that success thresholds at 20 px (success also
+needs the block's rotation, so this is a measure, not the success test);
 `block_distance` and `block_rotation`, the block's translation and shorter-arc
 rotation to the goal pose; and `contact`, 1.0 where the agent disc lies within
 the agent radius plus a 1 px slop of the block's polygons, read from the sim's

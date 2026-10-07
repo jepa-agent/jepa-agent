@@ -178,14 +178,27 @@ def test_measure_is_opt_in(env):
         ph.AgentEnv.measure(member, np.zeros(ph.STATE_DIM), np.ones(ph.STATE_DIM))
 
 
-def test_from_dset_rng_determinism(env):
+def test_from_dset_draws_are_pinned(env):
+    """Without filters, ``random.seed(0)`` gives the draws main gave before the
+    filters existed (values recorded from main at 0266a79), not merely the same
+    draws twice."""
     random.seed(0)
-    first = prepare_task_spec("dset", make_ctx(env))
-    random.seed(0)
-    second = prepare_task_spec("dset", make_ctx(env))
-    assert np.array_equal(first.state_0, second.state_0)
-    assert np.array_equal(state_g(first), state_g(second))
-    assert torch.equal(first.gt_actions, second.gt_actions)
+    targets = prepare_task_spec("dset", make_ctx(env))
+    np.testing.assert_allclose(
+        targets.state_0,
+        [[0.627815, 0.302807], [-0.005077, 0.24237], [0.627815, 0.302807]],
+        atol=1e-6,
+    )
+    np.testing.assert_allclose(
+        state_g(targets),
+        [[0.684004, 0.633603], [-0.164262, 0.468188], [0.684004, 0.633603]],
+        atol=1e-6,
+    )
+    assert targets.params == [
+        {"shape": "shape_3", "wall_location": 33},
+        {"shape": "shape_0", "wall_location": 30},
+        {"shape": "shape_3", "wall_location": 33},
+    ]
 
 
 def test_from_random_action_differs_from_dset(env):
@@ -231,6 +244,23 @@ def test_from_file_round_trip(env, tmp_path):
     assert torch.equal(loaded.gt_actions, targets.gt_actions)
     assert loaded.goal_H == targets.goal_H
     assert loaded.params == targets.params
+
+
+def test_from_random_state_ignores_the_segment_filters(env):
+    """The filters belong to dset and random_action. random_state's two-frame
+    segment only lends its params, so even an impossible floor changes nothing
+    and the env is never asked for a measure."""
+    random.seed(0)
+    plain = prepare_task_spec("random_state", make_ctx(env))
+    for member in env.envs:
+        member.measure = lambda state, task: (_ for _ in ()).throw(AssertionError("asked"))
+    random.seed(0)
+    impossible = {"goal_distance": 1e6}
+    ctx = make_ctx(env, min_start_measures=impossible, min_mean_measures=impossible)
+    filtered = prepare_task_spec("random_state", ctx)
+    assert np.array_equal(plain.state_0, filtered.state_0)
+    assert np.array_equal(state_g(plain), state_g(filtered))
+    assert plain.params == filtered.params
 
 
 def test_saved_spec_has_no_pickled_objects(env, tmp_path):

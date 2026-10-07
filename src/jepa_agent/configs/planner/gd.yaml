@@ -8,3 +8,5 @@ action_noise: 0
 sample_type: zero # 'zero' or 'randn'
 lr: 0.1
 opt_steps: 100
+precision: fp32 # fp32 | bf16 (autocast the rollout) | bf16-full (plan with a bf16 copy)
+compile: false # torch.compile the predictor for this planner; the shared world model is untouched

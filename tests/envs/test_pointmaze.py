@@ -168,6 +168,27 @@ def test_umaze_measures_geodesic_and_straight_line():
     env.close()
 
 
+def test_medium_geodesic_does_not_pass_a_diagonal_wall_pinch():
+    # Walls at cells (5, 5) and (6, 4) touch only at their corner (5.3, 4.3), which
+    # the two free cells (5, 4) and (6, 5) share. The straight line runs through
+    # that zero-width point; the particle has to go around wall (5, 5) through
+    # its corners (4.3, 4.3), (4.3, 5.3) and (5.3, 5.3).
+    env = PointMazeAgentEnv(maze="medium")
+    a, b = np.array([4.8, 3.8, 0.0, 0.0]), np.array([5.8, 4.8, 0.0, 0.0])
+    for start, goal in ((a, b), (b, a)):
+        out = env.measure(start, goal)
+        assert out["straight_distance"] == pytest.approx(np.sqrt(2))
+        assert out["goal_distance"] == pytest.approx(2 + np.sqrt(2))
+    env.close()
+
+
+def test_measure_needs_a_goal():
+    env = PointMazeAgentEnv(maze="u_maze")
+    with pytest.raises(TypeError, match="got None"):
+        env.measure(np.array([0.8, 0.8, 0.0, 0.0]), None)
+    env.close()
+
+
 def test_start_and_goal_samplers_umaze():
     env = PointMazeAgentEnv(maze="u_maze")
     init = env.sample_random_start_state(seed=3)

@@ -2,7 +2,9 @@
 
 A suite spec (YAML) pins everything a number depends on: the planning entry
 point and config, the dataset and its revision, the task file and the
-checkpoint (both sha256-verified before anything is submitted), and the
+checkpoint (both sha256-verified before anything is submitted — for an
+``hf://`` checkpoint, a Hub model repo, the sha256 names its
+``model.safetensors``), and the
 evaluation seeds. The three path fields may name environment variables as
 ``${NAME}`` — a committed spec names no user's directories — expanded against
 the submitting shell at ``run`` and never any other way; the manifest and the
@@ -15,7 +17,9 @@ the manifest records — later edits to the original cannot change what a run
 is judged against. An ``hf://`` dataset's revision is resolved to its immutable
 commit before anything is submitted and every task's command line pins that
 commit, so a revision that moves later cannot change what a run runs on or what
-its record names. Each task line is :func:`begin` (re-verify the pins where
+its record names; an ``hf://`` checkpoint is pinned the same way, and the
+manifest's model block — repo and commit — rides into the record's provenance.
+Each task line is :func:`begin` (re-verify the pins where
 the task runs, stamp the execution provenance), the entry, :func:`end` (stamp
 the end time and the dataset the manifest pinned at submit), then
 :func:`write_record`, which writes a versioned ``record.json`` from the run's
@@ -24,9 +28,10 @@ the task itself wrote, so re-running it reproduces the same record. A field
 that cannot be determined is recorded as ``{"unavailable": "<reason>"}``, never
 guessed. :func:`build_table` aggregates one manifest's records — mean ± sample
 SD over the seeds that recorded, with missing, duplicate and non-finite runs
-listed, never averaged, and each metric's gaps (the seeds whose record lacks
-it) reported — and against a baseline JSON adds per-metric deltas and
-regression flags.
+listed, never averaged, each metric's gaps (the seeds whose record lacks it)
+reported, and the checkpoint identity the records share echoed so a table
+says which weights its numbers are — and against a baseline JSON adds
+per-metric deltas and regression flags.
 
 The CLI is ``python -m jepa_agent.bench`` (``bin/ja bench``); ``run`` and the
 task-time commands work from the checkout root, like the Slurm launcher. This
@@ -55,7 +60,15 @@ from typing import Any, TypeGuard, cast
 
 from omegaconf import OmegaConf
 
-from jepa_agent.hub import HF_PREFIX, HubRef, commit_of, is_hub_path, sha256_file
+from jepa_agent.hub import (
+    HF_PREFIX,
+    WEIGHTS_FILE,
+    HubRef,
+    commit_of,
+    is_hub_path,
+    resolve_model_path,
+    sha256_file,
+)
 
 #: the schema version of the manifest, the execution provenance and the
 #: record; bump on incompatible changes
@@ -511,12 +524,14 @@ def _override(key: str, where: str, value: str) -> str:
     return shlex.quote(f"{key}='{value}'")
 
 
-def task_command(spec: SuiteSpec, checkout: Path, seed: int, run_dir: Path, data_path: str) -> str:
+def task_command(
+    spec: SuiteSpec, checkout: Path, seed: int, run_dir: Path, data_path: str, ckpt_path: str
+) -> str:
     """The one line per array task: begin (re-verify the pins, stamp the
     execution provenance), run the planning entry into the run's directory,
     then end and record — each step only if the one before it succeeded. The
-    dataset is ``data_path``: the spec's, an ``hf://`` one with its revision
-    already resolved to its immutable commit."""
+    dataset is ``data_path`` and the checkpoint ``ckpt_path``: the spec's, with
+    an ``hf://`` one's revision already resolved to its immutable commit."""
     q = shlex.quote
     return " ".join(
         [
@@ -531,7 +546,7 @@ def task_command(spec: SuiteSpec, checkout: Path, seed: int, run_dir: Path, data
             q(spec.entry),
             q(f"--config-name={spec.config}"),
             *[q(override) for override in spec.overrides],
-            _override("ckpt_path", "checkpoint.path", str(checkout / spec.ckpt_path)),
+            _override("ckpt_path", "checkpoint.path", ckpt_path),
             "task_source=file",
             _override("task_spec_path", "tasks.file", str(checkout / spec.task_file)),
             _override("dataset.data_path", "dataset.data_path", data_path),
@@ -569,6 +584,22 @@ def _job_ids(submit_stdout: str) -> list[str]:
     return ids[-1:]
 
 
+def _pinned_commit(ref: HubRef, what: str, repo_type: str = "dataset") -> str:
+    """The immutable commit ``ref``'s revision names, as the Hub says, for a
+    revision the caller needs pinned: a revision that already is a commit id is
+    its own answer, with no Hub call, so a commit-pinned spec still resolves
+    offline."""
+    if ref.revision is not None and _HEX40.fullmatch(ref.revision):
+        return ref.revision.lower()
+    try:
+        commit = commit_of(ref.repo_id, ref.revision, repo_type=repo_type).lower()
+    except Exception as err:  # no network, no access, or no such revision
+        raise BenchError(f"cannot resolve the {what} revision of {ref}: {err}") from err
+    if not _HEX40.fullmatch(commit):
+        raise BenchError(f"the Hub names {commit!r} for {ref}, which is not a commit id")
+    return commit
+
+
 def _pinned_dataset(spec: SuiteSpec) -> tuple[str, dict[str, Any]]:
     """The data path every task runs on, and the dataset provenance the manifest
     records: an ``hf://`` revision — a tag, a branch or a commit, the repo's
@@ -585,16 +616,32 @@ def _pinned_dataset(spec: SuiteSpec) -> tuple[str, dict[str, Any]]:
             "commit": _unavailable("local data path: the revision is not verified"),
         }
     ref = HubRef.parse(spec.data_path)
-    if ref.revision is not None and _HEX40.fullmatch(ref.revision):
-        commit = ref.revision.lower()  # a commit id is its own resolved commit
-    else:
-        try:
-            commit = commit_of(ref.repo_id, ref.revision).lower()
-        except Exception as err:  # no network, no access, or no such revision
-            raise BenchError(f"cannot resolve the dataset revision of {ref}: {err}") from err
-        if not _HEX40.fullmatch(commit):
-            raise BenchError(f"the Hub names {commit!r} for {ref}, which is not a commit id")
+    commit = _pinned_commit(ref, "dataset")
     return str(HubRef(ref.repo_id, commit)), {"revision": revision, "commit": commit}
+
+
+def _pinned_checkpoint(spec: SuiteSpec, checkout: Path) -> tuple[str, dict[str, str] | None]:
+    """The checkpoint path every task loads, and the model provenance the
+    manifest records. An ``hf://`` checkpoint names a Hub model repo: its
+    revision is resolved to its immutable commit here, once, and the snapshot's
+    ``model.safetensors`` — the file the spec's sha256 names — is
+    digest-checked against that pin, so a revision that moves later changes
+    nothing a run loads or names. A local path is verified as it stands and
+    carries no repo."""
+    if not is_hub_path(spec.ckpt_path):
+        _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
+        return str(checkout / spec.ckpt_path), None
+    ref = HubRef.parse(spec.ckpt_path)
+    commit = _pinned_commit(ref, "model", repo_type="model")
+    pinned = str(HubRef(ref.repo_id, commit))
+    local = resolve_model_path(pinned)
+    actual = sha256_file(local / WEIGHTS_FILE)
+    if actual != spec.ckpt_sha256:
+        raise BenchError(
+            f"checkpoint {ref} fails its pin: {WEIGHTS_FILE} sha256 {actual}, "
+            f"expected {spec.ckpt_sha256}"
+        )
+    return pinned, {"repo": ref.repo_id, "commit": commit}
 
 
 def _snapshot_text(spec: SuiteSpec) -> str:
@@ -653,7 +700,7 @@ def run_suite(
     if not (checkout / spec.entry).is_file():
         raise BenchError(f"entry point does not exist: {checkout / spec.entry}")
     _verify("task file", checkout / spec.task_file, spec.task_sha256)
-    _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
+    ckpt_path, model = _pinned_checkpoint(spec, checkout)
     data_path, dataset = _pinned_dataset(spec)
 
     bench_root = _bench_root(bench_dir)
@@ -679,7 +726,7 @@ def run_suite(
     snapshot.write_text(_snapshot_text(spec))
     commands.write_text(
         "".join(
-            task_command(spec, checkout, seed, run_dir, data_path) + "\n"
+            task_command(spec, checkout, seed, run_dir, data_path, ckpt_path) + "\n"
             for seed, run_dir in run_dirs.items()
         )
     )
@@ -704,6 +751,7 @@ def run_suite(
         "spec_sha256": sha256_file(snapshot),
         "spec": asdict(spec),
         "dataset": dataset,
+        "model": model,  # present when the spec's checkpoint is an hf:// model
         "expected_seeds": spec.eval_seeds,
         "runs": [{"seed": seed, "dir": str(dir_)} for seed, dir_ in run_dirs.items()],
         "job_ids": _unavailable("pending: submit has not returned yet"),
@@ -828,6 +876,30 @@ def _snapshot_spec(manifest: dict[str, Any], manifest_path: Path) -> SuiteSpec:
 # -- a task: begin, entry, end, record ----------------------------------------------
 
 
+def _verify_checkpoint(
+    spec: SuiteSpec, manifest: dict[str, Any], manifest_path: Path, checkout: Path
+) -> None:
+    """The checkpoint pin, re-verified where the task runs: a local file's
+    digest, or — for an ``hf://`` checkpoint — the digest of
+    ``model.safetensors`` in the commit the manifest pinned at submit (the
+    sha256 the spec records names that file)."""
+    if not is_hub_path(spec.ckpt_path):
+        _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
+        return
+    model = manifest.get("model")
+    if not isinstance(model, dict) or not model.get("repo") or not model.get("commit"):
+        raise BenchError(
+            f"{manifest_path} records no model: the run was not submitted through bench"
+        )
+    local = resolve_model_path(str(HubRef(model["repo"], model["commit"])))
+    actual = sha256_file(local / WEIGHTS_FILE)
+    if actual != spec.ckpt_sha256:
+        raise BenchError(
+            f"checkpoint {spec.ckpt_path} fails its pin: {WEIGHTS_FILE} sha256 {actual}, "
+            f"expected {spec.ckpt_sha256}"
+        )
+
+
 def begin(run_dir: Path) -> Path:
     """Start a run's task: re-verify the pinned task file and checkpoint where
     the task runs (the queue may have waited while they changed), then stamp
@@ -839,7 +911,7 @@ def begin(run_dir: Path) -> Path:
     spec = _snapshot_spec(manifest, manifest_path)
     checkout = Path.cwd()
     _verify("task file", checkout / spec.task_file, spec.task_sha256)
-    _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
+    _verify_checkpoint(spec, manifest, manifest_path, checkout)
     provenance = {
         "schema": SCHEMA,
         "seed": seed,
@@ -859,9 +931,10 @@ def end(run_dir: Path) -> Path:
     """Stamp a run's end time, immediately after its entry returned
     successfully, and with it the dataset it ran on — the revision the spec
     pinned and the commit it was resolved to at submit, read from the manifest
-    the run was submitted with. Both go into the record as stamped here, never
-    gathered again at record time, so a revision that moved since submit
-    cannot change what the record names."""
+    the run was submitted with — and, when its checkpoint was a Hub model, the
+    repo and commit that model was pinned to. All of it goes into the record as
+    stamped here, never gathered again at record time, so a revision that
+    moved since submit cannot change what the record names."""
     run_dir = Path(run_dir).resolve()
     manifest, manifest_path = _manifest_for(run_dir)
     dataset = manifest.get("dataset")
@@ -869,12 +942,16 @@ def end(run_dir: Path) -> Path:
         raise BenchError(
             f"{manifest_path} records no dataset: the run was not submitted through bench"
         )
+    model = manifest.get("model")
+    if not (model is None or isinstance(model, dict)):
+        raise BenchError(f"{manifest_path} records a model that is not one")
     path = run_dir / PROVENANCE_NAME
     provenance = _read_json(path)
     if not isinstance(provenance, dict) or not _is_number(provenance.get("start")):
         raise BenchError(f"{path} has no start time: the run did not begin through bench")
     provenance["end"] = round(time.time(), 3)
     provenance["dataset"] = dataset
+    provenance["model"] = model  # the Hub checkpoint, when the spec named one
     _write_json(path, provenance)
     return path
 
@@ -975,6 +1052,7 @@ def write_record(run_dir: Path) -> Path:
             "uv_lock_sha256": provenance["uv_lock_sha256"],
             "image": provenance["image"],
             "dataset": provenance["dataset"],
+            "model": provenance.get("model"),  # the Hub checkpoint, when it was one
             "task_sha256": provenance["task_sha256"],
             "checkpoint_sha256": provenance["checkpoint_sha256"],
             "eval_seed": seed,
@@ -1005,6 +1083,26 @@ def _load_record(path: Path, manifest: dict[str, Any], run: dict[str, Any]) -> d
     return record
 
 
+def _record_identity(record: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    """The checkpoint identity a record states: the sha256 its task verified
+    and, for an ``hf://`` checkpoint, the model repo and commit it pinned.
+    A record that states none is not a record bench wrote."""
+    provenance = record.get("provenance")
+    if not isinstance(provenance, dict):
+        provenance = {}
+    sha256 = provenance.get("checkpoint_sha256")
+    if not isinstance(sha256, str) or not sha256:
+        raise BenchError(f"{run['dir']}: the record states no checkpoint sha256")
+    identity: dict[str, Any] = {"sha256": sha256}
+    model = provenance.get("model")
+    if model is None:
+        return identity
+    if not isinstance(model, dict) or not model.get("repo") or not model.get("commit"):
+        raise BenchError(f"{run['dir']}: the record states a model without a repo and commit")
+    identity["model"] = {"repo": model["repo"], "commit": model["commit"]}
+    return identity
+
+
 def _metric_entry(pairs: list[tuple[int, float]]) -> dict[str, Any]:
     return {
         "mean": statistics.fmean([v for _, v in pairs]) if pairs else None,
@@ -1019,15 +1117,20 @@ def _metric_entry(pairs: list[tuple[int, float]]) -> dict[str, Any]:
 def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[str, Any]:
     """One row per suite/config: per metric, mean ± sample SD over the seeds
     that recorded, plus the runs that must not be averaged in and, per metric,
-    the seeds whose record lacks it."""
+    the seeds whose record lacks it. The row's ``checkpoint`` names the
+    checkpoint those records share — the identity that binds a table to the
+    weights it measured, refused when the records do not agree on one."""
     manifest = _load_manifest(Path(manifest_path))
     entries: dict[int, list[dict[str, Any] | None]] = {
         seed: [] for seed in manifest["expected_seeds"]
     }
+    identities: dict[int, dict[str, Any]] = {}
     for run in manifest["runs"]:
         path = Path(run["dir"]) / RECORD_NAME
         record = _load_record(path, manifest, run) if path.is_file() else None
         entries[run["seed"]].append(record)
+        if record is not None:  # a duplicate seed is never averaged, nor asked
+            identities[run["seed"]] = _record_identity(record, run)
 
     ok: dict[int, dict[str, Any]] = {}
     missing: list[int] = []
@@ -1040,6 +1143,18 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
             missing.append(seed)
         else:
             ok[seed] = found[0]
+
+    # one checkpoint behind the numbers: records that name two say this suite
+    # ran on more than one, and no single table can stand for it
+    checkpoint: dict[str, Any] | None = None
+    for seed in sorted(ok):
+        if checkpoint is None:
+            checkpoint = identities[seed]
+        elif identities[seed] != checkpoint:
+            raise BenchError(
+                f"the records name more than one checkpoint: seed {seed} recorded "
+                f"{identities[seed]}, the others {checkpoint}"
+            )
 
     metrics = sorted({name for record in ok.values() for name in record["metrics"]})
     non_finite: dict[str, list[int]] = {name: [] for name in metrics}
@@ -1059,6 +1174,9 @@ def build_table(manifest_path: Path, baseline_path: Path | None = None) -> dict[
     row: dict[str, Any] = {
         "suite": manifest["suite"],
         "config": (manifest.get("spec") or {}).get("config"),
+        # echoed so the JSON output — what a card quotes with --results — says
+        # which weights the numbers are
+        "checkpoint": checkpoint if checkpoint is not None else _unavailable("no run recorded"),
         "seeds": {
             "expected": sorted(entries),
             "recorded": sorted(ok),
