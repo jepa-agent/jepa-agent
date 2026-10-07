@@ -157,8 +157,12 @@ class PointMazeAgentEnv(AgentEnv):
         """Whether the segment a-b stays inside the closed union of free cells.
 
         Closed cells let a path run along a wall face or through a corner; a seam
-        between two wall cells lies in no free cell and so blocks the segment.
+        between two wall cells lies in no free cell and so blocks the segment. A
+        pinch point (:attr:`_pinch_points`) lies in two free cells yet has no
+        width to pass through, so a segment touching one is blocked too.
         """
+        if self._touches_pinch(a, b):
+            return False
         d = b - a
         covered: list[tuple[float, float]] = []
         for xmin, ymin, xmax, ymax in self._free_boxes:
@@ -179,6 +183,23 @@ class PointMazeAgentEnv(AgentEnv):
                 return False
             reach = max(reach, t1)
         return reach >= 1.0 - 1e-9
+
+    @cached_property
+    def _pinch_points(self) -> np.ndarray:
+        """(n, 2) points where two wall cells touch only at a corner, the other
+        two cells around it free: the free cells meet there at zero width."""
+        wall = self.env.maze_arr == WALL
+        diag = wall[:-1, :-1] & wall[1:, 1:] & ~wall[1:, :-1] & ~wall[:-1, 1:]
+        anti = wall[1:, :-1] & wall[:-1, 1:] & ~wall[:-1, :-1] & ~wall[1:, 1:]
+        return np.argwhere(diag | anti).astype(np.float64) + 0.5 - QPOS_CELL_OFFSET
+
+    def _touches_pinch(self, a: np.ndarray, b: np.ndarray) -> bool:
+        d = b - a
+        for p in self._pinch_points:
+            t = float(np.clip(np.dot(p - a, d) / max(float(np.dot(d, d)), 1e-24), 0.0, 1.0))
+            if np.linalg.norm(a + t * d - p) < 1e-9:
+                return True
+        return False
 
     @cached_property
     def _corner_graph(self) -> tuple[np.ndarray, np.ndarray]:
