@@ -63,7 +63,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **`scripts/slurm/submit`** runs a job, a `--sweep` or a `--commands` file; when the venv or the image pinned in `containers/IMAGE` is stale, a CPU prep job pulls the image and runs `uv sync` first, so nothing is built by hand or on the login node. The launchers move from `scripts/torch/` to `scripts/slurm/`; the image gains uv 0.12.21.
 - **`AgentEnv.measure(state, task)`**: an opt-in dict of named measures of a
   state against a task, in the env's own units, beside `evaluate`; every env
-  that opts in reports `goal_distance`, the distance to satisfying the task.
+  that opts in reports `goal_distance`, how far the state is from the task's
+  goal (a measure, not the success test).
   PointMaze: the geodesic around the walls and the straight line; PushT: the
   agent-plus-block gap, the block's translation and rotation, and agent-block
   contact from the sim's own geometry; OGBench: the cube's block and arm

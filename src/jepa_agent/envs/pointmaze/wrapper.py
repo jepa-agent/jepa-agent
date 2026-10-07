@@ -135,9 +135,9 @@ class PointMazeAgentEnv(AgentEnv):
     # union of unit cells, so the path is a polyline that bends only at wall-cell
     # corners: a visibility graph over those corners, with the corner-to-corner
     # table built once per maze. The particle is treated as a point (its 0.1
-    # radius would inflate the corners by at most a few hundredths). Success in
-    # ``evaluate`` is the straight-line test; within SUCCESS_DIST no unit wall fits
-    # between two points, so there the two distances agree.
+    # radius would inflate the corners by at most a few hundredths). It is a
+    # measure, not the success test: ``evaluate`` judges the straight line, and
+    # near a wall corner the geodesic can exceed SUCCESS_DIST for a success.
 
     def _cell_boxes(self, kind: int) -> np.ndarray:
         """(n, 4) ``xmin, ymin, xmax, ymax`` of every cell of ``kind`` in particle coordinates."""
