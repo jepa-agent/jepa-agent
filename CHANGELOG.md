@@ -139,8 +139,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   of `pusht_noise`, `pushobj` and `pushtonly`, and over the AdaJEPA task pools
   (`--segments`, the `plan_targets.pkl` files `task_source=segments` reads)
   (issue #19). Train and val agree in every collection; `pusht_noise` has
-  11% / 5% of segments with no contact and a mean block translation of
-  40 / 35 px, the AdaJEPA collections at most 3% and about 120 px.
+  11.5% / 5.5% of segments with no contact and a mean block translation of
+  40 / 35 px, the AdaJEPA collections at most 3.4% and about 120 px. The
+  JSON report records the sha256 of every input file, and the doc lists them.
 - **Exported weights**: `export_weights(checkpoint, out_dir)`
   (`jepa_agent/models/export.py`, also
   `python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
