@@ -6,6 +6,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Security
+
+- **Advisory review workflow**: a fork PR is no longer reviewed automatically
+  when it opens; a maintainer adds the review label to run it (issue #66).
+  Branches of this repo are reviewed on open as before.
+
 ### Added
 
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
