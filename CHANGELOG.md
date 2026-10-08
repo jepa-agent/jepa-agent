@@ -295,6 +295,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Cluster image pin** (`containers/IMAGE`): bumped to the `cuda13.0` build that ships uv, so the submit prep job's `uv sync` finds it in the image.
 - **`scripts/slurm/submit`**: `--sweep` and `--commands` arrays no longer run at most 16 tasks at a time; they run unthrottled unless `--max-parallel N` is given.
 - **`ja bench run`**: `--max-parallel N` caps the suite array's concurrency and is recorded in the manifest.
 - **Public base image**: `ghcr.io/agentic-learning-ai-lab/jepa-agent-base` pulls
