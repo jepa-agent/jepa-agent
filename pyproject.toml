@@ -91,6 +91,8 @@ train = [
     "tqdm>=4.66",
     "submitit>=1.5",
     "hydra-submitit-launcher>=1.2",
+    # exported weights: jepa_agent/models/export.py (checkpoint loading keeps torch.save)
+    "safetensors>=0.4",
 ]
 eval = [
     "lpips>=0.1.4",
