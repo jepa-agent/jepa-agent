@@ -29,6 +29,7 @@ class GDPlanner(BasePlanner):
         use_cosine_scheduler=True,
         scheduler_eta_min=0.0,
         adamw_weight_decay=0.01,
+        precision="fp32",
         compile=False,
     ):
         super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
@@ -41,6 +42,9 @@ class GDPlanner(BasePlanner):
         self.use_cosine_scheduler = use_cosine_scheduler
         self.scheduler_eta_min = scheduler_eta_min
         self.adamw_weight_decay = adamw_weight_decay
+        # precision first: bf16-full casts the model in place, and compile should trace
+        # the model as it will run
+        self._init_acceleration(precision=precision)
         self._init_compile(compile=compile)
 
     def init_actions(self, n_evals, warm_start=None):
@@ -83,6 +87,7 @@ class GDPlanner(BasePlanner):
         return None
 
     def plan(self, context, goal, warm_start=None, step=None):
+        self._refresh_full_cast()
         self._begin_plan(step)
         obs_0 = self._context_obs(context)
         trans_obs_0 = move_to_device(self.preprocessor.transform_obs(obs_0), self.device)
@@ -90,12 +95,18 @@ class GDPlanner(BasePlanner):
             self.preprocessor.transform_obs(self._goal_obs(goal)), self.device
         )
         with torch.no_grad():
-            z_obs_g = self.wm.encoder.split(self.wm.encode(trans_obs_g))
+            # See cem.py: the goal is cast on the way in and its latents come back
+            # to fp32, so the objective compares fp32 against fp32.
+            # fp32 inline rather than _fp32(): that helper's signature admits None,
+            # and the goal latents are indexed downstream as concrete tensors.
+            _zg = self.wm.encoder.split(self.wm.encode(self._cast_in(trans_obs_g)))
+            z_obs_g = {k: v.float() for k, v in _zg.items() if v is not None}
             # Encode the starting frames once. They do not change across the
             # descent, so the loop below was re-encoding the same pixels on
             # every one of opt_steps iterations. Only the actions are optimised,
             # so no gradient flows back through this encode.
-            z_obs_0 = self.wm.encode(trans_obs_0)
+            # Same treatment as the goal: cast in under the full cast, no autocast.
+            z_obs_0 = self.wm.encode(self._cast_in(trans_obs_0))
 
         n_evals = next(iter(obs_0.values())).shape[0]
         actions = self.init_actions(n_evals, warm_start).to(self.device)
@@ -105,10 +116,24 @@ class GDPlanner(BasePlanner):
 
         for i in tqdm(range(self.opt_steps)):
             optimizer.zero_grad()
-            i_z_obses = self.wm.encoder.split(
-                self.wm.rollout_from_z(z=z_obs_0, act=actions, predictor=self.predictor)
-            )
-            loss = self.objective_fn(i_z_obses, z_obs_g, step=step)  # (n_evals, )
+            with self._amp():
+                # `actions` stays an fp32 leaf: Adam's moments and the parameter
+                # update run fp32, and only a differentiable bf16 COPY enters the
+                # rollout. Gradients flow back through that cast to the fp32 leaf.
+                # The fp32 action tensor and its optimiser state are small beside
+                # the rollout activations, so keeping them does not defeat the
+                # memory saving -- casting the leaf itself would put the optimiser
+                # in bf16 for no gain.
+                i_z_obses = self.wm.encoder.split(
+                    self.wm.rollout_from_z(
+                        z=z_obs_0, act=self._cast_in(actions), predictor=self.predictor
+                    )
+                )
+            # Objective arithmetic in fp32. The latents are already bf16-rounded, so
+            # this cannot undo their error or keep the descent direction unchanged;
+            # it keeps the loss and its reduction off bf16. .float() stays
+            # differentiable, so backward() is unaffected.
+            loss = self.objective_fn(self._fp32(i_z_obses), z_obs_g, step=step)  # (n_evals,)
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
             total_loss.backward()
             optimizer.step()

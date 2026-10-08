@@ -1,2 +1,2 @@
-# cuda13.0. Bump to the published image that contains uv (see docs/cluster.md).
-ghcr.io/agentic-learning-ai-lab/jepa-agent-base@sha256:8f4b7a5c2887c5a8276a97a521d0783bc4f011a1b52d9188e09c2ff55f9e7e2e
+# cuda13.0.
+ghcr.io/agentic-learning-ai-lab/jepa-agent-base@sha256:6bb40d2945253b928b6f6628f41b452605ed2a14ad8fab1d9a41b54122799057

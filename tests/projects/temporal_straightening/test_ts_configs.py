@@ -19,6 +19,7 @@ action_noise: 0
 sample_type: zero
 lr: 0.1
 opt_steps: 100
+precision: fp32
 compile: false
 """
 
@@ -30,6 +31,7 @@ topk: 30
 num_samples: 200
 var_scale: 1
 opt_steps: 10
+precision: fp32
 compile: false
 """
 

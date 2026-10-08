@@ -113,7 +113,8 @@ named here with the version it refers to.
 | | |
 | --- | --- |
 | checkpoint | the pooled world model trained for this work, `model_latest.pt`, md5 `b45cfc3c3e1ccd0d5071d64d8afba0cf` (548 MB) |
-| commit | public [`c08b6110`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c08b6110) plus timing instrumentation, for every arm (see Terms) |
+| commit | [`c08b6110`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c08b6110) for every arm (see Terms) |
+| timing | `t_act_s` and `n_active` per replan in `per_iter_logs.json`, which this commit records. The grid's profiling harness is not part of this repository, so a rerun reproduces the metric, not the exact timings |
 | arms | the pooled baseline, and the baseline plus each single change |
 | accelerator | A100 80GB, enforced -- a timed run refuses to start on anything else |
 | seeds | 100 / 101 / 102, 50 episodes each |
@@ -126,6 +127,11 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   n_plot_samples=0 decode_for_viz=false save_latents=false wandb.mode=disabled
 ```
 
+- **CEM at this commit needs three deletions**: add `'~planner.action_noise'
+  '~planner.sample_type' '~planner.lr'`. At this commit `plan_mpc` carries a GD-shaped planner
+  block, and those keys survive the `planner=cem` swap and reach `CEMPlanner.__init__`, which
+  rejects them. Code that includes the issue #78 fix no longer has them; leave the deletions out
+  there
 - **open loop instead**: `--config-name=plan_cem` (or `plan_gd`) with `max_replans=1
   agent.n_taken_env_steps=25 objective=last`
 - **each arm is the baseline plus one change, and a flag where it has one**: reduced precision adds
