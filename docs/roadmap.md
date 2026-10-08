@@ -156,12 +156,18 @@ unported.]
 
 ## Phase 5 — Artifact distribution
 
-- [ ] Hub-hosted datasets and checkpoints with `snapshot_download` loaders;
-      retire manual Drive links
+- [ ] Hub-hosted datasets with `snapshot_download` loaders; retire manual
+      Drive links
       [loaders resolve `hf://<org>/<name>@<rev>` paths, and
       `scripts/fetch_data.py` fetches or publishes a collection with a checksum
       file (`jepa_agent/hub.py`); the collections themselves are
       still to publish — #66]
+- [x] Trained models on the Hub (#84): `model.safetensors` + `config.json`
+      exports (`jepa_agent/models/export.py`, trainer `training.export_weights`)
+      publish to model repos — `ja model push` uploads the export's two files
+      and a generated card, nothing else, no local path in any of them — and
+      load back by reference, `load_jepa_wm("hf://<org>/<name>@<rev>")`,
+      digest-verified like a fetch
 
 ## Ongoing
 

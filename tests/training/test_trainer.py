@@ -12,10 +12,17 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
-from jepa_agent.models.checkpoint import load_jepa_wm  # noqa: E402
+from jepa_agent.models.checkpoint import load_checkpoint, load_jepa_wm  # noqa: E402
+from jepa_agent.models.export import export_weights  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
+from jepa_agent.training.trainer import _git_commit  # noqa: E402
 
 SMOKE_OVERRIDES = [
+    # a real composed model: the export a run writes must load, and load only
+    # builds classes inside the jepa_agent package, so the encoder is the
+    # from-scratch resnet_spatial — no torch.hub, no pretrained download
+    "model/encoder=resnet_spatial",
+    "model.encoder.dim=8",
     "model.image_size=32",
     "model.predictor.num_hist=2",
     "model.predictor.num_pred=1",
@@ -39,8 +46,9 @@ def make_cfg(extra_overrides=(), decoder=False):
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
         cfg = compose(config_name="train", overrides=overrides)
     with open_dict(cfg):
-        cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
         if decoder:
+            # the decoder stays the 32px stub (the real one reconstructs 224px
+            # frames); decoder runs load from checkpoints, never from exports
             trainable = bool(cfg.model.heads.decoder.get("trainable", True))
             cfg.model.heads.decoder = {
                 "_target_": "training_helpers.SmokeDecoder",
@@ -138,6 +146,152 @@ def test_trainer_with_decoder_trains_it_and_plots(tmp_path, monkeypatch):
         for p, b in zip(trainer.wm.heads["decoder"].parameters(), decoder_before, strict=True)
     )
     assert list(Path("train").glob("*.png")) and list(Path("rollout_plots").glob("*.png"))
+
+
+def test_trainer_export_weights_flag(tmp_path, monkeypatch):
+    """training.export_weights: off by default; when set, the run's end writes
+    export/ — identical to exporting the final checkpoint standalone."""
+    monkeypatch.chdir(tmp_path)
+    Trainer(make_cfg()).run()  # the flag defaults to false
+    assert not Path("export").exists()
+
+    Trainer(make_cfg(["training.epochs=2", "training.export_weights=true"])).run()
+    export = Path("export")
+    assert (export / "model.safetensors").is_file() and (export / "config.json").is_file()
+
+    export_weights("checkpoints/model_latest.pt", tmp_path / "standalone")
+    for name in ("model.safetensors", "config.json"):
+        assert (export / name).read_bytes() == (tmp_path / "standalone" / name).read_bytes()
+
+    _model, ckpt = load_jepa_wm(export)
+    assert ckpt.meta["epoch"] == 2
+    assert "git_commit" in ckpt.meta  # this test runs from a checkout
+    assert "dataset" not in ckpt.meta  # the synthetic loader has no data_path
+
+
+def test_trainer_export_weights_saves_the_final_state_first(tmp_path, monkeypatch):
+    """A save cadence that misses the last epoch still exports the finished
+    model: the final state is checkpointed before the export."""
+    monkeypatch.chdir(tmp_path)
+    # 3 epochs saved every 2 — without saving first, the export would be epoch 2
+    Trainer(
+        make_cfg(
+            ["training.epochs=3", "training.save_every_x_epoch=2", "training.export_weights=true"]
+        )
+    ).run()
+    assert Path("checkpoints/model_3.pt").is_file()
+    _model, ckpt = load_jepa_wm(Path("export"))
+    assert ckpt.meta["epoch"] == 3
+
+    # no checkpoint at all before the end: still the finished model
+    (tmp_path / "fresh").mkdir()
+    monkeypatch.chdir(tmp_path / "fresh")
+    Trainer(
+        make_cfg(
+            ["training.epochs=2", "training.save_every_x_epoch=5", "training.export_weights=true"]
+        )
+    ).run()
+    assert Path("checkpoints/model_2.pt").is_file()
+    _model, ckpt = load_jepa_wm(Path("export"))
+    assert ckpt.meta["epoch"] == 2
+
+
+def test_trainer_export_weights_after_an_intra_epoch_checkpoint(tmp_path, monkeypatch):
+    """Steps taken after an intra-epoch checkpoint are not in it; the export is
+    the finished model, not that checkpoint."""
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg(
+        [
+            "training.epochs=1",
+            "training.save_every_x_epoch=5",  # no epoch-end save
+            "training.save_every_x_iterations=2",  # a checkpoint mid-epoch
+            "training.export_weights=true",
+        ]
+    )
+    with open_dict(cfg):
+        cfg.dataset.n_traj = 16  # 4 iterations per epoch; the checkpoint lands at i=2
+    trainer = Trainer(cfg)
+    trainer.run()
+
+    model, _ckpt = load_jepa_wm(Path("export"))
+    final, exported = trainer.wm.state_dict(), model.state_dict()  # device differs on GPU hosts
+    assert set(final) == set(exported)
+    assert all(torch.equal(final[key].cpu(), exported[key]) for key in final)
+
+
+def test_a_failed_run_exports_nothing(tmp_path, monkeypatch):
+    """The export is end-of-success only: an exception in the epoch loop skips it."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.epochs=2", "training.export_weights=true"]))
+
+    def explode():
+        raise RuntimeError("training failed")
+
+    monkeypatch.setattr(trainer, "train_epoch", explode)
+    with pytest.raises(RuntimeError, match="training failed"):
+        trainer.run()
+    assert not Path("export").exists()
+
+
+def test_trainer_records_the_commit_of_the_hub_data_it_trained_on(tmp_path, monkeypatch):
+    """An hf:// data_path: the loaders read the snapshot it resolves to (once,
+    up front), and the checkpoint records that snapshot's commit, not just the
+    requested tag."""
+    monkeypatch.chdir(tmp_path)
+    import huggingface_hub
+
+    snapshot = tmp_path / "cache" / "datasets--org--coll" / "snapshots" / "deadbeef"
+    calls = []
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision):
+        calls.append((repo_id, repo_type, revision))
+        return str(snapshot)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    cfg = make_cfg(["training.epochs=1"])
+    with open_dict(cfg):
+        cfg.dataset.data_path = "hf://org/coll@v1"
+    trainer = Trainer(cfg)
+
+    # the tag is pinned to its commit, then that commit is read (not once per loader)
+    assert calls == [("org/coll", "dataset", "v1"), ("org/coll", "dataset", "deadbeef")]
+    assert str(trainer.train_traj_dset.data_path) == str(snapshot)  # loaders read the snapshot
+    trainer.run()
+
+    provenance = {
+        "path": "hf://org/coll@v1",
+        "repo": "org/coll",
+        "revision": "v1",
+        "commit": "deadbeef",
+    }
+    assert trainer.dataset_prov == provenance
+    assert load_checkpoint("checkpoints/model_latest.pt").meta["dataset"] == provenance
+
+
+def test_git_commit_names_the_checkout_only_when_the_import_is_its_source(tmp_path, monkeypatch):
+    """A wheel installed in <repo>/.venv lets git walk up to the enclosing repo;
+    the commit recorded is then none, not that repo's."""
+    import subprocess
+
+    import jepa_agent
+
+    repo = tmp_path / "repo"
+    (repo / "src" / "jepa_agent").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=repo, check=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+    monkeypatch.setattr(jepa_agent, "__file__", str(repo / "src" / "jepa_agent" / "__init__.py"))
+    assert _git_commit() == head  # a source-layout import names its checkout
+
+    wheel = repo / ".venv" / "lib" / "python3.12" / "site-packages" / "jepa_agent" / "__init__.py"
+    wheel.parent.mkdir(parents=True)  # git -C needs a real directory to walk up from
+    monkeypatch.setattr(jepa_agent, "__file__", str(wheel))
+    assert _git_commit() is None  # a wheel inside the repo is not the repo's code
 
 
 def test_trainer_steps_change_trainable_params(tmp_path, monkeypatch):

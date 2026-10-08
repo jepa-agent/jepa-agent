@@ -396,9 +396,11 @@ license, provenance, conventions), so the card cannot drift from the data.
 
 Loading: `data_path` accepts `hf://<org>/<collection>@<revision>`, resolved by
 `huggingface_hub.snapshot_download` into the standard cache and then read like
-a local directory. Configs pin the revision; a training run's config then
-names its data exactly. Unreleased collections live in private repos with the
-same mechanism; nothing in the loader distinguishes public from private.
+a local directory. Configs pin the revision, a tag included, which can move;
+the trainer resolves the root once and records that snapshot's commit in every
+checkpoint, so a run names its data exactly. Unreleased collections live in
+private repos with the same mechanism; nothing in the loader distinguishes
+public from private.
 
 What exists today: `jepa_agent/hub.py` resolves `hf://` paths for every loader,
 carries the `checksums.sha256` format (one `sha256sum` line per file; paths are
@@ -456,7 +458,7 @@ Roadmap Phase 2 tracks this list.
   exists.
 - The revision pin for `hf://` paths in configs: a commit hash is exact and
   unreadable, a tag is readable and movable. Proposal: tags, with the
-  resolved hash written into the run's config at load.
+  resolved commit recorded in every checkpoint's dataset provenance.
 - Whether the goal sampler's stats-only path (pusht's module constants)
   should read statistics from the manifest for every collection, making the
   `stats stub` generic.
