@@ -258,6 +258,40 @@ def from_dset(ctx: TaskContext) -> TaskSpec:
     return _replay_from_dset(ctx, randomize_actions=False)
 
 
+def from_pointmaze_recorded(ctx: TaskContext) -> TaskSpec:
+    """Render the recorded goal pose, including heading, at preskipped cadence."""
+    dset: Any = ctx.dset
+    if dset is None or getattr(dset, "stored_frameskip", None) != ctx.frameskip:
+        raise ValueError("pointmaze_recorded requires the egocentric planning dataset loader")
+    if ctx.frameskip <= 0 or ctx.goal_H <= 0 or ctx.goal_H % ctx.frameskip:
+        raise ValueError("goal_H must be positive and divisible by frameskip")
+    steps = ctx.goal_H // ctx.frameskip
+    eligible = [i for i in range(len(dset)) if dset.get_seq_length(i) > steps]
+    if not eligible:
+        raise ValueError("No trajectory is long enough for the recorded goal offset")
+    starts, goals, actions = [], [], []
+    for _ in range(ctx.n_evals):
+        episode = random.choice(eligible)
+        start = random.randint(0, int(dset.get_seq_length(episode)) - steps - 1)
+        initial = dset.states[episode, start].numpy()
+        goal = dset.states[episode, start + steps].numpy()
+        starts.append(initial)
+        goals.append(goal)
+        actions.append(dset.actions[episode, start : start + steps])
+    state_g = np.stack(goals)
+    params: list[dict[str, Any]] = [{} for _ in starts]
+    obs_g, _ = ctx.env.reset(ctx.eval_seed, state_g, params)
+    return TaskSpec(
+        env_name=ctx.env_name,
+        state_0=np.stack(starts),
+        state_g=state_g,
+        params=params,
+        goal=ObsGoal({key: arr[:, None] for key, arr in obs_g.items()}),
+        goal_H=ctx.goal_H,
+        gt_actions=torch.stack(actions),
+    )
+
+
 def from_random_action(ctx: TaskContext) -> TaskSpec:
     return _replay_from_dset(ctx, randomize_actions=True)
 
@@ -398,6 +432,7 @@ def from_segments(ctx: TaskContext) -> TaskSpec:
 
 
 TASK_SOURCES = {
+    "pointmaze_recorded": from_pointmaze_recorded,
     "dset": from_dset,
     "dset_final": from_dset_final,
     "random_action": from_random_action,

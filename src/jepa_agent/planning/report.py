@@ -33,7 +33,8 @@ def summarize(episode: BatchEpisode) -> dict[str, float]:
     every metric the env's ``evaluate`` reports, read at the end of each row's
     reach block (the legacy ``action_len`` attribution, comparable across
     protocols) or, for rows that never reached, at their last executed env
-    step."""
+    step. PointMaze position/pose/heading diagnostics instead use the final
+    executed state and additionally report medians."""
     logs = {"success_rate": float(np.mean(episode.done))}
     last = episode.num_env_steps
     if last == 0:
@@ -42,8 +43,14 @@ def summarize(episode: BatchEpisode) -> dict[str, float]:
     block_end = episode.fs_actions_to_success * episode.action_spec.frameskip
     at = np.where(np.isfinite(block_end), block_end, last).astype(int) - 1
     rows = np.arange(episode.batch_size)
+    final_metrics = {"heading_error", "position_success", "pose_success_30deg"}
     for key, buf in episode.metrics.items():
-        logs[f"mean_{key}"] = float(np.mean(buf[rows, at]))
+        if key in final_metrics:
+            values = buf[rows, last - 1]
+            logs[f"mean_{key}"] = float(np.mean(values))
+            logs[f"median_{key}"] = float(np.median(values))
+        else:
+            logs[f"mean_{key}"] = float(np.mean(buf[rows, at]))
     log.info("Success rate: %s", logs["success_rate"])
     return logs
 

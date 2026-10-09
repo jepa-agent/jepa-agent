@@ -1,0 +1,252 @@
+"""CPU synthetic controls; no simulator, checkpoint, or downloaded dataset."""
+
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+path = Path(__file__).resolve().parents[2] / "projects/yolo-jepa/pointmaze_cost_geometry.py"
+spec = importlib.util.spec_from_file_location("pointmaze_cost_geometry", path)
+assert spec is not None and spec.loader is not None
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+def test_hand_computed_geodesics_and_no_corner_cutting():
+    grid = m.MazeGrid(m.parse_maze("#####\\#OOO#\\###O#\\#OOO#\\#####"), 1, offset=0)
+    nodes, errors = grid.snap(np.array([[1, 1], [3, 1], [1, 2], [2, 3]]))
+    np.testing.assert_equal(errors, 0)
+    distances = grid.distances(nodes[0])
+    assert distances[tuple(nodes[1])] == 6
+    assert distances[tuple(nodes[2])] == 1
+    assert distances[tuple(nodes[3])] == 3
+    open_grid = m.MazeGrid(np.full((3, 3), 11), 1, offset=0)
+    assert open_grid.distances((0, 0))[2, 2] == pytest.approx(2 * np.sqrt(2))
+    disconnected = m.MazeGrid(np.array([[11, 10], [10, 11]]), 1, offset=0)
+    assert np.isinf(disconnected.distances((0, 0))[1, 1])
+
+
+def test_qpos_coordinate_offset_and_fine_grid():
+    grid = m.MazeGrid(np.array([[11]]), 0.1)
+    assert grid.xy[:, 0].min() == pytest.approx(-0.65)
+    assert grid.xy[:, 0].max() == pytest.approx(0.25)
+    assert grid.distances((0, 0))[9, 0] == pytest.approx(0.9)
+    with pytest.raises(ValueError, match="divide"):
+        m.MazeGrid(np.array([[11]]), 0.3)
+
+
+def corridor_fixture():
+    # A thin synthetic U wall gives a nonempty <1 / >2 subset. Actual maze
+    # walls are one unit thick, so this strict subset can be empty in real data.
+    grid = m.MazeGrid(np.full((7, 31), 11), 1, offset=0)
+    grid.free[:] = False
+    grid.free[0, :] = grid.free[6, :] = grid.free[:, 0] = True
+    grid.resolution = 0.1
+    nodes = np.array([[0, 0], [0, 10], [0, 20], [0, 30], [6, 30]])
+    xy = nodes * 0.1
+    geo = np.stack([grid.distances(node)[tuple(nodes.T)] for node in nodes])
+    pairs = np.array([[0, 1], [0, 2], [0, 3], [1, 3], [3, 4]])
+    return xy, geo, pairs
+
+
+def test_xy_and_geodesic_embedding_controls():
+    pytest.importorskip("torch")
+    xy, geo, pairs = corridor_fixture()
+    a, b = pairs.T
+    euclidean = np.linalg.norm(xy[a] - xy[b], axis=1)
+    costs = m.geometry.pair_costs(m.geometry.build_objective(0), xy[:, None], pairs)
+    metrics = m.pair_metrics(costs, geo[a, b], euclidean, pairs)
+    assert metrics["spearman_euclidean"] == pytest.approx(1)
+    assert metrics["partial_spearman_geodesic_given_euclidean"] is None
+    assert m.wall_crossing(costs, geo[a, b], euclidean)["fraction_ranked_far"] == 0
+    # Classical MDS of this path metric is exactly a one-dimensional embedding.
+    center = np.eye(len(xy)) - np.ones((len(xy), len(xy))) / len(xy)
+    eigenvalues, vectors = np.linalg.eigh(-0.5 * center @ geo**2 @ center)
+    embedding = vectors[:, eigenvalues > 1e-10] * np.sqrt(eigenvalues[eigenvalues > 1e-10])
+    costs = m.geometry.pair_costs(m.geometry.build_objective(0), embedding[:, None], pairs)
+    assert m.wall_crossing(costs, geo[a, b], euclidean)["fraction_ranked_far"] == 1
+
+
+def test_output_schema_and_knn():
+    pytest.importorskip("torch")
+    xy = np.column_stack([np.repeat(np.arange(6), 6), np.tile(np.arange(6), 6)]).astype(float)
+    frames = dict(
+        xy=xy,
+        visual=xy[:, None],
+        proprio=xy[:, None],
+        episode=np.repeat([0, 1], 18),
+        step=np.tile(np.arange(18), 2),
+    )
+    args = SimpleNamespace(
+        seed=7,
+        max_anchors=12,
+        goals_per_anchor=30,
+        frameskip=1,
+        alpha=1.0,
+        readout_frames=30,
+        readout_alpha=0.01,
+    )
+    result = m.analyze(frames, m.MazeGrid(np.full((6, 6), 11), 1, offset=0), args)
+    json.dumps(result, allow_nan=False)
+    assert "xy_readout" in result
+    assert result["xy_readout"]["r2_mean"] > 0.99
+    for mode in ("visual", "visual_proprio"):
+        block = result["costs"][mode]
+        assert block["wall_crossing"]["fraction_ranked_far"] is None
+        for name in ("random", "hard"):
+            assert {
+                "spearman_geodesic",
+                "spearman_euclidean",
+                "partial_spearman_geodesic_given_euclidean",
+                "goal_ranking",
+                "knn_xy_overlap",
+            } <= block[name].keys()
+            for k in ("5", "10", "20"):
+                overlap = block[name]["knn_xy_overlap"][k]
+                assert overlap["overlap"] in (None, 1.0)
+
+
+def test_empty_and_disconnected_metrics():
+    result = m.pair_metrics(
+        np.array([1.0]), np.array([np.inf]), np.array([1.0]), np.array([[0, 1]])
+    )
+    assert result["n_pairs"] == 0
+    assert result["n_disconnected"] == 1
+    assert result["spearman_geodesic"] is None
+    assert result["goal_ranking"]["concordance"] is None
+    json.dumps(result, allow_nan=False)
+
+
+def test_layout_from_run_config():
+    from omegaconf import OmegaConf
+
+    cfg = OmegaConf.create({"dataset": {"data_path": "agentic-learning-ai-lab/point_maze_medium"}})
+    assert m.resolve_layout(cfg)[0] == "medium"
+    cfg.env = {"kwargs": {"maze": "u_maze_eval"}}
+    assert m.resolve_layout(cfg)[0] == "u_maze_eval"
+
+
+def test_sampled_loader_reads_only_selected_frames(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    from omegaconf import OmegaConf
+
+    root = tmp_path / "valid"
+    (root / "obses").mkdir(parents=True)
+    torch.save(torch.tensor([100, 100]), root / "seq_lengths.pth")
+    torch.save(torch.arange(800).reshape(2, 100, 4), root / "states.pth")
+    for ep in range(2):
+        torch.save(
+            torch.zeros(100, 2, 2, 3, dtype=torch.uint8), root / "obses" / f"episode_{ep:03d}.pth"
+        )
+    seen = []
+
+    def encode(model, transform, raw, device, proprio):
+        seen.append(len(raw))
+        return {"visual": np.zeros((len(raw), 1, 2))}
+
+    monkeypatch.setattr(m.geometry, "encode_latent_frames", encode)
+    cfg = OmegaConf.create(
+        {
+            "dataset": {"data_path": str(tmp_path / "train"), "valid_data_path": str(root)},
+            "frameskip": 2,
+        }
+    )
+    args = SimpleNamespace(
+        valid_data=None,
+        seed=0,
+        max_episodes=1,
+        frames_per_episode=7,
+        chunk_size=3,
+        device="cpu",
+        proprio_stats=None,
+    )
+    frames, metadata = m.load_frames(
+        cfg, SimpleNamespace(encoder=SimpleNamespace(has_proprio=False)), None, args
+    )
+    assert sum(seen) == 7
+    assert len(metadata["episodes"]) == 1
+    np.testing.assert_equal(frames["step"] % 2, 0)
+    assert len(frames["xy"]) == 7
+
+
+def test_temporal_neighbours_are_excluded():
+    frames = dict(
+        xy=np.zeros((3, 2)), visual=np.zeros((3, 1, 2)), episode=np.zeros(3), step=np.arange(3)
+    )
+    args = SimpleNamespace(seed=0, max_anchors=3, goals_per_anchor=3, frameskip=1)
+    with pytest.raises(ValueError, match="no eligible"):
+        m.analyze(frames, m.MazeGrid(np.full((2, 2), 11)), args)
+
+
+@pytest.mark.parametrize("radius,expected", [("missing", 0), (None, 0.1), (0.25, 0.25)])
+def test_cli_report_schema(tmp_path, monkeypatch, radius, expected):
+    from omegaconf import OmegaConf
+
+    cfg = OmegaConf.create({"env": {"kwargs": {"maze": "medium"}}})
+    if radius != "missing":
+        cfg.env.kwargs.agent_radius = radius
+    monkeypatch.setattr(m.geometry, "load_latent_model", lambda *a: (cfg, None, None, None))
+    monkeypatch.setattr(m, "load_frames", lambda *a: ({}, {"frameskip": 1}))
+    monkeypatch.setattr(m, "analyze", lambda *a: {"costs": {}, "xy_readout": {}})
+    output = tmp_path / "probe.json"
+    m.main(["--run", str(tmp_path), "--output", str(output)])
+    report = json.loads(output.read_text())
+    assert {
+        "schema_version",
+        "run",
+        "checkpoint",
+        "seed",
+        "layout",
+        "maze",
+        "sampling",
+        "parameters",
+        "geometry",
+        "results",
+    } <= report.keys()
+    assert report["layout"] == "medium"
+    assert report["geometry"]["particle_radius"] == expected
+
+
+def test_heading_readout_and_variance_subspaces():
+    # An exact orthogonal control, duplicated across held-out episodes. Latent
+    # variance is 4 units in xy and 1 in heading: fractions 4/5 and 1/5.
+    theta = np.linspace(-np.pi, np.pi, 128, endpoint=False)
+    xy = np.column_stack([2 * np.sin(2 * theta), 2 * np.cos(2 * theta)])
+    visual = np.column_stack([xy, np.sin(theta), np.cos(theta)])
+    frames = dict(
+        xy=np.tile(xy, (2, 1)),
+        visual=np.tile(visual, (2, 1)),
+        heading=np.tile(theta, 2),
+        episode=np.repeat([0, 1], 128),
+        step=np.tile(np.arange(128), 2),
+    )
+    args = SimpleNamespace(seed=0, frameskip=1, readout_frames=128, readout_alpha=0.0)
+    position = m.xy_readout(frames, args)
+    heading = m.heading_readout(frames, args)
+    assert position["r2_mean"] == pytest.approx(1)
+    assert heading["r2_per_axis"] == pytest.approx([1, 1])
+    assert position["latent_variance_fraction"] == pytest.approx(0.8)
+    assert heading["latent_variance_fraction"] == pytest.approx(0.2)
+    assert m.readout_variance_fraction(np.ones((8, 4)), np.ones((4, 2))) is None
+    assert m.readout_variance_fraction(visual, np.zeros((4, 2))) == 0
+    assert m.heading_readout({"xy": xy}, args)["skipped"] == "heading not stored"
+
+
+def test_radius_erodes_grid_and_lengthens_corner_paths():
+    maze = m.parse_maze(m.MAZE_SPECS["u_maze"])
+    legacy = m.MazeGrid(maze, 0.1)
+    eroded = m.MazeGrid(maze, 0.1, agent_radius=0.25)
+    assert eroded.free.sum() < legacy.free.sum()
+    for center in np.argwhere(maze == m.WALL) - 0.2:
+        distance = np.linalg.norm(np.maximum(np.abs(eroded.xy - center) - 0.5, 0), axis=1)
+        assert np.all(distance >= 0.25 - 1e-12)
+    points = np.array([[0.8, 0.8], [2.8, 0.8]])
+    a, _ = legacy.snap(points)
+    b, _ = eroded.snap(points)
+    assert eroded.distances(b[0])[tuple(b[1])] >= legacy.distances(a[0])[tuple(a[1])]
+    for radius in (-1, np.nan, np.inf):
+        with pytest.raises(ValueError, match="agent_radius"):
+            m.MazeGrid(maze, agent_radius=radius)

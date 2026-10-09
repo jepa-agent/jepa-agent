@@ -16,7 +16,7 @@ frameskip: null # null -> read from the checkpoint meta
 
 seed: 100
 n_evals: 50
-task_source: dset # dset | dset_final | random_action | random_state | file | segments (planning/tasks.py)
+task_source: dset # dset | dset_final | random_action | random_state | file | segments | pointmaze_recorded (planning/tasks.py)
 goal_H: 25
 max_replans: 20 # replan budget per episode (1 = open-loop)
 success_check: block_end # block_end: judge the state each executed block ends in (DINO-WM) | every_env_step: any env step of the block counts

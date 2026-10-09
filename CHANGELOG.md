@@ -14,6 +14,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Egocentric PointMaze**: mounted camera, deterministic wall landmarks, world
+  and unicycle controls, radius-aware sampling, recorded-pose planning goals and
+  heading diagnostics. Includes collection with IID/drive exploration, 48
+  training/planning recipes, and a self-contained maze cost-geometry diagnostic;
+  legacy top-down defaults are preserved.
+
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
   `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;
   on a cluster it runs in a job — `bin/ja submit -- python -m

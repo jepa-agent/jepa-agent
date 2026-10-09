@@ -389,3 +389,43 @@ def test_bf16_full_session_with_adaptation(env, tmp_path, monkeypatch):
     assert any(not torch.equal(a, b) for a, b in zip(seen[0], seen[1], strict=True)), (
         "the shared model did not change between plans, so the refresh went untested"
     )
+
+
+def test_final_pose_medians_pool_samples_across_episodes():
+    from jepa_agent.agents.base import TextGoal
+    from jepa_agent.agents.episode import BatchEpisode
+    from jepa_agent.planning.tasks import TaskSpec
+
+    def episode(values):
+        env = SyncVectorAgentEnv([ph.DummyAgentEnv for _ in values])
+        initial = np.zeros((len(values), 2))
+        obs, _ = env.reset(list(range(len(values))), initial)
+        obs = {key: val[:, None] for key, val in obs.items()}  # (B, T=1, ...)
+        result = BatchEpisode(
+            env,
+            obs,
+            ph.make_action_spec(),
+            tasks=initial + 100,
+            budget_replans=1,
+            n_taken_fs_actions=1,
+        )
+        result.step(torch.zeros(len(values), 1, 2))
+        result.metrics["heading_error"] = np.array(values)[:, None]
+        env.close()
+        return result
+
+    session = object.__new__(PlanningSession)
+    session.task_spec = TaskSpec(
+        env_name="dummy",
+        state_0=np.zeros((3, 2)),
+        params=[{}, {}, {}],
+        state_g=None,
+        goal=TextGoal("unused"),
+        goal_H=1,
+        gt_actions=None,
+    )
+    session.n_plot_samples = 0
+    logs = session._final_report([episode([0.0]), episode([1.0]), episode([3.0])])
+    batched = session._final_report([episode([0.0, 1.0, 3.0])])
+    assert logs["median_heading_error"] == batched["median_heading_error"] == 1.0
+    assert logs["mean_heading_error"] == pytest.approx(4 / 3)

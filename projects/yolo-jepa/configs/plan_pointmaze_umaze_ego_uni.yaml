@@ -1,0 +1,61 @@
+# Render recorded egocentric goals with main planning contracts.
+defaults:
+  - base/plan
+  - override /env: point_maze
+  - override /dataset: point_maze
+  - override /planner: gd
+  - override /objective: all
+  - _self_
+
+# The checkpoints were trained at model-level frameskip 1 on pre-skipped
+# frames whose stored action is five raw actions, so the planner runs the env
+# at frameskip 5 with the 2-d raw action: 5 x 2 = the model's 10-d action.
+frameskip: 5
+seed: 100
+n_evals: 50
+task_source: pointmaze_recorded
+goal_H: 50
+max_replans: 20
+n_plot_samples: 0
+decode_for_viz: false
+save_latents: false
+
+dataset:
+  _target_: jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_planning
+  data_path: ${oc.env:DATASET_DIR,data}/point_maze/umaze_ego_uni_sparse_yolo_fs5_N1_T5000
+  valid_data_path: ${oc.env:DATASET_DIR,data}/point_maze/umaze_ego_uni_sparse_yolo_val_fs5_T5000
+  n_rollout: 1
+  normalize_action: false # the recipe's models consume raw actions
+  split_ratio: 0.9
+
+agent:
+  n_taken_env_steps: 5
+planner:
+  horizon_env_steps: 50
+  action_noise: 0
+  sample_type: zero
+  lr: 0.1
+  opt_steps: 100
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/yolo-jepa/plan/pointmaze_umaze_ego_uni/seed${seed}
+
+wandb:
+  project: yolo-jepa-pointmaze-plan
+
+env:
+  kwargs:
+    maze: u_maze
+    view: egocentric
+    action_mode: unicycle
+    wall_style: sparse
+    wall_seed: 0
+    heading_alpha: 0.2
+    ego_fovy: 120
+    ego_cam_height: 0.3
+    n_landmarks: 4

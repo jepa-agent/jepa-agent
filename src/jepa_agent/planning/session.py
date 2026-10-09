@@ -252,6 +252,14 @@ class PlanningSession:
             / float(weights.sum())
             for key in keys
         }
+        # Medians must pool final samples, not average per-episode medians.
+        for metric in ("heading_error", "position_success", "pose_success_30deg"):
+            key = f"median_{metric}"
+            if key in logs:
+                values = np.concatenate(
+                    [episode.metrics[metric][:, episode.num_env_steps - 1] for episode in episodes]
+                )
+                logs[key] = float(np.median(values))
         goal = self.task_spec.goal
         if self.n_plot_samples > 0:
             if not isinstance(goal, ObsGoal):

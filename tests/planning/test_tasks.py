@@ -1,6 +1,7 @@
 import pickle
 import random
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -364,3 +365,36 @@ def test_pusht_stats_stub():
     assert stub.state_mean.shape == (5,)
     assert stub.proprio_std.shape == (4,)
     assert isinstance(TaskSpec.__dataclass_fields__, dict)  # sanity: dataclass API
+
+
+def test_pointmaze_recorded_uses_pose_without_replaying_actions(env):
+    dataset: Any = ph.DummyDset()
+    dataset.stored_frameskip = FRAMESKIP
+    dataset.states = torch.arange(len(dataset) * 40 * 2).reshape(len(dataset), 40, 2).float()
+    dataset.actions = torch.ones(len(dataset), 40, FRAMESKIP * 2)
+    dataset.get_seq_length = lambda index: 40
+    ctx = make_ctx(env, dset=dataset)
+    random.seed(9)
+    task = prepare_task_spec("pointmaze_recorded", ctx)
+    np.testing.assert_array_equal(state_g(task) - task.state_0, 4)
+    np.testing.assert_array_equal(goal_obs(task)["proprio"][:, 0], task.state_g)
+    assert task.gt_actions is not None
+    assert task.gt_actions.shape == (N_EVALS, 2, 4)
+    random.seed(9)
+    repeated = prepare_task_spec("pointmaze_recorded", ctx)
+    np.testing.assert_array_equal(repeated.state_0, task.state_0)
+
+
+@pytest.mark.parametrize("goal_H,frameskip", [(0, 2), (3, 2), (4, 0)])
+def test_pointmaze_recorded_rejects_invalid_horizon(env, goal_H, frameskip):
+    dataset: Any = ph.DummyDset()
+    dataset.stored_frameskip = frameskip
+    with pytest.raises(ValueError, match="positive and divisible"):
+        prepare_task_spec(
+            "pointmaze_recorded", make_ctx(env, dset=dataset, goal_H=goal_H, frameskip=frameskip)
+        )
+
+
+def test_pointmaze_recorded_requires_loader(env):
+    with pytest.raises(ValueError, match="egocentric planning dataset loader"):
+        prepare_task_spec("pointmaze_recorded", make_ctx(env))

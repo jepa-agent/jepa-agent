@@ -103,3 +103,22 @@ def test_save_video_is_a_no_op_without_a_decoder(tmp_path, monkeypatch):
         n_plot_samples=1,
     )
     assert not list(tmp_path.iterdir())
+
+
+def test_pose_diagnostics_use_final_state_even_after_first_success():
+    episode, _ = make_episode([[1.0, 0.0], [20.0, 0.0]])
+    episode.step(torch.tensor([[[1.0, 0.0]], [[1.0, 0.0]]]))
+    # Row 0 reached in the first block; only the still-active row is addressed next.
+    episode.step(torch.tensor([[[1.0, 0.0]]]))
+    episode.metrics.update(
+        heading_error=np.array([[0.0, np.pi, 0.0], [0.0, np.pi / 2, 0.0]]),
+        position_success=np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        pose_success_30deg=np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
+    )
+    logs = summarize(episode)
+    assert logs["success_rate"] == 0.5
+    for aggregate in ("mean", "median"):
+        assert logs[f"{aggregate}_heading_error"] == pytest.approx(3 * np.pi / 4)
+        assert logs[f"{aggregate}_position_success"] == 0.5
+        assert logs[f"{aggregate}_pose_success_30deg"] == 0
+    assert "median_state_dist" not in logs
