@@ -46,6 +46,22 @@ def encode_latent_frames(model, transform, raw, device, proprio=None):
     }
 
 
+def load_run_config(run):
+    """Read a legacy resolved config or the project scripts' Hydra run config.
+
+    Hydra preserves interpolations, so environment variables such as DATASET_DIR
+    must match training when loading its snapshot.
+    """
+    from omegaconf import OmegaConf
+
+    path = Path(run) / "resolved_config.yaml"
+    if not path.is_file():
+        path = Path(run) / ".hydra" / "config.yaml"
+    cfg = OmegaConf.load(path)
+    OmegaConf.resolve(cfg)
+    return cfg
+
+
 def load_latent_model(run, checkpoint, device):
     """Resolve a run's saved config, rebuild its world model, and eval() it.
 
@@ -58,9 +74,7 @@ def load_latent_model(run, checkpoint, device):
     from jepa_agent.models.checkpoint import load_jepa_wm
 
     model, state = load_jepa_wm(checkpoint, device=device)
-    from omegaconf import OmegaConf
-
-    cfg = OmegaConf.load(Path(run) / "resolved_config.yaml")
+    cfg = load_run_config(run)
     transform = hydra.utils.instantiate(cfg.dataset.transform)
     model.eval()
     return cfg, transform, model, state

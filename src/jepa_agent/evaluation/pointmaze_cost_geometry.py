@@ -147,7 +147,9 @@ def load_frames(cfg, model, transform, args):
                 raise ValueError("proprio statistics must be finite with positive std")
         else:
             has_proprio = False
-    parts = {key: [] for key in ("visual", "proprio", "xy", "heading", "episode", "step")}
+    parts: dict[str, list[np.ndarray]] = {
+        key: [] for key in ("visual", "proprio", "xy", "heading", "episode", "step")
+    }
     # Explicit schema/config detection avoids interpreting a legacy target x
     # column as heading. New collector manifests also support --valid-data.
     manifest_path = root / "manifest.json"
@@ -326,11 +328,12 @@ def analyze(frames, grid, args):
     n = len(frames["xy"])
     anchors = np.sort(rng.choice(n, min(n, args.max_anchors), replace=False))
     snapped, errors = grid.snap(frames["xy"])
-    rows, distances, overlaps = [], [], {}
+    rows, distances = [], []
+    overlaps: dict[str, dict[str, list[float]]] = {}
     modes = {"visual": 0.0}
     if "proprio" in frames:
         modes["visual_proprio"] = args.alpha
-    costs_by_mode = {mode: [] for mode in modes}
+    costs_by_mode: dict[str, list[np.ndarray]] = {mode: [] for mode in modes}
     for mode in modes:
         overlaps[mode] = {}
     for anchor in anchors:

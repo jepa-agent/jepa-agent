@@ -16,9 +16,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 - **Egocentric PointMaze**: mounted camera, deterministic wall landmarks, world
   and unicycle controls, radius-aware sampling, recorded-pose planning goals and
-  heading diagnostics. Includes collection with IID/drive exploration, 48
-  training/planning recipes, and a self-contained maze cost-geometry diagnostic;
-  legacy top-down defaults are preserved.
+  heading diagnostics. Includes shared `env`/`dataset` egocentric config groups,
+  two packaged train/plan examples with variant overrides using the existing
+  temporal-straightening scripts, IID/drive collection via `scripts/collect_pointmaze_ego.sh`,
+  and `jepa_agent.evaluation.pointmaze_cost_geometry`; legacy top-down defaults
+  are preserved. The geometry probe accepts Hydra’s `.hydra/config.yaml` run config.
 
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
   `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;

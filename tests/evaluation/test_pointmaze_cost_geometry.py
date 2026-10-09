@@ -1,18 +1,12 @@
 """CPU synthetic controls; no simulator, checkpoint, or downloaded dataset."""
 
-import importlib.util
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-path = Path(__file__).resolve().parents[2] / "projects/yolo-jepa/pointmaze_cost_geometry.py"
-spec = importlib.util.spec_from_file_location("pointmaze_cost_geometry", path)
-assert spec is not None and spec.loader is not None
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
+from jepa_agent.evaluation import pointmaze_cost_geometry as m
 
 
 def test_hand_computed_geodesics_and_no_corner_cutting():
@@ -250,3 +244,24 @@ def test_radius_erodes_grid_and_lengthens_corner_paths():
     for radius in (-1, np.nan, np.inf):
         with pytest.raises(ValueError, match="agent_radius"):
             m.MazeGrid(maze, agent_radius=radius)
+
+
+@pytest.mark.parametrize("filename", ["resolved_config.yaml", ".hydra/config.yaml"])
+def test_probe_reads_training_run_config(tmp_path, monkeypatch, filename):
+    monkeypatch.setenv("DATASET_DIR", str(tmp_path / "data"))
+    path = tmp_path / filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "dataset:\n  data_path: ${oc.env:DATASET_DIR}/train\n"
+        "  valid_data_path: ${dataset.data_path}_val\n"
+    )
+    cfg = m.geometry.load_run_config(tmp_path)
+    assert cfg.dataset.data_path == str(tmp_path / "data/train")
+    assert cfg.dataset.valid_data_path == str(tmp_path / "data/train_val")
+
+
+def test_probe_prefers_legacy_resolved_config(tmp_path):
+    (tmp_path / "resolved_config.yaml").write_text("seed: 7\n")
+    (tmp_path / ".hydra").mkdir()
+    (tmp_path / ".hydra/config.yaml").write_text("seed: 0\n")
+    assert m.geometry.load_run_config(tmp_path).seed == 7

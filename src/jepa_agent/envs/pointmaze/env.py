@@ -14,6 +14,10 @@ from typing import Any, Literal
 
 import numpy as np
 
+View = Literal["topdown", "egocentric"]
+WallStyle = Literal["uniform", "sparse", "dense", "landmarks"]
+ActionMode = Literal["world", "unicycle"]
+
 WALL = 10
 EMPTY = 11
 GOAL = 12
@@ -174,14 +178,14 @@ class PointMazeEnv:
         render_size: int = 224,
         density_scale: float = 1.0,
         damping_scale: float = 1.0,
-        view: Literal["topdown", "egocentric"] = "topdown",
-        wall_style: Literal["uniform", "sparse", "dense", "landmarks"] = "uniform",
+        view: View = "topdown",
+        wall_style: WallStyle = "uniform",
         wall_seed: int = 0,
         heading_alpha: float = 0.2,
         ego_fovy: float = 120.0,
         ego_cam_height: float = 0.3,
         n_landmarks: int | None = None,
-        action_mode: Literal["world", "unicycle"] = "world",
+        action_mode: ActionMode = "world",
         max_turn: float = np.pi / 20,
         lateral_damping: float = 0.5,
         agent_radius: float | None = None,

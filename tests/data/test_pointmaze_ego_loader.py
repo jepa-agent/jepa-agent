@@ -3,6 +3,7 @@
 import pytest
 
 torch = pytest.importorskip("torch")
+pytest.importorskip("einops")
 
 from jepa_agent.data.envs.point_maze_ego import (  # noqa: E402
     load_point_maze_ego_planning,

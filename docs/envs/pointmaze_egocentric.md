@@ -45,7 +45,7 @@ heading explicitly. World-mode seven-column states restore EMA too. Optional
 view, preserve legacy particle mass, and repair sampled starts/goals/targets
 until sphere-to-wall clearance is at least radius + 0.01. Explicit states are
 restored as supplied. `ego_cam_back` displaces the camera backwards along heading
-and must satisfy `0 <= ego_cam_back < agent_radius`. The `r25` recipes use radius
+and must satisfy `0 <= ego_cam_back < agent_radius`. The shared egocentric configs use radius
 0.25 and camera offset 0.2. Legacy radii consume no extra random draws.
 
 ## Collection
@@ -85,7 +85,7 @@ endpoint is not stored. The destination is reserved exclusively before
 rendering; existing directories are never overwritten, including incomplete
 collections. Choose a fresh destination after a failed collection.
 
-`projects/yolo-jepa/sbatch/collect_pointmaze_ego.sh` collects both mazes, all three
+`scripts/collect_pointmaze_ego.sh` collects both mazes, all three
 wall styles, both action modes, and independent seeds 0/42. It skips existing
 destinations. `VERSIONS=v1` selects radius 0.1, `VERSIONS=v2` selects r25, and the
 default selects both (48 directories). Supply `DATASET_DIR` as an absolute path;
@@ -93,29 +93,83 @@ provide scheduler-specific options at submission time. No site is hardcoded.
 
 ## Training and planning
 
-There are 24 training recipes and 24 matching planning recipes:
-`pointmaze_{umaze,medium}_ego[_uni][_uniform|_dense][_r25]`, with `plan_` prepended
-for planning. No wall suffix means sparse. Each recipe records matching
-collection and environment settings. These are adapted to main's stop-gradient
-latent objective and existing trainer; experimental method groups, variance-floor
-options, probes, step budgets, samplers and latent-spectrum logging are absent.
-Training uses the configured epoch budget (`training.epochs`), not the source
-experiment's 50,000-step stopping rule.
+The shared groups are `env=point_maze_ego dataset=point_maze_ego` and
+`env=point_maze_medium_ego dataset=point_maze_medium_ego`. They mirror the
+existing U-maze/medium groups. The dataset group defaults to the training loader;
+planning must select `load_point_maze_ego_planning` to expose raw action statistics.
+Two packaged examples, `train_point_maze_ego` and `plan_point_maze_ego`, compose
+`base/train` and `base/plan` and set the model, loader and cadence appropriately.
+Run them from the repository root through the existing temporal-straightening
+scripts; `--config-dir` adds the packaged directory to the primary-config search
+path. No additional project files are needed.
 
 ```bash
-python projects/yolo-jepa/train.py --config-name pointmaze_umaze_ego_uni_r25 \
+python projects/temporal-straightening/train.py \
+  --config-dir src/jepa_agent/configs --config-name train_point_maze_ego \
+  env=point_maze_ego dataset=point_maze_ego \
   model/proprio_encoder=none training.seed=0 training.epochs=100
-python projects/yolo-jepa/plan.py --config-name plan_pointmaze_umaze_ego_uni_r25 \
+python projects/temporal-straightening/plan.py \
+  --config-dir src/jepa_agent/configs --config-name plan_point_maze_ego \
+  env=point_maze_ego dataset=point_maze_ego \
   ckpt_path=/absolute/path/to/checkpoints/model_latest.pt \
   seed=100 n_evals=50 goal_H=50 planner.horizon_env_steps=50
 ```
 
+Variants compose from these overrides; combine rows as needed. Both collection
+paths must match the selected environment. Wall-only changes automatically update
+the default paths. Action/radius changes require explicit paths (commands below).
+
+| Variant | Overrides |
+| --- | --- |
+| U-maze | `env=point_maze_ego dataset=point_maze_ego` |
+| Medium | `env=point_maze_medium_ego dataset=point_maze_medium_ego` |
+| Sparse walls | `env.kwargs.wall_style=sparse` |
+| Dense walls | `env.kwargs.wall_style=dense` |
+| Uniform walls | `env.kwargs.wall_style=uniform` |
+| World actions | `env.kwargs.action_mode=world` |
+| Unicycle actions | `env.kwargs.action_mode=unicycle` |
+| Radius 0.25 | `env.kwargs.agent_radius=0.25 env.kwargs.ego_cam_back=0.2` |
+| Legacy radius 0.1 | `env.kwargs.agent_radius=0.1 env.kwargs.ego_cam_back=0` |
+| Custom maze | `env.kwargs.maze=PRESET` plus matching dataset paths |
+
+This Bash command covers all 24 combinations, including the collection paths.
+Set `MAZE` to `umaze` or `medium`, `WALLS` to `sparse`, `dense` or `uniform`,
+`MODE` to `world` or `unicycle`, and `RADIUS` to `0.1` or `0.25`, then run:
+
+```bash
+export DATASET_DIR=/absolute/path/to/datasets
+MAZE=umaze WALLS=sparse MODE=world RADIUS=0.25
+GROUP=point_maze_ego
+if [[ "$MAZE" == medium ]]; then GROUP=point_maze_medium_ego; fi
+FAMILY=""; if [[ "$MODE" == unicycle ]]; then FAMILY=_uni; fi
+SUFFIX=""; BACK=0
+if [[ "$RADIUS" == 0.25 ]]; then SUFFIX=_r25; BACK=0.2; fi
+STEM="$DATASET_DIR/point_maze/${MAZE}_ego${FAMILY}_${WALLS}${SUFFIX}_yolo"
+OVERRIDES=(
+  "env=$GROUP" "dataset=$GROUP"
+  "env.kwargs.wall_style=$WALLS" "env.kwargs.action_mode=$MODE"
+  "env.kwargs.agent_radius=$RADIUS" "env.kwargs.ego_cam_back=$BACK"
+  "dataset.data_path=${STEM}_fs5_N1_T5000"
+  "dataset.valid_data_path=${STEM}_val_fs5_T5000"
+)
+python projects/temporal-straightening/train.py \
+  --config-dir src/jepa_agent/configs --config-name train_point_maze_ego \
+  "${OVERRIDES[@]}" model/proprio_encoder=none training.seed=0 training.epochs=100
+python projects/temporal-straightening/plan.py \
+  --config-dir src/jepa_agent/configs --config-name plan_point_maze_ego \
+  "${OVERRIDES[@]}" ckpt_path=/absolute/path/to/checkpoints/model_latest.pt
+```
+
 Omit `model/proprio_encoder=none` to retain proprio; it contains privileged
-position and heading. Use absolute dataset/checkpoint paths because Hydra
-changes working directory. The training entry point saves `resolved_config.yaml`
-for the geometry diagnostic. For custom collection dynamics, pass matching
-`+env.kwargs.max_turn=VALUE +env.kwargs.lateral_damping=VALUE` during training and
-planning; camera/appearance/radius settings must match too.
+position and heading. Use absolute dataset/checkpoint paths because the examples
+change working directory. Hydra saves `.hydra/config.yaml` in the training run
+directory; the geometry diagnostic reads it (or a legacy `resolved_config.yaml`).
+Keep the same `DATASET_DIR` when probing: Hydra retains environment-variable
+interpolations. Training uses `training.epochs`, not a fixed step budget.
+For custom collection dynamics, pass matching `+env.kwargs.max_turn=VALUE
++env.kwargs.lateral_damping=VALUE` during training and planning; camera,
+appearance and radius settings must match too. `n_landmarks=null` selects four
+landmarks for U-maze and six for other layouts in the environment.
 
 The egocentric loader adds independent `valid_data_path` support and memory maps
 episode frames without changing the top-down reader. Raw actions are required.
@@ -128,8 +182,7 @@ stored transitions. Goal-distance filtering is not included.
 `success_heading_tol=None` retains xy success at distance strictly below 0.5.
 A finite nonnegative tolerance (radians) additionally requires wrapped heading
 error at or below that tolerance. For example, add
-`+env.kwargs.success_heading_tol=0.5235987755982988` for 30 degrees (r25 unicycle
-planning configs already contain the key, so omit `+` there).
+`env.kwargs.success_heading_tol=0.5235987755982988` for 30 degrees.
 Egocentric reports always include `final_eval/mean_position_success`,
 `final_eval/mean_pose_success_30deg`, and `final_eval/mean_heading_error`, plus
 corresponding `median_*` values. These describe final executed states, including
@@ -139,7 +192,7 @@ metric attribution retain main's behavior. Simulator rewards stay position-only.
 ## Geometry diagnostic
 
 ```bash
-python projects/yolo-jepa/pointmaze_cost_geometry.py \
+python -m jepa_agent.evaluation.pointmaze_cost_geometry \
   --run /absolute/path/to/training/run --layout u_maze --device cpu \
   --frames-per-episode 2048 --output /absolute/path/to/geometry.json
 ```
@@ -175,9 +228,9 @@ uv run pytest -q \
   tests/envs/test_pointmaze_success.py \
   tests/data/test_point_maze_dataset.py tests/data/test_pointmaze_ego_loader.py \
   tests/data/test_pointmaze_ego_collection.py \
-  tests/projects/test_pointmaze_ego_configs.py \
-  tests/projects/test_pointmaze_collection_script.py \
-  tests/projects/test_pointmaze_cost_geometry.py \
+  tests/test_pointmaze_ego_configs.py \
+  tests/data/test_pointmaze_collection_script.py \
+  tests/evaluation/test_pointmaze_cost_geometry.py \
   tests/planning/test_tasks.py tests/planning/test_report.py tests/planning/test_session.py
 uv run ruff check .
 uv run ruff format --check .
@@ -188,5 +241,5 @@ uv run pre-commit run --all-files
 ```
 
 No rendered datasets, training runs, planning results, or benchmark parity claims
-are produced by the port. Laptop validation is limited to compilation, Ruff,
-and explicitly selected quick pure-CPU tests; simulator/data gates remain pending.
+are produced by the port. Laptop validation covers static checks and the torch-free test suite;
+simulator/data gates remain pending.

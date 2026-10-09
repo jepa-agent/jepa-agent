@@ -16,7 +16,10 @@ from jepa_agent.envs.pointmaze.env import (
     STATE_RANGES,
     U_MAZE,
     U_MAZE_EVAL,
+    ActionMode,
     PointMazeEnv,
+    View,
+    WallStyle,
 )
 
 SUCCESS_DIST = 0.5
@@ -40,14 +43,14 @@ class PointMazeAgentEnv(AgentEnv):
         render_size: int = 224,
         density_scale: float = 1.0,
         damping_scale: float = 1.0,
-        view: str = "topdown",
-        wall_style: str = "uniform",
+        view: View = "topdown",
+        wall_style: WallStyle = "uniform",
         wall_seed: int = 0,
         heading_alpha: float = 0.2,
         ego_fovy: float = 120.0,
         ego_cam_height: float = 0.3,
         n_landmarks: int | None = None,
-        action_mode: str = "world",
+        action_mode: ActionMode = "world",
         max_turn: float = np.pi / 20,
         lateral_damping: float = 0.5,
         agent_radius: float | None = None,

@@ -6,11 +6,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
 
-from jepa_agent.data.envs.point_maze import PointMazeDataset
-from jepa_agent.data.envs.point_maze_ego import load_point_maze_ego_planning
-from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+torch = pytest.importorskip("torch")
+pytest.importorskip("einops")
+pytest.importorskip("mujoco")
+
+from jepa_agent.data.envs.point_maze import PointMazeDataset  # noqa: E402
+from jepa_agent.data.envs.point_maze_ego import load_point_maze_ego_planning  # noqa: E402
+from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv  # noqa: E402
 
 pytestmark = pytest.mark.env
 
@@ -102,6 +105,7 @@ def test_writer_reader_and_outgoing_actions(
 def test_recorded_goal_heading_and_planning_action_width(
     tmp_path, action_mode, radius, back, gl_available
 ):
+    from jepa_agent.agents.base import ObsGoal
     from jepa_agent.data.preprocessor import Preprocessor
     from jepa_agent.envs.vector import SyncVectorAgentEnv
     from jepa_agent.planning.tasks import TaskContext, from_pointmaze_recorded
@@ -151,7 +155,7 @@ def test_recorded_goal_heading_and_planning_action_width(
                 dataset.state_std,
                 dataset.proprio_mean,
                 dataset.proprio_std,
-                None,
+                lambda x: x,
             ),
             eval_seed=[1],
             n_evals=1,
@@ -160,6 +164,9 @@ def test_recorded_goal_heading_and_planning_action_width(
             seed=0,
         )
         task = from_pointmaze_recorded(ctx)
+        assert task.gt_actions is not None
+        assert task.state_g is not None
+        assert isinstance(task.goal, ObsGoal)
         assert task.gt_actions.shape == (1, 1, 10)
         matches = np.all(dataset.states[0].numpy() == task.state_g[0], axis=1)
         assert matches.sum() == 1

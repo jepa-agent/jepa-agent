@@ -87,6 +87,7 @@ def test_default_topdown_pixels_and_physics_unchanged(gl_available):
         camera.lookat[:] = np.median(default.data.geom_xpos[static], axis=0)
         camera.distance = default.model.stat.extent
         camera.azimuth, camera.elevation = 90, -90
+        assert default._renderer is not None
         default._renderer.update_scene(default.data, camera=camera)
         np.testing.assert_array_equal(a["visual"], default._renderer.render()[::-1])
     finally:
@@ -304,7 +305,10 @@ def test_world_matches_original_step_cpu(view):
 
 @pytest.mark.parametrize("view", ["topdown", "egocentric"])
 def test_explicit_world_pixels_unchanged(view, gl_available):
-    envs = [PointMazeEnv(view=view, render_size=32, **kw) for kw in ({}, {"action_mode": "world"})]
+    envs = [
+        PointMazeEnv(view=view, render_size=32),
+        PointMazeEnv(view=view, render_size=32, action_mode="world"),
+    ]
     try:
         for env in envs:
             env.prepare_for_render()

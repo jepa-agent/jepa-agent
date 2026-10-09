@@ -1,0 +1,16 @@
+defaults:
+  - point_maze_medium
+  - _self_
+
+kwargs:
+  view: egocentric
+  wall_style: sparse
+  wall_seed: 0
+  n_landmarks: null # environment selects four for U-maze, six otherwise
+  agent_radius: 0.25
+  ego_cam_back: 0.2
+  ego_fovy: 120
+  ego_cam_height: 0.3
+  action_mode: world
+  heading_alpha: 0.2
+  success_heading_tol: null

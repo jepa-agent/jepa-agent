@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "projects/yolo-jepa/sbatch/collect_pointmaze_ego.sh"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts/collect_pointmaze_ego.sh"
 
 
 @pytest.mark.parametrize("versions,count", [("v1", 24), ("v2", 24), ("v1 v2", 48)])
