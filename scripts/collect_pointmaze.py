@@ -9,6 +9,58 @@ import json
 import math
 from pathlib import Path
 
+# Turn smoothing maps the old stored-step AR(1) (A=0.85 at frameskip 5) to a per-env-step
+# coefficient with the same lag-five correlation. Innovations are Student-t (heavy tails, so
+# the data reaches the whole action box); a noise value is the half-width of the uniform
+# distribution with the same scale, i.e. innovation = noise * t(df) / sqrt(3).
+DRIVE_TURN_SMOOTH = 0.85 ** (1 / 5)
+DRIVE_TURN_NOISE = 0.8 * 0.23 * math.sqrt((1 - DRIVE_TURN_SMOOTH**2) / (1 - 0.85**2))
+DRIVE_THRUST_NOISE = 0.12
+
+
+def _reflect(x, bound):
+    """Fold x back into [-bound, bound] (no probability mass piles up at the bounds)."""
+    if bound <= 0:
+        return 0.0
+    period = 4 * bound
+    y = (x + bound) % period
+    return (y if y <= 2 * bound else period - y) - bound
+
+
+def drive_actions(
+    rng,
+    *,
+    reversal_rate=0.01,
+    thrust_mean=0.6,
+    thrust_smooth=0.95,
+    thrust_noise=DRIVE_THRUST_NOISE,
+    turn_smooth=DRIVE_TURN_SMOOTH,
+    turn_noise=DRIVE_TURN_NOISE,
+    turn_max=1.0,
+    innovation_df=2.0,
+):
+    """Yield raw actions continuously across stored blocks, without simulator imports.
+
+    Forward -> reverse probability is reversal_rate per env step; reverse ->
+    forward is four times that, giving 80% forward target occupancy. Thrust and
+    turn are AR(1) processes with Student-t innovations, reflected at the action
+    bounds (thrust [-1, 1], turn ±turn_max).
+    """
+    scale = 1 / math.sqrt(3)
+    thrust, turn, direction = thrust_mean, 0.0, 1
+    while True:
+        if rng.uniform() < reversal_rate * (1 if direction == 1 else 4):
+            direction *= -1
+        thrust = (
+            thrust_smooth * thrust
+            + (1 - thrust_smooth) * direction * thrust_mean
+            + thrust_noise * scale * rng.standard_t(innovation_df)
+        )
+        thrust = _reflect(thrust, 1.0)
+        turn = turn_smooth * turn + turn_noise * scale * rng.standard_t(innovation_df)
+        turn = _reflect(turn, turn_max)
+        yield float(thrust), float(turn)
+
 
 def collect(
     output: Path,
@@ -26,10 +78,14 @@ def collect(
     agent_radius: float | None = None,
     ego_cam_back: float = 0.0,
     exploration: str = "iid",
-    drive_forward_prob: float = 0.65,
-    drive_turn_smooth: float = 0.85,
-    drive_turn_noise: float = 0.23,
-    drive_turn_max: float = 0.5,
+    drive_reversal_rate: float = 0.01,
+    drive_thrust_mean: float = 0.6,
+    drive_thrust_smooth: float = 0.95,
+    drive_thrust_noise: float = DRIVE_THRUST_NOISE,
+    drive_turn_smooth: float = DRIVE_TURN_SMOOTH,
+    drive_turn_noise: float = DRIVE_TURN_NOISE,
+    drive_turn_max: float = 1.0,
+    drive_innovation_df: float = 2.0,
     seed: int = 0,
     frames: int = 5000,
     frameskip: int = 5,
@@ -50,14 +106,33 @@ def collect(
     if exploration == "drive" and action_mode != "unicycle":
         raise ValueError("exploration=drive is for action_mode=unicycle")
     for name, value in (
-        ("drive_forward_prob", drive_forward_prob),
+        ("drive_thrust_mean", drive_thrust_mean),
+        ("drive_thrust_smooth", drive_thrust_smooth),
         ("drive_turn_smooth", drive_turn_smooth),
         ("drive_turn_max", drive_turn_max),
     ):
         if not math.isfinite(value) or not 0 <= value <= 1:
             raise ValueError(f"{name} must be finite and in [0, 1]")
-    if not math.isfinite(drive_turn_noise) or drive_turn_noise < 0:
-        raise ValueError("drive_turn_noise must be nonnegative and finite")
+    if not math.isfinite(drive_innovation_df) or drive_innovation_df <= 0:
+        raise ValueError("drive_innovation_df must be positive and finite")
+    if not math.isfinite(drive_reversal_rate) or not 0 <= drive_reversal_rate <= 0.25:
+        raise ValueError("drive_reversal_rate must be finite and in [0, 0.25]")
+    for name, value in (
+        ("drive_turn_noise", drive_turn_noise),
+        ("drive_thrust_noise", drive_thrust_noise),
+    ):
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{name} must be nonnegative and finite")
+    drive = dict(
+        reversal_rate=drive_reversal_rate,
+        thrust_mean=drive_thrust_mean,
+        thrust_smooth=drive_thrust_smooth,
+        thrust_noise=drive_thrust_noise,
+        turn_smooth=drive_turn_smooth,
+        turn_noise=drive_turn_noise,
+        turn_max=drive_turn_max,
+        innovation_df=drive_innovation_df,
+    )
     # Reserve the destination exclusively before rendering or writing anything.
     # Failed collections retain this directory and must use a fresh destination.
     output.mkdir(parents=True, exist_ok=False)
@@ -83,20 +158,13 @@ def collect(
         images = np.empty((frames, render_size, render_size, 3), dtype=np.uint8)
         states = np.empty((1, frames, len(state)), dtype=np.float32)
         actions = np.empty((1, frames, frameskip * 2), dtype=np.float32)
-        turn = 0.0
+        drive_stream = drive_actions(rng, **drive)
         for t in range(frames):
             images[t], states[0, t] = obs["visual"], state
             if exploration == "iid":
                 block = rng.uniform(-1, 1, (frameskip, 2)).astype(np.float32)
             else:
-                # Car-like exploration: one (thrust, turn) held for the whole stored
-                # step; thrust slightly forward-biased, turn a gentle smoothed random
-                # walk (AR(1), clipped), so the agent drives in soft arcs.
-                sign = 1.0 if rng.uniform() < drive_forward_prob else -1.0
-                thrust = sign * rng.uniform(0.3, 1.0)
-                turn = drive_turn_smooth * turn + drive_turn_noise * rng.uniform(-1, 1)
-                turn = float(np.clip(turn, -drive_turn_max, drive_turn_max))
-                block = np.tile(np.array([thrust, turn], dtype=np.float32), (frameskip, 1))
+                block = np.array([next(drive_stream) for _ in range(frameskip)], dtype=np.float32)
             actions[0, t] = block.ravel()
             # Integrate all raw actions; only render the next stored frame.
             env.env.return_value = "state"
@@ -126,14 +194,9 @@ def collect(
             lateral_damping=env.env.lateral_damping,
             unicycle_control_cadence="once per env.step, before physics ticks",
             exploration=exploration,
-            drive=dict(
-                forward_prob=drive_forward_prob,
-                turn_smooth=drive_turn_smooth,
-                turn_noise=drive_turn_noise,
-                turn_max=drive_turn_max,
-            )
-            if exploration == "drive"
-            else None,
+            drive=drive if exploration == "drive" else None,
+            action_low=[-1.0, -1.0],
+            action_high=[1.0, 1.0],
             action_columns=["thrust", "turn"]
             if action_mode == "unicycle"
             else ["force_x", "force_y"],
@@ -170,7 +233,9 @@ def main():
     parser.add_argument("--maze", choices=("u_maze", "medium"), default="u_maze")
     parser.add_argument("--view", choices=("topdown", "egocentric"), default="topdown")
     parser.add_argument(
-        "--wall-style", choices=("uniform", "sparse", "dense", "landmarks"), default="uniform"
+        "--wall-style",
+        choices=("uniform", "sparse", "dense", "unique", "landmarks"),
+        default="uniform",
     )
     parser.add_argument("--action-mode", choices=("world", "unicycle"), default="world")
     parser.add_argument("--max-turn", type=float, default=math.pi / 20)
@@ -181,10 +246,14 @@ def main():
     parser.add_argument("--ego-cam-back", type=float, default=0.0)
     parser.add_argument("--n-landmarks", type=int, default=None)
     parser.add_argument("--exploration", choices=("iid", "drive"), default="iid")
-    parser.add_argument("--drive-forward-prob", type=float, default=0.65)
-    parser.add_argument("--drive-turn-smooth", type=float, default=0.85)
-    parser.add_argument("--drive-turn-noise", type=float, default=0.23)
-    parser.add_argument("--drive-turn-max", type=float, default=0.5)
+    parser.add_argument("--drive-reversal-rate", type=float, default=0.01)
+    parser.add_argument("--drive-thrust-mean", type=float, default=0.6)
+    parser.add_argument("--drive-thrust-smooth", type=float, default=0.95)
+    parser.add_argument("--drive-thrust-noise", type=float, default=DRIVE_THRUST_NOISE)
+    parser.add_argument("--drive-turn-smooth", type=float, default=DRIVE_TURN_SMOOTH)
+    parser.add_argument("--drive-turn-noise", type=float, default=DRIVE_TURN_NOISE)
+    parser.add_argument("--drive-turn-max", type=float, default=1.0)
+    parser.add_argument("--drive-innovation-df", type=float, default=2.0)
     for name, default in (
         ("seed", 0),
         ("wall-seed", 0),

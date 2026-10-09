@@ -32,7 +32,7 @@ def make_cfg(name, overrides=()):
 
 
 @pytest.mark.parametrize("maze", ["u_maze", "medium"])
-@pytest.mark.parametrize("style", ["sparse", "dense", "uniform"])
+@pytest.mark.parametrize("style", ["sparse", "dense", "uniform", "unique"])
 @pytest.mark.parametrize("mode", ["world", "unicycle"])
 @pytest.mark.parametrize("radius,back", [(0.1, 0.0), (0.25, 0.2)])
 def test_ego_group_variants(monkeypatch, tmp_path, maze, style, mode, radius, back):

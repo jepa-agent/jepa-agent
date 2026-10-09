@@ -14,8 +14,10 @@ from typing import Any, Literal
 
 import numpy as np
 
+from jepa_agent.envs.pointmaze.unique_walls import WallFace, unique_wall_faces, wall_decals_xml
+
 View = Literal["topdown", "egocentric"]
-WallStyle = Literal["uniform", "sparse", "dense", "landmarks"]
+WallStyle = Literal["uniform", "sparse", "dense", "unique", "landmarks"]
 ActionMode = Literal["world", "unicycle"]
 
 WALL = 10
@@ -203,7 +205,7 @@ class PointMazeEnv:
                 stacklevel=2,
             )
             wall_style = "dense"
-        if wall_style not in ("uniform", "sparse", "dense"):
+        if wall_style not in ("uniform", "sparse", "dense", "unique"):
             raise ValueError(f"Unknown wall_style: {wall_style}")
         if not 0 < heading_alpha <= 1:
             raise ValueError("heading_alpha must be in (0, 1]")
@@ -286,6 +288,12 @@ class PointMazeEnv:
                 f'<camera name="egocentric" pos="0 0 {ego_cam_height}" '
                 f'xyaxes="0 -1 0 0 0 1" fovy="{ego_fovy}"/>',
             )
+        self.wall_faces: tuple[WallFace, ...] = ()
+        if view == "egocentric" and wall_style == "unique":
+            self.wall_faces = unique_wall_faces(
+                self.maze_arr == WALL, np.isin(self.maze_arr, (EMPTY, GOAL)), wall_seed
+            )
+            xml = xml.replace("</worldbody>", wall_decals_xml(self.wall_faces) + "</worldbody>")
         self.model = mujoco.MjModel.from_xml_string(xml)
         if wall_style in ("sparse", "dense"):
             # Separate RNG: appearance never consumes the rollout RNG stream.

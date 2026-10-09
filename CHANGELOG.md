@@ -20,7 +20,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   two packaged train/plan examples with variant overrides using the existing
   temporal-straightening scripts, IID/drive collection via `scripts/collect_pointmaze_ego.sh`,
   and `jepa_agent.evaluation.pointmaze_cost_geometry`; legacy top-down defaults
-  are preserved. The geometry probe accepts Hydra’s `.hydra/config.yaml` run config.
+  are preserved. Drive exploration varies smooth thrust and turn at every env step,
+  with heavy-tailed (Student-t) innovations reflected at the action bounds, so the
+  data covers the whole action box; manifests record action bounds for both control modes.
+  The `unique` wall style adds deterministic, non-colliding per-face pattern decals.
+  The geometry probe accepts Hydra’s `.hydra/config.yaml` run config.
 
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
   `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;

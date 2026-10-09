@@ -33,7 +33,7 @@ def collector():
     + [
         ("egocentric", 7, maze, style)
         for maze in ("u_maze", "medium")
-        for style in ("uniform", "sparse", "dense")
+        for style in ("uniform", "sparse", "dense", "unique")
     ],
 )
 @pytest.mark.parametrize("action_mode", ["world", "unicycle"])
@@ -69,6 +69,8 @@ def test_writer_reader_and_outgoing_actions(
     images = torch.load(path / "obses/episode_000.pth", weights_only=True)
     assert images.shape == (4, 32, 32, 3) and images.dtype == torch.uint8
     manifest = json.loads((path / "manifest.json").read_text())
+    assert manifest["action_low"] == [-1, -1]
+    assert manifest["action_high"] == [1, 1]
     assert manifest["action_mode"] == action_mode
     assert manifest["max_turn"] == pytest.approx(np.pi / 20)
     assert manifest["lateral_damping"] == 0.5
@@ -231,7 +233,7 @@ def test_drive_exploration_blocks_manifest_and_replay(tmp_path, gl_available):
         view="egocentric",
         action_mode="unicycle",
         exploration="drive",
-        drive_forward_prob=1.0,
+        drive_reversal_rate=0.0,
         drive_turn_smooth=0.7,
         drive_turn_noise=0.2,
         drive_turn_max=0.1,
@@ -243,11 +245,17 @@ def test_drive_exploration_blocks_manifest_and_replay(tmp_path, gl_available):
     manifest = json.loads((path / "manifest.json").read_text())
     assert manifest["exploration"] == "drive"
     assert manifest["drive"] == dict(
-        forward_prob=1.0, turn_smooth=0.7, turn_noise=0.2, turn_max=0.1
+        reversal_rate=0.0,
+        thrust_mean=0.6,
+        thrust_smooth=0.95,
+        thrust_noise=0.2,
+        turn_smooth=0.7,
+        turn_noise=0.2,
+        turn_max=0.1,
     )
     actions = torch.load(path / "actions.pth", weights_only=True)[0].reshape(4, 3, 2).numpy()
-    np.testing.assert_array_equal(actions, np.repeat(actions[:, :1], 3, axis=1))
-    assert np.all(actions[..., 0] >= 0.3)
+    assert np.any(np.diff(actions, axis=1) != 0)
+    assert np.all(np.abs(actions[..., 0]) <= 1)
     assert np.all(np.abs(actions[..., 1]) <= 0.1)
     states = torch.load(path / "states.pth", weights_only=True)[0].numpy()
     env = PointMazeAgentEnv(view="egocentric", action_mode="unicycle", render_size=32)
@@ -264,7 +272,7 @@ def test_drive_exploration_blocks_manifest_and_replay(tmp_path, gl_available):
     [
         {"exploration": "drive"},
         {"exploration": "unknown"},
-        {"drive_forward_prob": -1},
+        {"drive_reversal_rate": -1},
         {"drive_turn_smooth": np.nan},
         {"drive_turn_max": 2},
         {"drive_turn_noise": -1},

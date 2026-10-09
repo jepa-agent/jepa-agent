@@ -14,10 +14,13 @@ and rendering regression tests are included; the rendering gate must run on EGL.
 
 ## Appearance and state
 
-`wall_style` accepts `uniform`, `sparse`, and `dense`. Sparse selects adjacent-to-free-space
+`wall_style` accepts `uniform`, `sparse`, `dense`, and `unique`. Sparse selects adjacent-to-free-space
 wall cells without replacement, using `wall_seed=0` and distinct saturated hues.
 `n_landmarks` defaults to four for U-maze and six otherwise; zero is valid, and
 counts exceeding eligible cells fail. Dense colors every wall cell independently.
+Unique adds deterministic colour × pattern decals to each exposed egocentric wall
+face, with distinct appearances and contrasting neighbouring colours. Decals have
+no mass or contacts; top-down unique remains uniform. Existing styles are unchanged.
 `landmarks` is a deprecated alias for dense. Appearance uses its own RNG and
 never consumes reset or action draws.
 
@@ -70,13 +73,44 @@ done
 ```
 
 `--exploration iid` is the default: every raw action is uniform in [-1,1]^2.
-For unicycle collection, `--exploration drive` holds thrust/turn for one stored
-step. Thrust magnitude is uniform in [0.3,1.0], with forward probability
-`--drive-forward-prob 0.65`. Turn follows a clipped AR(1) process controlled by
-`--drive-turn-smooth 0.85`, `--drive-turn-noise 0.23`, and `--drive-turn-max 0.5`.
+For unicycle collection, `--exploration drive` updates both controls every env
+step, including inside each stored block. This supplies variation across the
+full packed action input for planners; correlated samples still do not guarantee
+coverage of every possible planner sequence.
+
+| Drive option | Default | Per-env-step meaning |
+| --- | --- | --- |
+| `--drive-reversal-rate` | 0.01 | Forward target switches to reverse with this probability; reverse switches back with 4× this probability (range [0, 0.25]) |
+| `--drive-thrust-mean` | 0.6 | Magnitude of the signed target mean |
+| `--drive-thrust-smooth` | 0.95 | Thrust AR(1) coefficient |
+| `--drive-thrust-noise` | 0.12 | Thrust innovation scale (half-width of the uniform with the same scale) |
+| `--drive-turn-smooth` | `0.85**(1/5)` ≈ 0.9680 | Turn AR(1) coefficient |
+| `--drive-turn-noise` | ≈ 0.0876 | Turn innovation scale (same convention) |
+| `--drive-turn-max` | 1.0 | Turn bound; full env range by default |
+| `--drive-innovation-df` | 2.0 | Student-t degrees of freedom for both innovations (smaller = heavier tails) |
+
+Thrust starts at its positive mean and follows `s*x + (1-s)*signed_mean + e`;
+turn starts at zero and follows `a*x + e`. Each innovation `e` is
+`noise * t(df) / sqrt(3)`, a Student-t draw with the scale of `U(-noise, noise)`.
+Values that leave the bounds (thrust [-1, 1], turn ±turn-max) are reflected back
+inside, so the heavy tails reach the whole action box without piling probability
+mass at the bounds. The target spends 80% of its stationary time forward, with
+smooth transitions and occasional reversals. The turn coefficient `a=0.85**(1/5)`
+keeps the lag-five correlation of the earlier stored-step walk. These per-env-step
+defaults are fixed when frameskip changes; frameskip only changes storage cadence.
+
+Actions vary at every env step and cover the whole action box because a planner
+searches every env step's action within each model step's action block, inside the
+environment bounds. A model trained only on block-constant actions, or on a narrow
+turn range, is queried off its training distribution by such a planner.
+
 `--max-turn` and `--lateral-damping` control the environment in both exploration
-modes. Drive settings and all camera, radius, appearance, action/state schema,
-seed and cadence settings are recorded in `manifest.json`.
+modes. `manifest.json` records all eight drive parameters under `drive` (null for
+IID), plus camera, radius, appearance, action/state schema, seed and cadence.
+`action_low=[-1,-1]` and `action_high=[1,1]` give environment bounds per raw
+`action_columns` entry for both world and unicycle actions, before packing or
+normalization. A restricted drive turn clip does not change these env bounds.
+Planners are unchanged.
 
 The tensor layout is `states.pth` (1×T×7), `actions.pth` (1×T×10),
 `seq_lengths.pth`, and `obses/episode_000.pth` (T×H×W×3 uint8). Each outgoing
@@ -85,7 +119,7 @@ endpoint is not stored. The destination is reserved exclusively before
 rendering; existing directories are never overwritten, including incomplete
 collections. Choose a fresh destination after a failed collection.
 
-`scripts/collect_pointmaze_ego.sh` collects both mazes, all three
+`scripts/collect_pointmaze_ego.sh` collects both mazes, the three legacy
 wall styles, both action modes, and independent seeds 0/42. It skips existing
 destinations. `VERSIONS=v1` selects radius 0.1, `VERSIONS=v2` selects r25, and the
 default selects both (48 directories). Supply `DATASET_DIR` as an absolute path;
@@ -124,6 +158,7 @@ the default paths. Action/radius changes require explicit paths (commands below)
 | U-maze | `env=point_maze_ego dataset=point_maze_ego` |
 | Medium | `env=point_maze_medium_ego dataset=point_maze_medium_ego` |
 | Sparse walls | `env.kwargs.wall_style=sparse` |
+| Unique walls | `env.kwargs.wall_style=unique` |
 | Dense walls | `env.kwargs.wall_style=dense` |
 | Uniform walls | `env.kwargs.wall_style=uniform` |
 | World actions | `env.kwargs.action_mode=world` |
@@ -132,8 +167,8 @@ the default paths. Action/radius changes require explicit paths (commands below)
 | Legacy radius 0.1 | `env.kwargs.agent_radius=0.1 env.kwargs.ego_cam_back=0` |
 | Custom maze | `env.kwargs.maze=PRESET` plus matching dataset paths |
 
-This Bash command covers all 24 combinations, including the collection paths.
-Set `MAZE` to `umaze` or `medium`, `WALLS` to `sparse`, `dense` or `uniform`,
+This Bash command covers all 32 combinations, including the collection paths.
+Set `MAZE` to `umaze` or `medium`, `WALLS` to `sparse`, `dense`, `unique` or `uniform`,
 `MODE` to `world` or `unicycle`, and `RADIUS` to `0.1` or `0.25`, then run:
 
 ```bash
@@ -223,9 +258,9 @@ uv sync --frozen --extra envs-maze --extra train --extra eval
 export MUJOCO_GL=egl PYOPENGL_PLATFORM=egl CUDA_VISIBLE_DEVICES=''
 export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 uv run python -c 'import mujoco; r = mujoco.Renderer(mujoco.MjModel.from_xml_string("<mujoco/>"), height=32, width=32); r.close()'
-uv run pytest -q \
+POINTMAZE_RENDER_SMOKE=1 uv run pytest -q \
   tests/envs/test_pointmaze.py tests/envs/test_pointmaze_ego.py \
-  tests/envs/test_pointmaze_success.py \
+  tests/envs/test_pointmaze_success.py tests/envs/test_pointmaze_unique_walls.py \
   tests/data/test_point_maze_dataset.py tests/data/test_pointmaze_ego_loader.py \
   tests/data/test_pointmaze_ego_collection.py \
   tests/test_pointmaze_ego_configs.py \
