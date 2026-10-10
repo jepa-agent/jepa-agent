@@ -54,6 +54,11 @@ class _IndexedCalls(gymnasium.Env):
     ) -> dict[str, np.ndarray]:
         return evaluate_states(self._agent_env.evaluate, states[self._index], tasks[self._index])
 
+    def measure_batched(
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+    ) -> dict[str, np.ndarray]:
+        return self._agent_env.measure(states[self._index], tasks[self._index])
+
     def sample_random_start_state_batched(
         self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]]
     ) -> np.ndarray:
@@ -110,6 +115,11 @@ class AsyncVectorAgentEnv(VectorAgentEnv):
         self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
     ) -> dict[str, np.ndarray]:
         return stack_tree(self._call("evaluate_batched", np.asarray(states), list(tasks)))
+
+    def measure(
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+    ) -> dict[str, np.ndarray]:
+        return stack_tree(self._call("measure_batched", np.asarray(states), list(tasks)))
 
     def sample_random_start_state(
         self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]] | None = None

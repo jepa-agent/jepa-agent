@@ -8,6 +8,7 @@ pytest.importorskip("cv2")
 from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.corruption import CorruptionWrapper, corrupt_frames
 from jepa_agent.envs.pusht import PushTAgentEnv
+from jepa_agent.envs.pusht.wrapper import block_geometry
 from jepa_agent.envs.registration import make_env
 
 pytestmark = pytest.mark.env
@@ -162,6 +163,75 @@ class TestSuccessCriterion:
         racing = env.evaluate(self.at(vel=100.0), self.GOAL)
         assert still.success and racing.success
         assert racing.metrics["state_dist"] > still.metrics["state_dist"] + 100
+
+
+class TestMeasure:
+    """``measure``: the gap ``evaluate`` thresholds, the block's motion to its
+    goal pose, and contact from the sim's own block geometry."""
+
+    BLOCK = np.array([256.0, 256.0])
+
+    @staticmethod
+    def _state(agent_xy, block_xy=(256.0, 256.0), angle=0.0):
+        return np.array([*agent_xy, *block_xy, angle, 0.0, 0.0])
+
+    def test_goal_distance_is_what_evaluate_thresholds(self):
+        env = PushTAgentEnv()
+        start = self._state((100.0, 100.0), (300.0, 300.0), 0.5)
+        goal = self._state((110.0, 100.0), (300.0, 316.0), 0.5 + 0.2)
+        out = env.measure(start, goal)
+        assert set(out) == {"goal_distance", "block_distance", "block_rotation", "contact"}
+        assert out["goal_distance"] == pytest.approx(np.hypot(10.0, 16.0))
+        assert out["block_distance"] == pytest.approx(16.0)
+        assert out["block_rotation"] == pytest.approx(0.2)
+        # evaluate's success is goal_distance < 20 px together with the angle test
+        near = self._state((112.0, 100.0), (300.0, 310.0), 0.6)
+        for state in (start, near):
+            m = env.measure(state, goal)
+            expected = bool(m["goal_distance"] < 20 and m["block_rotation"] < np.pi / 9)
+            assert env.evaluate(state, goal).success is expected
+        assert env.evaluate(near, goal).success is True
+        with pytest.raises(TypeError):
+            env.measure(start, None)
+        env.close()
+
+    def test_rotation_takes_the_shorter_arc(self):
+        env = PushTAgentEnv()
+        start, goal = self._state((0, 0), angle=0.0), self._state((0, 0), angle=2 * np.pi - 0.3)
+        out = env.measure(start, goal)
+        assert out["block_rotation"] == pytest.approx(0.3)
+        env.close()
+
+    def test_contact_follows_the_block_pose_and_shape(self):
+        # shape T: a 30 x 90 stem above a 120 x 30 crossbar, body origin at the bar
+        env = PushTAgentEnv()
+        bx, by = self.BLOCK
+        goal = self._state((0.0, 0.0))
+        pieces, radius = block_geometry("T")
+        assert len(pieces) == 2 and radius == 15.0
+        states = np.stack(
+            [
+                self._state((bx, by + 60.0)),  # inside the stem
+                self._state((bx, by + 120.0 + radius + 0.5)),  # within the slop of the top edge
+                self._state((bx, by + 120.0 + radius + 1.5)),  # just beyond it
+                self._state((bx + 200.0, by)),  # far away
+            ]
+        )
+        assert env.measure(states, goal)["contact"].tolist() == [1.0, 1.0, 0.0, 0.0]
+        # Rotated by pi/2 the stem points along -x: an offset along -x is inside
+        # it, one of 100 px along +y clears the crossbar.
+        rotated = np.stack(
+            [
+                self._state((bx, by + 100.0), angle=np.pi / 2),
+                self._state((bx - 60.0, by), angle=np.pi / 2),
+            ]
+        )
+        assert env.measure(rotated, goal)["contact"].tolist() == [0.0, 1.0]
+        # The episode's shape decides: after a reset to "+", the T's stem tip is empty space.
+        env.reset(0, self._state((50.0, 50.0), (bx, by)), shape="+")
+        assert len(block_geometry("+")[0]) == 3
+        assert env.measure(self._state((bx, by + 110.0)), goal)["contact"] == 0.0
+        env.close()
 
 
 def test_make_env_registry():
