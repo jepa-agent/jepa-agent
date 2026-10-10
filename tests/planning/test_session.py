@@ -147,6 +147,49 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
     assert np.array_equal(session.task_spec.state_0.shape, (N_EVALS, 2))
 
 
+def test_session_streams_each_replan_as_it_finishes(env, tmp_path, monkeypatch):
+    """Per-replan records and a batched run's success curve are on disk as each
+    replan finishes (a long or interrupted run shows its progress), equal to the
+    end-of-run ledger; a stale per_iter_logs.json from an earlier run is dropped."""
+    monkeypatch.chdir(tmp_path)
+    random.seed(0)
+    per_iter = tmp_path / "per_iter_logs.json"
+    per_iter.write_text('{"stale": true}\n')
+    session = PlanningSession(
+        make_cfg(
+            task_source="random_state",
+            goal_H=4,
+            max_replans=4,
+            planner={**copy.deepcopy(SCRIPTED_CFG), "max_step": 0.1},  # several replans
+            agent={**copy.deepcopy(FROZEN_AGENT_CFG), "n_taken_env_steps": 1},
+        ),
+        wm=ph.LinearWorldModel(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    lines_after_each_replan = []
+    stream = session._stream_replan
+
+    def spy(episode, sample_idx=None):
+        stream(episode, sample_idx)
+        lines_after_each_replan.append(len(per_iter.read_text().splitlines()))
+
+    monkeypatch.setattr(session, "_stream_replan", spy)
+    session.perform_planning()
+
+    episode = session.episodes[0]
+    assert episode.num_replans >= 2
+    assert lines_after_each_replan == list(range(1, episode.num_replans + 1))
+    records = [json.loads(line) for line in per_iter.read_text().splitlines()]
+    assert records == session._episode_records(episode, sample_idx=None)
+    entries = [json.loads(line) for line in (tmp_path / "logs.json").read_text().splitlines()]
+    curve = [(e["step"], e["mpc/success_rate"]) for e in entries if "mpc/success_rate" in e]
+    assert curve == [(rec["step"], rec["success_rate"]) for rec in records]
+    assert "final_eval/success_rate" in entries[-1]  # the curve comes first
+
+
 def test_session_rejects_misaligned_env_step_counts(env, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     random.seed(0)

@@ -301,6 +301,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Planning progress on disk**: each replan's record goes to `per_iter_logs.json`, and a batched run's `mpc/success_rate` point to `logs.json` and wandb, as soon as that replan finishes instead of after the last one, so a long or interrupted run shows its success over replans. Values and file formats are unchanged; a per-sample run's pooled curve still needs every sample and is written at the end.
 - **Cluster image pin** (`containers/IMAGE`): bumped to the `cuda13.0` build that ships uv, so the submit prep job's `uv sync` finds it in the image.
 - **`scripts/slurm/submit`**: `--sweep` and `--commands` arrays no longer run at most 16 tasks at a time; they run unthrottled unless `--max-parallel N` is given.
 - **`ja bench run`**: `--max-parallel N` caps the suite array's concurrency and is recorded in the manifest.
