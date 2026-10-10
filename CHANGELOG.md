@@ -6,12 +6,6 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
-### Fixed
-
-- **Two-room planning from the dataset**: the released `wall_single` data stores
-  wall and door locations as `(N, T, 1)`, so each task's layout reached the env
-  as a one-element list and every two-room planning run with `task_source=dset`
-  crashed at reset. The loader now returns them as scalars.
 ### Security
 
 - **Advisory review workflow**: a fork PR is no longer reviewed automatically
@@ -542,6 +536,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   states).
 
 ### Fixed
+
+- **Two-room planning from the dataset**: the released `wall_single` data stores
+  wall and door locations as `(N, T, 1)`, so each task's layout reached the env
+  as a one-element list and every two-room planning run with `task_source=dset`
+  crashed at reset. The loader now returns them as scalars.
 
 - PR message checks now inspect the template's top-level boxes, ignore task
   examples nested inside those boxes, and accept trailing spaces on Summary.
