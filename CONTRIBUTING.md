@@ -23,6 +23,10 @@ uv run pre-commit install
 - Every PR needs an approving review from a code owner (`.github/CODEOWNERS`),
   who are auto-requested. Your own approval doesn't count, even as a code owner.
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+  Entries from other PRs often land first. GitHub then shows a conflict, but
+  `git merge origin/main` resolves `CHANGELOG.md` by itself (it is
+  `merge=union` in `.gitattributes`), so merge `main` locally and push. Check
+  the result for a duplicated `###` heading or a missing blank line.
 
 ### The PR message
 
