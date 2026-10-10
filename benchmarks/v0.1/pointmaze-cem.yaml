@@ -1,7 +1,7 @@
 # v0.1 planning benchmark (issue #76): the temporal-straightening
 # point-maze (umaze) CEM evaluation. The checkpoint is that paper's umaze
-# baseline (dino_channel encoder, encoder lr 1e-6, seed 0, 20 epochs, main at
-# f633a29) trained on DINO-WM's point_maze release (CC BY 4.0); the task file
+# baseline (dino_channel encoder, encoder lr 1e-6, seed 0, 20 epochs, at
+# 91fc634) trained on DINO-WM's point_maze release (CC BY 4.0); the task file
 # is the task_spec.npz plan.py saved with task_source=dset seed=100, the same
 # for GD, MPC and CEM. ${NAME} in the paths expands
 # against the submitting shell (env.sh sets DATASET_DIR and JEPA_ARTIFACTS);
