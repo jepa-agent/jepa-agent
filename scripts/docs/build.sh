@@ -5,11 +5,16 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-# The Pages build image ships Python but not uv.
-command -v uv >/dev/null 2>&1 || python3 -m pip install uv
+# The Pages build image ships Python but not uv, and a pip-installed uv is
+# not on its PATH: run that one through python3 -m.
+uv=(uv)
+if ! command -v uv >/dev/null 2>&1; then
+  python3 -m pip install uv
+  uv=(python3 -m uv)
+fi
 
 # Only the docs group: neither the package nor torch.
-uv sync --locked --only-group docs
+"${uv[@]}" sync --locked --only-group docs
 
 rm -rf dist
 .venv/bin/mkdocs build --strict -d dist/docs
