@@ -15,9 +15,12 @@ rm -rf dist
 .venv/bin/mkdocs build --strict -d dist/docs
 cp -R landing/. dist/
 
-if [ "${JEPA_AGENT_SITE_STAGING:-true}" = "false" ]; then
-  exit 0
-fi
+# Read the flag the way scripts/docs/hooks.py does: 0/false/no/off or empty
+# turn staging off, in any case; unset means staging.
+staging="$(printf '%s' "${JEPA_AGENT_SITE_STAGING-true}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+case "$staging" in
+  0 | false | no | off | "") exit 0 ;;
+esac
 
 # Staging: block crawlers at the root (the docs pages also get a noindex
 # meta tag from overrides/main.html and /docs/robots.txt from the hook).

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from mkdocs.structure.files import File
@@ -36,6 +37,26 @@ REPO_OF_PAGE = {site: repo for repo, site in EXTRA_PAGES.items()}
 MD_LINK = re.compile(r"(\]\()([^)\s]+)(\))")
 HTML_SRC = re.compile(r"""(\b(?:src|srcset|href)=")([^"]+)(")""")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
+# Code is left alone: fenced blocks, then inline spans.
+FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*$", re.M | re.S)
+INLINE_CODE = re.compile(r"(`+)[^`\n].*?\1")
+
+
+def _outside_code(text: str, fn: Callable[[str], str]) -> str:
+    """Apply ``fn`` to the parts of ``text`` that are not code."""
+
+    def prose(part: str) -> str:
+        out, last = [], 0
+        for m in INLINE_CODE.finditer(part):
+            out += [fn(part[last : m.start()]), m.group(0)]
+            last = m.end()
+        return "".join(out) + fn(part[last:])
+
+    out, last = [], 0
+    for m in FENCE.finditer(text):
+        out += [prose(text[last : m.start()]), m.group(0)]
+        last = m.end()
+    return "".join(out) + prose(text[last:])
 
 
 def on_config(config):
@@ -88,5 +109,8 @@ def on_page_markdown(markdown, page, config, files):
             new = f"{GITHUB}/blob/main/{repo_target}"
         return f"{match.group(1)}{new}{sep}{fragment}{match.group(3)}"
 
-    markdown = MD_LINK.sub(rewrite, markdown)
-    return HTML_SRC.sub(lambda match: rewrite(match, html=True), markdown)
+    def rewrite_links(text: str) -> str:
+        text = MD_LINK.sub(rewrite, text)
+        return HTML_SRC.sub(lambda match: rewrite(match, html=True), text)
+
+    return _outside_code(markdown, rewrite_links)
