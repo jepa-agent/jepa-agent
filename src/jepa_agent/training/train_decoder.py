@@ -82,9 +82,10 @@ class DecoderProbeTrainer:
 
         if not cfg.get(DECODER) or "_target_" not in cfg.decoder:
             raise ValueError("the probe needs a decoder head: model/head@decoder=<recipe>")
+        # built on the CPU; the loaded model is already on self.device
         head = build_head(
             cfg.decoder, emb_dim=_visual_emb_dim(model), encoder_cfg=ckpt.config.encoder
-        )
+        ).to(self.device)
         if DECODER in model.heads:
             log.info("Replacing the checkpoint's decoder head with a fresh %s", type(head).__name__)
         model.heads[DECODER] = head
