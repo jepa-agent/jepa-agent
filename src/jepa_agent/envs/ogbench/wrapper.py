@@ -123,3 +123,8 @@ class OGBenchAgentEnv(AgentEnv):
         if task is None:
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
         return self._task.eval(np.asarray(task), np.asarray(state))
+
+    def measure(self, state: np.ndarray, task: Any) -> dict[str, np.ndarray]:
+        if task is None:
+            raise TypeError(f"{type(self).__name__}.measure() judges a goal state; got None")
+        return self._task.measure(np.asarray(task), np.asarray(state))

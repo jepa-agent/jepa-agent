@@ -77,6 +77,45 @@ class TestSuccessCriterion:
             t.goal_from_init(goal)
 
 
+class TestMeasure:
+    """``measure``: the quantity each task's eval thresholds, plus the cube's arm motion."""
+
+    def test_point_maze_goal_distance_is_the_scaled_straight_line(self):
+        t = og.TASKS[TASK]
+        goal = np.zeros(t.state_dim)
+        cur = np.zeros(t.state_dim)
+        cur[t.layout["xy"]] = [0.15, 0.2]  # 0.25 raw/OBS_SCALE -> 5.0 raw units
+        out = t.measure(goal, cur)
+        assert list(out) == ["goal_distance"]
+        assert out["goal_distance"] == pytest.approx(t.eval(goal, cur).metrics["state_dist"])
+        assert t.eval(goal, cur).success is bool(out["goal_distance"] <= og.POINT_GOAL_TOL)
+        batch = np.stack([cur, goal, cur])
+        assert out["goal_distance"].shape == ()
+        assert t.measure(goal, batch)["goal_distance"].shape == (3,)
+
+    def test_cube_measures_block_and_arm_motion(self):
+        t = og.TASKS["ogbench_cube_single"]
+        goal = np.zeros(t.state_dim)
+        only_arm = np.zeros(t.state_dim)
+        only_arm[:6] = 0.3  # the arm moved, the block did not
+        only_block = np.zeros(t.state_dim)
+        only_block[og.CUBE_BLOCK_SLICE] = [0.0, 0.03, 0.04]
+        arm = t.measure(goal, only_arm)
+        block = t.measure(goal, only_block)
+        assert set(arm) == {"goal_distance", "arm_distance"}
+        assert arm["goal_distance"] == 0.0
+        assert arm["arm_distance"] == pytest.approx(0.3 * np.sqrt(6))
+        assert block["goal_distance"] == pytest.approx(0.05)
+        assert block["arm_distance"] == 0.0
+        verdict = t.eval(goal, only_block)
+        assert block["goal_distance"] == pytest.approx(verdict.metrics["block_dist"])
+        assert verdict.success is bool(block["goal_distance"] <= og.CUBE_SUCCESS_DIST)
+
+    def test_measure_is_opt_in_on_the_protocol(self):
+        with pytest.raises(NotImplementedError, match="has no measures"):
+            og.OGBenchTask.measure(og.TASKS[TASK], np.zeros(9), np.zeros(9))
+
+
 def test_layout_and_dims():
     for name, t in og.TASKS.items():
         if not isinstance(t, og.PointMazeTask):

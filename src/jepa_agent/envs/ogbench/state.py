@@ -69,6 +69,12 @@ class OGBenchTask(ABC):
     def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
         """A success state derived from an initial one (random-goal sampling)."""
 
+    def measure(self, goal_state: np.ndarray, cur_state: np.ndarray) -> dict[str, np.ndarray]:
+        """Named measures of ``(*, S)`` states against a goal state, each ``(*)``
+        (:meth:`AgentEnv.measure`): ``goal_distance`` is what :meth:`eval`
+        thresholds. Opt-in; the default raises."""
+        raise NotImplementedError(f"{type(self).__name__} has no measures")
+
     def pre_substep(self, base: Any) -> Any:
         """Context captured before each env sub-step; default: none tracked."""
         return None
@@ -164,6 +170,15 @@ class PointMazeTask(OGBenchTask):
         state_dist *= OBS_SCALE
         return EvalResult(success=state_dist <= POINT_GOAL_TOL, metrics={"state_dist": state_dist})
 
+    def measure(self, goal_state: np.ndarray, cur_state: np.ndarray) -> dict[str, np.ndarray]:
+        """``goal_distance``: the agent's straight-line distance to the goal
+        state's agent position in raw maze units, the quantity :meth:`eval`
+        holds under ``POINT_GOAL_TOL`` (a straight line: the locomaze layouts
+        carry no wall geometry here)."""
+        cur = np.asarray(cur_state, dtype=np.float64)[..., self.layout["xy"]]
+        goal = np.asarray(goal_state, dtype=np.float64)[..., self.layout["xy"]]
+        return {"goal_distance": OBS_SCALE * np.linalg.norm(cur - goal, axis=-1)}
+
     def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
         """Success state: the agent sitting on the goal, at rest."""
         goal = init_state.copy()
@@ -179,6 +194,8 @@ class PointMazeTask(OGBenchTask):
 #: object free-joint position inside the 21-dim cube qpos (arm 6 + gripper 8 +
 #: object 7). Verified against the dataset's privileged_block_0_pos.
 CUBE_BLOCK_SLICE = slice(14, 17)
+#: the arm's 6 joints and the gripper's 8 ahead of the object in the cube qpos.
+CUBE_ARM_SLICE = slice(0, 14)
 #: OGBench cube success tolerance (metres) on the block-to-target distance.
 CUBE_SUCCESS_DIST = 0.04
 #: state = qpos(21) + qvel(20); restore feeds it straight back via set_state.
@@ -278,6 +295,23 @@ class CubeTask(OGBenchTask):
         return EvalResult(
             success=block_dist <= CUBE_SUCCESS_DIST, metrics={"block_dist": block_dist}
         )
+
+    def measure(self, goal_state: np.ndarray, cur_state: np.ndarray) -> dict[str, np.ndarray]:
+        """``goal_distance``: the block's distance to the goal block position in
+        metres, the quantity :meth:`eval` holds under ``CUBE_SUCCESS_DIST``;
+        ``arm_distance``: the arm and gripper joints' distance to the goal's, in
+        joint units (``qpos[:14]``), so a segment in which only the arm moves
+        shows as arm motion without block motion."""
+        cur = np.asarray(cur_state, dtype=np.float64)
+        goal = np.asarray(goal_state, dtype=np.float64)
+        return {
+            "goal_distance": np.linalg.norm(
+                cur[..., CUBE_BLOCK_SLICE] - goal[..., CUBE_BLOCK_SLICE], axis=-1
+            ),
+            "arm_distance": np.linalg.norm(
+                cur[..., CUBE_ARM_SLICE] - goal[..., CUBE_ARM_SLICE], axis=-1
+            ),
+        }
 
     def goal_from_init(self, init_state: np.ndarray) -> np.ndarray:
         raise NotImplementedError(

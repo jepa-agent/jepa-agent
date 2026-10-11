@@ -6,6 +6,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Security
+
+- **Advisory review workflow**: a fork PR is no longer reviewed automatically
+  when it opens; a maintainer adds the review label to run it (issue #66).
+  Branches of this repo are reviewed on open as before.
+
 ### Added
 
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
@@ -119,6 +125,19 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   arrives in stage 2 (#76).
 
 - **`scripts/slurm/submit`** runs a job, a `--sweep` or a `--commands` file; when the venv or the image pinned in `containers/IMAGE` is stale, a CPU prep job pulls the image and runs `uv sync` first, so nothing is built by hand or on the login node. The launchers move from `scripts/torch/` to `scripts/slurm/`; the image gains uv 0.12.21.
+- **`AgentEnv.measure(state, task)`**: an opt-in dict of named measures of a
+  state against a task, in the env's own units, beside `evaluate`; every env
+  that opts in reports `goal_distance`, how far the state is from the task's
+  goal (a measure, not the success test).
+  PointMaze: the geodesic around the walls and the straight line; PushT: the
+  agent-plus-block gap, the block's translation and rotation, and agent-block
+  contact from the sim's own geometry; OGBench: the cube's block and arm
+  distances and the point mazes' scaled straight line. The vector envs fan it
+  out per member. The `dset` and `random_action` task sources take
+  `min_start_measures` and `min_mean_measures` (`base/plan.yaml`): a segment is
+  kept only if each named measure of its start, or its mean over the segment's
+  frames, clears the value, and a start already at the goal is rejected; with
+  both empty the draws are unchanged.
 
 - **Exported weights**: `export_weights(checkpoint, out_dir)`
   (`jepa_agent/models/export.py`, also
@@ -302,6 +321,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   missing or not LFS-tracked, is refused.
 - **`ja model push`** stages its copy of the export in the default temp
   directory (`$TMPDIR`), so an export in a read-only folder can be pushed.
+- **Cluster image pin** (`containers/IMAGE`): bumped to the `cuda13.0` build that ships uv, so the submit prep job's `uv sync` finds it in the image.
 - **`scripts/slurm/submit`**: `--sweep` and `--commands` arrays no longer run at most 16 tasks at a time; they run unthrottled unless `--max-parallel N` is given.
 - **`ja bench run`**: `--max-parallel N` caps the suite array's concurrency and is recorded in the manifest.
 - **Public base image**: `ghcr.io/agentic-learning-ai-lab/jepa-agent-base` pulls
