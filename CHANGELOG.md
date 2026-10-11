@@ -6,6 +6,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+### Security
+
+- **Advisory review workflow**: a fork PR is no longer reviewed automatically
+  when it opens; a maintainer adds the review label to run it (issue #66).
+  Branches of this repo are reviewed on open as before.
+
 ### Added
 
 - TD-MPC2 (Hansen et al., ICLR 2024) as a second world-model family, trained
@@ -33,7 +39,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `TDMPC2_REF` under the reference's pinned torch (`projects/tdmpc2/README.md`).
 - `WorldModel` (`models/base.py`): the composition every family shares —
   `encoder`, `action_encoder`, `predictor`, `heads` — with `encode`,
-  `predict`, `rollout`, `head` / `decode` implemented once and `trainable:
+  `predict`, `rollout` / `rollout_from_z`, `head` / `decode` implemented once and `trainable:
   false` heads frozen there. `JEPAWorldModel` adds the objective and
   `forward`; `TDMPC2` its value heads and update. `load_model` returns one,
   and the evaluator, planning session and open-loop eval type against it.
@@ -53,6 +59,303 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   decode_for_viz=true` then renders imagined rollouts).
 - `models/layers.py` (`NormedLinear`, `mlp`, `weight_init`) and
   `models/predictors/mlp.py` (`MLPPredictor`).
+- **`ja model`** (issue #84): publish and fetch exported models on the Hub.
+  `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;
+  on a cluster it runs in a job — `bin/ja submit -- python -m
+  jepa_agent.models.export ...`, the command `ja model export` itself names
+  when it refuses on a login node) writes the export; `ja model push
+  <out_dir> --name <name> --license <spdx>` copies the export into a staging
+  directory only that push owns, verifies that copy, and uploads
+  `model.safetensors`, the `config.json` it rebuilds and a card generated
+  from that — exactly those three files, so a re-export running meanwhile
+  cannot put files from two exports in one repo, and neither can two
+  pushes of one export — to the model repo
+  `agentic-learning-ai-lab/jepa-agent-<name>` (private by default, like a
+  dataset push; the name follows `<env>-<encoder>-<arm>`, the license is
+  required and must be one of the Hub's license ids, and an
+  encoder built on DINOv2 gets the DINOv2 Apache-2.0 credit in its card).
+  Nothing uploaded names a local filesystem path: the published
+  `config.json` is rebuilt from explicitly listed fields only — the model
+  config, the dims, the digest map, the format version and the provenance
+  (env, epoch, frameskip, git commit, dataset as a Hub repo and commit or a
+  local dataset's basename, package version) — each validated, so a value
+  that is not a plain token (a path, wherever it lives, or Markdown
+  structure the card would quote) refuses the push; a dataset that was
+  local is published as its last path component alone, and a final scan for
+  path-looking words backs the validation up. The fields are also validated
+  by what they hold — the recorded version must parse as a PEP 440 version,
+  an encoder's backbone name must be a Python identifier (like
+  `dinov2_vits14`), a hydra `_target_` a dotted class path inside the
+  `jepa_agent` package, and a results
+  table's metric names `final_eval/<name>` only, quoted in the card as
+  inline code — and that final scan also refuses credential shapes
+  (Hugging Face, OpenAI-style, GitHub and AWS tokens, PEM key blocks, and
+  high-entropy strings that are not the digests the config records), so a
+  secret planted in a model-config field never publishes. `config.json`
+  now records a `sha256` map of the export's own files, which `push`
+  verifies before uploading and
+  `ja model fetch <name>[@<rev>]` — and `load_jepa_wm` on an
+  `hf://<org>/<name>[@<rev>]` model path — after resolving; a local export
+  directory is checked too when its config records the map (an export from
+  before the map existed loads without one). What a config may build is
+  checked the same way on both sides: before anything is built from an
+  export, the model node is validated (`hub.check_model_config`, the one
+  check push and load share) — every `_target_` must be a class inside the
+  `jepa_agent` package and no string may carry a hydra interpolation or
+  resolver (`${...}`) — because the sha256 map covers the weights, not the
+  config, and what the config names is instantiated; a `.pt` checkpoint is
+  a file only our trainer writes and loads without the check. A
+  `ja bench table --format json` output passed with `--results` is quoted
+  in the card only after its checkpoint identity names these weights. A
+  bench spec's `checkpoint.path` may be such an `hf://` path: it is pinned
+  to its immutable commit at submit like a dataset, with the spec's
+  `checkpoint.sha256` naming `model.safetensors` and the manifest, the
+  task's provenance and the record carrying the model's repo and commit.
+  Checkpoints now also record the `env` they trained on, which the card
+  states.
+
+- **`ja bench`** (issue #76): reproducible planning benchmarks. A suite spec
+  (`benchmarks/v0.1/pointmaze-cem.yaml`, now pinned to its artifacts) names
+  the entry point and config, dataset (one revision, which
+  an `hf://` data path gets appended), task file and checkpoint — both
+  sha256-verified before anything is submitted — and the evaluation seeds; its
+  `sbatch:` options are resource and scheduling flags only, normalized to one
+  `--name=value` token each so a value cannot be read as the launcher's flag.
+  The three path fields may name environment variables as `${NAME}` (only
+  that form), expanded against the submitting shell so a committed spec names
+  no user's directories — `env.sh` gains `JEPA_ARTIFACTS`, the shared
+  read-only benchmark artifacts, checked against `$HOME` and bound into the
+  container like every storage path, and noted by `ja doctor` when unset,
+  since only benchmarks need it — with both the original text and the
+  expanded path recorded in the manifest and the spec snapshot, so no job
+  depends on its own environment for them.
+  `ja bench run <spec>` writes the spec into the run root as a snapshot,
+  paths already expanded, whose digest the manifest records, resolves an
+  `hf://` dataset revision to its
+  immutable commit before anything is submitted — every seed's command line
+  pins that commit, so a revision that moves later changes nothing a run runs
+  on or names (a local data path is carried unverified) — writes the full
+  `manifest.json` before submitting — a task the scheduler starts the moment
+  the array exists needs it, and the job ids are filled in once submit answers
+  — and submits one array, a task per seed, each in its own run directory under
+  `${BENCH_DIR:-$SCRATCH/jepa-bench}`, handing the launcher the resolved root
+  as `BENCH_DIR` so the runs are bound into the container wherever they land.
+  Each task re-verifies the pinned files where it runs, stamps an execution
+  provenance file (verified digests, `uv.lock`, the image the job runs, the
+  commit — best-effort — and its start and end times, plus the dataset the
+  manifest pinned: its revision and the commit resolved at submit) and then
+  writes a versioned `record.json`: its `final_eval/*` metrics, resolved
+  config, and that provenance — only what the
+  task itself wrote, so re-recording reproduces it; a field that cannot be
+  determined is marked unavailable. `ja bench table <manifest>` aggregates the
+  records — mean ± sample SD per metric over the seeds that recorded, with
+  missing, duplicate and non-finite runs and each metric's gaps (the seeds
+  whose record lacks it) listed, never averaged, and records checked against
+  the manifest (suite, seed, schema) before they count — and echoes the
+  checkpoint identity the records share (refusing records that name more
+  than one), so a table published as a model's results is bound to the
+  weights it measured; against a baseline JSON it adds per-metric deltas and
+  regression flags.
+
+- **`bin/ja`**: one entry point instead of script paths. `ja submit` runs the
+  Slurm launcher (and, where there is no Slurm, says to submit from the cluster
+  login node); `ja data` runs `jepa_agent.hub` from the checkout's `.venv`
+  (and says how to get one); `ja doctor` is a read-only check of `env.sh`,
+  `containers/IMAGE`, the SIF for it, the venv and its stamp, `$HOME` paths, the
+  login-node tools and `sbatch`, skipping the Slurm-only checks off-cluster —
+  on a cluster a missing venv, stamp or SIF is a warn, since the next
+  `ja submit` builds it in a prep job. The script finds the checkout from its
+  own real path, so calling `bin/ja` and a PATH symlink both work from any
+  directory; `scripts/slurm/submit` keeps working directly, and `bench`
+  arrives in stage 2 (#76).
+
+- **`scripts/slurm/submit`** runs a job, a `--sweep` or a `--commands` file; when the venv or the image pinned in `containers/IMAGE` is stale, a CPU prep job pulls the image and runs `uv sync` first, so nothing is built by hand or on the login node. The launchers move from `scripts/torch/` to `scripts/slurm/`; the image gains uv 0.12.21.
+- **`AgentEnv.measure(state, task)`**: an opt-in dict of named measures of a
+  state against a task, in the env's own units, beside `evaluate`; every env
+  that opts in reports `goal_distance`, how far the state is from the task's
+  goal (a measure, not the success test).
+  PointMaze: the geodesic around the walls and the straight line; PushT: the
+  agent-plus-block gap, the block's translation and rotation, and agent-block
+  contact from the sim's own geometry; OGBench: the cube's block and arm
+  distances and the point mazes' scaled straight line. The vector envs fan it
+  out per member. The `dset` and `random_action` task sources take
+  `min_start_measures` and `min_mean_measures` (`base/plan.yaml`): a segment is
+  kept only if each named measure of its start, or its mean over the segment's
+  frames, clears the value, and a start already at the goal is rejected; with
+  both empty the draws are unchanged.
+
+- **Exported weights**: `export_weights(checkpoint, out_dir)`
+  (`jepa_agent/models/export.py`, also
+  `python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
+  finished run's model as `model.safetensors` + `config.json` — the exact
+  state dict `load_jepa_wm` rebuilds from the checkpoint, the model config,
+  `action_dim`/`proprio_dim`, and provenance (the checkpoint's sha256, its
+  epoch, frameskip, and the git commit and dataset it recorded; checkpoints
+  now record both, the dataset's resolved Hub commit included). The output is
+  deterministic, and `load_jepa_wm` accepts an export directory like a
+  checkpoint file, building the same model. `training.export_weights: true`
+  makes the trainer write `export/` at the end of a successful run (off by
+  default; the final state is checkpointed first when the save cadence did
+  not reach it, and training checkpoints stay `torch.save`, so exact resume is
+  unchanged). `safetensors` is now an explicit `train` dependency.
+  Publishing to the Hub stays a separate, explicit step.
+- **Collections from the Hub**: every dataset config's `data_path` also
+  accepts `hf://<org>/<name>@<revision>`, resolved through
+  `huggingface_hub.snapshot_download` (`jepa_agent/hub.py`); the commit it
+  resolved to is logged. `scripts/fetch_data.py fetch <name>` downloads
+  `agentic-learning-ai-lab/jepa-agent-<name>` into `$DATASET_DIR/<name>` and
+  verifies its `checksums.sha256`; `push` writes the checksums and a dataset
+  card and uploads a local collection (also `python -m jepa_agent.hub`;
+  the module imports no torch, so it works from a core install). `fetch` stages the download and verifies it before replacing an older copy, and
+  refuses a repo without checksums unless told otherwise. `huggingface-hub` is a
+  core dependency.
+- **PR message format**: CONTRIBUTING.md "The PR message" and the PR template
+  fix the sections (Summary, optional Decisions, Results when an experiment,
+  a config or a reported number changes, Test plan, Checklist)
+  and what goes in each; `scripts/check_pr_message.py` checks a draft's shape.
+  `AGENTS.md` points every coding agent at `CLAUDE.md`.
+- **Cluster base image** (`containers/Dockerfile`, workflow `build-image.yml`):
+  the OS layer for containerized jobs, CUDA/cuDNN plus a minimal FFmpeg 7 built
+  from source (no GL or VA-API dependencies, so nothing shadows the driver's
+  EGL), OSMesa/EGL and jemalloc, with no Python environment inside. CI builds one OCI image per CUDA
+  variant (`cuda13.0`, the default, matching the locked torch build; `cuda12.8`) on every change to the recipe, checks it
+  under Docker and, derived into a SIF, under Apptainer, and publishes it as
+  `ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>` (plus dated and
+  commit tags). Clusters derive the SIF with `apptainer pull docker://...`;
+  `docs/cluster.md` and `scripts/slurm/env.example.sh` say how. jemalloc ships in
+  the image at `/usr/lib/x86_64-linux-gnu/libjemalloc.so.2`, which `env.sh`
+  preloads, so no per-user library is needed. Under Apptainer `--nv` the image's
+  own glvnd front ends lead `LD_LIBRARY_PATH` and the bundled NVIDIA EGL vendor
+  file lets glvnd reach the driver's `libEGL_nvidia`, so `MUJOCO_GL=egl` renders
+  on the GPU inside the image.
+- **SIGReg objective term** (`jepa_agent.models.objectives.SigReg`,
+  `+model/loss@model.objective.losses.sigreg=sigreg`): LeJEPA's sketched
+  isotropic-Gaussian regularizer (Epps--Pulley statistic, arXiv:2511.08544),
+  a faithful port of the public reference implementation with values pinned
+  in tests. A loss term may declare hyperparameters of its own (`Loss.params`,
+  beyond the shared fields and `weight`); SIGReg's — slice count, integration
+  grid, `width_scaled` — are plain keyword arguments with the reference
+  defaults, and `slice_seed` (a port addition; the reference draws its
+  directions from the global RNG) seeds the per-step direction draw. Slices
+  redraw on every training forward through a checkpointed step counter, and
+  `width_scaled` optionally divides the value by the representation width.
+  Under a process group the characteristic-function means are reduced across
+  ranks before squaring and the sample count is the global one, as in the
+  reference, so distributed runs score the concatenated batch.
+
+- **Newton environment package** (`jepa_agent.envs.newton`, extra `envs-rope`):
+  a Franka FR3 on a table in [Newton](https://github.com/newton-physics/newton),
+  with the engine plumbing separate from the task. `NewtonScene` owns the model,
+  the worlds, the solvers, the GPU IK that drives the arm, the headless cameras
+  and the push primitive; `franka.py` owns the FR3, its gains and the welded
+  stick tool. A task adds only the object it manipulates, through four hooks
+  (`_emit_object`, `_object_solver`, `_register_object_attributes`,
+  `_mujoco_budget_per_world`). Observations and videos are raytraced by Warp
+  (`SensorTiledCamera`), so no GL context is needed — they work over SSH and on
+  cluster nodes.
+
+- **Rope manipulation env** (`jepa_agent.envs.newton.rope`, registry name
+  `newton_rope`, config group `env=newton_rope`, docs: `docs/envs/rope.md`): the
+  Franka pushing a deformable rope. A 4-D planar push primitive — one action is a
+  whole approach/sweep/retract/return, not a joint command — one frame per
+  primitive, dummy proprio, rigid-transform goals and a symmetric Chamfer metric,
+  in SI metres over the Franka's measured workspace. `evaluate` is pure numpy, so
+  it scores stored states in a dataloader worker without Newton or a GPU.
+
+  The rope has **three models behind a `rope_model` knob**. `mujoco_chain`
+  (default) is rigid capsule links on hinges off a planar root — **14 rope DOF**
+  (3 root + 11 hinges), strictly in-plane — handed to the same MuJoCo solver that
+  runs the arm, so there is no second solver and no coupling. `xpbd_chain` is the
+  same articulation on `SolverXPBD` coupled to the arm by `SolverCoupledADMM`,
+  2.3x slower per frame and a genuinely different trajectory distribution (28 mm
+  median divergence after one push against a 0.5 mm nondeterminism floor).
+  `vbd_cable` is a Cosserat rod (`newton.Rod`) on `SolverVBD`, fully 3-D at 44
+  DOF. All three discretize the rope into `rope_segments` capsule bodies and
+  share one state layout, one metric and one action space, and every sim-backed
+  test runs against all three — but states are **not** interchangeable across
+  them, because the orientation half means different things.
+  `chain_bend_stiffness` therefore defaults per model: MuJoCo needs ~3x XPBD's
+  hinge spring or the rope folds onto itself in 4 of 5 rollouts.
+
+  **The arm returns home at the end of every push**, before the observation is
+  taken, so the rendered frame is a function of the rope state alone: the action
+  is a push primitive and the arm is its mechanism, not part of the episode
+  state. `settle_frames` is sized by the controller's residual lag (0.3 mm of tip
+  error at 60 frames, 6.7 mm at 20 — about one observation pixel, pointing along
+  the push that just happened).
+
+  Solver budgets (`substeps=8`, `admm_iterations=2`, `xpbd_iterations=8`) were
+  chosen by scoring configs against a 2.4x-more-work reference over 5 seeds x 4
+  pushes from identical starts with identical actions: ~1 cm is this simulation's
+  own resolution and `SUCCESS_CHAMFER_M` is only twice it (`docs/envs/rope.md`,
+  "Cost"). `push` also has a distance gate (`travel_speed`, `contact_gate`) that
+  can move the tool faster where it is clear of the rope; it is off by default,
+  because the arm's PD tracking cannot follow a faster target and the resulting
+  late contact drove the sim non-finite.
+
+- **Batched rope env** (`jepa_agent.envs.newton.rope.vector.RopeVectorAgentEnv`):
+  N environments as N worlds inside **one** Newton model, not N processes,
+  because the env is kernel-dispatch bound — frame cost is flat from 4 to 96 rope
+  bodies. 64 worlds cost 1.46x one world's frame time while doing 64x the work,
+  and contact pairs stay linear in the world count, which is what keeps the
+  unfiltered `CollisionPipeline` that ADMM coupling needs viable at scale.
+  Implements the existing `VectorAgentEnv` contract, except `sub_env`, which
+  raises: the members are worlds in one model, not separable envs.
+
+  Worlds are replicated without spatial offset — they share coordinates, Newton
+  keeps them in separate collision groups, and the tiled camera renders each
+  separately. That independence is asserted directly, since it would otherwise
+  fail silently: identical actions give identical worlds, and a world's outcome
+  does not shift when its neighbours act differently, both to within 0.7 mm.
+
+- `scripts/render_rope_rollout.py`: renders a rollout of random push actions to
+  mp4 (with `--rope-model`) as three labelled panels — a wide scene view, the
+  env's own 224² observation, and the goal (the env rendered at `state_g`, the
+  same frame `planning.tasks.from_random_state` keeps as the `ObsGoal` an agent
+  is shown).
+- The `envs-rope` and `envs-metaworld` extras are declared as **conflicting**
+  (`[tool.uv] conflicts`): metaworld 3.1.1 hard-pins `mujoco==3.3.0` while
+  `newton[sim]` needs `mujoco>=3.12`, and neither pin is ours to loosen. `all`
+  now means "everything that can coexist" and holds both out; `uv sync
+  --all-extras` must drop one of the two and says so. CI drops a different one
+  in each job, and mypy runs once per side, so both stay covered.
+- Meta-World MT50 environment (`envs/metaworld/`, `envs-metaworld` extra:
+  metaworld/gymnasium/mujoco≥3.2). All 50 v3 tasks are registered as
+  `metaworld_<slug>` behind a single `MetaworldAgentEnv` on the `AgentEnv` contract
+  (`reset`/`step`/`evaluate`/`sample_random_start_state`/`sample_random_goal_state`),
+  composing a lazy `metaworld.MT1` sim (`SyncVectorAgentEnv` only). One uniform
+  `MetaworldTask` (obs is task-uniform) carries the state layout
+  (`obs‖success‖mocap‖qpos‖qvel‖rand_vec`) and `restore` (reproduces the recorded scene —
+  the task variation's `rand_vec` re-runs `reset_model`, plus the mocap target and goal
+  site). Success is Meta-World's own native `info["success"]` flag,
+  carried in the state and read back by `eval` for all 50 tasks (exact; recomputed via
+  `evaluate_state` on restore) — the valid plan-time goal source is `dset_final`. Goals are
+  not synthesized: there is no `goal_from_init` and `sample_random_goal_state` is left to the
+  base `AgentEnv` default (raises), since a synthetic goal's `qpos` would keep the object's
+  start pose and mis-render the goal image; see
+  `docs/envs/metaworld.md`. Env configs `configs/env/metaworld_<slug>.yaml`;
+  `tests/envs/test_metaworld.py` (pure-numpy `TestSuccessCriterion` + a sim-backed
+  `env`-tier smoke).
+- Meta-World data pipeline, with collection and loading split (mirrors ManiSkill):
+  `data/envs/metaworld_collect.py` drives the sim (scripted `ENV_POLICY_MAP` oracle)
+  to write the on-disk layout (`manifest.json` + `states/actions/proprios/seq_lengths.pth`
+  + `obses/episode_XXX.pth`, outgoing actions), while `data/envs/metaworld.py`
+  (`MetaworldDataset` / `load_metaworld_slice_train_val`) is a sim-free loader
+  (random `split_ratio` or named `episode_split`). Dataset configs
+  `configs/dataset/metaworld_<slug>.yaml` (×50); `tests/data/test_metaworld_dataset.py`
+  is sim-free (synthetic collection).
+- **Reduced-precision planner rollouts** (opt-in, `planners/base.py`): `CEMPlanner`
+  and `GDPlanner` take `precision`: `fp32` (default), `bf16` (autocast over the
+  rollout) or `bf16-full` (plans with a private bf16 copy of the world model,
+  refreshed from it at every plan, and casts the planner's inputs; the shared
+  model stays fp32 for reporting and adaptation). The objective, the top-k ranking
+  and GD's action tensor stay fp32; off CUDA both modes warn and run fp32. Write-ups:
+  `projects/planning_optimization/reduced_precision.md`, `full_cast_precision.md`.
+- **Compiled planner predictor** (opt-in, `planners/base.py`): `compile: true` on
+  `CEMPlanner` or `GDPlanner` runs the world-model predictor through
+  `torch.compile`. The compiled wrapper belongs to the planner and is passed to
+  `rollout_from_z` per call, so a world model shared with another planner keeps
+  its eager predictor. Write-up: `projects/planning_optimization/compiled_predictor.md`.
 
 ### Changed
 
@@ -68,6 +371,81 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `seed_everything` and `move_to_device` in `jepa_agent.helpers`.
 - Hydra run directories carry the SLURM job id
   (`${now:...}-${oc.env:SLURM_JOB_ID,local}`), so a run dir names its job.
+- **Cluster image pin** (`containers/IMAGE`): bumped to the `cuda13.0` build that ships uv, so the submit prep job's `uv sync` finds it in the image.
+- **`scripts/slurm/submit`**: `--sweep` and `--commands` arrays no longer run at most 16 tasks at a time; they run unthrottled unless `--max-parallel N` is given.
+- **`ja bench run`**: `--max-parallel N` caps the suite array's concurrency and is recorded in the manifest.
+- **Public base image**: `ghcr.io/agentic-learning-ai-lab/jepa-agent-base` pulls
+  without a login; `containers/README.md` gives the commands, and the image's
+  labels describe it and link its docs. The env template and launchers use
+  `APPTAINERENV_*` (Apptainer warns on every `SINGULARITYENV_*` variable).
+  `APPTAINER_TMPDIR` is no longer set; remove it from an existing `env.sh`, since
+  pulls must unpack on node-local disk (`docs/cluster.md`).
+
+- **Fused attention in the predictor** (`models/predictors/vit.py`): one
+  `scaled_dot_product_attention` call replaces matmul -> mask -> softmax ->
+  dropout -> matmul, so the fused backends never materialise the full attention
+  matrix (the CPU math fallback still does). The
+  mask must be bool (True = may attend); `Attention.forward` now raises on any
+  other dtype, because a float mask is added to the scores instead of filtering
+  them and would attend everywhere while still running. Mathematically
+  equivalent but not bit-for-bit: a fused kernel reduces in a different order,
+  measured at 1.2e-07 maximum absolute difference in eval mode, with both
+  paths in float32 -- this isolates the kernel swap and says nothing about
+  reduced precision, where the same comparison is ~3.4e-03. Attention
+  dropout now runs inside the kernel and draws from a different random stream
+  than the `nn.Dropout` it replaces -- planning is in eval mode so plans are
+  unaffected, but training with the shipped dropout of 0.1 follows a different
+  trajectory, and whether it trains equally well is untested. Checkpoints are
+  unaffected: the removed `Softmax`/`Dropout` modules carry no state and
+  `Attention.state_dict()` keys are unchanged.
+- **`JEPAWorldModel.rollout_from_z(z, act)`** (`models/jepa_wm.py`, design:
+  `docs/design/world-model.md`): rolls out from already-encoded seed latents;
+  `rollout(obs_0, act)` is now a wrapper that encodes and calls it. Planners use
+  it to encode the starting frames once per plan and repeat the latent, instead
+  of repeating the pixels and re-encoding them for every candidate -- removing
+  `opt_steps x n_evals` encoder passes per plan. The single-step-prediction
+  guard still runs before any encoding.
+- **Nothing on `$HOME` on the cluster**: `scripts/slurm/env.example.sh` now points
+  each tool the stack uses at scratch by its own variable (uv, Hugging Face,
+  torch.hub, triton, inductor, CUDA's JIT cache, the XDG cache home, matplotlib, apptainer's cache
+  and config dirs, W&B's run, cache, settings and staging dirs) and sets
+  `APPTAINER_HOME`, which the container launchers pass as `--home`, so the home a
+  containerized job sees is on scratch too; the launchers call `apptainer` by
+  name, require its three variables and create their directories, and refuse a
+  job submitted from a checkout under `$HOME`, which `--home` leaves unmounted. The XDG config and data homes are left
+  alone on purpose.
+  `docs/cluster.md` states the rule ("Nothing on $HOME") and the one-time
+  setup sources `env.sh` before the first `uv sync`.
+- **Success is judged at the end of each executed block by default** — the
+  DINO-WM protocol. The episode used to OR the env's verdict at every env
+  step of a block, so a trajectory that crossed the goal region mid-block
+  and left it again counted as a success. `BatchEpisode` / `run_episode`
+  take `success_check` (`jepa_agent.agents.episode.SuccessCheck`), and the
+  plan config has the key next to `max_replans`: `block_end` (default)
+  counts only the state the executed actions end in; `every_env_step`
+  keeps the old rule. `evaluate` still runs on every state, so the per-step
+  metrics and `Feedback.success` are unchanged; only what `done` counts (and
+  so `success_rate` and the reach steps) moves. Success rates of runs with
+  frameskip > 1 or `n_taken_env_steps` > 1 are not comparable across the
+  two settings.
+- Adding `envs-metaworld` pins `mujoco` to 3.3.0 (metaworld's cap; still ≥3.2, in-spec
+  for `envs-maze`/`envs-maniskill`).
+- The cluster launch template (`scripts/slurm/env.example.sh`) and
+  `docs/cluster.md` now default MuJoCo rendering to `MUJOCO_GL=egl` on GPU
+  nodes, with `osmesa` documented as the CPU-only fallback. osmesa is ~200x
+  slower per frame (1183 vs 5.6 ms per step+render on the ogbench maze) and
+  turned a 50-episode MPPI eval into a 3h timeout; the same eval takes 7
+  minutes under EGL. No MuJoCo env sets a `MUJOCO_GL` default in code; the
+  environment configures rendering (docs/design/envs.md).
+- One loader and one writer for every converted collection: `data/collection.py`
+  (`CollectionDataset`, `CollectionWriter`, the layout's contract) and
+  `data/mmbench2.py` (the raw mmbench2 regime format), bound per env by
+  `data/envs/maniskill.py` / `ogbench.py` and their converters — the OGBench
+  loader was a copy of the ManiSkill one importing its private helpers. The
+  layout's `proprio.pth` now carries the task's real proprio width
+  (`proprio_dims_real` in the manifest; older manifests load unchanged), sliced
+  and normalized on load like the other loaders do, so envs with
+  proprioception (OGBench cube) train on it.
 - Action conversion arguments and attributes are named `action_spec` throughout
   the episode driver, episode views, planners, and planning session.
 - **Env contract** (`jepa_agent.envs`, design: `docs/design/envs.md`): one ABC,
@@ -139,7 +517,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **Run logging has one home**: `jepa_agent/logging.py` holds `RunLogger` (the
   `wandb.Run` slice this code uses), `NullRun` (logging off, spelled out), and
   `init_wandb`; the planners, the session, and the trainer import it from
-  there instead of the trainer reaching into a planner module.
+  there instead of the trainer reaching into a planner module. Training also
+  appends its local metrics to `metrics.train.jsonl` in every run directory.
 - **`Feedback.rows` -> `episode_idx`**, on `Feedback`, `EpisodeView`,
   `BatchEpisode.step(actions, episode_idx=...)`, and `Goal.select`.
 - **Reports read the episode ledger** (`planning/report.py` replaces
@@ -226,14 +605,63 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - Rewards, dones, and infos from the env boundary (`step` returns frames and
   states).
 
+### Fixed
+
+- PR message checks now inspect the template's top-level boxes, ignore task
+  examples nested inside those boxes, and accept trailing spaces on Summary.
+  The draft command preserves literal filenames with spaces or leading dashes,
+  warns for both YAML extensions, and reports input errors without tracebacks.
+
+- `plan_mpc planner=cem` (and `plan_gd`/`plan_cem` under the opposite swap)
+  now builds the sub-planner with its own settings: the
+  temporal-straightening plan configs re-pinned planner keys in `_self_`, so
+  GD's `action_noise`/`sample_type`/`lr` survived a `planner=cem` group swap
+  into `CEMPlanner.__init__` (a `TypeError`) and GD's `opt_steps: 100`
+  silently replaced CEM's 10. The default arms compose exactly as before,
+  and the `encode_start_once` re-run no longer needs `~planner.*` deletions.
+
 ### Added
 
+- DM Control `reacher/hard`, `cartpole/swingup`, and `ball_in_cup/catch` as
+  visual-state-goal environments: restorable qpos/qvel state, task-specific
+  success criteria, dynamics shifts, Hydra env/dataset and
+  temporal-straightening configs, an `envs-dmc` extra, and one random-policy
+  collection script/loader. The collector appends resumable progress to
+  `collection_progress.jsonl`. Reacher's native target is hidden.
 - `docs/design/datasets.md`: the design for one trajectory-collection layout
   shared by every environment (manifest with explicit conventions, one loader
   over a per-env spec, one memory-mapped safetensors file per collection, states as
   the master with frames as a render cache for simulated envs, compressed
   masters above training resolution, and Hugging Face Hub publishing), with
   the migration order.
+- OGBench evaluation envs behind `OGBenchAgentEnv`, one `OGBenchTask` per family
+  (the wrapper delegates state/restore/eval/proprio/render to the task, no
+  env-type branching); docs/envs/ogbench.md:
+  - `PointMazeTask` — the five mmbench2 point mazes
+    `ogbench_point_{arena,maze,bottleneck,circle,spiral}`, with the 9-dim
+    `[xy, vel, goal, xy-goal, dist]/20` state and action-repeat 4 transcribed
+    from mmbench2; success = agent within OGBench's 1.0 goal tolerance of the
+    *bound goal state's* agent position (not the maze's own marker, so `dset`
+    sub-goals are judged as shown; identical to the native criterion for expert
+    `dset_final` and `random_state`). `bottleneck`/`circle`/`spiral`
+    are a subclass of OGBench's `MazeEnv` over map and task tables in
+    `envs/ogbench/tasks.py` (maps from mmbench2, MIT; arena/medium are OGBench's
+    own). Loader (`data.envs.ogbench`) + converter (`data.envs.ogbench_convert`)
+    reuse the ManiSkill collection layout; dataset/env configs for all five
+    (`data_path` is passed explicitly, as for ManiSkill; the collection tests
+    find collections through the manifest `env_name`).
+  - `CubeTask` — `ogbench_cube_single` (manipspace `cube-single-v0`): 41-dim
+    `qpos(21)+qvel(20)` state, `set_state` restore, 19-dim arm proprioception,
+    5-dim action, action-repeat 1, native 0.04 m block-distance success (agrees
+    with LeWM's own success flag on 99.95% of rows); frames from OGBench's
+    `front_pixels` camera with the pixel-task purple gripper, which is how LeWM's
+    `cube_single_expert` collection was rendered (mean abs pixel diff < 1).
+    `data.envs.ogbench_cube_convert` converts that HDF5 file into the collection
+    layout with the real 19-dim proprio (`expert` + `val-expert` splits); env and
+    dataset configs. Evaluate with `task_source: dset_final` — an episode's own end
+    state is the goal, so the block has to move.
+  - the `envs-ogbench` extra (`ogbench`) and the `data-lewm` extra (`h5py`,
+    `hdf5plugin`, for the cube file's blosc-compressed frames).
 - The five remaining mmbench2 ManiSkill tasks as evaluation envs —
   `maniskill_pickbanana` (PickSingleYCB-v1 pinned to `011_banana`),
   `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach` (mmbench2's
@@ -262,9 +690,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - `save_latents` plan config (default true): gates the per-eval
   latent-trajectory `.npz` dump, so large planning sweeps can skip its extra
   encoder passes over the executed rollout.
+- `task_source: dset_final` for planning evals: init is a sampled episode's
+  first frame and the goal its last real frame (per-episode `get_seq_length`,
+  never padding), so the planner's target and the env's native success
+  criterion refer to the same end-of-episode state. `from_dset` keeps its
+  fixed `goal_H`-ahead sub-goal.
 
 ### Fixed
 
+- DM Control collection keeps MuJoCo's float64 state as the replay master and
+  derives float32 proprioception separately, so restoring a stored midpoint
+  reproduces the original trajectory suffix without precision loss.
+- Training-time open-loop rollout evaluation accepts trajectories at the exact
+  minimum length and raises a clear error when every trajectory is too short,
+  instead of retrying forever.
 - ManiSkill PushCube uses the controller mmbench2 collected it with:
   `pd_ee_delta_pose` (7d), not `pd_ee_delta_pos` (4d). The expert split drives
   all seven dims (saturating at ±1), so the loader had been slicing three real
@@ -371,7 +810,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   evaluator, no env access; `planner.eval_every` is removed (per-opt-step
   env evals and their early termination are gone; open-loop protocols that
   used it now run their full `opt_steps` — a deliberate protocol change,
-  noted in the temporal-straightening `plan_cem` config). AdaJEPA's
+  noted in `configs/planner/cem.yaml`). AdaJEPA's
   test-time adaptation is the composable `AdaJEPAAdaptation` strategy in
   `jepa_agent.agents.adajepa` (with `AdaJEPATrainer`, which moves there from
   `planning/adajepa/`). Config surface: a new `agent` group
@@ -459,7 +898,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   lpipsPyTorch/Inria code with pip `lpips` (model cached per net+device) and
   scikit-image PSNR/SSIM. Requires the `[eval]` extra.
 
-- `docs/cluster.md` + `scripts/torch/env.example.sh`: the SLURM/Singularity/uv
+- `docs/cluster.md` + `scripts/slurm/env.example.sh`: the SLURM/Apptainer/uv
   contract — setup, single/array submit examples, required variables with
   failure symptoms. The image provides FFmpeg/OSMesa (decode bitwise-identical
   to FFmpeg 7); only jemalloc is preloaded. All run docs point at this flow.

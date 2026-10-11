@@ -45,9 +45,10 @@ class Feedback:
     INCLUDING the frame acted on."""
 
     success: np.ndarray
-    """(n, T) per-env-step verdicts, so first reach counts even if the block
-    passes through the goal region and leaves again, and the exact reach step
-    is known. The episode owns stickiness across blocks."""
+    """(n, T) the env's verdict at every env step of the block, as evaluated.
+    Which of them count as a reach is the episode's ``success_check`` (the
+    block end by default, or every step); the episode owns that and the
+    stickiness across blocks."""
 
     executed: Any
     """(n, T_fs, action_dim) ``torch.Tensor`` of the frameskip actions that ran
@@ -93,6 +94,23 @@ class AgentEnv(ABC):
         this env judges against, the privileged twin of the agent-side
         ``Goal``: a goal state for the envs here, an instruction or image for a
         future task env. A goal-state env raises ``TypeError`` on ``None``."""
+
+    def measure(self, state: np.ndarray, task: Any) -> dict[str, np.ndarray]:
+        """This env's named measures of ``(*, S)`` states against ``task``, each
+        ``(*)``, in the env's own units. Opt-in; the default raises. Every env
+        that opts in reports ``"goal_distance"``, how far the state is from the
+        task's goal (a maze answers with the path around its walls). It is a
+        measure, not the success test, and need not agree with :meth:`evaluate`
+        at its threshold: PointMaze judges success by the straight line, and
+        PushT's success also needs the block's rotation. The other keys are the
+        env's own (PushT: the block's distance and rotation to its goal pose, and
+        whether the agent touches the block). A measure may depend on the
+        episode's knobs as the last :meth:`reset` left them (PushT's contact uses
+        the block shape), so a caller judging recorded segments resets to each
+        segment's start and params first. Measures serve task construction
+        (hard-goal margins) and dataset reports, not the per-step success test,
+        so they may cost more than :meth:`evaluate`."""
+        raise NotImplementedError(f"{type(self).__name__} has no measures")
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random start state, drawn from ``seed``; opt-in — envs without a

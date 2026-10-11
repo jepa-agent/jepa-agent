@@ -27,6 +27,18 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       [state layouts, restore and success criteria transcribed from ManiSkill
       3.0.1 / mmbench2 and verified by a bitwise expert-replay test;
       docs/envs/maniskill.md]
+- [x] Port Meta-World MT50 (all 50 v3 tasks) as evaluation envs on the `AgentEnv`
+      contract; one `MetaworldTask` over the uniform obs, success = the task's own
+      native `info["success"]` flag carried in the state; `[envs-metaworld]` extra;
+      docs/envs/metaworld.md. Data collector (`data/envs/metaworld_collect.py`,
+      sim-backed scripted-oracle) and sim-free loader (`data/envs/metaworld.py`) are
+      included, split like ManiSkill; migrating them onto the shared collection layout
+      (`data/collection.py`, #35) is the follow-up.
+- [x] OGBench evaluation envs: the five mmbench2 point mazes (arena, medium,
+      bottleneck, circle, spiral) and cube-single, with the mmbench2 and LeWM
+      collection converters; `[envs-ogbench]` extra
+      [maze variants as a subclass over OGBench's MazeEnv; cube frames match
+      LeWM's collection; docs/envs/ogbench.md]
 - [x] Replace the vendored tianshou vector env (~1k LOC) with
       `gymnasium.vector.AsyncVectorEnv` + `call()` for wrapper methods
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
@@ -42,6 +54,10 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       out; validated instead by a fresh training + planning reproduction —
       [projects/adajepa/reproduction.md](../projects/adajepa/reproduction.md)]
 - [x] Preserve upstream MIT notices on ported files (DINO-WM lineage)
+- [x] Add DM Control `reacher/hard`, `cartpole/swingup`, and
+      `ball_in_cup/catch` as visual-state-goal environments, with clean
+      qpos/qvel state, deterministic collection, and an `[envs-dmc]` extra
+      ([docs/envs/dmc.md](envs/dmc.md))
 
 Out of scope: the wall env (upstream release is broken — missing data module;
 recover from PLDM only when someone needs it) and the deformable/FleX env
@@ -49,6 +65,15 @@ recover from PLDM only when someone needs it) and the deformable/FleX env
 paper need).
 [update: the wall (two-room) env was since recovered complete from DINO-WM
 upstream and ported — `envs-tworoom` extra]
+[update: the deformable rope env was since ported onto NVIDIA Newton instead of
+FleX, which removes the custom-build blocker entirely — Newton is
+pip-installable and ships both a Cosserat rod model and the Franka asset.
+Franka FR3 + stick tool, `envs-rope` extra, docs/envs/rope.md, registry name
+`newton_rope`. The engine, arm, IK and cameras live in `envs/newton/` and the
+rope is one object plugged into them, so the next scene on this arm reuses the
+plumbing. **Next: the granular env (#37)** — per-step arm actions with the arm
+in the state, built on the same `NewtonScene`. The cloth FleX scene remains
+unported.]
 
 ## Phase 2 — Models and data
 
@@ -113,19 +138,43 @@ upstream and ported — `envs-tworoom` extra]
       [trainer/accelerate/per-module optimizers done; submitit
       eval-jobs-during-training still open — in practice superseded by
       dependency-gated SLURM eval arrays (`--dependency=afterok` +
-      `container_run_array.sbatch`)]
-- [x] Committed launchers under `scripts/torch/` for the lab SLURM accounts and
-      the workstation
-      [`container_run.sbatch`, the array variant, `env.example.sh` /
-      `job.example.sbatch` templates; contract in
-      [docs/cluster.md](cluster.md)]
+      `run_array.sbatch`)]
+- [x] `scripts/slurm/submit`: one command for Slurm + Apptainer jobs and sweeps;
+      it pulls the pinned image and syncs the venv in a CPU prep job when stale
+      [docs/cluster.md](cluster.md)
+- [x] `bin/ja`: one entry point for the launcher, Hub data, benchmarks and
+      setup checks (`ja submit`, `ja data`, `ja bench`, `ja doctor`); it finds
+      the checkout from its own path, so a PATH symlink works
+- [x] `ja bench` (#76): reproducible planning benchmarks — a suite spec pins
+      the entry, config, dataset, tasks and checkpoint (digest-verified at
+      submit and again when each task starts), one submitted array per run (a
+      task per eval seed), a versioned record with the execution provenance its
+      task stamped, and a strict table (mean ± sample SD over seeds; missing,
+      duplicate and non-finite runs and each metric's gaps — the seeds whose
+      record lacks the metric — listed, never averaged; baselines give deltas
+      and regression flags)
+      [the second suite's pins, clean snapshots for runs and weekly scheduling
+      are the follow-up]
+- [x] The cluster base image built by CI as an OCI image per CUDA variant,
+      checked under Docker and Apptainer, and published on GHCR
+      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 
 ## Phase 5 — Artifact distribution
 
-- [ ] Hub-hosted datasets and checkpoints with `snapshot_download` loaders;
-      retire manual Drive links
+- [ ] Hub-hosted datasets with `snapshot_download` loaders; retire manual
+      Drive links
+      [loaders resolve `hf://<org>/<name>@<rev>` paths, and
+      `scripts/fetch_data.py` fetches or publishes a collection with a checksum
+      file (`jepa_agent/hub.py`); the collections themselves are
+      still to publish — #66]
+- [x] Trained models on the Hub (#84): `model.safetensors` + `config.json`
+      exports (`jepa_agent/models/export.py`, trainer `training.export_weights`)
+      publish to model repos — `ja model push` uploads the export's two files
+      and a generated card, nothing else, no local path in any of them — and
+      load back by reference, `load_jepa_wm("hf://<org>/<name>@<rev>")`,
+      digest-verified like a fetch
 
 ## Ongoing
 

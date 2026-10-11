@@ -141,6 +141,9 @@ class CorruptionWrapper(AgentEnv):
     def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
         return self.env.evaluate(state, task)
 
+    def measure(self, state: np.ndarray, task: Any) -> dict[str, np.ndarray]:
+        return self.env.measure(state, task)
+
     def sample_random_start_state(self, seed: int, **knobs: Any) -> np.ndarray:
         return self.env.sample_random_start_state(seed, **knobs)
 

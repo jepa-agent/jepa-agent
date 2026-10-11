@@ -8,12 +8,14 @@ composes configs and calls into it.
 ## Setup
 
 ```bash
-uv sync --all-extras
+# envs-metaworld and envs-rope cannot coexist (mujoco pins); drop either.
+# This project needs neither, so it matches CI's test environment.
+uv sync --all-extras --no-extra envs-rope
 export DATASET_DIR=/path/to/datasets   # $DATASET_DIR/<dataset>/{train,val}
 ```
 
 On SLURM, `source env.sh` and wrap any command below with
-`scripts/torch/container_run.sbatch` ([docs/cluster.md](../../docs/cluster.md)).
+`scripts/slurm/submit --` ([docs/cluster.md](../../docs/cluster.md)).
 
 ## Training
 

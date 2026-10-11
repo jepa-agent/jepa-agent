@@ -141,6 +141,54 @@ def test_maze_presets():
     assert env.env.str_maze_spec == MEDIUM_MAZE
 
 
+def test_umaze_measures_geodesic_and_straight_line():
+    env = PointMazeAgentEnv(maze="u_maze")
+    a = np.array([0.8, 0.8, 0.0, 0.0])  # bottom of the left arm
+    # Same cell or line of sight: both distances are the straight line.
+    near = env.measure(a, np.array([1.1, 0.6, 0, 0]))
+    assert near["goal_distance"] == pytest.approx(np.hypot(0.3, 0.2))
+    assert near["straight_distance"] == pytest.approx(np.hypot(0.3, 0.2))
+    assert env.measure(a, np.array([0.8, 2.8, 0, 0]))["goal_distance"] == pytest.approx(2.0)
+    # The other arm tip: two units apart in space, but the path bends around the
+    # two top corners of the wall block, (1.3, 2.3) and (2.3, 2.3).
+    b = np.array([2.8, 0.8, 0.0, 0.0])
+    expected = 2 * np.hypot(0.5, 1.5) + 1.0
+    across = env.measure(a, b)
+    assert across["goal_distance"] == pytest.approx(expected)
+    assert across["straight_distance"] == pytest.approx(2.0)
+    assert env.measure(b, a)["goal_distance"] == pytest.approx(expected)
+    # A batch of states against one goal, and a goal reachable around one corner.
+    batch = np.stack([a, b, np.array([1.8, 2.8, 0, 0])])
+    out = env.measure(batch, b)
+    assert out["goal_distance"].shape == out["straight_distance"].shape == (3,)
+    assert out["goal_distance"][1] == 0.0 and out["goal_distance"][0] == pytest.approx(expected)
+    assert out["goal_distance"][2] == pytest.approx(np.hypot(0.5, 0.5) + np.hypot(0.5, 1.5))
+    with pytest.raises(ValueError, match="inside a wall"):
+        env.measure(np.array([1.8, 0.8, 0, 0]), b)
+    env.close()
+
+
+def test_medium_geodesic_does_not_pass_a_diagonal_wall_pinch():
+    # Walls at cells (5, 5) and (6, 4) touch only at their corner (5.3, 4.3), which
+    # the two free cells (5, 4) and (6, 5) share. The straight line runs through
+    # that zero-width point; the particle has to go around wall (5, 5) through
+    # its corners (4.3, 4.3), (4.3, 5.3) and (5.3, 5.3).
+    env = PointMazeAgentEnv(maze="medium")
+    a, b = np.array([4.8, 3.8, 0.0, 0.0]), np.array([5.8, 4.8, 0.0, 0.0])
+    for start, goal in ((a, b), (b, a)):
+        out = env.measure(start, goal)
+        assert out["straight_distance"] == pytest.approx(np.sqrt(2))
+        assert out["goal_distance"] == pytest.approx(2 + np.sqrt(2))
+    env.close()
+
+
+def test_measure_needs_a_goal():
+    env = PointMazeAgentEnv(maze="u_maze")
+    with pytest.raises(TypeError, match="got None"):
+        env.measure(np.array([0.8, 0.8, 0.0, 0.0]), None)
+    env.close()
+
+
 def test_start_and_goal_samplers_umaze():
     env = PointMazeAgentEnv(maze="u_maze")
     init = env.sample_random_start_state(seed=3)

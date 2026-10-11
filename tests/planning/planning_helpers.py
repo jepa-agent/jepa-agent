@@ -83,6 +83,12 @@ class DummyAgentEnv(AgentEnv):
         dist = float(np.linalg.norm(np.asarray(task, dtype=np.float64) - np.asarray(state)))
         return EvalResult(success=dist < SUCCESS_DIST, metrics={"state_dist": dist})
 
+    def measure(self, state, task):
+        """``goal_distance``: the straight-line distance ``evaluate`` thresholds."""
+        goal = np.asarray(task, dtype=np.float64)
+        distance = np.linalg.norm(np.asarray(state, dtype=np.float64) - goal, axis=-1)
+        return {"goal_distance": distance}
+
 
 class _LinearEncoder(Encoder):
     """The linear model's encoder: proprio is the latent, visual is zeros."""
@@ -107,14 +113,24 @@ class LinearWorldModel(WorldModel):
         self.dummy = nn.Parameter(torch.zeros(1))
         self.encoder = _LinearEncoder()
         self.heads = nn.ModuleDict()
+        self.seen_predictor: object = "never rolled out"
         self.num_hist = 1
         self.num_pred = 1
 
     def encode(self, obs):
         return obs["proprio"].unsqueeze(2)  # (b, t, 1, STATE_DIM)
 
-    def rollout(self, obs_0, act):
-        p0 = obs_0["proprio"][:, -1]  # (b, 2)
+    def rollout(self, obs_0, act, predictor=None):
+        return self.rollout_from_z(self.encode(obs_0), act, predictor=predictor)
+
+    def rollout_from_z(self, z, act, predictor=None):
+        # predictor is accepted and recorded, not used: this stand-in has no
+        # predictor module, but planners pass their own so that a compiled one
+        # never has to be assigned onto a shared world model.
+        self.seen_predictor = predictor
+        # Split the same way the real world model does, so this stand-in
+        # exercises the interface the planners actually call.
+        p0 = z[:, -1, 0]  # (b, 2)
         steps = torch.cumsum(act, dim=1)
         traj = torch.cat([p0.unsqueeze(1), p0.unsqueeze(1) + steps], dim=1)  # (b, T+1, 2)
         return traj.unsqueeze(2)

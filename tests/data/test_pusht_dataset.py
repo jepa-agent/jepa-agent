@@ -97,3 +97,22 @@ def test_load_pusht_slice_train_val(dataset_dir):
     assert obs["visual"].shape == (3, 3, H, H)
     assert act.shape == (3, 4)  # frameskip-concatenated actions
     assert traj_dset["train"].get_seq_length(0) == T
+
+
+def test_load_pusht_slice_train_val_from_a_hub_path(dataset_dir, monkeypatch):
+    """An hf:// root resolves once, before the train/val split joins."""
+    import huggingface_hub
+
+    calls = []
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision):
+        calls.append((repo_id, revision))
+        return str(dataset_dir)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
+    datasets, _traj = load_pusht_slice_train_val(
+        transform=None, n_rollout=None, data_path="hf://org/pusht@v1", num_hist=2, num_pred=1
+    )
+    assert calls == [("org/pusht", "v1")]
+    assert len(datasets["train"]) == N_TRAJ * (T - 3 + 1)

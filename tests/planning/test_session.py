@@ -14,6 +14,7 @@ pytest.importorskip("hydra")
 import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
+from jepa_agent.agents.episode import SuccessCheck  # noqa: E402
 from jepa_agent.envs.corruption import CorruptionWrapper  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.planners.gd import GDPlanner  # noqa: E402
@@ -93,6 +94,7 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
     assert isinstance(session.planner, GDPlanner)
     assert session.planner.horizon_fs_actions == 3  # horizon_env_steps null -> goal_H
     assert session.agent.n_taken_fs_actions == 3  # n_taken null -> full horizon
+    assert session.success_check is SuccessCheck.BLOCK_END  # the DINO-WM protocol, by default
     assert session.eval_seed == [1, 4]  # seed * n + 1
     assert (tmp_path / "task_spec.npz").exists()  # saved although the loader's params are tensors
     assert all(isinstance(p["wall_location"], int) for p in session.task_spec.params)
@@ -116,6 +118,7 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
         max_replans=3,
         planner=copy.deepcopy(SCRIPTED_CFG),
         agent={**copy.deepcopy(FROZEN_AGENT_CFG), "n_taken_env_steps": 2},
+        success_check="every_env_step",
     )
     cfg_before = copy.deepcopy(cfg)
     session = PlanningSession(
@@ -133,6 +136,7 @@ def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
     assert session.agent.n_taken_fs_actions == 1  # 2 env steps / frameskip
     assert session.agent.planner is session.planner  # no adapter in between
     assert session.max_replans == 3
+    assert session.success_check is SuccessCheck.EVERY_ENV_STEP  # the config spelling parses
     assert not session.per_sample and session.adaptation is None
     # pure optimizer: the planner has no env access; the frozen arm gets blue
     assert not hasattr(session.planner, "evaluator")
@@ -292,3 +296,96 @@ def test_session_accepts_omegaconf(env, tmp_path, monkeypatch):
     )
     assert isinstance(session.planner, GDPlanner)
     assert session.goal_H == 2
+
+
+def _bf16_full_gd():
+    return {**copy.deepcopy(GD_CFG), "opt_steps": 3, "precision": "bf16-full"}
+
+
+def _assert_shared_model_fp32(session):
+    assert all(p.dtype is torch.float32 for p in session.wm.parameters()), (
+        "bf16-full cast the session's model, which reporting and adaptation share"
+    )
+
+
+@pytest.mark.gpu
+def test_bf16_full_session_with_reporting_on(env, tmp_path, monkeypatch):
+    """Reporting reuses the session's model after planning and feeds it fp32. With
+    the full cast applied to that shared model, it crashed before final_eval."""
+    if not torch.cuda.is_available():  # pragma: no cover - guarded by the gpu marker
+        pytest.skip("needs CUDA")
+    monkeypatch.chdir(tmp_path)
+    torch.manual_seed(0)
+    random.seed(0)
+    session = PlanningSession(
+        make_cfg(
+            max_replans=2,
+            planner=_bf16_full_gd(),
+            agent={**copy.deepcopy(FROZEN_AGENT_CFG), "n_taken_env_steps": 1},
+            n_plot_samples=1,
+            save_latents=True,
+        ),
+        wm=ph.make_tiny_world_model().cuda(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    assert session.planner._full_bf16
+    logs = session.perform_planning()
+    assert "final_eval/success_rate" in logs
+    _assert_shared_model_fp32(session)
+
+
+@pytest.mark.gpu
+def test_bf16_full_session_with_adaptation(env, tmp_path, monkeypatch):
+    """Adaptation trains the session's model between replans. It must run on fp32
+    weights, and each plan must use the weights adaptation left behind."""
+    if not torch.cuda.is_available():  # pragma: no cover - guarded by the gpu marker
+        pytest.skip("needs CUDA")
+    monkeypatch.chdir(tmp_path)
+    torch.manual_seed(0)
+    random.seed(0)
+    session = PlanningSession(
+        make_cfg(
+            max_replans=3,
+            planner={**_bf16_full_gd(), "horizon_env_steps": 2},
+            agent={
+                "name": "adajepa",
+                "n_taken_env_steps": 1,
+                "per_sample": True,
+                "reuse_actions": True,
+                "adapt": {"lr": 1e-3, "steps": 1, "replay_buffer": "recent2"},
+            },
+        ),
+        wm=ph.make_tiny_world_model().cuda(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    planner = session.planner
+    assert planner._full_bf16 and session.adaptation is not None
+
+    # after every refresh the copy must equal the shared model's CURRENT weights
+    shared = [p for _, p in sorted(session.wm.named_parameters())]
+    seen = []
+    refresh = planner._refresh_full_cast
+
+    def checked_refresh():
+        refresh()
+        copied = [p for _, p in sorted(planner.wm.named_parameters())]
+        assert all(
+            torch.equal(c, s.to(torch.bfloat16)) for c, s in zip(copied, shared, strict=True)
+        )
+        seen.append([s.detach().clone() for s in shared])
+
+    monkeypatch.setattr(planner, "_refresh_full_cast", checked_refresh)
+    logs = session.perform_planning()
+
+    assert "final_eval/success_rate" in logs
+    _assert_shared_model_fp32(session)
+    assert len(seen) >= 2, "fewer than two plans, so no adaptation happened between them"
+    assert any(not torch.equal(a, b) for a, b in zip(seen[0], seen[1], strict=True)), (
+        "the shared model did not change between plans, so the refresh went untested"
+    )

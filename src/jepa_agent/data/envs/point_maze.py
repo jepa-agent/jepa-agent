@@ -7,7 +7,6 @@ frame tensors — either one ``obses/episode_XXX.pth`` per episode or (with
 
 import logging
 from collections.abc import Callable
-from pathlib import Path
 
 import torch
 from einops import rearrange
@@ -17,6 +16,7 @@ from jepa_agent.data.traj_dataset import (
     TrajSlicerDataset,
     get_train_val_sliced,
 )
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ class PointMazeDataset(TrajDataset):
         use_preprocessed: bool = False,
         use_frame_files: bool = False,
     ) -> None:
-        self.data_path = Path(data_path)
+        self.data_path = resolve_data_path(data_path)
         self.transform = transform
         self.use_preprocessed = use_preprocessed
         self.use_frame_files = use_frame_files

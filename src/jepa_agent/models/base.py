@@ -179,12 +179,33 @@ class WorldModel(nn.Module):
         """obs dict of ``(b, t, ...)`` -> latents ``(b, t, p, d)``."""
         return self.encoder(obs)
 
-    def predict(self, z: torch.Tensor, act: torch.Tensor) -> torch.Tensor:
+    def predict(
+        self, z: torch.Tensor, act: torch.Tensor, predictor: nn.Module | None = None
+    ) -> torch.Tensor:
         """``(b, t, p, d)`` latents + ``(b, t, action_dim)`` raw actions taken at
-        those frames -> ``(b, t, p, d)`` latents ``num_pred`` frames ahead (causal)."""
-        return self.predictor(z, self.action_encoder(act))
+        those frames -> ``(b, t, p, d)`` latents ``num_pred`` frames ahead (causal).
 
-    def rollout(self, obs_0: Mapping[str, torch.Tensor], act: torch.Tensor) -> torch.Tensor:
+        ``predictor`` overrides the model's own for this call and nothing else.
+        A caller that has wrapped the predictor -- ``torch.compile`` is the one
+        that matters -- passes its wrapper here instead of assigning it onto the
+        model, so a world model shared with another caller is not altered
+        underneath it.
+        """
+        return (predictor or self.predictor)(z, self.action_encoder(act))
+
+    def _require_single_step_prediction(self) -> None:
+        if self.num_pred != 1:
+            raise NotImplementedError(
+                f"rollout appends each prediction as the next frame; num_pred={self.num_pred} "
+                "predicts further ahead"
+            )
+
+    def rollout(
+        self,
+        obs_0: Mapping[str, torch.Tensor],
+        act: torch.Tensor,
+        predictor: nn.Module | None = None,
+    ) -> torch.Tensor:
         """Autoregressive latent rollout.
 
         obs_0: ``(b, n, ...)`` seed frames; act: ``(b, n + T, action_dim)``, the
@@ -193,17 +214,34 @@ class WorldModel(nn.Module):
         prediction is appended as the next frame, so the predictor's horizon
         must be one.
         """
-        if self.num_pred != 1:
-            raise NotImplementedError(
-                f"rollout appends each prediction as the next frame; num_pred={self.num_pred} "
-                "predicts further ahead"
-            )
-        z = self.encode(obs_0)
+        # Guard BEFORE encoding: an unsupported config used to fail without
+        # touching the observations, and should keep doing so.
+        self._require_single_step_prediction()
+        return self.rollout_from_z(self.encode(obs_0), act, predictor=predictor)
+
+    def rollout_from_z(
+        self,
+        z: torch.Tensor,
+        act: torch.Tensor,
+        predictor: nn.Module | None = None,
+    ) -> torch.Tensor:
+        """``rollout`` starting from latents that are already encoded.
+
+        z: ``(b, n, p, d)`` seed latents; act: ``(b, n + T, action_dim)``. Same
+        contract and same result as ``rollout``, which is a thin wrapper around
+        this.
+
+        Planners call this directly. A planner scores many action sequences
+        against ONE starting frame, so encoding that frame once and repeating
+        the latent replaces repeating the pixels and re-encoding them for every
+        candidate. ``predictor`` is passed through to ``predict``.
+        """
+        self._require_single_step_prediction()
         num_init = z.shape[1]
         for k in range(num_init, act.shape[1] + 1):
             z_hist = z[:, -self.num_hist :]
             a_hist = act[:, :k][:, -z_hist.shape[1] :]
-            z_next = self.predict(z_hist, a_hist)[:, -1:]
+            z_next = self.predict(z_hist, a_hist, predictor=predictor)[:, -1:]
             z = torch.cat([z, z_next], dim=1)
         return z
 

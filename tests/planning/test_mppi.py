@@ -67,7 +67,7 @@ class LinearValueModel(WorldModel):
     encoder = _OneStream()
     num_hist = 1
 
-    def rollout(self, obs_0, act):
+    def rollout(self, obs_0, act, predictor=None):
         z = self.encode({k: v[:, -1:] for k, v in obs_0.items() if v is not None})[:, 0, 0]
         latents = [z]
         for t in range(act.shape[1]):

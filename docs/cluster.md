@@ -1,88 +1,207 @@
-# Running on a cluster (SLURM + Singularity + uv)
+# Running on a cluster
 
-Three layers, each owning one thing:
+Jobs run the checkout's `.venv` inside the lab's container image, submitted with
+one command, `ja submit`. You never build the venv or pull the image
+yourself: when either is missing or out of date, `submit` does it in a short CPU
+job before yours starts.
 
-| layer | owns | reproducibility unit |
-| --- | --- | --- |
-| **uv** | Python interpreter + packages | `uv.lock` |
-| **Singularity** | OS userland (glibc, CUDA, FFmpeg, OSMesa) | the SIF image |
-| **SLURM** | scheduling | the sbatch launchers in `scripts/torch/` |
+Requirements: a Slurm cluster with Apptainer; Bash, `realpath` and `sha256sum`
+on the login node; `flock` on compute nodes. No Python or uv on the host.
 
-The container is generic — no Python env baked in. Jobs run the repo's own
-`.venv` inside it, so adding a dependency is `uv lock && uv sync`, never an
-image rebuild.
-
-## One-time setup
+## Setup, once
 
 ```bash
-# 1. Keep uv's caches off $HOME if it has a quota — user-level, on the same
-#    filesystem as your checkouts (they are shared across projects; the .venv
-#    itself stays in the repo). only-managed makes the venv use a uv-managed
-#    interpreter (a host-symlinked python breaks inside the container).
-export UV_CACHE_DIR=/scratch/$USER/.cache/uv
-export UV_PYTHON_INSTALL_DIR=/scratch/$USER/.cache/uv-python
-export UV_PYTHON_PREFERENCE=only-managed
-uv sync --all-extras
-
-# 2. Container image: any CUDA devel image matching the torch build in uv.lock
-#    (currently cuda12.2 / Ubuntu 22.04). The NYU cluster provides one at
-#    /share/apps/images/ (pre-filled in the env.sh template); elsewhere:
-#    singularity pull docker://nvidia/cuda:12.2.2-cudnn8-devel-ubuntu22.04
-
-# 3. Personal environment: copy the template, fill in paths, source it.
-cp scripts/torch/env.example.sh env.sh   # env.sh is git-ignored
+cd /scratch/$USER
+git clone https://github.com/agentic-learning-ai-lab/jepa-agent.git
+cd jepa-agent
+cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # git-ignored; may hold keys
 $EDITOR env.sh
-source env.sh
 ```
 
-## Submitting jobs
+In `env.sh`, set at least:
 
-Launchers live in `scripts/torch/` (always committed, never gitignored); each
-one's usage is in its header.
+- `SBATCH_ACCOUNT`: your Slurm account, if the cluster requires one.
+- `SBATCH_PARTITION`: your GPU partition.
+- `JEPA_PREP_SBATCH_ARGS`: the CPU partition for prep jobs, e.g.
+  `--partition=cpu_short`.
+- `SIF_DIR`: where images live. A lab can share one directory; on the NYU
+  cluster use the lab's (ask in the lab channel).
+- `DATASET_DIR`: the dataset root the configs read.
 
-Single job — copy the template, edit the `#SBATCH` header and the command:
+Everything else in the template already points at `/scratch/$USER`.
+
+## Submitting
+
+In each new shell, `source env.sh` first. Submit with `bin/ja submit`: the
+script finds the checkout itself, so it runs from any directory. A symlink —
+`mkdir -p ~/.local/bin && ln -s "$(pwd)/bin/ja" ~/.local/bin/ja` — puts a bare
+`ja` on PATH (`~/.local/bin` must exist and be on it); the examples below
+use `bin/ja`. `scripts/slurm/submit` keeps working directly.
+
+`bin/ja doctor` checks the setup (env.sh, the image, the venv, `$HOME` paths)
+before you submit. `bin/ja data fetch <name>` downloads a published collection
+into `$DATASET_DIR` (also `scripts/fetch_data.py`); `bin/ja model push <export_dir>
+--name <name> --license <spdx>` publishes an exported model and `bin/ja model
+fetch <name>` fetches one (docs/design/world-model.md). `bin/ja model export
+<checkpoint> <out_dir>` rebuilds the model — compute, so it runs in a job:
+`bin/ja submit -- python -m jepa_agent.models.export <checkpoint> <out_dir>`
+(on a login node `ja model export` refuses with that command; a new run can
+instead export at the end of training with `training.export_weights`).
+
+Slurm options go before `--` and the command after it. `submit`'s own options
+are `--sweep`, `--commands FILE`, `--max-parallel N` and `--dry-run`.
 
 ```bash
-cp scripts/torch/job.example.sbatch my_run.sbatch && $EDITOR my_run.sbatch
-sbatch my_run.sbatch
+# one job
+bin/ja submit --gres=gpu:1 -t 4:00:00 -- \
+    python projects/adajepa/train.py
+
+# a sweep: comma lists expand into every combination, one array task each
+bin/ja submit --sweep --gres=gpu:1 -t 2:00:00 -- \
+    python projects/adajepa/train.py seed=0,1,2 training.batch_size=32,64
+
+# commands from a file, one per line
+bin/ja submit --commands commands.txt --gres=gpu:1
+
+# print the sbatch calls without submitting
+bin/ja submit --dry-run -- python projects/adajepa/train.py
 ```
 
-N similar jobs (eval sweeps, per-shard work) — write one command per line to
-a manifest and submit **one array** via `container_run_array.sbatch`, never a
-`sbatch` loop; failed tasks resubmit by index (`--array=3,17`).
+- `python`, `pytest` and other console scripts come from the checkout's `.venv`.
+- Relative command and data paths resolve from the checkout, not from the
+  directory `bin/ja` was called in.
+- Logs go to `outputs/slurm/%x-%j.out` (`%x-%A_%a.out` for arrays) unless you
+  pass `--output`; prep logs to `outputs/slurm/prep-%j.out`.
+- Sweeps and command files run as one Slurm array, unthrottled by default —
+  Slurm's per-user QOS already bounds how many of your jobs run at once. Pass
+  `--max-parallel N` when the array would crowd a shared quota (e.g. many GPU
+  tasks while other jobs of yours need the same QOS). Use them instead of
+  calling `sbatch` in a loop.
+- In a sweep, `key=[a,b]` and quoted values such as `'b="x,y"'` are single
+  values, not lists to expand.
 
-The submission environment propagates into the job and the container;
-`SINGULARITYENV_*` covers what the container runtime scrubs (`LD_PRELOAD`,
-`LD_LIBRARY_PATH`).
+## Benchmarks
 
-## Required variables
+A suite spec (issue #76; the first is `benchmarks/v0.1/pointmaze-cem.yaml`) pins
+the planning entry point and config, the dataset (one revision:
+`dataset.revision`, appended to an `hf://` data path), the task file and
+checkpoint (sha256-verified before anything is submitted, and again when each
+task starts) and the eval seeds. The three path fields (`dataset.data_path`,
+`tasks.file`, `checkpoint.path`) may name environment variables as `${NAME}`
+— only that form — expanded against the submitting shell, so a committed spec
+names no user's directories (`env.sh` sets the variables; `JEPA_ARTIFACTS`
+holds the shared, read-only benchmark artifacts), with both the original text
+and the expanded path recorded in the manifest and the spec snapshot, so no
+job depends on its own environment for them. The dataset revision is resolved
+to its immutable commit at submit and every seed runs on that commit, so a
+revision that moves later changes nothing a run runs on or names. The spec
+must live in the checkout or under the bench root. `ja bench run <spec>`
+writes it into the run root as a snapshot, paths already expanded, whose
+digest the manifest records, writes the full
+`manifest.json` before submitting — a task the scheduler starts the moment the
+array exists needs it, and the job ids are filled in once submit answers — and
+submits one array, a task per seed, each in its own run directory under
+`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`; `--max-parallel N` caps
+that array's concurrency and is recorded in the manifest. Each task stamps an
+execution provenance file before its entry starts (the verified digests,
+`uv.lock`, the image the job runs, the commit — best-effort — and the start
+time) and, right after the entry returns, the end time and the dataset the
+manifest pinned at submit — its revision and the commit resolved from it; it
+then records its `final_eval/*` metrics, resolved config and that provenance
+to `record.json`; a field that cannot be determined is recorded as unavailable,
+never guessed. `ja bench table <manifest>` prints mean ± sample SD per metric,
+never averaging what it lists instead: missing, duplicate and non-finite runs,
+and each metric's gaps (the seeds whose record lacks it);
+`--baseline` (a previous `--format json` output plus per-metric thresholds,
+e.g. `{"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}`)
+adds deltas and regression flags.
 
-All live in `env.sh` (from `scripts/torch/env.example.sh`) — **the only file
-with machine-specific paths**; commands, checkpoints, and segment files are
-repo-relative or `$DATASET_DIR`-based:
+`BENCH_DIR` is one of the storage paths `env.sh` sets (the template defaults it
+to `/scratch/$USER/jepa-bench`), so it is checked against `$HOME` and bound into
+the container — the tasks and their records live there. `bench run` hands the
+launcher the resolved bench root as `BENCH_DIR`, so the runs are bound into the
+container wherever they land, the `$SCRATCH` fallback included.
 
-| variable | why | symptom when missing |
-| --- | --- | --- |
-| `SIF` | container image path | job dies in 1 s: `SIF: set SIF to the container image path` |
-| `DATASET_DIR` | dataset root for configs | hydra/dataset errors about `data/<name>` not existing |
-| `SINGULARITYENV_LD_PRELOAD` | jemalloc in the container | dataloader RSS creeps up over hours → job OOM-killed |
-| `MUJOCO_GL=osmesa` (+`PYOPENGL_PLATFORM`) | headless rendering, mujoco envs only | GL context errors from mujoco |
+## What submit does
 
-FFmpeg and OSMesa themselves come from the image — decode output is
-bitwise-identical to FFmpeg 7 (verified on the PushT mp4s), so no
-`LD_LIBRARY_PATH` is needed for containerized jobs.
+1. On the login node, it compares a hash of `uv.lock`, `pyproject.toml`,
+   `.python-version` and `JEPA_SYNC_ARGS` with the stamp in `.venv/`, and looks
+   for the image pinned in `containers/IMAGE` under `SIF_DIR`.
+2. If either is stale, a CPU prep job pulls the image and syncs the venv
+   (`uv sync --frozen`, inside the image); your job waits for it to succeed.
+   A pull took 140 s on Torch.
+3. Your job checks the stamp again and runs your command in the image, with
+   `--nv` when it has GPUs and the storage paths from `env.sh` bound in.
 
-## Running on the host (outside the container)
+A running job holds a shared lock on the venv, so a prep job for the same
+checkout waits for those jobs to finish. To change dependencies while jobs run,
+use a second checkout.
 
-Compute/login nodes typically lack FFmpeg and GL entirely, so `.venv` Python
-on the bare host cannot decode video or render. For interactive debugging
-either run inside the container (`singularity exec $SIF .venv/bin/python ...`)
-or provide the libraries once via conda-forge:
+`JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-rope`; the
+metaworld and rope extras pin different mujoco versions, so a checkout uses one
+or the other.
 
-```bash
-micromamba create -p <prefix>/ffmpeg-env -c conda-forge 'ffmpeg=7' jemalloc
-micromamba create -p <prefix>/osmesa-env -c conda-forge 'mesalib=21'
-export LD_LIBRARY_PATH=<prefix>/ffmpeg-env/lib:<prefix>/osmesa-env/lib
-```
+## The image
 
-Batch jobs never need this — they are always containerized.
+`ghcr.io/agentic-learning-ai-lab/jepa-agent-base` holds the OS layer only:
+CUDA/cuDNN, FFmpeg 7, the EGL/GL front ends, OSMesa, jemalloc and uv. Python
+dependencies live in `.venv`; system libraries and bundled tools live in the
+image. `containers/IMAGE` pins its digest; an image update is a PR that changes
+that line, and the next `submit` pulls it. Set `SIF` in `env.sh` to use a
+specific image file instead.
+
+| variant | use when |
+| --- | --- |
+| `cuda13.0` (pinned) | the node driver supports CUDA 13 (R580+), which the locked torch build needs |
+| `cuda12.8` | older R570 nodes; torch must then come from a CUDA 12 index as well |
+
+GPU rendering needs `MUJOCO_GL=egl` (set in the template). Under Apptainer
+`--nv`, the image puts its own glvnd libraries first on the library path and
+carries the NVIDIA EGL vendor file, because the node's glvnd libraries need a
+newer glibc than the image has.
+
+`containers/README.md` covers building the image and pulling it for Docker.
+
+## Nothing on $HOME
+
+Cluster home directories are small (50 GB and 30k files at NYU), and a full
+home breaks logins. The checkout, venv, images, logs, caches and the container's home
+all live on scratch. `env.sh` sets one variable per tool:
+
+| variable | holds |
+| --- | --- |
+| `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR` | uv's packages and interpreters |
+| `HF_HOME` | Hub downloads and `hf://` data |
+| `TORCH_HOME` | torch.hub weights (DINOv2) |
+| `TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`, `CUDA_CACHE_PATH` | compiled kernels |
+| `XDG_CACHE_HOME`, `MPLCONFIGDIR` | other caches, matplotlib |
+| `APPTAINER_CACHEDIR`, `APPTAINER_CONFIGDIR` | pulled layers, Apptainer settings |
+| `APPTAINER_HOME` | the container's home (`--home`) |
+| `WANDB_DIR`, `WANDB_CACHE_DIR`, `WANDB_CONFIG_DIR`, `WANDB_DATA_DIR` | W&B runs, artifacts, settings |
+| `BENCH_DIR` | `ja bench` runs and records |
+
+`submit` refuses a checkout or any of these paths under `$HOME`.
+
+Keep credentials in `env.sh` as `WANDB_API_KEY` and `HF_TOKEN`, never
+`wandb login` or `hf auth login`, which write under `$HOME`.
+
+Leave `APPTAINER_TMPDIR` unset and `TMPDIR` off scratch: unpacking an image on
+NFSv4 scratch fails.
+
+On the NYU cluster, scratch deletes files unused for 60 days. Caches refill;
+anything that must last belongs in the project space or on the Hub.
+
+## Troubleshooting
+
+| message or symptom | check |
+| --- | --- |
+| `source env.sh: set <NAME> on scratch` | `env.sh` not sourced in this shell, or a variable missing |
+| `path under $HOME: ...` | the checkout or a path in `env.sh` is under `$HOME` |
+| `venv stamp changed or missing; resubmit` | `uv.lock`, `pyproject.toml`, `.python-version` or `JEPA_SYNC_ARGS` changed after submitting; submit again |
+| `put %-patterns in the file name` | `--output` has a `%` pattern in its directory |
+| dataloader memory grows until the job is killed | `APPTAINERENV_LD_PRELOAD` (jemalloc) removed from `env.sh` |
+| GL context errors from mujoco | `MUJOCO_GL` not `egl` on a GPU node (use `osmesa` only on CPU nodes) |
+
+## Running on the host
+
+`scripts/slurm/host_run.sbatch` and `host_run_array.sbatch` run a host `.venv` without the container, for sites without Apptainer; you then provide Python, FFmpeg and GL yourself (see the scripts' headers). `submit` does not use them.

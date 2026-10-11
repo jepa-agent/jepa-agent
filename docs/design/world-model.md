@@ -57,6 +57,7 @@ class WorldModel(nn.Module):                          # what every model family 
     def encode(self, obs) -> z                        # encoder(obs): (b, t, p, d)
     def predict(self, z, act) -> z_next               # predictor(z, action_encoder(act))
     def rollout(self, obs_0, act) -> z                # n seed frames, n+T actions -> (b, n+T+1, p, d)
+    def rollout_from_z(self, z, act) -> z             # same, from already-encoded seeds; rollout wraps it
     def head(self, name, z) -> Tensor                 # heads[name](encoder.split(z))
     def decode(self, z) -> Tensor                     # head("decoder", z)
 ```
@@ -87,7 +88,7 @@ class JEPAWorldModel(WorldModel):
     # train_encoder / train_action_encoder / train_predictor config flags (visual | action + proprio
     # tokenizers | predictor); a head with trainable=False is frozen here
 
-    # encode / predict / rollout / head / decode: inherited from WorldModel
+    # encode / predict / rollout / rollout_from_z / head / decode: inherited from WorldModel
 
     def forward(self, obs, act) -> JEPAWorldModelOutput:
         z = self.encode(obs)
@@ -119,6 +120,7 @@ class LossContext:
     z_split / z_pred_split / z_tgt_split               # cached_property, computed on first use
 
 class Loss(nn.Module, ABC):                            # one field vocabulary for every term (objectives.md)
+    params: ClassVar[tuple[str, ...]] = ()             # the term's own hyperparameters, declared by name
     head: str | None = None                            # the head this term scores; None = the latent directly
     source: LatentSource = LatentSource.Z              # the latent scored: z | z_pred
     modality: Modality | None = None                   # the observation stream scored; None = the fused latent
@@ -136,8 +138,8 @@ class Objective(nn.Module):                            # the weighted sum, nothi
         return logs
 ```
 
-The terms (`pred_mse`, `recon_mse`, `var`, `covar`, `curv`), what each field
-means, and how to add one are in [objectives.md](objectives.md).
+The terms (`pred_mse`, `recon_mse`, `var`, `covar`, `curv`, `sigreg`), what
+each field means, and how to add one are in [objectives.md](objectives.md).
 
 `build_jepa_wm(cfg, action_dim, proprio_dim)` (`jepa_agent/models/build.py`)
 derives every dependent quantity (predictor token count and width, tokenizer
@@ -222,6 +224,63 @@ weights are shape-identical, so the loader remaps `encoder.*` →
 `encoder.visual.*`, `proprio_encoder.*` → `encoder.proprio.*`, `decoder.*` →
 `heads.decoder.*`, the old encoder pooling head → `heads.agg.*`, and rewrites
 the config (`conditioning` → `fusion`, `target`/`regularizers` → `objective`).
+
+## Exported weights
+
+`export_weights(checkpoint, out_dir)` (`jepa_agent/models/export.py`, also
+`python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
+shareable copy of a finished run's model: `model.safetensors` — the state dict
+of the model the checkpoint rebuilds, exactly what `load_jepa_wm` builds
+(legacy leftovers the load drops, such as a projector's unused norm stack, are
+not exported), tensors only, no optimizer or resume state — and
+`config.json`, holding the `model` config node, `action_dim`/`proprio_dim`,
+and provenance (the checkpoint's sha256, its env, epoch, frameskip, and the git
+commit and dataset it recorded) plus a `sha256` map of the export's own files.
+Export is deterministic: the same checkpoint gives identical bytes, and the
+trainer's end-of-run export
+(`training.export_weights`, written to `export/` next to
+`checkpoints/model_latest.pt`, only at the end of a successful run — the final
+state is checkpointed first when the save cadence did not reach it) and the
+CLI produce the same files. `load_jepa_wm` accepts an export directory like a
+checkpoint file and builds the same model, checking it against that `sha256`
+map when `config.json` records one (an export from before the map existed
+loads without one) and validating the model node before anything is built:
+the map covers the weights, not the config — which the repo's writer can
+change — and what the config names is instantiated, so every `_target_`
+must be a class inside the `jepa_agent` package and no string a hydra
+interpolation or resolver. That is the same check (`hub.check_model_config`)
+the push applies, so what is published is what loads; a `.pt` checkpoint, a
+file only our trainer writes, loads without it. An export is not resumable.
+
+Publishing is explicit, never automatic after training: `ja model export
+<checkpoint> <out_dir>`, then `ja model push <out_dir> --name <name>
+--license <spdx>`. Export is compute — it loads the checkpoint and rebuilds
+the model — so on a cluster it runs in a job (`bin/ja submit --
+python -m jepa_agent.models.export <checkpoint> <out_dir>`, the command
+`ja model export` names when it refuses on a login node); the trainer's
+`training.export_weights` covers new runs. Push copies the export into a
+staging directory only that push owns, verifies that copy, and uploads
+exactly three files from it — `model.safetensors`, the `config.json`
+rebuilt from an allowlist of validated fields, and a card generated from
+those — to the model repo `agentic-learning-ai-lab/jepa-agent-<name>` (the
+name follows `<env>-<encoder>-<arm>`), so neither a re-export running while
+the push runs nor a second push of the same export can put files from two
+exports in one repo; and nothing uploaded names a local filesystem path:
+every published field is a validated token (a dataset that was local is
+published as its last path component alone), a value that is not one — a
+path, wherever it lives, or Markdown structure the card would quote —
+refuses the push, and a scan for path-looking words backs it up before
+anything is sent. `ja model fetch <name>[@<rev>]` downloads one back,
+verified against that `sha256` map. The license is required and must be one
+of the Hub's license ids (`mit`, `cc-by-4.0`), the push is private
+by default, and a DINO encoder's card credits DINOv2 (Apache-2.0, Meta); a
+`ja bench table --format json` output passed with `--results` is quoted in
+the card only after its checkpoint identity matches the export's digests. A
+published model loads by reference — `load_jepa_wm("hf://<org>/<name>@<rev>")`
+resolves the model repo's snapshot, verified like a fetch — and a bench
+spec's `checkpoint.path` may be one: pinned to its immutable commit at
+submit like a dataset, the spec's sha256 naming `model.safetensors`, with
+the run's manifest and record carrying the repo and commit.
 
 ## Consumers
 

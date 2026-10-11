@@ -11,6 +11,7 @@ from pathlib import Path
 import torch
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset, get_train_val_sliced
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -18,13 +19,13 @@ log = logging.getLogger(__name__)
 class TwoRoomDataset(TrajDataset):
     def __init__(
         self,
-        data_path: str = "data/wall_single",
+        data_path: str | Path = "data/wall_single",
         n_rollout: int | None = None,
         transform: Callable | None = None,
         normalize_action: bool = False,
         action_scale: float = 1.0,
     ) -> None:
-        self.data_path = Path(data_path)
+        self.data_path = resolve_data_path(data_path)
         self.transform = transform
         log.info("Loading two-room dataset from %s ...", self.data_path)
         self.states = torch.load(self.data_path / "states.pth", weights_only=True)
@@ -129,16 +130,17 @@ def load_tworoom_slice_train_val(
             frameskip=frameskip,
         )
     elif split_mode == "folder":
+        root = resolve_data_path(data_path)  # once, before the split joins
         dset_train = TwoRoomDataset(
             n_rollout=n_rollout,
             transform=transform,
-            data_path=data_path + "/train",
+            data_path=root / "train",
             normalize_action=normalize_action,
         )
         dset_val = TwoRoomDataset(
             n_rollout=n_rollout,
             transform=transform,
-            data_path=data_path + "/val",
+            data_path=root / "val",
             normalize_action=normalize_action,
         )
         num_frames = num_hist + num_pred

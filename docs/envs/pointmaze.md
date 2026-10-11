@@ -44,3 +44,16 @@ This threshold is a science constant — planning success rates are only
 comparable across runs (and to the papers) if it never drifts. It is pinned by
 `tests/envs/test_pointmaze.py::TestSuccessCriterion`; change either only
 together, with a CHANGELOG entry.
+
+## Measures
+
+`measure(state, goal)` reports `goal_distance`, the geodesic: the shortest path
+around the walls, straight when the goal is in view, from a visibility graph
+over the wall-cell corners built once per maze; and `straight_distance`, the
+straight line, which understates the geodesic whenever a wall lies between the
+two. A point where two wall cells touch only at a corner has no width, so the
+geodesic goes around it. `goal_distance` is a measure, not the success test:
+success stays the straight-line test, and near a wall corner a success can sit
+slightly more than 0.5 from its goal along the maze. A position inside a wall
+is an error. With the `dset` task source, `min_start_measures: {goal_distance: d}`
+keeps only segments whose start lies at least `d` along the maze from its goal.

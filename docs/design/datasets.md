@@ -8,12 +8,13 @@ from #16 is the starting point; nothing else here is built.
 
 ## Why now
 
-Five loaders under `data/envs/` (`pusht`, `tworoom`, `point_maze`, and the
-ManiSkill and Meta-World ones in #16 and #18) each re-implement the same
-methods: `get_seq_length`, `get_all_actions`, `get_frames`,
-`load_visual_frames`, padding-aware statistics, the per-frame-file variant.
-About 170 lines each, differing in file names and in conventions that are
-recorded nowhere:
+Seven loaders under `data/envs/` (`pusht`, `tworoom`, `point_maze`, DMC, the
+ManiSkill and OGBench ones over the shared collection layout of
+`data/collection.py`, and the Meta-World one in #18) re-implement the same
+methods: `get_seq_length`,
+`get_all_actions`, `get_frames`, `load_visual_frames`, padding-aware statistics,
+the per-frame-file variant. About 170 lines each, differing in file names and
+in conventions that are recorded nowhere:
 
 | env | low-dim files | frames | proprio | manifest |
 |---|---|---|---|---|
@@ -21,7 +22,9 @@ recorded nowhere:
 | tworoom | `states.pth`, `actions.pth`, `door_locations.pth`, `wall_locations.pth` | `obses/episode_XXX.pth` | = state | none |
 | point_maze | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth` or one file per frame | = state | none |
 | maniskill (#16) | `states.pth`, `actions.pth`, `proprio.pth`, `rewards.pth`, `seq_lengths.pth`, padded to 128/16 wide | `obses/episode_XXX.pth` | zeros(1) | `manifest.json` schema 2 |
+| ogbench (mazes from mmbench2, cube from LeWM) | the maniskill layout (`data/collection.py`); cube at its real 41/5 widths | `obses/episode_XXX.pth` | zeros(1) mazes; 19-dim cube (`proprio_dims_real`) | `manifest.json` schema 2 |
 | metaworld (#18) | `states.pth`, `actions.pth`, `proprios.pth`, `seq_lengths.pth` | `obses/episode_XXX.pth`, optional `obses_<cam>/`, `depths_<cam>/` | separate file | none |
+| DMC tasks | `states.pth`, `actions.pth`, `seq_lengths.pth` | `obses/episode_XXXXXX.pth` | = state | `manifest.json` DMC v1 |
 
 The conventions that differ silently: whether `action[t]` is the action taken
 from frame `t` or into it; what the last real step holds; how many control
@@ -57,6 +60,10 @@ rewards          (N,)            float32   optional
 frames           (N, H, W, 3)    uint8     absent when frames are in a video file
 episode_offsets  (E + 1,)        int64     episode e is rows [offsets[e], offsets[e+1])
 ```
+
+The state dtype is declared by the manifest. Float32 is the default, but a
+simulator replay master may stay float64 when downcasting would change the
+restored trajectory; model-facing proprioception remains float32.
 
 Flat rows with offsets instead of `(E, T_max, ...)` padding: no padded zeros on
 disk (Meta-World episodes stop on success at anything up to 200 steps), and a
@@ -389,9 +396,21 @@ license, provenance, conventions), so the card cannot drift from the data.
 
 Loading: `data_path` accepts `hf://<org>/<collection>@<revision>`, resolved by
 `huggingface_hub.snapshot_download` into the standard cache and then read like
-a local directory. Configs pin the revision; a training run's config then
-names its data exactly. Unreleased collections live in private repos with the
-same mechanism; nothing in the loader distinguishes public from private.
+a local directory. Configs pin the revision, a tag included, which can move;
+the trainer resolves the root once and records that snapshot's commit in every
+checkpoint, so a run names its data exactly. Unreleased collections live in
+private repos with the same mechanism; nothing in the loader distinguishes
+public from private.
+
+What exists today: `jepa_agent/hub.py` resolves `hf://` paths for every loader,
+carries the `checksums.sha256` format (one `sha256sum` line per file; paths are
+relative POSIX paths inside the collection, and a file that leaves it through a
+symlink is refused by the writer and the verifier alike), and is
+the CLI (`python -m jepa_agent.hub`, wrapped by `scripts/fetch_data.py`): `fetch <name>` into `$DATASET_DIR/<name>` with
+verification, `push <dir> --name <name> --license <spdx>` with the checksum
+file and a card. Collections are named `jepa-agent-<name>` under the lab
+organization. The card is a minimal one until the manifest carries the
+license and provenance fields this note asks for.
 
 Two things deliberately not adopted as the canonical format:
 
@@ -421,8 +440,8 @@ deleting the code it replaces:
 4. Converters bring point_maze and tworoom (tensor layouts, a manifest and a
    rename) and pusht (video store, statistics into the manifest) to schema 3;
    their loaders and the legacy adapters go.
-5. Converters from today's per-episode `.pth` files to the single
-   safetensors file; new collections write it directly.
+5. Converters from today's per-episode `.pth` files (including DMC v1) to the
+   single safetensors file; new collections write it directly.
 6. Publishing: card generation, `hf://` resolution, one public collection as
    the trial.
 7. LeRobot export, when someone needs it.
@@ -439,7 +458,7 @@ Roadmap Phase 2 tracks this list.
   exists.
 - The revision pin for `hf://` paths in configs: a commit hash is exact and
   unreadable, a tag is readable and movable. Proposal: tags, with the
-  resolved hash written into the run's config at load.
+  resolved commit recorded in every checkpoint's dataset provenance.
 - Whether the goal sampler's stats-only path (pusht's module constants)
   should read statistics from the manifest for every collection, making the
   `stats stub` generic.

@@ -16,6 +16,8 @@ JEPA world models, planners, and environments for embodied agents.
 
 ## Quickstart
 
+On a laptop or workstation:
+
 ```bash
 git clone git@github.com:agentic-learning-ai-lab/jepa-agent.git
 cd jepa-agent
@@ -34,24 +36,25 @@ Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatica
 | `src/jepa_agent/configs/` | Packaged hydra configs (`pkg://jepa_agent.configs`) — entry points never require running from the repo root |
 | `projects/` | One directory per paper: thin entry points + configs composing on the library ([conventions](projects/README.md)) |
 | `tests/` | Tiered tests: unit (default), `env`, `slow`, `gpu` markers |
+| `bin/` | `ja`, the one entry point: `ja submit`, `ja data`, `ja doctor` |
 | `scripts/` | Committed operational scripts and cluster launchers |
 | `docs/` | Roadmap and design notes |
 
 ## Running on a cluster
 
-Everything above runs anywhere uv does. GPU jobs on SLURM run the same `.venv`
-inside a generic CUDA container:
+Clone under `/scratch/$USER`, then:
 
 ```bash
-cp scripts/torch/env.example.sh env.sh    # once; git-ignored — fill in your paths here
-cp scripts/torch/job.example.sbatch my_run.sbatch && $EDITOR my_run.sbatch
-sbatch my_run.sbatch
+cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once
+$EDITOR env.sh     # account, GPU and CPU partitions, image and dataset directories
+source env.sh
+bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 ```
 
-**`env.sh` is the only file you put machine-specific paths in** — container
-image (pre-filled with the cluster's shared copy), dataset root, and jemalloc;
-everything else is repo-relative or `$DATASET_DIR`-based.
-Details: [docs/cluster.md](docs/cluster.md).
+`submit` pulls the image and builds the `.venv` in a short CPU job when they are
+missing or stale. `bin/ja` works without PATH changes and finds the checkout
+itself; symlink it into `~/.local/bin` to type just `ja`. Setup, sweeps and
+troubleshooting: [docs/cluster.md](docs/cluster.md).
 
 ## Lifecycle
 

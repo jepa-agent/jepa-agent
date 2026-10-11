@@ -26,19 +26,24 @@ through it. The decoder's optimizer steps from that epoch on; every other
 optimizer steps every iteration.
 """
 
+import json
 import logging
+import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import hydra
 import torch
 from accelerate import Accelerator
-from accelerate.utils import DistributedDataParallelKwargs
+from accelerate.utils import DistributedDataParallelKwargs, broadcast_object_list
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from tqdm import tqdm
 
+import jepa_agent
 from jepa_agent.helpers import seed_everything
+from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
 from jepa_agent.models.base import Modality
 from jepa_agent.models.build import build_jepa_wm
@@ -48,12 +53,42 @@ from jepa_agent.models.checkpoint import (
     load_component_state,
     save_checkpoint,
 )
+from jepa_agent.models.export import export_weights
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
 
 log = logging.getLogger(__name__)
 
+EXPORT_DIR = "export"
 DECODER = "decoder"
+
+
+def _git(cwd: Path, *args: str) -> str | None:
+    """``git``'s stdout from ``cwd``, or None when git is absent, fails, or hangs."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(cwd), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
+
+
+def _git_commit() -> str | None:
+    """The commit of the checkout ``jepa_agent`` runs from, when it is one (a
+    wheel install or a ``git archive`` snapshot is not)."""
+    root = Path(jepa_agent.__file__).resolve().parents[2]
+    # git would walk up from a wheel in <repo>/.venv and name the enclosing
+    # repo; the checkout root two levels above the package must be that repo's
+    # toplevel, or the code running is not the checkout's
+    toplevel = _git(root, "rev-parse", "--show-toplevel")
+    if toplevel is None or Path(toplevel).resolve() != root:
+        return None
+    return _git(root, "rev-parse", "HEAD")
 
 
 def _trainable(module: nn.Module) -> list[nn.Parameter]:
@@ -135,16 +170,35 @@ class Trainer:
 
         seed_everything(training.seed)
         log.info("Loading dataset ...")
+        # resolve the dataset root once, up front: the loaders read this snapshot
+        # (an hf:// root becomes the local directory snapshot_download returned)
+        # and the run's provenance names the commit of that snapshot
+        data_path = cfg.dataset.get("data_path")
+        resolved = None
+        if data_path is not None:
+            # the main rank pins an hf:// tag to the commit it resolves and every
+            # rank reads that commit, from its own cache if nodes do not share one
+            shared: list[str | None] = [None]
+            if self.accelerator.is_main_process:
+                shared[0] = pin_data_path(data_path)
+            if self.accelerator.num_processes > 1:
+                broadcast_object_list(shared)
+            assert shared[0] is not None
+            resolved = resolve_data_path(shared[0])
         self.datasets, traj_dsets = hydra.utils.call(
             cfg.dataset,
             num_hist=cfg.model.predictor.num_hist,
             num_pred=cfg.model.predictor.num_pred,
             frameskip=cfg.frameskip,
+            **({"data_path": str(resolved)} if resolved is not None else {}),
         )
         self.train_traj_dset = traj_dsets["train"]
         self.val_traj_dset = traj_dsets["valid"]
         self.action_dim = self.datasets["train"].action_dim
         self.proprio_dim = self.datasets["train"].proprio_dim
+        # what the run is: recorded in every checkpoint and carried into exports
+        self.git_commit = _git_commit()
+        self.dataset_prov = dataset_provenance(data_path, resolved=resolved)
 
         num_workers = int(training.get("num_workers", 0))
         dataloaders = {
@@ -179,6 +233,9 @@ class Trainer:
             self.epoch = int(ckpt.meta.get("epoch", 0))
             wandb_run_id = ckpt.meta.get("wandb_run_id")
             log.info("Resuming from epoch %s: %s", self.epoch, LATEST_CKPT)
+        # whether the weights have moved since the last save_ckpt (identically
+        # on every rank); the end-of-run export checkpoints first when set
+        self._unsaved = False
 
         optimizers = build_optimizers(model, training)
         for name, state in (optim_states or {}).items():
@@ -207,6 +264,12 @@ class Trainer:
             self.wandb_run = NullRun()
         self.metrics = MetricAccumulator()
 
+    def _log_metrics(self, values: Mapping[str, Any]) -> None:
+        """Persist metrics locally as well as sending them to the configured logger."""
+        with Path("metrics.train.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(dict(values)) + "\n")
+        self.wandb_run.log(dict(values))
+
     # -- gating -----------------------------------------------------------
 
     @property
@@ -230,13 +293,20 @@ class Trainer:
 
     def save_ckpt(self) -> Path | None:
         self.accelerator.wait_for_everyone()
+        self._unsaved = False  # cleared here on every rank, so they stay agreed
         if not self.accelerator.is_main_process:
             return None
-        meta = {
+        meta: dict[str, Any] = {
             "epoch": self.epoch,
             "frameskip": int(self.cfg.frameskip),
             "wandb_run_id": getattr(self.wandb_run, "id", None),
         }
+        if env_name := self.cfg.get("env", {}).get("name"):
+            meta["env"] = str(env_name)  # the environment the run trained on
+        if self.git_commit:
+            meta["git_commit"] = self.git_commit
+        if self.dataset_prov:
+            meta["dataset"] = self.dataset_prov
         optimizers = {name: getattr(opt, "optimizer", opt) for name, opt in self.optimizers.items()}
         path = Path(f"checkpoints/model_{self.epoch}.pt")
         for target in (path, Path(LATEST_CKPT)):
@@ -281,10 +351,31 @@ class Trainer:
                 epoch_log.get("val_loss", float("nan")),
             )
             if self.accelerator.is_main_process:
-                self.wandb_run.log(epoch_log)
+                self._log_metrics(epoch_log)
 
             if epoch % self.save_every_x_epoch == 0:
                 self.save_ckpt()
+
+        self._export_weights()
+
+    def _export_weights(self) -> None:
+        """``training.export_weights``: the final checkpoint as safetensors +
+        ``config.json`` in ``export/``. Only at the end of a successful run — an
+        exception above skips this — and it reads the checkpoint file, so the
+        export is identical to the standalone one. The final state is
+        checkpointed first when the save cadence did not reach it: an epoch the
+        cadence skipped, or steps past an intra-epoch checkpoint."""
+        if not self.cfg.training.get("export_weights", False):
+            return
+        if self._unsaved:
+            self.save_ckpt()  # every rank takes part in its barrier
+        self.accelerator.wait_for_everyone()
+        if not self.accelerator.is_main_process:
+            return
+        if not Path(LATEST_CKPT).exists():
+            log.warning("export_weights: no %s to export; skipped", LATEST_CKPT)
+            return
+        export_weights(LATEST_CKPT, EXPORT_DIR)
 
     def _gathered_means(self, tensors: dict[str, torch.Tensor]) -> dict[str, float]:
         gathered = self.accelerator.gather_for_metrics(tensors)
@@ -300,6 +391,7 @@ class Trainer:
         self.accelerator.backward(loss)
         for name in self._active_optimizers(decoder_active):
             self.optimizers[name].step()
+        self._unsaved = True  # the weights moved; model_latest.pt is no longer them
 
     def train_epoch(self) -> None:
         steps_per_epoch = len(self.dataloaders["train"])
@@ -322,7 +414,7 @@ class Trainer:
                 val_probe = self._val_probe()
                 if self.accelerator.is_main_process:
                     global_step = (self.epoch - 1) * steps_per_epoch + i
-                    self.wandb_run.log(
+                    self._log_metrics(
                         {
                             **self.metrics.means(),
                             **val_probe,

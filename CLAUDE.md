@@ -14,11 +14,14 @@ uv run pytest                                    # tests (slow/gpu excluded by d
 uv run ruff check --fix . && uv run ruff format .
 uv run mypy
 uv run pre-commit run --all-files
+bin/ja submit|data|doctor                        # cluster and Hub entry point (docs/cluster.md)
 ```
 
-SLURM jobs: `source env.sh` first, submit via `scripts/torch/container_run.sbatch`;
-sweeps use `container_run_array.sbatch` with a manifest, never `sbatch` loops
-(`docs/cluster.md`).
+Slurm jobs: `source env.sh`, then `bin/ja submit [sbatch options] -- python ...`;
+sweeps with `--sweep`, never `sbatch` loops. Arrays run unthrottled by default;
+pass `--max-parallel N` only when the array would crowd a shared quota. Never
+build the venv or pull the image by hand on the cluster; `submit` does both
+([docs/cluster.md](docs/cluster.md)).
 
 ## Layout
 
@@ -39,4 +42,10 @@ sweeps use `container_run_array.sbatch` with a manifest, never `sbatch` loops
 - Dependency changes: add to the owning extra / dev group in `pyproject.toml`,
   then regenerate with `uv lock` (the `lock` CI check enforces this).
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+- PR messages follow CONTRIBUTING.md "The PR message": draft the body in a
+  file, run `scripts/check_pr_message.py` on it, describe the final diff (no
+  review history), and edit it when the diff changes.
 - W&B settings are config-driven (`wandb.*` keys); never hardcode project names.
+- On the cluster, nothing goes under `$HOME`: put checkouts, venvs and job output on
+  `/scratch/$USER`; `env.sh` points every cache and the container's home there
+  (`docs/cluster.md`, "Nothing on $HOME").

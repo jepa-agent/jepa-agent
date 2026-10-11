@@ -44,6 +44,14 @@ class VectorAgentEnv(ABC):
         """(B, *, S) states and one task per member -> ``{"success": (B, *),
         <metric>: (B, *)}``; ``*`` is any leading shape (none, or T for a block)."""
 
+    def measure(
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+    ) -> dict[str, np.ndarray]:
+        """(B, *, S) states and one task per member -> ``{<measure>: (B, *)}`` in
+        the members' own units (:meth:`AgentEnv.measure`); raises when the
+        members have none."""
+        raise NotImplementedError(f"{type(self).__name__} has no measures")
+
     @abstractmethod
     def sample_random_start_state(
         self, seeds: Sequence[int], params: Sequence[Mapping[str, Any]] | None = None
@@ -126,6 +134,13 @@ class SyncVectorAgentEnv(VectorAgentEnv):
                 evaluate_states(env.evaluate, s, t)
                 for env, s, t in zip(self.envs, states, tasks, strict=True)
             ]
+        )
+
+    def measure(
+        self, states: np.ndarray, tasks: Sequence[Any] | np.ndarray
+    ) -> dict[str, np.ndarray]:
+        return stack_tree(
+            [env.measure(s, t) for env, s, t in zip(self.envs, states, tasks, strict=True)]
         )
 
     def sample_random_start_state(

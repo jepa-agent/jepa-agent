@@ -1,0 +1,29 @@
+# DM Control Reacher arm for the temporal-straightening reproduction.
+# This is the headline DINOv2 patch-token baseline: the same 20-epoch,
+# frameskip-5 protocol used for TwoRoom, PointMaze and PushT. Proprio remains
+# enabled because it is part of that protocol and is important for Reacher.
+defaults:
+  - base/train
+  - override /env: dmc_reacher_hard
+  - override /dataset: dmc_reacher_hard
+  - override /model/encoder: dino_channel
+  - _self_
+
+# Match the reproduced DINO-channel baseline protocol. The straightened companion
+# intentionally keeps the base 1e-5 encoder/projector learning rate.
+training:
+  encoder_lr: 1e-6
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train/${env.name}_dino_channel/${now:%Y-%m-%d_%H-%M-%S}
+  sweep:
+    dir: outputs/train/${env.name}_dino_channel
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening
