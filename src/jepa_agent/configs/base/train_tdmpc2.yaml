@@ -8,7 +8,7 @@ defaults:
   - /config
   - /env: pusht
   - /dataset: pusht
-  - /tdmpc2/encoder@model.encoder: conv
+  - /tdmpc2/encoder@model.encoder: conv512
   - /tdmpc2/predictor@model.predictor: mlp
   - _self_
 
@@ -26,7 +26,8 @@ model:
   q_dropout: 0.01
   log_std_min: -10.0
   log_std_max: 2.0
-  action_bound: 3.0 # policy/planner bound, in normalized fs-action units
+  action_bound: 1.0 # policy/planner bound, in model action units: the original's [-1, 1]
+  action_scale: 3.0 # model units = normalized fs actions / action_scale (the repo's normalized actions span about [-3, 3])
   tau: 0.01 # EMA rate of the target Q ensemble
 
 training:
@@ -41,7 +42,8 @@ training:
   lr: 3e-4
   enc_lr_scale: 0.3 # encoder lr = lr * enc_lr_scale, as in the original
   rho: 0.5 # temporal loss weighting
-  discount: 0.99
+  discount: auto # the original's episode-length heuristic over episode_env_steps / frameskip decisions, or a number
+  episode_env_steps: 100 # the evaluation budget (20 replans x 5 env steps); only read by discount: auto
   consistency_coef: 20.0
   reward_coef: 0.1
   value_coef: 0.1

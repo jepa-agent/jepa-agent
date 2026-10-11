@@ -12,8 +12,11 @@ Adaptations for this repo:
 
 - Reward, Q, and the policy condition on a goal latent ``z_g`` — the training
   protocol is goal-conditioned (:mod:`jepa_agent.training.train_tdmpc2`).
-- One latent step = one frameskip action (normalized fs actions; the policy
-  and planner bound actions to ``action_bound`` in normalized units).
+- One latent step = one frameskip action. The model works in its own action
+  units, normalized fs actions divided by ``action_scale``; the policy and planner
+  bound them to ``action_bound``. The training config uses ``action_bound=1``,
+  ``action_scale=3`` (the original's [-1, 1] range); the constructor defaults
+  (3, 1: no rescaling) keep checkpoints that predate ``action_scale`` loading as trained.
 - The model is a :class:`~jepa_agent.models.base.WorldModel` (``encode`` +
   ``encoder.split``, ``rollout``, ``heads`` / ``decode``, ``num_hist``), so
   evaluators and representation probes treat it like any world model. The
@@ -52,9 +55,10 @@ class TDMPC2(WorldModel):
     a repo :class:`~jepa_agent.models.base.Encoder` over pixels only emitting one
     SimNorm token per frame, ``(B, T, 1, latent_dim)``; the
     dynamics and value heads consume it flattened. The predictor is a one-step
-    :class:`~jepa_agent.models.predictors.MLPPredictor` over that token (raw
-    actions through the identity tokenizer), in the model's normalized latent
-    space; :meth:`next` is its flat per-step form for the trainer and MPPI.
+    :class:`~jepa_agent.models.predictors.MLPPredictor` over that token and one
+    action token (the fs action divided by ``action_scale`` by the identity
+    tokenizer), in the model's normalized latent space; :meth:`next` is its flat
+    per-step form for the trainer and MPPI, taking actions already in model units.
     ``heads``
     are named readouts over the one-token latent view ``encoder.split(z)``; the
     only one shipped is the ``decoder`` probe, a
@@ -80,6 +84,7 @@ class TDMPC2(WorldModel):
         log_std_min: float = -10.0,
         log_std_max: float = 2.0,
         action_bound: float = 3.0,
+        action_scale: float = 1.0,
         tau: float = 0.01,
     ) -> None:
         # named heads: the decoder probe is the only one, absent unless fitted afterwards
@@ -90,12 +95,19 @@ class TDMPC2(WorldModel):
         self.vmin, self.vmax = vmin, vmax
         self.log_std_min, self.log_std_max = log_std_min, log_std_max
         self.action_bound = action_bound
+        #: model units = normalized fs actions / action_scale. The trainer and MPPI
+        #: convert at their boundaries; ``predict`` / ``rollout`` take raw fs actions
+        #: and convert through ``action_encoder``. With ``action_bound=1`` and
+        #: ``action_scale=3`` the model works in the original's [-1, 1] range.
+        self.action_scale = action_scale
         self.tau = tau
 
         self.encoder = encoder
-        # actions enter the predictor raw, so the action tokenizer is the identity
+        # actions enter the predictor as one token, scaled into model units
         self.predictor = predictor
-        self.action_encoder = IdentityEmbedding(action_dim, modality=Modality.ACTION)
+        self.action_encoder = IdentityEmbedding(
+            action_dim, modality=Modality.ACTION, scale=action_scale
+        )
         # goal-conditioned heads: inputs carry the goal latent z_g
         self.reward_head = mlp(2 * latent_dim + action_dim, mlp_dim, num_bins)
         self.qs = nn.ModuleList(
@@ -114,17 +126,29 @@ class TDMPC2(WorldModel):
             last = head[-1]
             assert isinstance(last, nn.Linear)
             nn.init.zeros_(last.weight)
-        self.target_qs = copy.deepcopy(self.qs).requires_grad_(False)
+        # eval mode from construction: the copy would inherit the online heads' train
+        # mode, and a TD target computed before the first train()/eval() call would see
+        # Q dropout; train() below keeps the invariant afterwards
+        self.target_qs = copy.deepcopy(self.qs).requires_grad_(False).eval()
 
         #: world-model consumer surface: single-frame conditioning
         self.num_hist, self.num_pred = predictor.num_hist, predictor.num_pred
+
+    def train(self, mode: bool = True) -> "TDMPC2":
+        """As the original's ``WorldModel.train``: the target Q ensemble stays in eval
+        mode, so TD targets never see Q dropout."""
+        super().train(mode)
+        self.target_qs.eval()
+        return self
 
     # -- dynamics and heads ----------------------------------------------------
 
     def next(self, z: torch.Tensor, action: torch.Tensor) -> torch.Tensor:
         """One flat latent step for the trainer and MPPI: (B, L), (B, action_dim)
-        -> (B, L) — :meth:`predict` on one token of one frame."""
-        return self.predict(z[:, None, None], action[:, None])[:, 0, 0]
+        -> (B, L). ``action`` is in model units (already divided by
+        ``action_scale``), so it goes to the predictor as the action token directly;
+        :meth:`predict` / :meth:`rollout` take raw fs actions instead."""
+        return self.predictor(z[:, None, None], action[:, None, None])[:, 0, 0]
 
     def reward_logits(
         self, z: torch.Tensor, action: torch.Tensor, z_goal: torch.Tensor
@@ -208,7 +232,8 @@ def build_tdmpc2(config: DictConfig | dict[str, Any], action_dim: int, proprio_d
     derived quantities injected — the encoder receives ``latent_dim`` and
     ``simnorm_dim`` (its trunk recipe carries ``image_size``); the predictor
     receives ``num_tokens``, ``dim`` and ``action_emb_dim`` like every
-    predictor (raw actions: the identity tokenizer keeps the width); ``heads`` nodes
+    predictor (the identity tokenizer keeps the action width, it only rescales
+    by ``action_scale``); ``heads`` nodes
     (``model/head`` recipes by name) go through the shared head factory, which
     sizes a decoder from the encoder's ``emb_dim`` (= ``latent_dim``) — so
     component configs carry only their own hyperparameters. Every remaining key

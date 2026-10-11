@@ -337,3 +337,85 @@ def test_simnorm_heads_end_in_layernorm():
     dyn = MLPPredictor(num_tokens=1, dim=LATENT, action_emb_dim=ACT, mlp_dim=24, out_act=SimNorm(8))
     assert isinstance(dyn.net[-1], NormedLinear)
     assert isinstance(dyn.net[-1].act, SimNorm)
+
+
+def test_target_qs_stay_in_eval_mode_under_train():
+    """The original keeps the target Q ensemble in eval mode (its ``WorldModel.train``
+    override), so TD targets never see Q dropout. Output layers are randomized here
+    because the zero init makes every logit zero regardless of dropout."""
+    torch.manual_seed(0)
+    model = make_model(q_dropout=0.5)
+    # from construction, not only after the first train()/eval() call
+    assert not model.target_qs.training
+    assert model.qs.training
+    for q in model.target_qs:
+        torch.nn.init.normal_(q[-1].weight, 0, 0.1)
+    model.eval().train()
+    assert model.qs.training and not model.target_qs.training
+    z = model.encode(make_obs(b=4, t=1)).flatten(2)[:, 0]
+    a = torch.randn(4, ACT)
+    first = model.q_logits(z, a, z, target=True)
+    second = model.q_logits(z, a, z, target=True)
+    assert torch.equal(first, second)
+
+
+def test_pi_log_prob_is_the_density_of_the_bounded_action():
+    """``log_prob`` is the density of the bounded action: the tanh correction must
+    include the ``action_bound`` scale. Checked against torch.distributions."""
+    from torch.distributions import (
+        AffineTransform,
+        Independent,
+        Normal,
+        TanhTransform,
+        TransformedDistribution,
+    )
+
+    torch.manual_seed(0)
+    model = make_model(action_bound=3.0).eval()
+    z = model.encode(make_obs(b=4, t=1)).flatten(2)[:, 0]
+    mu, log_std_raw = model.policy(torch.cat([z, z], dim=-1)).chunk(2, dim=-1)
+    log_std = model.log_std_min + 0.5 * (model.log_std_max - model.log_std_min) * (
+        torch.tanh(log_std_raw) + 1
+    )
+    action, info = model.pi(z, z)
+    dist = TransformedDistribution(
+        Independent(Normal(mu, log_std.exp()), 1),
+        [TanhTransform(), AffineTransform(0.0, model.action_bound)],
+    )
+    assert torch.allclose(info["log_prob"], dist.log_prob(action), rtol=1e-3, atol=1e-3)
+
+
+def test_action_scale_maps_raw_actions_into_model_units():
+    """``predict``/``rollout`` take raw fs actions and divide by ``action_scale``;
+    ``next`` takes model units, so ``next(z, a / scale)`` equals ``predict`` on ``a``."""
+    torch.manual_seed(0)
+    model = make_model(action_bound=1.0, action_scale=3.0).eval()
+    z = model.encode(make_obs(b=2, t=1)).flatten(2)[:, 0]
+    a = torch.randn(2, ACT) * 3
+    via_predict = model.predict(z[:, None, None], a[:, None])[:, 0, 0]
+    assert torch.allclose(model.next(z, a / 3.0), via_predict, atol=1e-6)
+    assert not torch.allclose(model.next(z, a), via_predict, atol=1e-3)
+    assert model.action_encoder.scale == 3.0
+
+
+def test_conv512_trunk_flattens_224px_to_512_features():
+    from jepa_agent.models.tdmpc2 import Conv512Trunk
+
+    trunk = Conv512Trunk(image_size=224)
+    assert trunk.emb_dim == 512
+    out = trunk(torch.rand(2, 3, 3, 224, 224) * 2 - 1)
+    assert out.shape == (2, 3, 1, 512)
+
+
+def test_direct_encoder_applies_simnorm_without_projection():
+    from jepa_agent.models.tdmpc2 import Conv512Trunk, ConvTrunk, TDMPC2Encoder
+
+    enc = TDMPC2Encoder(512, Conv512Trunk(image_size=224), direct=True)
+    normalized = (torch.nn.Linear, torch.nn.LayerNorm)
+    assert not any(isinstance(m, normalized) for m in enc.project.modules())
+    z = enc({"visual": torch.rand(2, 2, 3, 224, 224) * 2 - 1})
+    assert z.shape == (2, 2, 1, 512)
+    groups = z.reshape(2, 2, 1, -1, 8)
+    assert torch.allclose(groups.sum(-1), torch.ones_like(groups.sum(-1)), atol=1e-5)
+    with pytest.raises(ValueError, match="direct=True needs a trunk with 512 features"):
+        TDMPC2Encoder(512, ConvTrunk(image_size=224), direct=True)

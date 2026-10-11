@@ -9,4 +9,4 @@ iterations: 6
 temperature: 0.5 # elite-weight sharpness MULTIPLIER (original semantics)
 min_std: 0.05
 max_std: 2.0
-discount: 0.99
+discount: null # null: the discount the checkpoint was trained with (meta), else 0.99

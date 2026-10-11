@@ -26,12 +26,19 @@ Every public name is re-exported here, so ``jepa_agent.models.tdmpc2.<name>``
 imports and hydra ``_target_`` paths stay stable across the package split.
 """
 
-from jepa_agent.models.tdmpc2.encoders import ConvTrunk, RandomShiftsAug, SimNorm, TDMPC2Encoder
+from jepa_agent.models.tdmpc2.encoders import (
+    Conv512Trunk,
+    ConvTrunk,
+    RandomShiftsAug,
+    SimNorm,
+    TDMPC2Encoder,
+)
 from jepa_agent.models.tdmpc2.math import expected_value, soft_ce, symexp, symlog, two_hot
 from jepa_agent.models.tdmpc2.model import TDMPC2, build_tdmpc2
 
 __all__ = [
     "TDMPC2",
+    "Conv512Trunk",
     "ConvTrunk",
     "RandomShiftsAug",
     "SimNorm",

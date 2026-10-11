@@ -39,6 +39,16 @@ def build_vector_env(cfg: DictConfig, use_sync: bool) -> VectorAgentEnv:
     return SyncVectorAgentEnv(env_fns) if use_sync else AsyncVectorAgentEnv(env_fns)
 
 
+def fill_planner_discount(planner_cfg: DictConfig, meta: dict) -> None:
+    """A planner config with ``discount: null`` (MPPI) plans with the discount the
+    checkpoint's value heads were trained under (``meta["discount"]``, recorded by the
+    TD-MPC2 trainer), else 0.99; a number in the config overrides. Planners without a
+    discount are left alone."""
+    if "discount" in planner_cfg and planner_cfg.discount is None:
+        planner_cfg.discount = float(meta.get("discount", 0.99))
+        log.info("Planner discount from the checkpoint: %s", planner_cfg.discount)
+
+
 def run_planning(cfg: DictConfig) -> dict:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, ckpt = load_model(cfg.ckpt_path, device=device)
@@ -46,6 +56,7 @@ def run_planning(cfg: DictConfig) -> dict:
     if not frameskip:
         raise ValueError("frameskip not in checkpoint meta; pass frameskip=<int> explicitly")
     log.info("Loaded %s (epoch %s), frameskip=%s", cfg.ckpt_path, ckpt.meta.get("epoch"), frameskip)
+    fill_planner_discount(cfg.planner, ckpt.meta)
 
     seed_everything(cfg.seed)
     if cfg.task_source == "segments":

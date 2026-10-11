@@ -225,3 +225,84 @@ def test_policy_update_restores_q_requires_grad(tmp_path, monkeypatch):
     batch = next(iter(trainer.dataloaders["train"]))
     trainer.update(batch)
     assert all(p.requires_grad for p in trainer.model.qs.parameters())
+
+
+class _IndexDataset:
+    """states[t] == t == every pixel of frame t, so a window reveals which frames it read."""
+
+    def __init__(self, n_traj: int = 2, traj_len: int = 12):
+        self.n_traj, self.traj_len = n_traj, traj_len
+        self.action_dim, self.proprio_dim = 2, 1
+
+    def __len__(self):
+        return self.n_traj
+
+    def get_seq_length(self, i):
+        return self.traj_len
+
+    def __getitem__(self, i):
+        t = torch.arange(self.traj_len, dtype=torch.float32)
+        obs = {"visual": t.view(-1, 1, 1, 1).expand(-1, 3, 4, 4).clone(), "proprio": t[:, None]}
+        return obs, torch.zeros(self.traj_len, 2), t[:, None], {}
+
+
+def test_hindsight_reward_t_pairs_action_t_with_the_state_after_it():
+    """reward[t] is the env's verdict on the state *after* action t (frame t+1 of the
+    window) against the sampled goal frame, and the goal frame is the sampled index."""
+    np.random.seed(0)  # noqa: NPY002 -- slicer draws from the global RNG
+    frameskip, horizon = 2, 3
+    dset = HindsightSlicerDataset(
+        _IndexDataset(),
+        horizon=horizon,
+        frameskip=frameskip,
+        reward_fn=lambda states, goal: (states[:, 0] == goal[0]).float(),
+        goal_future_env_steps=4,
+    )
+    assert len(dset) > 0
+    for k in range(len(dset)):
+        _i, start, goal = dset.slices[k]
+        obs, act, goal_obs, reward = dset[k]
+        frames = [start + t * frameskip for t in range(horizon + 1)]
+        assert obs["proprio"][:, 0].tolist() == frames
+        assert goal_obs["proprio"][0, 0].item() == goal
+        expected = torch.tensor([float(frames[t + 1] == goal) for t in range(horizon)])
+        assert torch.equal(reward, expected)
+        assert act.shape == (horizon, 2 * frameskip)
+
+
+def test_discount_heuristic_matches_the_original():
+    from jepa_agent.training.train_tdmpc2 import discount_heuristic, resolve_discount
+
+    assert discount_heuristic(20) == 0.95  # 100 env steps at frameskip 5
+    assert discount_heuristic(100) == 0.95  # 100 env steps at frameskip 1
+    assert abs(discount_heuristic(500) - 0.99) < 1e-9
+    assert discount_heuristic(100000) == 0.995
+    assert resolve_discount("auto", 100, 1) == 0.95
+    assert resolve_discount(0.9, 100, 1) == 0.9
+    with pytest.raises(ValueError, match="auto"):
+        resolve_discount("later", 100, 1)
+
+
+def test_trainer_feeds_the_model_scaled_actions(tmp_path, monkeypatch):
+    """With action_scale the losses see fs actions / scale; the checkpoint records the discount."""
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg()
+    cfg.model.action_bound, cfg.model.action_scale = 1.0, 2.0
+    cfg.training.discount = "auto"
+    trainer = TDMPC2Trainer(cfg)
+    assert trainer.discount == 0.95
+    seen = {}
+    original = trainer._losses
+
+    def spy(obs, act, goal_obs, reward):
+        seen["act"] = act.detach().clone()
+        return original(obs, act, goal_obs, reward)
+
+    monkeypatch.setattr(trainer, "_losses", spy)
+    obs, act, goal_obs, reward = next(iter(trainer.dataloaders["train"]))
+    trainer.update((obs, act, goal_obs, reward))
+    assert torch.allclose(seen["act"], act[:, :HORIZON].to(seen["act"].device) / 2.0)
+    path = trainer.save_ckpt()
+    from jepa_agent.models.checkpoint import load_checkpoint
+
+    assert load_checkpoint(path).meta["discount"] == 0.95

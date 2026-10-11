@@ -105,27 +105,86 @@ class ConvTrunk(Encoder):
         return features.view(b, t, 1, -1)
 
 
+class Conv512Trunk(Encoder):
+    """The original's pixel-path shape at 224 px: stride-2 convs sized so a frame
+    flattens to exactly the latent width (4 x 4 x 32 = 512 with the default kernels),
+    so SimNorm applies to the conv features directly, with no projection and no
+    LayerNorm in between, as the original does at 64 px (where its four convs flatten
+    to 512). Random-shift augmentation and the [-0.5, 0.5] pixel range as in
+    :class:`ConvTrunk`; ReLU between convs, none after the last."""
+
+    def __init__(
+        self,
+        image_size: int,
+        num_channels: int = 32,
+        shift_pad: int = 3,
+        kernels: tuple[int, ...] = (7, 5, 3, 3, 5),
+    ) -> None:
+        super().__init__()
+        self.aug = RandomShiftsAug(shift_pad)
+        layers: list[nn.Module] = []
+        in_channels = 3
+        for i, kernel in enumerate(kernels):
+            if i:
+                layers.append(nn.ReLU(inplace=True))
+            layers.append(nn.Conv2d(in_channels, num_channels, kernel, stride=2))
+            in_channels = num_channels
+        layers.append(nn.Flatten())
+        self.conv = nn.Sequential(*layers)
+        try:
+            with torch.no_grad():
+                self.emb_dim = int(self.conv(torch.zeros(1, 3, image_size, image_size)).shape[-1])
+        except RuntimeError as err:
+            raise ValueError(
+                f"the 512-feature trunk's kernels {kernels} do not fit image_size={image_size}"
+            ) from err
+        self.num_tokens = 1
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """frames ``(b, t, 3, H, W)`` in [-1, 1] -> ``(b, t, 1, emb_dim)``; the convs
+        see [-0.5, 0.5] like :class:`ConvTrunk`."""
+        b, t = x.shape[:2]
+        features = self.conv(self.aug(x.flatten(0, 1)) * 0.5)
+        return features.view(b, t, 1, -1)
+
+
 class TDMPC2Encoder(Encoder):
     """A visual trunk's tokens, flattened and projected to one SimNorm token per
     frame: the flat latent TD-MPC2's dynamics and value heads consume.
 
     ``trunk`` is any visual :class:`~jepa_agent.models.base.Encoder`; the
-    projection is sized from its declared ``num_tokens * emb_dim``. Only the
+    projection is sized from its declared ``num_tokens * emb_dim``. ``direct=True``
+    applies SimNorm to the trunk features themselves, with no projection and no
+    LayerNorm (the original's pixel path; the trunk must already yield
+    ``latent_dim`` features, e.g. :class:`Conv512Trunk` at 224 px). Only the
     projection is initialized here — the trunk owns its weights (a pretrained
     backbone keeps them). Pixels only: the obs dict's other streams are ignored.
     """
 
     def __init__(
-        self, latent_dim: int, trunk: Encoder, enc_dim: int = 256, simnorm_dim: int = 8
+        self,
+        latent_dim: int,
+        trunk: Encoder,
+        enc_dim: int = 256,
+        simnorm_dim: int = 8,
+        direct: bool = False,
     ) -> None:
         super().__init__()
         if latent_dim % simnorm_dim:
             raise ValueError(f"latent_dim={latent_dim} not divisible by simnorm_dim={simnorm_dim}")
         self.trunk = trunk
-        self.project = nn.Sequential(
-            NormedLinear(int(trunk.num_tokens) * int(trunk.emb_dim), enc_dim),
-            NormedLinear(enc_dim, latent_dim, act=SimNorm(simnorm_dim)),
-        )
+        width = int(trunk.num_tokens) * int(trunk.emb_dim)
+        if direct:
+            if width != latent_dim:
+                raise ValueError(
+                    f"direct=True needs a trunk with {latent_dim} features, got {width}"
+                )
+            self.project = nn.Sequential(SimNorm(simnorm_dim))
+        else:
+            self.project = nn.Sequential(
+                NormedLinear(width, enc_dim),
+                NormedLinear(enc_dim, latent_dim, act=SimNorm(simnorm_dim)),
+            )
         self.project.apply(weight_init)
         self.emb_dim = latent_dim
         self.num_tokens = 1
