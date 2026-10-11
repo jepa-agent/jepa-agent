@@ -1,0 +1,141 @@
+site_name: jepa-agent
+site_url: https://jepa-agent.org/docs/
+site_description: JEPA world models, planners, and environments for embodied agents.
+
+repo_url: https://github.com/agentic-learning-ai-lab/jepa-agent
+repo_name: jepa-agent
+edit_uri: edit/main/docs/
+
+copyright: jepa-agent
+
+hooks:
+  - scripts/docs/hooks.py
+
+theme:
+  name: material
+  custom_dir: overrides
+  font: false
+  logo: assets/icon-light.svg
+  favicon: assets/favicon.svg
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.instant
+    - navigation.tracking
+    - toc.integrate
+    - search.suggest
+    - search.highlight
+    - content.action.edit
+    - content.action.view
+    - content.code.copy
+  icon:
+    search: bi/search
+  # Same three-state theme cycle as agenticlearning.ai: system, light, dark.
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: bi/circle-half
+        name: "Theme: system (switch to light)"
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: white
+      accent: blue
+      toggle:
+        icon: bi/sun
+        name: "Theme: light (switch to dark)"
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: blue
+      toggle:
+        icon: bi/moon
+        name: "Theme: dark (switch to system)"
+
+extra_css:
+  - https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap
+  - https://agenticlearning.ai/css/lab-tokens.css
+  - stylesheets/lab.css
+
+extra:
+  generator: false
+  # Staging adds noindex and a blocking robots.txt; set
+  # JEPA_AGENT_SITE_STAGING=false for the public production build.
+  staging: !ENV [JEPA_AGENT_SITE_STAGING, true]
+  social:
+    - icon: lab/github
+      link: https://github.com/agentic-learning-ai-lab/jepa-agent
+      name: GitHub
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    unrecognized_links: warn
+
+# Pages that exist but move elsewhere in a later stage.
+not_in_nav: |
+  roadmap.md
+  tbd.md
+  design/datasets.md
+  projects/README.md
+  projects/adajepa/README.md
+  projects/temporal-straightening/README.md
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+
+nav:
+  - Home: index.md
+  - Get started:
+    - Overview: overview.md
+    - Run on a cluster: cluster.md
+  - Environments:
+    - PointMaze: envs/pointmaze.md
+    - TwoRoom: envs/tworoom.md
+    - PushT: envs/pusht.md
+    - DM Control: envs/dmc.md
+    - ManiSkill: envs/maniskill.md
+    - Meta-World: envs/metaworld.md
+    - OGBench: envs/ogbench.md
+    - Rope: envs/rope.md
+  - Concepts:
+    - World model: design/world-model.md
+    - Objectives: design/objectives.md
+    - Agents: design/agents.md
+    - Environments: design/envs.md
+  - Results:
+    - AdaJEPA: projects/adajepa/reproduction.md
+    - Temporal straightening: projects/temporal-straightening/reproduction.md
+    - Planning optimization:
+      - Overview: projects/planning_optimization/README.md
+      - Active-set planning: projects/planning_optimization/active_set_planning.md
+      - Fused attention: projects/planning_optimization/fused_attention.md
+      - Encode the start once: projects/planning_optimization/encode_start_once.md
+      - Compiled predictor: projects/planning_optimization/compiled_predictor.md
+      - Reduced precision (autocast): projects/planning_optimization/reduced_precision.md
+      - Reduced precision (full cast): projects/planning_optimization/full_cast_precision.md
+      - Measurement protocol: projects/planning_optimization/measurement_protocol.md
+  - Project:
+    - Changelog: changelog.md
+    - Contributing: contributing.md
+    - Security: security.md

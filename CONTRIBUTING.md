@@ -108,6 +108,26 @@ Every ported or new component lands with tests in the appropriate tier.
 - Regenerate the lockfile after any dependency change: `uv lock`. The `lock` CI
   check fails the PR otherwise.
 
+## Docs site
+
+The site is built from `docs/` with MkDocs (`mkdocs.yml`). Pages outside `docs/`
+(the root README, CHANGELOG, CONTRIBUTING, SECURITY, and the project write-ups)
+are added at build time by `scripts/docs/hooks.py`, which also points links to
+files outside the site at GitHub. Preview locally:
+
+```bash
+uv run --only-group docs mkdocs serve
+```
+
+Cloudflare Pages builds it with:
+
+- Build command: `bash scripts/docs/build.sh`
+- Output directory: `dist`
+- Production branch: `main`
+
+Set `JEPA_AGENT_SITE_STAGING=false` only for the public production build;
+staging (the default) adds `noindex` and a `robots.txt` that blocks crawlers.
+
 ## Experiments
 
 - **Don't edit code after launching a job** (lab wiki rule) — jobs run launch-time

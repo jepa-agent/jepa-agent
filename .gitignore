@@ -30,6 +30,9 @@ build/
 .vscode/
 .idea/
 
+# Docs site build output (mkdocs build, scripts/docs/build.sh)
+/site/
+
 # NOTE: launch scripts (*.sh, *.slurm) are deliberately NOT ignored. They belong
 # in scripts/ and are committed — adajepa gitignored them and lost its launchers.
 wandb_export_*.csv

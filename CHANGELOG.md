@@ -14,6 +14,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Docs site**: MkDocs Material site (`mkdocs.yml`, `docs/`, `scripts/docs/`)
+  plus a placeholder landing page, built for Cloudflare Pages by
+  `scripts/docs/build.sh` (staging by default: crawlers blocked).
+
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
   `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;
   on a cluster it runs in a job — `bin/ja submit -- python -m
