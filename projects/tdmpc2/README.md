@@ -180,8 +180,13 @@ gives 0.52 / 0.75 / 0.70 / 0.87 / 0.93 for the same rows. A 3-frame stack on
 the last row was tried and not adopted (0.83: without a normalization before
 SimNorm the stacked input saturates it).
 
-One (maze, seed) cell, from a checkout that has the `ogbench_point_<maze>`
-env/dataset configs and `task_source=dset_final` (both on `main`):
+These evaluations counted success at any env step of an executed block
+(`success_check=every_env_step`, the only check when they ran). The default is
+now `block_end`, which judges the state each block ends in; re-evaluated on
+this code, the maze seed-0 final checkpoint of the last row scores 0.75 under
+either, as recorded.
+
+One (maze, seed) cell:
 
 ```bash
 python projects/tdmpc2/train.py env=ogbench_point_<maze> dataset=ogbench_point_<maze> \
@@ -197,8 +202,9 @@ python projects/tdmpc2/plan.py env=ogbench_point_<maze> dataset=ogbench_point_<m
 The same defaults on the config's default task, the DINO-WM `pusht_noise`
 dataset (frameskip 5, 5 epochs at batch 256, sparse reward, training seeds 0 and
 1), evaluated with `plan.py` at its PushT defaults: 50 goals taken 25 env steps
-ahead in validation trajectories, 20 replans of 5 env steps, evaluation seed 100.
-Success of each epoch checkpoint, mean over the two seeds:
+ahead in validation trajectories, 20 replans of 5 env steps, evaluation seed 100,
+success at any env step (`success_check=every_env_step`; not re-measured under
+`block_end`). Success of each epoch checkpoint, mean over the two seeds:
 
 | configuration | ep 1 | ep 2 | ep 3 | ep 4 | ep 5 |
 |---|---|---|---|---|---|
