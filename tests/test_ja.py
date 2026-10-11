@@ -183,6 +183,98 @@ def test_bench_without_a_venv(cluster):
     assert "ja submit" in result.stderr and "uv sync" in result.stderr
 
 
+# -- model -------------------------------------------------------------------------
+
+
+def test_model_dispatches_push_and_fetch_through_the_hub_cli(cluster):
+    """`model push`/`model fetch` run the Hub CLI's model group from the
+    checkout venv, like `ja data` — transfers, fine anywhere."""
+    checkout, _, _ = cluster
+    record = a_stub_venv(cluster, "model.log")
+    for args in (
+        ("push", "export", "--name", "m", "--license", "mit"),
+        ("fetch", "m@v1"),
+    ):
+        result = ja(cluster, "model", *args, ok=False)
+        assert result.returncode == 6  # exec: the module's status is ja's
+    lines = record.read_text().splitlines()
+    assert lines == [
+        str(checkout),
+        "-m",
+        "jepa_agent.hub",
+        "model",
+        "push",
+        "export",
+        "--name",
+        "m",
+        "--license",
+        "mit",
+        str(checkout),
+        "-m",
+        "jepa_agent.hub",
+        "model",
+        "fetch",
+        "m@v1",
+    ]
+
+
+def test_model_export_refuses_to_run_on_a_login_node(cluster):
+    """Export loads the checkpoint and rebuilds the model — compute, not
+    login-node work. On a login node ja refuses it and names the submit
+    command to run instead, with the arguments as they were passed."""
+    _, env, _ = cluster
+    result = ja(cluster, "model", "export", "ckpt dir/weights.pt", "out dir", ok=False)
+    assert result.returncode == 1
+    assert "compute" in result.stderr and "login-node work" in result.stderr
+    # the command names the module and the arguments as they were passed,
+    # shell-quoted — and not the subcommand word itself
+    assert (
+        "bin/ja submit -- python -m jepa_agent.models.export ckpt\\ dir/weights.pt out\\ dir"
+        in result.stderr
+    )
+    assert not Path(env["SBATCH_LOG"]).exists()  # nothing was submitted either
+    assert "training.export_weights" in result.stderr  # the trainer path, named
+
+
+def test_model_export_runs_inside_a_job_and_off_cluster(cluster):
+    """Inside a Slurm job the export CLI runs like any other subcommand, and
+    so does it off-cluster, where there is no login node to spare."""
+    checkout, env, _ = cluster
+    record = a_stub_venv(cluster, "export.log")
+    env["SLURM_JOB_ID"] = "12345"  # submitted work, not a login node
+    result = ja(cluster, "model", "export", "ckpt.pt", "out", ok=False)
+    assert result.returncode == 6  # exec: the module's status is ja's
+    without_slurm(cluster)  # no sbatch: a laptop
+    result = ja(cluster, "model", "export", "ckpt.pt", "out", ok=False)
+    assert result.returncode == 6
+    assert (
+        record.read_text().splitlines()
+        == [
+            str(checkout),
+            "-m",
+            "jepa_agent.models.export",
+            "ckpt.pt",
+            "out",
+        ]
+        * 2
+    )
+
+
+def test_model_without_a_venv(cluster):
+    checkout, _, _ = cluster
+    shutil.rmtree(checkout / ".venv")
+    result = ja(cluster, "model", "fetch", "m", ok=False)
+    assert result.returncode == 2
+    assert "ja submit" in result.stderr and "uv sync" in result.stderr
+
+
+def test_model_rejects_an_unknown_subcommand(cluster):
+    result = ja(cluster, "model", "frobnicate", ok=False)
+    assert result.returncode == 2
+    assert "usage: ja" in result.stderr
+    assert not result.stdout
+
+
 # -- doctor ------------------------------------------------------------------------
 
 
@@ -366,7 +458,7 @@ def test_doctor_off_cluster_still_checks_the_venv(cluster, breakage):
 def test_help(cluster, args):
     result = ja(cluster, *args)
     assert "usage: ja" in result.stdout
-    for subcommand in ("submit", "data", "doctor", "bench"):
+    for subcommand in ("submit", "data", "model", "doctor", "bench"):
         assert subcommand in result.stdout
     assert not result.stderr
 

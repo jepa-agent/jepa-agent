@@ -29,6 +29,8 @@ tasks:
   sha256: "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
 checkpoint:
   path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/model.pt
+  # A Hub model goes here as hf://<org>/<name>; its sha256 names the
+  # model.safetensors of the export the repo holds, pinned to its commit.
   sha256: "a19be023c99e90857edb8f0215e769c2c12071d4cd85494f853effde69a583c8"
 eval_seeds: [100, 101, 102]
 # Slurm options for the array; defaults to one GPU and four hours when omitted.

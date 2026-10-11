@@ -52,6 +52,11 @@ def _as_frame(obs: ObsDict) -> ObsDict:
     return {key: np.asarray(value)[:, None] for key, value in obs.items()}
 
 
+def _floors(mapping: Any) -> dict[str, float]:
+    """A config's ``{measure: minimum}`` mapping as plain floats; ``None`` -> empty."""
+    return {str(name): float(value) for name, value in (mapping or {}).items()}
+
+
 class PlanningSession:
     """One planning evaluation: tasks -> reset -> run_episode -> metrics.
 
@@ -134,6 +139,8 @@ class PlanningSession:
                 task_spec_path=self.cfg.get("task_spec_path"),
                 segments_path=self.cfg.get("segments_path"),
                 env_kwargs_override=self.cfg.get("env_kwargs_override") or {},
+                min_start_measures=_floors(self.cfg.get("min_start_measures")),
+                min_mean_measures=_floors(self.cfg.get("min_mean_measures")),
             ),
         )
         self.goal_H = self.task_spec.goal_H
