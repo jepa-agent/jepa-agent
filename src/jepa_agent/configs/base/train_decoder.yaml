@@ -1,0 +1,48 @@
+# @package _global_
+# Decoder probe: fit a pixel decoder head on the frozen latents of a trained
+# checkpoint of any kind (jepa_agent.training.train_decoder). The result is a
+# checkpoint of the same kind with a `heads.decoder` node (trainable: false)
+# and the `heads` component, for decode_for_viz=true evaluations and the
+# open-loop image metrics. Swap the head: model/head@decoder=<name>
+# (vqvae for a token grid, transposed_conv for a single-token latent).
+defaults:
+  - /config
+  - /env: pusht
+  - /dataset: pusht
+  - /model/head@decoder: vqvae
+  - _self_
+
+ckpt_path: ??? # the trained checkpoint (.pt) whose latents are decoded
+frameskip: null # null -> read from the checkpoint meta (recorded in the output)
+
+# The reconstruction terms (docs/design/objectives.md); weight 0 = monitored only.
+# pred_recon_mse decodes the model's own rollout of the window's last
+# training.horizon frames: training on it makes decoded imagination look better
+# and hides prediction error, so it is off by default.
+objective:
+  _target_: jepa_agent.models.objectives.Objective
+  losses:
+    recon_mse:
+      _target_: jepa_agent.models.objectives.ReconMSE
+      head: decoder
+      source: z
+      modality: visual
+      detach: true
+      weight: 1.0
+    pred_recon_mse:
+      _target_: jepa_agent.models.objectives.ReconMSE
+      head: decoder
+      source: z_pred
+      modality: visual
+      detach: true
+      weight: 0.0
+
+training:
+  seed: 0
+  batch_size: 64
+  epochs: 10 # total budget; a resumed run completes it
+  save_every_x_epoch: 1
+  num_workers: 8
+  lr: 3e-4
+  horizon: 1 # frames the model predicts per window (the window is num_hist + horizon frames)
+  num_plot_samples: 2

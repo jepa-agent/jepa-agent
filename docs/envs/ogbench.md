@@ -70,3 +70,14 @@ collections (expert final states, LeWM's success flag, restore + replay + frame
 parity) by `tests/envs/test_ogbench_collections.py` when `OGBENCH_COLLECTIONS`
 (and `OGBENCH_CUBE_H5`) point at the data. Change either only together, with a
 CHANGELOG entry.
+
+## Measures
+
+`measure(state, goal)` reports what each criterion thresholds. The point mazes'
+`goal_distance` is the agent's straight-line distance to the goal state's agent
+position in raw units. The cube's is the block's distance to the goal block
+position in metres, with `arm_distance`, the arm and gripper joints' distance
+to the goal's (`qpos[:14]`), beside it, so a segment in which only the arm
+moves reads as arm motion without block motion; with the `dset` task source,
+`min_start_measures: {goal_distance: 0.04}` keeps only segments whose block has
+to move by the success tolerance.

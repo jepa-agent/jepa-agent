@@ -1,0 +1,13 @@
+# The original TD-MPC2 conv trunk (four convs, shift-augmented), flattened and
+# projected to the SimNorm latent by two NormedLinear layers. At 224 px the trunk
+# flattens to 18432 features, so unlike the original (SimNorm directly on 512
+# features at 64 px) it needs a projection; offline, this two-LayerNorm tail can
+# collapse to a constant latent. The default is conv512. Injected at build time:
+# latent_dim, simnorm_dim; the trunk carries image_size.
+_target_: jepa_agent.models.tdmpc2.TDMPC2Encoder
+enc_dim: 256
+trunk:
+  _target_: jepa_agent.models.tdmpc2.ConvTrunk
+  image_size: ${model.image_size}
+  num_channels: 32
+  shift_pad: 3 # random-shift augmentation, always on as in the original; 0 disables

@@ -1,0 +1,11 @@
+# The original's pixel-path shape at 224 px: five stride-2 convs (7, 5, 3, 3, 5) that
+# flatten a 224 px frame to exactly 512 features (4 x 4 x 32), then SimNorm applied to
+# those features directly: no projection and no LayerNorm between the trunk and the
+# latent, as the original does at 64 px. Injected at build time: latent_dim, simnorm_dim.
+_target_: jepa_agent.models.tdmpc2.TDMPC2Encoder
+direct: true
+trunk:
+  _target_: jepa_agent.models.tdmpc2.Conv512Trunk
+  image_size: ${model.image_size}
+  num_channels: 32
+  shift_pad: 3 # random-shift augmentation as in the original; 0 disables

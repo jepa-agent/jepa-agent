@@ -106,6 +106,14 @@ def test_async_equals_sync(sync_env, async_env):
     assert np.array_equal(eval_s["success"], eval_a["success"])
     assert np.allclose(eval_s["state_dist"], eval_a["state_dist"])
 
+    # measures fan out the same way; contact reads each worker's own block shape
+    measure_s = sync_env.measure(states_s, goals)  # (N, T, S) -> {name: (N, T)}
+    measure_a = async_env.measure(states_a, goals)
+    assert sorted(measure_s) == sorted(measure_a)
+    for name, value in measure_s.items():
+        assert value.shape == (N, 5)
+        assert np.allclose(value, measure_a[name]), name
+
 
 def test_envs_actually_differ_across_indices(sync_env):
     """Guard against broadcast bugs: different seeds must give different states."""

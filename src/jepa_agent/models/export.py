@@ -59,6 +59,11 @@ def export_weights(checkpoint_path: str | Path, out_dir: str | Path) -> Path:
     """Write ``out_dir/model.safetensors`` + ``config.json`` from a training checkpoint."""
     checkpoint_path = Path(checkpoint_path)
     ckpt = load_checkpoint(checkpoint_path)
+    if ckpt.kind != "world_model":
+        # config.json records no kind, so load_export would rebuild a world model from it
+        raise ValueError(
+            f"Only world_model checkpoints export; {checkpoint_path} holds kind {ckpt.kind!r}"
+        )
     # the model the checkpoint rebuilds — what load_jepa_wm builds — is what
     # gets exported, so the two can never disagree
     model = rebuild_model(ckpt)

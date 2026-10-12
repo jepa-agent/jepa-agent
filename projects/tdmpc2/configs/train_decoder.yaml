@@ -1,0 +1,20 @@
+# TD-MPC2 decoder probe: the shared decoder-probe base with the single-token
+# transposed-conv head (a TD-MPC2 latent is one token of latent_dim).
+defaults:
+  - base/train_decoder
+  - override /model/head@decoder: transposed_conv
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train_tdmpc2_decoder/${env.name}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
+  sweep:
+    dir: outputs/train_tdmpc2_decoder/${env.name}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: tdmpc2
