@@ -96,6 +96,9 @@ class PlanningSession:
         self.frameskip = frameskip
         # TODO(#31): rename to run_logger — the type is RunLogger, often a NullRun.
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
+        # success points arrive between the planners' own logs: plot them
+        # against the replan number they carry, not wandb's call counter
+        self.wandb_run.define_metric("mpc/success_rate", step_metric="step")
         self.device = next(wm.parameters()).device
 
         # have different seeds for each planning instance

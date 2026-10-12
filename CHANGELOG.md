@@ -359,7 +359,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
-- **Planning progress on disk**: each replan's record goes to `per_iter_logs.json`, and a batched run's `mpc/success_rate` point to `logs.json` and wandb, as soon as that replan finishes instead of after the last one, so a long or interrupted run shows its success over replans. Values and file formats are unchanged; a per-sample run's pooled curve still needs every sample and is written at the end.
+- **Planning progress on disk**: each replan's record goes to `per_iter_logs.json`, and a batched run's `mpc/success_rate` point to `logs.json` and wandb, as soon as that replan finishes instead of after the last one, so a long or interrupted run shows its success over replans. Values and file formats are unchanged; a per-sample run's pooled curve still needs every sample and is written at the end. On wandb, `mpc/success_rate` is plotted against its logged replan `step` (`define_metric`), since its points now land between the planners' own logs.
 - `TrajSubset` no longer forwards per-episode storage (`states`, `actions`,
   `proprios`, `load_visual_frames`, `get_frames`): by attribute a split would
   read the parent's episode numbering. Slicers read episodes through the new

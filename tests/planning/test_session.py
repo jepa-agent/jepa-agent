@@ -190,6 +190,60 @@ def test_session_streams_each_replan_as_it_finishes(env, tmp_path, monkeypatch):
     assert "final_eval/success_rate" in entries[-1]  # the curve comes first
 
 
+class RecordingRun:
+    """A RunLogger that records its calls in order."""
+
+    def __init__(self):
+        self.calls = []
+
+    def log(self, data, /):
+        self.calls.append(("log", dict(data)))
+
+    def define_metric(self, name, /, *, step_metric):
+        self.calls.append(("define_metric", name, step_metric))
+
+
+def test_session_success_curve_is_plotted_against_the_replan(env, tmp_path, monkeypatch):
+    """Streamed success points land between the planner's own per-iteration
+    logs, so wandb's call counter no longer matches the replan number; the
+    session defines the curve against the ``step`` it logs, before any point."""
+    monkeypatch.chdir(tmp_path)
+    random.seed(0)
+    run = RecordingRun()
+    session = PlanningSession(
+        make_cfg(
+            task_source="random_state",
+            goal_H=4,
+            max_replans=4,
+            planner={**copy.deepcopy(SCRIPTED_CFG), "max_step": 0.1},  # several replans
+            agent={**copy.deepcopy(FROZEN_AGENT_CFG), "n_taken_env_steps": 1},
+        ),
+        wm=ph.LinearWorldModel(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+        wandb_run=run,
+    )
+    plan = session.planner.plan
+
+    def logging_plan(*args, **kwargs):  # what GD and CEM log per optimizer step
+        for i in range(3):
+            session.wandb_run.log({f"{session.planner.logging_prefix}/loss": 0.0, "step": i + 1})
+        return plan(*args, **kwargs)
+
+    monkeypatch.setattr(session.planner, "plan", logging_plan)
+    session.perform_planning()
+
+    assert run.calls[0] == ("define_metric", "mpc/success_rate", "step")
+    logged = [call[1] for call in run.calls if call[0] == "log"]
+    at = [i for i, entry in enumerate(logged) if "mpc/success_rate" in entry]
+    n_replans = session.episodes[0].num_replans
+    assert n_replans >= 2
+    assert [logged[i]["step"] for i in at] == list(range(1, n_replans + 1))
+    assert (np.diff(at) > 1).all()  # planner logs between the points
+
+
 def test_session_rejects_misaligned_env_step_counts(env, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     random.seed(0)
