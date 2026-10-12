@@ -66,6 +66,7 @@ from jepa_agent.hub import (
     HubRef,
     commit_of,
     is_hub_path,
+    lfs_sha256,
     resolve_model_path,
     sha256_file,
 )
@@ -623,10 +624,11 @@ def _pinned_dataset(spec: SuiteSpec) -> tuple[str, dict[str, Any]]:
 def _pinned_checkpoint(spec: SuiteSpec, checkout: Path) -> tuple[str, dict[str, str] | None]:
     """The checkpoint path every task loads, and the model provenance the
     manifest records. An ``hf://`` checkpoint names a Hub model repo: its
-    revision is resolved to its immutable commit here, once, and the snapshot's
-    ``model.safetensors`` — the file the spec's sha256 names — is
-    digest-checked against that pin, so a revision that moves later changes
-    nothing a run loads or names. A local path is verified as it stands and
+    revision is resolved to its immutable commit here, once, and the spec's
+    sha256 — it names the repo's ``model.safetensors`` — is checked against
+    the digest the Hub records for that file at that commit, with nothing
+    downloaded, so submit stays light on a login node; the task re-hashes the
+    real file where it runs. A local path is verified as it stands and
     carries no repo."""
     if not is_hub_path(spec.ckpt_path):
         _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
@@ -634,8 +636,10 @@ def _pinned_checkpoint(spec: SuiteSpec, checkout: Path) -> tuple[str, dict[str, 
     ref = HubRef.parse(spec.ckpt_path)
     commit = _pinned_commit(ref, "model", repo_type="model")
     pinned = str(HubRef(ref.repo_id, commit))
-    local = resolve_model_path(pinned)
-    actual = sha256_file(local / WEIGHTS_FILE)
+    try:
+        actual = lfs_sha256(ref.repo_id, commit, WEIGHTS_FILE)
+    except Exception as err:  # no network, no access, or no digest for the file there
+        raise BenchError(f"cannot verify the pin of checkpoint {ref}: {err}") from err
     if actual != spec.ckpt_sha256:
         raise BenchError(
             f"checkpoint {ref} fails its pin: {WEIGHTS_FILE} sha256 {actual}, "

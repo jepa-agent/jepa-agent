@@ -369,6 +369,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **`ja bench run`** checks an `hf://` checkpoint's pin against the sha256 the
+  Hub records for `model.safetensors` at the pinned commit, without downloading
+  the model on the login node. Each task still hashes the real file where it
+  runs. A repo you can't download from (e.g. gated), or whose weights are
+  missing or not LFS-tracked, is refused.
+- **`ja model push`** stages its copy of the export in the default temp
+  directory (`$TMPDIR`), so an export in a read-only folder can be pushed.
 - `TrajSubset` no longer forwards per-episode storage (`states`, `actions`,
   `proprios`, `load_visual_frames`, `get_frames`): by attribute a split would
   read the parent's episode numbering. Slicers read episodes through the new
