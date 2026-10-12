@@ -129,6 +129,32 @@ def load_synthetic_dataset(
     return slicers, {"train": train, "valid": val}
 
 
+class SyntheticTrajDataset64(SyntheticTrajDataset):
+    """64px variant for models whose conv encoders need larger frames."""
+
+    def __init__(self, n_traj: int = 3, traj_len: int = 14, seed: int = 0):
+        super().__init__(n_traj=n_traj, traj_len=traj_len, seed=seed)
+        g = torch.Generator().manual_seed(seed)
+        self.obses = torch.rand(n_traj, traj_len, 3, 64, 64, generator=g)
+
+
+def load_synthetic_dataset64(
+    num_hist: int = 0,
+    num_pred: int = 0,
+    frameskip: int = 1,
+    n_traj: int = 3,
+    traj_len: int = 14,
+):
+    """Hydra-callable loader over 64px synthetic trajectories."""
+    dset = SyntheticTrajDataset64(n_traj=n_traj, traj_len=traj_len)
+    num_frames = max(num_hist + num_pred, 1)
+    datasets = {
+        "train": TrajSlicerDataset(dset, num_frames, frameskip),
+        "valid": TrajSlicerDataset(dset, num_frames, frameskip),
+    }
+    return datasets, {"train": dset, "valid": dset}
+
+
 def smoke_train_cfg(*overrides):
     """The `train` config on the smoke encoder/decoder, for factory- and trainer-level tests."""
     from hydra import compose, initialize_config_module

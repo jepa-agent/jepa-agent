@@ -16,6 +16,7 @@ from jepa_agent.models import (
     Modality,
     ProprioceptiveEmbedding,
     VisualProprioEncoder,
+    WorldModel,
 )
 from jepa_agent.models.objectives import Objective, PredMSE
 from jepa_agent.models.predictors.vit import ViTPredictor
@@ -89,14 +90,21 @@ class DummyAgentEnv(AgentEnv):
         return {"goal_distance": distance}
 
 
-class _LinearEncoder(nn.Module):
-    """Split for the linear model's latent: proprio is the latent, visual is zeros."""
+class _LinearEncoder(Encoder):
+    """The linear model's encoder: proprio is the latent, visual is zeros."""
+
+    emb_dim = STATE_DIM
+    num_tokens = 1
+    modalities: tuple[Modality, ...] = (Modality.VISUAL, Modality.PROPRIO)
+
+    def forward(self, obs):
+        return obs["proprio"].unsqueeze(2)  # (b, t, 1, STATE_DIM)
 
     def split(self, z):
         return {Modality.VISUAL: torch.zeros_like(z), Modality.PROPRIO: z}
 
 
-class LinearWorldModel(nn.Module):
+class LinearWorldModel(WorldModel):
     """Perfect latent model of :class:`DummyAgentEnv`: proprio latents integrate
     the actions; visual latents are constant zeros (no gradient signal)."""
 

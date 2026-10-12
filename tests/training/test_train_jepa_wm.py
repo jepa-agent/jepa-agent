@@ -15,7 +15,7 @@ from omegaconf import open_dict  # noqa: E402
 from jepa_agent.models.checkpoint import load_checkpoint, load_jepa_wm  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
-from jepa_agent.training.trainer import _git_commit  # noqa: E402
+from jepa_agent.training.train_jepa_wm import _git_commit  # noqa: E402
 
 SMOKE_OVERRIDES = [
     # a real composed model: the export a run writes must load, and load only

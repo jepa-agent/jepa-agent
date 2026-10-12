@@ -13,22 +13,22 @@ from einops import rearrange
 from torchvision.utils import save_image
 
 from jepa_agent.data.trajdict import sample_tensors, slice_trajdict_with_t
-from jepa_agent.models.base import Modality
+from jepa_agent.models.base import Modality, WorldModel
 
 log = logging.getLogger(__name__)
 
 DECODER = "decoder"
 
 
-def err_eval_single(
-    z_pred: Mapping[str, torch.Tensor], z_tgt: Mapping[str, torch.Tensor]
+def err_eval_single[K: str](
+    z_pred: Mapping[K, torch.Tensor], z_tgt: Mapping[K, torch.Tensor]
 ) -> dict[str, torch.Tensor]:
     """Per-modality MSE between prediction and target split dicts."""
     return {str(k): F.mse_loss(z_pred[k], z_tgt[k]) for k in z_pred if k in z_tgt}
 
 
-def err_eval(
-    z_out: Mapping[str, torch.Tensor], z_tgt: Mapping[str, torch.Tensor], *, num_pred: int
+def err_eval[K: str](
+    z_out: Mapping[K, torch.Tensor], z_tgt: Mapping[K, torch.Tensor], *, num_pred: int
 ) -> dict[str, torch.Tensor]:
     """Prediction error over the full window, the predicted frames, and the next frame.
 
@@ -52,7 +52,7 @@ def err_eval(
 
 @torch.no_grad()
 def openloop_rollout(
-    model: Any,
+    model: WorldModel,
     dset: Any,
     *,
     frameskip: int,

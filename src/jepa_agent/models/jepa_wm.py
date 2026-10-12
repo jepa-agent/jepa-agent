@@ -12,9 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 import torch
-from torch import nn
 
-from jepa_agent.models.base import Encoder, Head, Modality, Predictor, freeze
+from jepa_agent.models.base import Encoder, Head, Modality, Predictor, WorldModel
 from jepa_agent.models.objectives.base import LossContext, Objective
 
 _CORE = ("encoder", "action_encoder", "predictor", "objective")
@@ -54,7 +53,7 @@ def _check_wiring(encoder: Encoder, heads: Mapping[str, Head], objective: Object
         )
 
 
-class JEPAWorldModel(nn.Module):
+class JEPAWorldModel(WorldModel):
     """Composition of the core components, named heads, and the objective.
 
     Submodule attribute names (``encoder``, ``action_encoder``, ``predictor``,
@@ -76,98 +75,14 @@ class JEPAWorldModel(nn.Module):
         objective: Objective,
         heads: Mapping[str, Head] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(heads)
         self.encoder = encoder
         self.action_encoder = action_encoder
         self.predictor = predictor
         self.objective = objective
-        self.heads = nn.ModuleDict(dict(heads or {}))
         self.num_hist: int = predictor.num_hist  # plain ints, readable through a DDP wrapper
         self.num_pred: int = predictor.num_pred
         _check_wiring(encoder, dict(heads or {}), objective)
-        for head in (heads or {}).values():
-            if not head.trainable:
-                freeze(head)
-
-    # -- inference surface ------------------------------------------------
-
-    def encode(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        """obs dict of (b, t, ...) -> z (b, t, p, d)."""
-        return self.encoder(obs)
-
-    def predict(
-        self, z: torch.Tensor, act: torch.Tensor, predictor: torch.nn.Module | None = None
-    ) -> torch.Tensor:
-        """(b, t, p, d) latents + (b, t, action_dim) raw actions taken at those
-        frames -> (b, t, p, d) latents ``num_pred`` frames ahead (causal).
-
-        ``predictor`` overrides the model's own for this call and nothing else.
-        A caller that has wrapped the predictor -- ``torch.compile`` is the one
-        that matters -- passes its wrapper here instead of assigning it onto the
-        model, so a world model shared with another caller is not altered
-        underneath it.
-        """
-        return (predictor or self.predictor)(z, self.action_encoder(act))
-
-    def _require_single_step_prediction(self) -> None:
-        if self.num_pred != 1:
-            raise NotImplementedError(
-                f"rollout appends each prediction as the next frame; num_pred={self.num_pred} "
-                "predicts further ahead"
-            )
-
-    def rollout(
-        self,
-        obs_0: Mapping[str, torch.Tensor],
-        act: torch.Tensor,
-        predictor: torch.nn.Module | None = None,
-    ) -> torch.Tensor:
-        """Autoregressive latent rollout.
-
-        obs_0: (b, n, ...) seed frames; act: (b, n + T, action_dim), the first n
-        paired with the seed frames. Returns (b, n + T + 1, p, d): the seed
-        latents followed by one predicted frame per action. Each prediction is
-        appended as the next frame, so the predictor's horizon must be one.
-        """
-        # Guard BEFORE encoding: an unsupported config used to fail without
-        # touching the observations, and should keep doing so.
-        self._require_single_step_prediction()
-        return self.rollout_from_z(self.encode(obs_0), act, predictor=predictor)
-
-    def rollout_from_z(
-        self,
-        z: torch.Tensor,
-        act: torch.Tensor,
-        predictor: torch.nn.Module | None = None,
-    ) -> torch.Tensor:
-        """``rollout`` starting from latents that are already encoded.
-
-        z: (b, n, p, d) seed latents; act: (b, n + T, action_dim). Same contract
-        and same result as ``rollout``, which is now a thin wrapper around this.
-
-        Planners call this directly. A planner scores many action sequences
-        against ONE starting frame, so encoding that frame once and repeating
-        the latent replaces repeating the pixels and re-encoding them for every
-        candidate. ``predictor`` is passed through to ``predict``.
-        """
-        self._require_single_step_prediction()
-        num_init = z.shape[1]
-        for k in range(num_init, act.shape[1] + 1):
-            z_hist = z[:, -self.num_hist :]
-            a_hist = act[:, :k][:, -z_hist.shape[1] :]
-            z_next = self.predict(z_hist, a_hist, predictor=predictor)[:, -1:]
-            z = torch.cat([z, z_next], dim=1)
-        return z
-
-    def head(self, name: str, z: torch.Tensor) -> torch.Tensor:
-        """Apply the named head to a latent."""
-        if name not in self.heads:
-            raise KeyError(f"model has no head {name!r}; available: {sorted(self.heads)}")
-        return self.heads[name](self.encoder.split(z))
-
-    def decode(self, z: torch.Tensor) -> torch.Tensor:
-        """(b, t, p, d) -> (b, t, 3, H, W) through the ``decoder`` head."""
-        return self.head("decoder", z)
 
     # -- training step ----------------------------------------------------
 

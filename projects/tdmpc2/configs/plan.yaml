@@ -1,0 +1,24 @@
+# TD-MPC2 planning evaluation: MPPI over a kind=tdmpc2 checkpoint, under the
+# same goal protocol as the other arms.
+defaults:
+  - base/plan
+  - override /planner: mppi
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/plan_tdmpc2/${env.name}_${task_source}_seed${seed}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
+  sweep:
+    dir: outputs/plan_tdmpc2/${env.name}_${task_source}_seed${seed}
+    subdir: ${hydra.job.num}
+
+agent:
+  n_taken_env_steps: 5 # 1 fs action per replan
+decode_for_viz: false # true needs a checkpoint with a fitted decoder (projects/tdmpc2/train_decoder.py)
+
+wandb:
+  project: tdmpc2-plan
