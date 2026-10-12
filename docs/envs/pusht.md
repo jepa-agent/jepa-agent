@@ -68,8 +68,9 @@ point (the table's second no-contact row) and the mean contact ratio moves by
 at most 0.004. Block translation is the distance between the block's position
 at the start and at the goal frame; rotation is the shorter arc between the two
 angles. Cells give the mean with the median in brackets. The 5-95% ranges, the
-contact share by frame index and the start frames of the contact-free segments
-quoted below are in the script's JSON output (`--out`).
+contact share by frame index and from each frame index on, and the start
+frames of the contact-free segments quoted below are in the script's JSON
+output (`--out`).
 
 Three collections, each with the loader's `train` and `val` split.
 `pusht_noise` is the DINO-WM PushT data, T only: expert trajectories, with
@@ -79,9 +80,9 @@ size, T only) replay the `pusht_noise` actions on their shapes from the same
 initial states, with a bias that steers the agent toward the block at every
 step, so contact is frequent but not guaranteed. In `pushobj` train the agent
 touches the block in 9% of the episodes at frame 0, 34% at frame 10 and 73% at
-frame 40, and in 62% of the frames from frame 40 on; its contact-free segments
+frame 40, and in 67% of all frames from frame 40 on; its contact-free segments
 start at frame 16 in the median, against 50 for all segments. `pushtonly`
-train is similar: 9%, 36% and 70%, 56% from frame 40 on, and contact-free
+train is similar: 9%, 36% and 70%, 61% from frame 40 on, and contact-free
 segments starting at frame 35.
 
 | | `pusht_noise` train | val | `pushobj` train | val | `pushtonly` train | val |
