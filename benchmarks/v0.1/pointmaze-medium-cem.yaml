@@ -1,0 +1,24 @@
+# v0.1 planning benchmark (issue #76): point-maze medium, open-loop CEM (plan_cem). The
+# checkpoint is the temporal-straightening dino_channel baseline (encoder lr
+# 1e-6, seed 0, 20 epochs, at 91fc634) trained on the 4,000-trajectory medium
+# release (agentic-learning-ai-lab/point_maze_medium v1, CC BY 4.0); the task
+# file is the task_spec.npz that plan.py with task_source=dset seed=100 saved,
+# the same for GD, MPC and CEM.
+suite: pointmaze-medium-cem
+entry: projects/temporal-straightening/plan.py
+config: plan_cem
+overrides:
+  - env=point_maze_medium
+  - dataset=point_maze_medium
+  - n_evals=50
+dataset:
+  data_path: ${DATASET_DIR}/point_maze_medium
+  revision: null
+tasks:
+  file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-medium/task_spec.npz
+  sha256: "fc999b31a8a0e33322eb76098a6e292a5a8690ada9e6ecb465a89c0c71e52a57"
+checkpoint:
+  path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-medium/model.pt
+  sha256: "bd24e726db5f471228ca0b2c4ec50b1a50add7358c131a1d43709c49234a7703"
+eval_seeds: [100, 101, 102]
+sbatch: [--gres=gpu:1, "-t", "4:00:00"]

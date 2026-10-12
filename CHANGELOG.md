@@ -8,6 +8,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Two-room planning from the dataset**: the released `wall_single` data stores
+  wall and door locations as `(N, T, 1)`, so each task's layout reached the env
+  as a one-element list and every two-room planning run with `task_source=dset`
+  crashed at reset. The loader now returns them as scalars.
+
+### Added
+
+- **v0.1 benchmark suites** (`benchmarks/v0.1/`): point-maze umaze, point-maze
+  medium, two-room and PushT, each under open-loop GD, closed-loop MPC (the paper's every-frame
+  objective; PushT: staged) and open-loop CEM. Each environment's suites
+  share one pinned temporal-straightening baseline checkpoint and task file. The
+  umaze suites read DINO-WM's point_maze release at `${DATASET_DIR}/point_maze`,
+  and the medium suites the 4,000-trajectory medium release at
+  `${DATASET_DIR}/point_maze_medium`.
 - **Release docs**: `RELEASING.md` covers versioning and cutting a release; release
   notes come from the version's CHANGELOG section. The go-public procedure moves to
   the private ops docs, and the repo docs no longer describe the private mirror.
