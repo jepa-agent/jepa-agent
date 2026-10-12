@@ -129,7 +129,7 @@ it would surface.
 
 Revisit when: item 7 is built.
 
-## 9. Logging: the Objective composes, the trainer aggregates (`training/trainer.py`)
+## 9. Logging: the Objective composes, the trainer aggregates (`training/train_jepa_wm.py`)
 
 > The `Objective`'s job is composition: config-driven named losses + weights +
 > the head/source/detach wiring, summed for backprop, not logging. It returns

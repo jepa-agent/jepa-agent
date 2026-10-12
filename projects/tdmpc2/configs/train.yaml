@@ -1,0 +1,18 @@
+# TD-MPC2 training: extends the packaged TD-MPC2 training base.
+defaults:
+  - base/train_tdmpc2
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train_tdmpc2/${env.name}_f${frameskip}_h${training.horizon}_${training.reward}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
+  sweep:
+    dir: outputs/train_tdmpc2/${env.name}_f${frameskip}_h${training.horizon}_${training.reward}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: tdmpc2

@@ -13,7 +13,11 @@ one of three minimal abstract classes:
 - :class:`Head` — a named readout over a latent's modality views (a pixel
   decoder, a pooled global feature, an inverse-dynamics head, ...). Heads are
   optional, checkpointed with the model, and callable at inference through
-  ``JEPAWorldModel.head``.
+  ``WorldModel.head``.
+- :class:`WorldModel` — the composition every model family shares: an
+  ``encoder``, an ``action_encoder``, a ``predictor``, and named ``heads``, with
+  ``encode`` / ``predict`` / ``rollout`` / ``head`` / ``decode`` implemented
+  once. Planners, evaluators, and probes use nothing else.
 
 Enums replace booleans and string modes so a new choice is an additive value.
 """
@@ -129,3 +133,124 @@ class Head(nn.Module, ABC):
 
 class Decoder(Head):
     """Pixel readout: ``forward`` returns ``(b, t, 3, H, W)`` frames."""
+
+
+class WorldModel(nn.Module):
+    """A world model: an observation encoder, an action tokenizer, a predictor,
+    and named heads — and the consumer surface planners, evaluators, and probes
+    use of any model family.
+
+    ``encode`` maps observations to per-frame token latents, ``predict`` steps
+    them under raw actions through the predictor, ``rollout`` chains predictions
+    from seed frames, and ``head`` / ``decode`` read a latent out. Per-modality
+    token views come from ``encoder.split(z)``, and ``heads`` hold :class:`Head`s
+    only: a family's other readouts (TD-MPC2's value heads) are its own
+    attributes (docs/design/world-model.md, "Two consumer contracts"). Training
+    is the family's business:
+    :class:`~jepa_agent.models.jepa_wm.JEPAWorldModel` scores a weighted
+    objective in ``forward``; TD-MPC2 updates in its trainer.
+
+    Attributes:
+        encoder: the observation encoder; ``split`` gives per-modality token views.
+        action_encoder: raw actions ``(b, t, action_dim)`` -> action tokens.
+        predictor: one causal step of latent dynamics over the tokens.
+        heads: named :class:`Head`s over the latent, any subset (``decoder``, ...).
+        num_hist: seed frames the predictor conditions on (``rollout`` needs them).
+        num_pred: how far ahead each prediction lands; ``rollout`` requires 1.
+    """
+
+    encoder: Encoder
+    action_encoder: Encoder
+    predictor: Predictor
+    heads: nn.ModuleDict
+    num_hist: int
+    num_pred: int
+
+    def __init__(self, heads: Mapping[str, Head] | None = None) -> None:
+        """Register the named heads; a head with ``trainable`` off is frozen
+        here, so the flag means the same for every family."""
+        super().__init__()
+        self.heads = nn.ModuleDict(dict(heads or {}))
+        for head in self.heads.values():
+            if not head.trainable:
+                freeze(head)
+
+    def encode(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
+        """obs dict of ``(b, t, ...)`` -> latents ``(b, t, p, d)``."""
+        return self.encoder(obs)
+
+    def predict(
+        self, z: torch.Tensor, act: torch.Tensor, predictor: nn.Module | None = None
+    ) -> torch.Tensor:
+        """``(b, t, p, d)`` latents + ``(b, t, action_dim)`` raw actions taken at
+        those frames -> ``(b, t, p, d)`` latents ``num_pred`` frames ahead (causal).
+
+        ``predictor`` overrides the model's own for this call and nothing else.
+        A caller that has wrapped the predictor -- ``torch.compile`` is the one
+        that matters -- passes its wrapper here instead of assigning it onto the
+        model, so a world model shared with another caller is not altered
+        underneath it.
+        """
+        return (predictor or self.predictor)(z, self.action_encoder(act))
+
+    def _require_single_step_prediction(self) -> None:
+        if self.num_pred != 1:
+            raise NotImplementedError(
+                f"rollout appends each prediction as the next frame; num_pred={self.num_pred} "
+                "predicts further ahead"
+            )
+
+    def rollout(
+        self,
+        obs_0: Mapping[str, torch.Tensor],
+        act: torch.Tensor,
+        predictor: nn.Module | None = None,
+    ) -> torch.Tensor:
+        """Autoregressive latent rollout.
+
+        obs_0: ``(b, n, ...)`` seed frames; act: ``(b, n + T, action_dim)``, the
+        first ``n`` paired with the seed frames. Returns ``(b, n + T + 1, p, d)``:
+        the seed latents followed by one predicted frame per action. Each
+        prediction is appended as the next frame, so the predictor's horizon
+        must be one.
+        """
+        # Guard BEFORE encoding: an unsupported config used to fail without
+        # touching the observations, and should keep doing so.
+        self._require_single_step_prediction()
+        return self.rollout_from_z(self.encode(obs_0), act, predictor=predictor)
+
+    def rollout_from_z(
+        self,
+        z: torch.Tensor,
+        act: torch.Tensor,
+        predictor: nn.Module | None = None,
+    ) -> torch.Tensor:
+        """``rollout`` starting from latents that are already encoded.
+
+        z: ``(b, n, p, d)`` seed latents; act: ``(b, n + T, action_dim)``. Same
+        contract and same result as ``rollout``, which is a thin wrapper around
+        this.
+
+        Planners call this directly. A planner scores many action sequences
+        against ONE starting frame, so encoding that frame once and repeating
+        the latent replaces repeating the pixels and re-encoding them for every
+        candidate. ``predictor`` is passed through to ``predict``.
+        """
+        self._require_single_step_prediction()
+        num_init = z.shape[1]
+        for k in range(num_init, act.shape[1] + 1):
+            z_hist = z[:, -self.num_hist :]
+            a_hist = act[:, :k][:, -z_hist.shape[1] :]
+            z_next = self.predict(z_hist, a_hist, predictor=predictor)[:, -1:]
+            z = torch.cat([z, z_next], dim=1)
+        return z
+
+    def head(self, name: str, z: torch.Tensor) -> torch.Tensor:
+        """Apply the named head to a latent."""
+        if name not in self.heads:
+            raise KeyError(f"model has no head {name!r}; available: {sorted(self.heads)}")
+        return self.heads[name](self.encoder.split(z))
+
+    def decode(self, z: torch.Tensor) -> torch.Tensor:
+        """``(b, t, p, d)`` latents -> ``(b, t, 3, H, W)`` through the ``decoder`` head."""
+        return self.head("decoder", z)

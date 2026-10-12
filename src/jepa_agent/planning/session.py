@@ -37,6 +37,7 @@ from jepa_agent.data.traj_dataset import TrajDataset
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.logging import NullRun, RunLogger
+from jepa_agent.models.base import WorldModel
 from jepa_agent.planning.report import save_latents, save_video, summarize
 from jepa_agent.planning.tasks import TaskContext, prepare_task_spec
 
@@ -50,6 +51,11 @@ _TAG_COLOR_FROZEN = (44, 96, 206)  # blue: frozen model
 def _as_frame(obs: ObsDict) -> ObsDict:
     """A reset's ``(B, ...)`` observation as the episode's ``(B, 1, ...)`` first frame."""
     return {key: np.asarray(value)[:, None] for key, value in obs.items()}
+
+
+def _floors(mapping: Any) -> dict[str, float]:
+    """A config's ``{measure: minimum}`` mapping as plain floats; ``None`` -> empty."""
+    return {str(name): float(value) for name, value in (mapping or {}).items()}
 
 
 class PlanningSession:
@@ -71,7 +77,7 @@ class PlanningSession:
     def __init__(
         self,
         cfg: Mapping[str, Any] | DictConfig,
-        wm: Any,  # structurally a JEPAWorldModel; dummies allowed in tests
+        wm: WorldModel,
         dset: Any,
         env: VectorAgentEnv,
         env_name: str,
@@ -134,6 +140,8 @@ class PlanningSession:
                 task_spec_path=self.cfg.get("task_spec_path"),
                 segments_path=self.cfg.get("segments_path"),
                 env_kwargs_override=self.cfg.get("env_kwargs_override") or {},
+                min_start_measures=_floors(self.cfg.get("min_start_measures")),
+                min_mean_measures=_floors(self.cfg.get("min_mean_measures")),
             ),
         )
         self.goal_H = self.task_spec.goal_H
@@ -272,7 +280,7 @@ class PlanningSession:
         return spec.state_g if spec.state_g is not None else [None] * len(spec)
 
     def _save_artifacts(self, episode: BatchEpisode, obs_g: ObsDict, filename: str) -> None:
-        common = dict(
+        common: dict[str, Any] = dict(
             obs_g=obs_g,
             wm=self.wm,
             preprocessor=self.preprocessor,

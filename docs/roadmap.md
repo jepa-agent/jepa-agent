@@ -94,6 +94,13 @@ unported.]
       from #16 is the starting point)
 - [x] Checkpoint policy: **state_dicts + config only — never pickled modules**
       [format v1 in `jepa_agent/models/checkpoint.py`]
+- [x] A second world-model family on the same contracts: TD-MPC2
+      (`models/tdmpc2`, `train_tdmpc2`, `planner=mppi`), checkpoint kinds, and
+      the decoder probe for any `WorldModel`
+      [`projects/tdmpc2/README.md`; the MPPI model surface becomes a Protocol
+      next to `WorldModel`, and `objective_fn` leaves `BasePlanner`, when a
+      second value-based family arrives — see "Two consumer contracts" in
+      [docs/design/world-model.md](design/world-model.md)]
 - [x] Replace vendored `transformations.py` with `scipy.spatial.transform` and
       vendored lpipsPyTorch with pip `lpips`; drop or isolate vendored R3M
       [`transformations.py` became moot (deformable env descoped) and R3M was
@@ -171,7 +178,6 @@ unported.]
 
 ## Ongoing
 
-- Consolidate other ongoing lab research onto `proj/<name>` branches of the `-dev`
-  mirror as it matures toward release.
+- Bring other lab research into `projects/` as its papers are published.
 - Robot deployment: a real-robot interface implements the same `AgentEnv` Protocol;
   no code until hardware plans are concrete.

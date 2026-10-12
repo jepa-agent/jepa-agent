@@ -35,8 +35,8 @@ from torch import nn
 
 from jepa_agent.agents.adaptation import Adaptation
 from jepa_agent.data.preprocessor import Preprocessor
-from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.core import Feedback
+from jepa_agent.helpers import move_to_device
 from jepa_agent.models.objectives import PredMSE, TargetMode, prediction_mse
 
 log = logging.getLogger(__name__)

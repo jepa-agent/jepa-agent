@@ -1,0 +1,5 @@
+# Direct-use alias of the TD-MPC2 training base (projects extend
+# base/train_tdmpc2 instead).
+defaults:
+  - base/train_tdmpc2
+  - _self_

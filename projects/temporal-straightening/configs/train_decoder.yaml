@@ -1,0 +1,22 @@
+# Decoder probe for the temporal-straightening arms: the shared base with the
+# VQ-VAE head over the 14x14 token grid (dino_channel / dino_global encoders).
+# Pick the data the checkpoint was trained on: env=<name> dataset=<name>.
+defaults:
+  - base/train_decoder
+  - override /env: point_maze
+  - override /dataset: point_maze
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train_decoder/${env.name}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
+  sweep:
+    dir: outputs/train_decoder/${env.name}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: temporal-straightening
