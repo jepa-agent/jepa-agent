@@ -3,9 +3,9 @@
 A thin orchestration layer — model composition lives in
 :func:`~jepa_agent.models.build.build_jepa_wm`, loss math in the model's
 objective (:mod:`jepa_agent.models.objectives`), and checkpoints in
-:mod:`jepa_agent.models.checkpoint`. This module also owns the training-adjacent
-utilities: the per-component optimizers, the epoch metric accumulator, and
-config-driven wandb setup.
+:mod:`jepa_agent.models.checkpoint`. This module also owns the per-component
+optimizers; run logging and the metric accumulator are :mod:`jepa_agent.logging`,
+seeding is :mod:`jepa_agent.helpers`.
 
 Multi-GPU runs go through ``accelerate launch``; this class never touches SLURM
 or process groups itself. Paths (``checkpoints/``, plot dirs) are relative to
@@ -28,15 +28,12 @@ optimizer steps every iteration.
 
 import json
 import logging
-import random
 import subprocess
-from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import hydra
-import numpy as np
 import torch
 from accelerate import Accelerator
 from accelerate.utils import DistributedDataParallelKwargs, broadcast_object_list
@@ -45,18 +42,23 @@ from torch import nn
 from tqdm import tqdm
 
 import jepa_agent
+from jepa_agent.helpers import seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
-from jepa_agent.logging import NullRun, init_wandb
+from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
 from jepa_agent.models.base import Modality
 from jepa_agent.models.build import build_jepa_wm
-from jepa_agent.models.checkpoint import load_checkpoint, load_component_state, save_checkpoint
+from jepa_agent.models.checkpoint import (
+    LATEST_CKPT,
+    load_checkpoint,
+    load_component_state,
+    save_checkpoint,
+)
 from jepa_agent.models.export import export_weights
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.training.evals import err_eval, openloop_rollout, plot_samples
 
 log = logging.getLogger(__name__)
 
-LATEST_CKPT = "checkpoints/model_latest.pt"
 EXPORT_DIR = "export"
 DECODER = "decoder"
 
@@ -87,15 +89,6 @@ def _git_commit() -> str | None:
     if toplevel is None or Path(toplevel).resolve() != root:
         return None
     return _git(root, "rev-parse", "HEAD")
-
-
-def seed_everything(seed: int) -> None:
-    """Seed ``random``, numpy's global RNG, and torch (all CUDA devices if present)."""
-    random.seed(seed)
-    torch.manual_seed(seed)
-    np.random.seed(seed)  # noqa: NPY002 -- consumers draw from the legacy global RNG
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
 
 
 def _trainable(module: nn.Module) -> list[nn.Parameter]:
@@ -145,28 +138,6 @@ def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torc
             "training.optimizers"
         )
     return optimizers
-
-
-class MetricAccumulator:
-    """Running (count, total) per key; ``flush`` returns the means and resets."""
-
-    def __init__(self) -> None:
-        self._stats: OrderedDict[str, tuple[int, float]] = OrderedDict()
-
-    def update(self, logs: Mapping[str, Sequence[float] | torch.Tensor]) -> None:
-        for key, value in logs.items():
-            values = [value.detach().cpu().item()] if isinstance(value, torch.Tensor) else value
-            count, total = self._stats.get(key, (0, 0.0))
-            self._stats[key] = (count + len(values), total + float(sum(values)))
-
-    def means(self) -> dict[str, float]:
-        """Current means without resetting (for mid-epoch logging)."""
-        return {key: total / count for key, (count, total) in self._stats.items()}
-
-    def flush(self) -> dict[str, float]:
-        means = self.means()
-        self._stats = OrderedDict()
-        return means
 
 
 class Trainer:

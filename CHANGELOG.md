@@ -14,6 +14,51 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- TD-MPC2 (Hansen et al., ICLR 2024) as a second world-model family, trained
+  offline and goal-conditioned on the same trajectory datasets as the JEPA
+  world models and evaluated under the same goal protocol
+  (`projects/tdmpc2/README.md`). `jepa_agent.models.tdmpc2`: SimNorm latent;
+  `TDMPC2Encoder` over a swappable visual trunk (`Conv512Trunk`, the default:
+  the original's pixel path at 224 px, SimNorm directly on 512 conv features
+  with the always-on shift augmentation; `ConvTrunk` with a two-layer
+  projection; or a JEPA recipe such as the split `ProjectedDinoV2Encoder`); goal-conditioned reward / Q-ensemble /
+  policy heads with symlog two-hot regression and EMA target Qs; dynamics is
+  the shared `MLPPredictor` over one action token (fs actions scaled into the
+  model's `[-1, 1]` range by `action_scale`), so the GD/CEM planners can drive
+  it through `rollout` too. `training/train_tdmpc2.py` (root config `train_tdmpc2`):
+  hindsight-relabeled horizon windows with rewards from `env.evaluate` or a
+  shaped state distance, the full TD-MPC2 update, in the original's
+  [-1, 1] action range (`action_scale`) with its episode-length discount
+  heuristic (`training.discount: auto`). `planner=mppi`
+  (`planning/planners/mppi.py`): the TD-MPC2 planning loop behind
+  `BasePlanner`, horizon in env steps, discounting with the checkpoint's
+  training discount. Config groups `tdmpc2/encoder`
+  (`conv512`, `conv`, `dino`) and `tdmpc2/predictor` (`mlp`); `projects/tdmpc2`
+  entry points (`train.py`, `plan.py`, `train_decoder.py`). `tests/parity`:
+  numerical parity against the reference implementation, opt-in via
+  `TDMPC2_REF` under the reference's pinned torch (`projects/tdmpc2/README.md`).
+- `WorldModel` (`models/base.py`): the composition every family shares —
+  `encoder`, `action_encoder`, `predictor`, `heads` — with `encode`,
+  `predict`, `rollout` / `rollout_from_z`, `head` / `decode` implemented once and `trainable:
+  false` heads frozen there. `JEPAWorldModel` adds the objective and
+  `forward`; `TDMPC2` its value heads and update. `load_model` returns one,
+  and the evaluator, planning session and open-loop eval type against it.
+- Checkpoint kinds: checkpoints carry a `kind` (absent = `world_model`, so
+  existing files load unchanged); `MODEL_KINDS` maps each kind to its builder
+  and component list, and `load_model()` rebuilds any kind.
+- Decoder probe for any `WorldModel` checkpoint: `jepa_agent.training.train_decoder`
+  (root config `train_decoder`, `ckpt_path=<checkpoint>`, head via
+  `model/head@decoder=<vqvae|transposed_conv>`) freezes the model, attaches the
+  head under `heads.decoder` (stored `trainable: false`), and fits it with the
+  objective's `ReconMSE` terms on detached latents (`recon_mse` on the encoder
+  latents; `pred_recon_mse` on the model's own `rollout`, weight 0 by default:
+  monitored, since a decoder trained on predictions hides prediction error).
+  Replaces the copy-the-checkpoint-and-resume-frozen decoder stage;
+  `projects/temporal-straightening/train_decoder.py` is the JEPA-arm entry
+  point and `projects/tdmpc2/train_decoder.py` the TD-MPC2 one (`plan.py ...
+  decode_for_viz=true` then renders imagined rollouts).
+- `models/layers.py` (`NormedLinear`, `mlp`, `weight_init`) and
+  `models/predictors/mlp.py` (`MLPPredictor`).
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
   `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;
   on a cluster it runs in a job — `bin/ja submit -- python -m
@@ -314,6 +359,18 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- `TrajSubset` no longer forwards per-episode storage (`states`, `actions`,
+  `proprios`, `load_visual_frames`, `get_frames`): by attribute a split would
+  read the parent's episode numbering. Slicers read episodes through the new
+  `read_episode_window`, which maps split indices and picks the dataset's
+  fastest path; the TD-MPC2 hindsight slicer shares it (it used to carry its
+  own copy of the fast path, without the mapping).
+- Training modules named by what they train: `training/train_jepa_wm.py`
+  (was `trainer.py`). Shared plumbing has homes by role: `MetricAccumulator`
+  in `jepa_agent.logging`, `LATEST_CKPT` in `models/checkpoint.py`,
+  `seed_everything` and `move_to_device` in `jepa_agent.helpers`.
+- Hydra run directories carry the SLURM job id
+  (`${now:...}-${oc.env:SLURM_JOB_ID,local}`), so a run dir names its job.
 - **Cluster image pin** (`containers/IMAGE`): bumped to the `cuda13.0` build that ships uv, so the submit prep job's `uv sync` finds it in the image.
 - **`scripts/slurm/submit`**: `--sweep` and `--commands` arrays no longer run at most 16 tasks at a time; they run unthrottled unless `--max-parallel N` is given.
 - **`ja bench run`**: `--max-parallel N` caps the suite array's concurrency and is recorded in the manifest.

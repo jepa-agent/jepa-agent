@@ -4,10 +4,12 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from jepa_agent.data.traj_dataset import (  # noqa: E402
+    EPISODE_STORAGE,
     TrajDataset,
     TrajSlicerDataset,
     get_train_val_sliced,
     random_split_traj,
+    read_episode_window,
     split_traj_datasets,
 )
 
@@ -131,12 +133,58 @@ class FastPathTrajDataset(SyntheticTrajDataset):
         )
 
 
-def test_subset_slicer_reads_its_own_episodes():
+class VisualFramesTrajDataset(SyntheticTrajDataset):
+    """Adds ``load_visual_frames`` plus the tensor storage (``proprios``,
+    ``states``, ``actions``) the fastest slicer path reads by attribute — the
+    layout of the PushT / ManiSkill / collection loaders."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        items = [self[i] for i in range(len(self))]
+        self._visual = torch.stack([o["visual"] for o, _, _, _ in items])
+        self.proprios = torch.stack([o["proprio"] for o, _, _, _ in items])
+        self.actions = torch.stack([a for _, a, _, _ in items])
+        self.states = torch.stack([s for _, _, s, _ in items])
+
+    def load_visual_frames(self, episode_idx, frame_indices):
+        return self._visual[episode_idx, list(frame_indices)]
+
+
+def test_subset_refuses_per_episode_storage():
+    # Guardrail: a split hands out dataset-level metadata but never storage
+    # that is indexed by episode — by attribute it would use the parent's numbering.
+    train, _val = split_traj_datasets(VisualFramesTrajDataset(n_traj=6), 0.5, random_seed=1)
+    assert train.proprio_dim == 3 and train.action_dim == 2
+    for name in EPISODE_STORAGE:
+        with pytest.raises(AttributeError, match="per-episode storage"):
+            getattr(train, name)
+
+
+@pytest.mark.parametrize(
+    "dataset_cls", [SyntheticTrajDataset, FastPathTrajDataset, VisualFramesTrajDataset]
+)
+def test_read_episode_window_maps_split_indices_on_every_path(dataset_cls):
+    # item access / get_frames / load_visual_frames must all agree with the
+    # parent read at the mapped index, incl. a non-contiguous trailing (goal) frame
+    base = dataset_cls(n_traj=6, length=10)
+    train, _val = split_traj_datasets(base, 0.5, random_seed=3)
+    frames, (a0, a1) = [1, 3, 5, 8], (1, 5)
+    for k in range(len(train)):
+        obs, act, state = read_episode_window(train, k, frames, (a0, a1))
+        ref_obs, ref_act, ref_state, _ = base[int(train.indices[k])]
+        for key in ref_obs:
+            assert torch.equal(obs[key], ref_obs[key][frames])
+        assert torch.equal(act, ref_act[a0:a1])
+        assert torch.equal(state, ref_state[frames])
+
+
+@pytest.mark.parametrize("dataset_cls", [FastPathTrajDataset, VisualFramesTrajDataset])
+def test_subset_slicer_reads_its_own_episodes(dataset_cls):
     # Regression: with a random split, each slicer must read only the parent
-    # episodes belonging to ITS subset — the fast path used to read parent
+    # episodes belonging to ITS subset — the fast paths used to read parent
     # episodes 0..len(subset)-1, overlapping train and val.
     np.random.seed(0)  # noqa: NPY002 -- slicer permutation reads the global RNG
-    dset = FastPathTrajDataset(n_traj=10, length=10)
+    dset = dataset_cls(n_traj=10, length=10)
     train, val = split_traj_datasets(dset, train_fraction=0.5, random_seed=42)
     for subset in (train, val):
         allowed = {int(i) for i in subset.indices}
