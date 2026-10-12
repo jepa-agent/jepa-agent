@@ -113,10 +113,10 @@ def aggregate(
     trajs: list[tuple[np.ndarray, str]], goal_h: int, envs: dict[str, Any], episodes: int
 ) -> dict[str, Any]:
     """Measures over every ``goal_h`` segment of each ``(states, shape)``
-    trajectory, pooled: counts, the frame-level contact share overall and by
-    frame index, the share of contact-free segments with and without the goal
-    frame, the start frames of the contact-free ones, and mean and percentiles
-    per measure."""
+    trajectory, pooled: counts, the frame-level contact share overall, by
+    frame index and from each frame index on, the share of contact-free
+    segments with and without the goal frame, the start frames of the
+    contact-free ones, and mean and percentiles per measure."""
     per_traj = []
     frames = 0
     longest = max(len(traj) for traj, _ in trajs)
@@ -142,6 +142,15 @@ def aggregate(
         # share of the trajectories still running at frame t that touch the block there
         "contact_share_by_frame": [
             round(float(c / n), 4) for c, n in zip(in_contact, present, strict=True)
+        ],
+        # share of all frames at index t or later that are in contact, pooled
+        # over trajectories (not the mean of the by-frame shares above, which
+        # weighs a late frame of the few long episodes like an early one)
+        "contact_share_from_frame": [
+            round(float(c / n), 4)
+            for c, n in zip(
+                np.cumsum(in_contact[::-1])[::-1], np.cumsum(present[::-1])[::-1], strict=True
+            )
         ],
         "no_contact_start_frame": {
             f"p{q}": float(np.percentile(measures["start_frame"][no_contact], q))

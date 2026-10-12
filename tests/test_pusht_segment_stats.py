@@ -84,6 +84,17 @@ def test_goal_frame_and_frame_index_figures():
     assert out["no_contact_start_frame"] is None
 
 
+def test_contact_share_from_frame_pools_frames_of_unequal_episodes():
+    # From frame 2 on: the long episode touches at frames 2 and 3, the short one
+    # not at frame 2. Pooled that is 2 of 3 frames; the mean of the by-frame
+    # shares (0.5 at frame 2, 1.0 at frame 3) would say 0.75.
+    long = np.stack([np.array([-1.0, -1.0, 1.0, 1.0])] + [np.zeros(4)] * 4, axis=1)
+    short = np.stack([np.array([-1.0, -1.0, -1.0])] + [np.zeros(3)] * 4, axis=1)
+    out = stats.aggregate([(long, "T"), (short, "T")], goal_h=1, envs={"T": StubEnv()}, episodes=2)
+    assert out["contact_share_by_frame"] == [0.0, 0.0, 0.5, 1.0]
+    assert out["contact_share_from_frame"] == [0.2857, 0.4, 0.6667, 1.0]
+
+
 def test_segments_stats_reads_a_pool_with_its_seed_and_checksum(tmp_path):
     t = np.arange(4, dtype=np.float64)
     seg = np.stack([t * 0 + 1, t * 0, t, t * 0, t * 0], axis=1)
