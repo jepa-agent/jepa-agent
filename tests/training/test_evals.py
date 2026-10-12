@@ -1,7 +1,10 @@
+from typing import cast
+
 import pytest
 
 torch = pytest.importorskip("torch")
 
+from jepa_agent.models.base import WorldModel  # noqa: E402
 from jepa_agent.training.evals import openloop_rollout  # noqa: E402
 
 
@@ -43,7 +46,7 @@ class _RolloutModel:
 
 def test_openloop_rollout_accepts_exact_minimum_length() -> None:
     metrics = openloop_rollout(
-        _RolloutModel(),
+        cast(WorldModel, _RolloutModel()),
         _TrajectoryDataset(observations=26),
         frameskip=5,
         num_hist=3,
@@ -58,7 +61,7 @@ def test_openloop_rollout_accepts_exact_minimum_length() -> None:
 def test_openloop_rollout_rejects_short_dataset() -> None:
     with pytest.raises(ValueError, match="26 observations"):
         openloop_rollout(
-            _RolloutModel(),
+            cast(WorldModel, _RolloutModel()),
             _TrajectoryDataset(observations=25),
             frameskip=5,
             num_hist=3,
