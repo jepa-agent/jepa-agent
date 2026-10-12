@@ -5,19 +5,24 @@ torch = pytest.importorskip("torch")
 import numpy as np  # noqa: E402
 
 from jepa_agent.data.envs.tworoom import TwoRoomDataset, load_tworoom_slice_train_val  # noqa: E402
+from jepa_agent.planning.tasks import _plain_params  # noqa: E402
 
 N_TRAJ, T, H = 6, 8, 16
 
 
-@pytest.fixture
-def dataset_dir(tmp_path):
+#: layout tensors as saved by the tests and by the released data (N, T, 1), float32
+LAYOUT_SHAPES = [(N_TRAJ, T), (N_TRAJ, T, 1)]
+
+
+@pytest.fixture(params=LAYOUT_SHAPES, ids=["NT", "NT1"])
+def dataset_dir(tmp_path, request):
     g = torch.Generator().manual_seed(0)
     actions = torch.rand(N_TRAJ, T, 2, generator=g) - 0.5
     states = torch.cumsum(actions, dim=1) + 30
     torch.save(states, tmp_path / "states.pth")
     torch.save(actions, tmp_path / "actions.pth")
-    torch.save(torch.full((N_TRAJ, T), 30), tmp_path / "door_locations.pth")
-    torch.save(torch.full((N_TRAJ, T), 32), tmp_path / "wall_locations.pth")
+    torch.save(torch.full(request.param, 30.0), tmp_path / "door_locations.pth")
+    torch.save(torch.full(request.param, 32.0), tmp_path / "wall_locations.pth")
     obs_dir = tmp_path / "obses"
     obs_dir.mkdir()
     for i in range(N_TRAJ):
@@ -38,8 +43,12 @@ def test_dataset_shapes_and_params(dataset_dir):
     assert obs["proprio"].shape == (T, 2)
     assert act.shape == (T, 2) and state.shape == (T, 2)
     # per-trajectory layout: the two-room env's reset params
-    assert info["wall_location"].item() == 32
-    assert info["door_location"].item() == 30
+    assert info["wall_location"].shape == () and info["wall_location"].item() == 32
+    assert info["door_location"].shape == () and info["door_location"].item() == 30
+    # a task spec stores them as plain numbers, which the env's reset accepts
+    plain = _plain_params(info)
+    assert plain == {"wall_location": 32, "door_location": 30}
+    assert not any(isinstance(v, list) for v in plain.values())
 
 
 def test_normalization_stats_from_data(dataset_dir):
