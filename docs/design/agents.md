@@ -363,8 +363,8 @@ episode = run_episode(
 ## Assembly
 
 - Batched evaluation: sample tasks (`planning/tasks.py`; sources `dset` /
-  `random_action` / `random_state` / `file` / `segments`, objectives
-  `last`/`all`/`staged` — registries, a new entry = a function + a config),
+  `dset_final` / `random_action` / `random_state` / `file` / `segments`,
+  objectives `last`/`all`/`staged` — registries, a new entry = a function + a config),
   `env.reset` once, call `run_episode` once with the tasks, summarize
   from the ledger (`final_eval/*` metrics, videos; `planning/report.py`).
 - Per-sample AdaJEPA protocol: a plain loop over batch-1 envs (`sub_env`) —

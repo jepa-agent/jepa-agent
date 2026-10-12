@@ -36,9 +36,9 @@ Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatica
 | `src/jepa_agent/configs/` | Packaged hydra configs (`pkg://jepa_agent.configs`) — entry points never require running from the repo root |
 | `projects/` | One directory per paper: thin entry points + configs composing on the library ([conventions](projects/README.md)) |
 | `tests/` | Tiered tests: unit (default), `env`, `slow`, `gpu` markers |
-| `bin/` | `ja`, the one entry point: `ja submit`, `ja data`, `ja doctor` |
+| `bin/` | `ja`, the one entry point: `ja submit`, `ja data`, `ja model`, `ja bench`, `ja doctor` |
 | `scripts/` | Committed operational scripts and cluster launchers |
-| `docs/` | Roadmap and design notes |
+| `docs/` | The documentation site: guides, environments, design notes, roadmap |
 
 ## Running on a cluster
 

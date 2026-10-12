@@ -81,8 +81,6 @@ not_in_nav: |
   tbd.md
   design/datasets.md
   projects/README.md
-  projects/adajepa/README.md
-  projects/temporal-straightening/README.md
 
 markdown_extensions:
   - admonition
@@ -124,8 +122,12 @@ nav:
     - Agents: design/agents.md
     - Environments: design/envs.md
   - Results:
-    - AdaJEPA: projects/adajepa/reproduction.md
-    - Temporal straightening: projects/temporal-straightening/reproduction.md
+    - AdaJEPA:
+      - Overview: projects/adajepa/README.md
+      - Reproduction: projects/adajepa/reproduction.md
+    - Temporal straightening:
+      - Overview: projects/temporal-straightening/README.md
+      - Reproduction: projects/temporal-straightening/reproduction.md
     - TD-MPC2: projects/tdmpc2/README.md
     - Planning optimization:
       - Overview: projects/planning_optimization/README.md
