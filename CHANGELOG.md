@@ -19,6 +19,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Wheel CI and nightly tier** (issue #66): the `wheel` job builds the wheel,
+  installs it into fresh venvs (the core, then the `train` extra on CPU) and runs
+  `scripts/ci/wheel_smoke.py`. The smoke imports the package, composes the `train`
+  config through `pkg://jepa_agent.configs` and takes one step through a tiny
+  world model. A nightly workflow runs the `slow` tier and the wheel smoke on main.
 - TD-MPC2 (Hansen et al., ICLR 2024) as a second world-model family, trained
   offline and goal-conditioned on the same trajectory datasets as the JEPA
   world models and evaluated under the same goal protocol

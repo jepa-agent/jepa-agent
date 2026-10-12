@@ -44,10 +44,10 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
       `sub_env` views + `AsyncVectorAgentEnv` over gymnasium with an
       index-slicing worker shim]
-- [ ] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
+- [x] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
       `schedule:` workflow for the `slow` tier
-      [env tier runs in the `test-extras` CI job; the nightly `slow` workflow
-      is still open]
+      [env tier runs in the `test-extras` CI job; the nightly `slow` workflow is
+      `.github/workflows/nightly.yml`]
 - [ ] Port validation: run released adajepa checkpoints, compare planning success
       rates old vs. new envs
       [checkpoint converter was descoped, so released-checkpoint parity is
