@@ -6,10 +6,10 @@ torch = pytest.importorskip("torch")
 from jepa_agent.data.trajdict import (  # noqa: E402
     aggregate_dct,
     concat_trajdict,
-    move_to_device,
     sample_tensors,
     slice_trajdict_with_t,
 )
+from jepa_agent.helpers import move_to_device  # noqa: E402
 
 
 def test_slice_trajdict_with_t_defaults_to_longest_time_axis():

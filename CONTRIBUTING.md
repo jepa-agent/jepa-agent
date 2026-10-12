@@ -12,8 +12,7 @@ uv run pre-commit install
 - `main` is protected: all changes land via PR with green CI.
 - Branch off `main`: `feat/<topic>`, `fix/<topic>`, or `proj/<name>` for paper projects.
 - **Merge commits only — squash and rebase merges are disabled at the repo level.**
-  Commit hashes must stay shared with the private `-dev` mirror after the public flip
-  (see RELEASING.md); rewriting history breaks that permanently.
+  History is never rewritten: commit hashes are permanent once public.
 - Keep long-lived branches fresh with `git merge main`, never rebase.
 - Never force-push a shared branch.
 
@@ -23,6 +22,13 @@ uv run pre-commit install
 - Every PR needs an approving review from a code owner (`.github/CODEOWNERS`),
   who are auto-requested. Your own approval doesn't count, even as a code owner.
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+  Entries from other PRs often land first. GitHub then shows a conflict, but
+  `git merge origin/main` resolves `CHANGELOG.md` by itself (it is
+  `merge=union` in `.gitattributes`), so merge `main` locally and push. Check
+  the result for a duplicated `###` heading or a missing blank line.
+  Git reads the attribute from the branch you merge into, so a branch cut
+  before it landed conflicts once; adding `CHANGELOG.md merge=union` to
+  `.git/info/attributes` covers every branch in that clone.
 
 ### The PR message
 
@@ -118,4 +124,4 @@ Every ported or new component lands with tests in the appropriate tier.
 ## Confidentiality
 
 Research is confidential until published. See SECURITY.md for the never-commit list —
-remember that today's private history becomes public at first release.
+remember that `main`'s history becomes public at first release.

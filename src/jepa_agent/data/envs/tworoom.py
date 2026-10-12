@@ -92,7 +92,11 @@ class TwoRoomDataset(TrajDataset):
             obs,
             act,
             state,
-            {"door_location": door_location[0], "wall_location": wall_location[0]},
+            # 0-d: the released data stores the layout as (N, T, 1)
+            {
+                "door_location": door_location[0].reshape(()),
+                "wall_location": wall_location[0].reshape(()),
+            },
         )
 
     def __getitem__(self, idx: int):

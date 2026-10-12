@@ -3,16 +3,22 @@
 Never pickled modules — payloads are ``torch.load(weights_only=True)``-safe
 (tensors, strings, and primitives only; the config travels as a YAML string).
 Per-component state_dicts (rather than one flat model state_dict) keep components
-independently reusable (e.g. loading a pretrained decoder alone).
+independently reusable (e.g. loading a pretrained decoder or encoder alone).
+
+Checkpoints carry a ``kind`` naming the model family; :data:`MODEL_KINDS` maps
+each kind to its builder and component list, and :func:`load_model` rebuilds
+any kind from the stored config. A checkpoint without a ``kind`` is a world
+model.
 
 Format v1 checkpoints (the pre-refactor layout: separate ``proprio_encoder``,
 a top-level ``decoder``, ``conditioning``/``target``/``regularizers`` config
 nodes) are upgraded on load: weights are shape-identical, so the upgrade is a
-key remap plus a config rewrite (:func:`upgrade_v1`).
+key remap plus a config rewrite (:func:`upgrade_v1`). Only world-model
+checkpoints have a v1 layout: the ``tdmpc2`` kind was born at v2.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -21,33 +27,63 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 import jepa_agent
+from jepa_agent.models.base import WorldModel
 from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.jepa_wm import JEPAWorldModel
+from jepa_agent.models.tdmpc2 import build_tdmpc2
 
 log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 2
 
+#: The run directory's resume point: the trainers write it next to every epoch checkpoint.
+LATEST_CKPT = "checkpoints/model_latest.pt"
+
 #: JEPAWorldModel submodules checkpointed by name, when they hold state.
 COMPONENTS = ("encoder", "action_encoder", "predictor", "heads", "objective")
+
+#: TDMPC2 submodules checkpointed by name; ``heads`` only when a decoder probe was fitted.
+TDMPC2_COMPONENTS = ("encoder", "predictor", "reward_head", "qs", "target_qs", "policy", "heads")
+
+
+@dataclass(frozen=True)
+class ModelKind:
+    """One model family: how to rebuild it and which submodules to checkpoint."""
+
+    build: Callable[[Any, int, int], WorldModel]  # (config, action_dim, proprio_dim)
+    components: tuple[str, ...]
+
+
+MODEL_KINDS: dict[str, ModelKind] = {
+    "world_model": ModelKind(
+        build=lambda cfg, action_dim, proprio_dim: build_jepa_wm(
+            cfg, action_dim=action_dim, proprio_dim=proprio_dim
+        ),
+        components=COMPONENTS,
+    ),
+    "tdmpc2": ModelKind(build=build_tdmpc2, components=TDMPC2_COMPONENTS),
+}
 
 
 @dataclass
 class Checkpoint:
     config: DictConfig
-    """Resolved ``model`` config node, sufficient for :func:`build_jepa_wm`."""
+    """Resolved ``model`` config node, sufficient for the kind's builder."""
 
     state_dicts: dict[str, dict[str, torch.Tensor]]
     action_dim: int
     proprio_dim: int
     optim_state_dicts: dict[str, dict[str, Any]] | None = None
     meta: dict[str, Any] = field(default_factory=dict)
+    kind: str = "world_model"
     jepa_agent_version: str | None = None
 
 
-def _component_state_dicts(model: JEPAWorldModel) -> dict[str, dict[str, torch.Tensor]]:
+def _component_state_dicts(
+    model: torch.nn.Module, components: tuple[str, ...]
+) -> dict[str, dict[str, torch.Tensor]]:
     state_dicts = {}
-    for name in COMPONENTS:
+    for name in components:
         module = getattr(model, name, None)
         if isinstance(module, torch.nn.Module):
             sd = module.state_dict()
@@ -58,29 +94,32 @@ def _component_state_dicts(model: JEPAWorldModel) -> dict[str, dict[str, torch.T
 
 def save_checkpoint(
     path: str | Path,
-    model: JEPAWorldModel,
+    model: torch.nn.Module,
     *,
     config: DictConfig,
     action_dim: int,
     proprio_dim: int,
     optimizers: dict[str, torch.optim.Optimizer] | None = None,
     meta: dict[str, Any] | None = None,
+    kind: str = "world_model",
 ) -> None:
-    """Write a v2 checkpoint.
+    """Write a checkpoint in the current format.
 
     Args:
         config: the resolved ``model`` config node used to build ``model``.
         action_dim/proprio_dim: raw data dims, needed to rebuild the model.
         optimizers: per-component optimizers (resume only).
         meta: free-form metadata (epoch, wandb run id, ...) — primitives only.
+        kind: the model family (a :data:`MODEL_KINDS` key).
     """
     payload: dict[str, Any] = {
         "format_version": FORMAT_VERSION,
         "jepa_agent_version": jepa_agent.__version__,
+        "kind": kind,
         "config_yaml": OmegaConf.to_yaml(config, resolve=True),
         "action_dim": int(action_dim),
         "proprio_dim": int(proprio_dim),
-        "state_dicts": _component_state_dicts(model),
+        "state_dicts": _component_state_dicts(model, MODEL_KINDS[kind].components),
         "optim_state_dicts": (
             {name: opt.state_dict() for name, opt in optimizers.items()} if optimizers else None
         ),
@@ -94,16 +133,19 @@ def save_checkpoint(
 def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
     payload = torch.load(path, map_location=map_location, weights_only=True)
     version = payload.get("format_version")
+    kind = payload.get("kind", "world_model")
     if version == 1:
         log.info("Upgrading format v1 checkpoint %s", path)
         payload = upgrade_v1(payload)
-    elif version != FORMAT_VERSION:
+        version = 2
+    if version != FORMAT_VERSION:
         raise ValueError(
             f"Unsupported checkpoint format_version={version!r} (expected {FORMAT_VERSION})"
         )
     raw = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]))
     container = cast(dict[str, Any], raw)
-    container["encoder"] = normalize_encoder_config(container["encoder"])
+    if kind == "world_model":
+        container["encoder"] = normalize_encoder_config(container["encoder"])
     config = OmegaConf.create(container)
     assert isinstance(config, DictConfig)
     return Checkpoint(
@@ -113,6 +155,7 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
         proprio_dim=payload["proprio_dim"],
         optim_state_dicts=payload.get("optim_state_dicts"),
         meta=payload.get("meta", {}),
+        kind=kind,
         jepa_agent_version=payload.get("jepa_agent_version"),
     )
 
@@ -137,13 +180,15 @@ def load_component_state(module: torch.nn.Module, state_dict: Mapping[str, Any])
     module.load_state_dict(kept, strict=True)
 
 
-def rebuild_model(ckpt: Checkpoint) -> JEPAWorldModel:
-    """The model a checkpoint describes, every component loaded strictly.
+def rebuild_model(ckpt: Checkpoint) -> WorldModel:
+    """The model a checkpoint describes, of any kind, every component loaded strictly.
 
     Shared by loading and exporting, so what an export holds is exactly what
-    :func:`load_jepa_wm` builds.
+    :func:`load_model` builds.
     """
-    model = build_jepa_wm(ckpt.config, action_dim=ckpt.action_dim, proprio_dim=ckpt.proprio_dim)
+    if ckpt.kind not in MODEL_KINDS:
+        raise ValueError(f"Unknown checkpoint kind {ckpt.kind!r}; known: {sorted(MODEL_KINDS)}")
+    model = MODEL_KINDS[ckpt.kind].build(ckpt.config, ckpt.action_dim, ckpt.proprio_dim)
     for name, state_dict in ckpt.state_dicts.items():
         module = getattr(model, name, None)
         if not isinstance(module, torch.nn.Module):
@@ -152,10 +197,11 @@ def rebuild_model(ckpt: Checkpoint) -> JEPAWorldModel:
     return model
 
 
-def load_jepa_wm(
+def load_model(
     path: str | Path, device: str | torch.device = "cpu"
-) -> tuple[JEPAWorldModel, Checkpoint]:
-    """Rebuild the model from the stored config and load every component strictly.
+) -> tuple[WorldModel, Checkpoint]:
+    """Rebuild a model of any kind from the stored config and load every
+    component strictly.
 
     ``path`` is a checkpoint file or an export directory (``model.safetensors`` +
     ``config.json``, :mod:`jepa_agent.models.export`), either given directly or
@@ -180,6 +226,16 @@ def load_jepa_wm(
     else:
         ckpt = load_checkpoint(local)
     return rebuild_model(ckpt).to(device), ckpt
+
+
+def load_jepa_wm(
+    path: str | Path, device: str | torch.device = "cpu"
+) -> tuple[JEPAWorldModel, Checkpoint]:
+    """:func:`load_model` for checkpoints known to hold a JEPA world model."""
+    model, ckpt = load_model(path, device)
+    if not isinstance(model, JEPAWorldModel):
+        raise ValueError(f"Expected a world_model checkpoint, got kind {ckpt.kind!r}")
+    return model, ckpt
 
 
 # -- format v1 upgrade --------------------------------------------------------
@@ -377,6 +433,9 @@ def upgrade_v1_state_dicts(
 
 def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
     """A v1 payload -> the equivalent v2 payload (config and state dicts)."""
+    kind = payload.get("kind", "world_model")
+    if kind != "world_model":
+        raise ValueError(f"Cannot upgrade v1 checkpoint of kind {kind!r}")
     old_cfg = OmegaConf.to_container(OmegaConf.create(payload["config_yaml"]), resolve=True)
     new_cfg = upgrade_v1_config(cast(dict[str, Any], old_cfg))
     new_state = upgrade_v1_state_dicts(
@@ -393,7 +452,7 @@ def upgrade_v1(payload: dict[str, Any]) -> dict[str, Any]:
         }
     return {
         **payload,
-        "format_version": FORMAT_VERSION,
+        "format_version": 2,
         "config_yaml": OmegaConf.to_yaml(OmegaConf.create(new_cfg)),
         "state_dicts": new_state,
         "optim_state_dicts": optim,

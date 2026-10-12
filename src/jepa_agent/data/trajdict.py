@@ -14,22 +14,12 @@ import torch
 TrajDict = dict[str, torch.Tensor | np.ndarray]
 
 
-def move_to_device(
-    dct: dict[str, torch.Tensor], device: torch.device | str
-) -> dict[str, torch.Tensor]:
-    """Move every tensor value to ``device``, in place, and return the dict."""
-    for key, value in dct.items():
-        if isinstance(value, torch.Tensor):
-            dct[key] = value.to(device)
-    return dct
-
-
-def slice_trajdict_with_t[T: (torch.Tensor, np.ndarray)](
-    data_dict: dict[str, T],
+def slice_trajdict_with_t[K: str, T: (torch.Tensor, np.ndarray)](
+    data_dict: dict[K, T],
     start_idx: int = 0,
     end_idx: int | None = None,
     step: int = 1,
-) -> dict[str, T]:
+) -> dict[K, T]:
     """Slice every value along the time axis (dim 1)."""
     if end_idx is None:
         end_idx = max(arr.shape[1] for arr in data_dict.values())

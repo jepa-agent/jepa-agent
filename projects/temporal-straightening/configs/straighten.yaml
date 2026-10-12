@@ -23,7 +23,7 @@ hydra:
   job:
     chdir: true
   run:
-    dir: outputs/straighten/${env.name}_curv${model.objective.losses.curv.weight}/${now:%Y-%m-%d_%H-%M-%S}
+    dir: outputs/straighten/${env.name}_curv${model.objective.losses.curv.weight}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
   sweep:
     dir: outputs/straighten/${env.name}_curv${model.objective.losses.curv.weight}
     subdir: ${hydra.job.num}

@@ -8,6 +8,7 @@ a dataset object — so models can be rebuilt in any context.
 
 import inspect
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 import hydra
@@ -21,17 +22,20 @@ from jepa_agent.models.objectives.base import Objective
 log = logging.getLogger(__name__)
 
 
-def _build_head(head_cfg: DictConfig, *, visual: Encoder, encoder_cfg: DictConfig) -> Head:
-    """Decoders are sized from the visual encoder; every other head sizes itself from config.
+def build_head(
+    head_cfg: Mapping[str, Any], *, emb_dim: int, encoder_cfg: Mapping[str, Any]
+) -> Head:
+    """Decoders are sized from the encoder's token width; every other head sizes
+    itself from config. Shared by every model family that carries heads.
 
     A decoder that can invert the encoder's projector (``projector_cfg`` in its
     signature, e.g. ``VQVAEDecoder``) receives the projector's conv layers; any
     other decoder is built from ``emb_dim`` alone.
     """
     kwargs: dict[str, Any] = {}
-    cls = hydra.utils.get_class(head_cfg._target_)
+    cls = hydra.utils.get_class(head_cfg["_target_"])
     if issubclass(cls, Decoder):
-        kwargs["emb_dim"] = visual.emb_dim
+        kwargs["emb_dim"] = emb_dim
         projector_cfg = encoder_cfg.get("projector")
         inverts_projector = "projector_cfg" in inspect.signature(cls.__init__).parameters
         if projector_cfg is not None and "conv_layers" in projector_cfg and inverts_projector:
@@ -82,7 +86,7 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
     )
 
     heads = {
-        name: _build_head(head_cfg, visual=visual, encoder_cfg=cfg.encoder)
+        name: build_head(head_cfg, emb_dim=visual.emb_dim, encoder_cfg=cfg.encoder)
         for name, head_cfg in (cfg.get("heads") or {}).items()
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }
