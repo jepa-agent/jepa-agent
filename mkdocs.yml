@@ -126,6 +126,7 @@ nav:
   - Results:
     - AdaJEPA: projects/adajepa/reproduction.md
     - Temporal straightening: projects/temporal-straightening/reproduction.md
+    - TD-MPC2: projects/tdmpc2/README.md
     - Planning optimization:
       - Overview: projects/planning_optimization/README.md
       - Active-set planning: projects/planning_optimization/active_set_planning.md
