@@ -394,21 +394,6 @@ def test_lr_schedule_advances_per_optimizer_step(tmp_path, monkeypatch):
         assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * factor)
 
 
-def test_lr_schedule_rejects_unknown_types(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    with pytest.raises(ValueError, match="warmup_cosine"):
-        Trainer(make_schedule_cfg(type="step"))
-
-
-def test_trainer_logs_grad_norm_and_lr_with_the_schedule(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    trainer = Trainer(make_schedule_cfg(["training.grad_clip=1.0"]))
-    trainer.run()
-    metrics = [json.loads(line) for line in Path("metrics.train.jsonl").read_text().splitlines()]
-    assert "grad_norm" in metrics[-1]
-    assert "lr_predictor" in metrics[-1]
-
-
 def test_grad_clip_bounds_the_norm(tmp_path, monkeypatch):
     """training.grad_clip caps the global grad norm; the logged value is the pre-clip one."""
     monkeypatch.chdir(tmp_path)

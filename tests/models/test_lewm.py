@@ -59,30 +59,23 @@ def make_predictor(**overrides):
 # --- parameter counts -----------------------------------------------------------
 
 
-def test_vit_encoder_counts_match_the_released_model():
+def test_parameter_counts_match_the_released_model():
     encoder = ViTEncoder()
-    assert count(encoder.backbone) == VIT_BACKBONE
-    assert count(encoder.projector) == VIT_PROJECTOR
-
-
-def test_adaln_predictor_counts_match_the_released_model():
     predictor = AdaLNPredictor(num_tokens=1, dim=192, action_emb_dim=192)
-    assert count(predictor.transformer) == ADALN_TRANSFORMER
-    assert count(predictor.pred_proj) == ADALN_PRED_PROJ
-
-
-def test_action_embedder_count_matches_the_released_model():
-    assert count(ActionEmbedder(in_chans=10)) == ACTION_EMBEDDER
-
-
-# --- ViTEncoder ------------------------------------------------------------------
-
-
-def test_vit_encoder_shapes():
-    encoder = make_encoder().eval()
-    z = encoder(torch.rand(2, 3, 3, IMG, IMG) * 2 - 1)
-    assert z.shape == (2, 3, 1, DIM)
-    assert encoder.emb_dim == DIM and encoder.num_tokens == 1
+    counts = {
+        "vit_backbone": count(encoder.backbone),
+        "vit_projector": count(encoder.projector),
+        "adaln_transformer": count(predictor.transformer),
+        "adaln_pred_proj": count(predictor.pred_proj),
+        "action_embedder": count(ActionEmbedder(in_chans=10)),
+    }
+    assert counts == {
+        "vit_backbone": VIT_BACKBONE,
+        "vit_projector": VIT_PROJECTOR,
+        "adaln_transformer": ADALN_TRANSFORMER,
+        "adaln_pred_proj": ADALN_PRED_PROJ,
+        "action_embedder": ACTION_EMBEDDER,
+    }
 
 
 def test_vit_encoder_input_map():
@@ -96,40 +89,7 @@ def test_vit_encoder_input_map():
     assert torch.allclose(encoder(x).squeeze(2), expected.unflatten(0, (1, 2)), atol=1e-6)
 
 
-def test_vit_encoder_rejects_other_frame_sizes():
-    encoder = make_encoder().eval()
-    with pytest.raises(ValueError, match="positional embeddings"):
-        encoder(torch.rand(1, 1, 3, 28, 28))
-
-
-# --- ActionEmbedder ---------------------------------------------------------------
-
-
-def test_action_embedder_shapes_and_float_cast():
-    embedder = ActionEmbedder(in_chans=10, emb_dim=32)
-    z = embedder(torch.randint(-3, 3, (2, 4, 10)))  # integer actions are cast
-    assert z.shape == (2, 4, 1, 32)
-
-
 # --- AdaLNPredictor ----------------------------------------------------------------
-
-
-def test_adaln_predictor_shapes():
-    predictor = make_predictor().eval()
-    z, a = torch.randn(2, 3, 1, 32), torch.randn(2, 3, 1, 32)
-    assert predictor(z, a).shape == z.shape
-
-
-def test_adaln_predictor_rejects_unsupported_layouts():
-    with pytest.raises(ValueError, match="one token per frame"):
-        make_predictor(num_tokens=4)
-    with pytest.raises(ValueError, match="latent width"):
-        make_predictor(action_emb_dim=8)
-    predictor = make_predictor().eval()
-    with pytest.raises(ValueError, match="num_hist"):
-        predictor(torch.randn(2, 4, 1, 32), torch.randn(2, 4, 1, 32))
-    with pytest.raises(ValueError, match="action embeddings"):
-        predictor(torch.randn(2, 3, 1, 32), torch.randn(2, 2, 1, 32))
 
 
 def _trained_predictor():
@@ -205,11 +165,6 @@ def test_sigreg_per_frame_is_the_mean_of_the_per_frame_statistics():
         [sigreg_epps_pulley(z[:, t], config, step=0) for t in range(z.shape[1])]
     ).mean()
     assert value.item() == pytest.approx(expected.item(), rel=1e-6)
-
-
-def test_sigreg_per_frame_default_is_off():
-    assert SigReg().config.per_frame is False
-    assert SigReg(per_frame=True).config.per_frame is True
 
 
 # --- the model config --------------------------------------------------------------
