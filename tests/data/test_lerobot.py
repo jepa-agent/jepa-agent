@@ -17,6 +17,7 @@ import sys
 from typing import Any
 
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -387,6 +388,10 @@ def test_mp4_conversion(pusht_src, pusht_v3):
         assert sidecar["split"] == subset
         assert sidecar["parent"] == pusht_v3.name
         assert [ep["source_episode"] for ep in sidecar["episodes"]] == list(range(N_TRAJ))
+        episodes = pq.read_table(pusht_v3 / subset / "meta/episodes/chunk-000/file-000.parquet")
+        # per-episode stats under stock LeRobot's names, counting valid rows only
+        assert episodes["stats/observation.state/count"].to_pylist() == [[v] for v in valid]
+        assert "stats/action/mean" in episodes.column_names
 
     manifest = json.loads((pusht_v3 / "manifest.json").read_text())
     files = {p.relative_to(pusht_v3).as_posix() for p in pusht_v3.rglob("*") if p.is_file()}
@@ -693,6 +698,7 @@ def test_slice_train_val_parity(kind, request):
     "case",
     [
         "mismatched_streams",
+        "short_video",
         "missing_episode",
         "extra_episode",
         "empty_split",
@@ -717,6 +723,12 @@ def test_refusals(case, request, tmp_path, monkeypatch):
             src / "obses" / "episode_001.mp4", np.zeros((6, H, H // 2, 3), np.uint8), fps=10
         )
         with pytest.raises(ValueError, match="streams differ"):
+            convert_mp4(tmp_path, tmp_path / "out")
+    elif case == "short_video":  # seq_length T + 2 rows, a T-frame video
+        src = tmp_path / "train"
+        _write_pusht_lowdim(src, n=1, t=T + 2, seed=2)
+        _write_episode_video(src / "obses" / "episode_000.mp4", seed=2)
+        with pytest.raises(ValueError, match="shorter than its seq_length"):
             convert_mp4(tmp_path, tmp_path / "out")
     elif case in ("missing_episode", "extra_episode"):
         src = tmp_path / "train"
@@ -787,6 +799,7 @@ def test_float_frames_round(tmp_path):
     out = tmp_path / "out"
     convert_frames(src, out, round_float=True, stats_frame_stride=3)
     split = _split_of(out, 0)
+    assert json.loads((out / split / "meta" / "jepa_agent.json").read_text())["round_float"]
     reader = LeRobotV3Reader(out / split)
     i = _source_episodes(out, split).index(0)
     want = torch.load(src / "obses" / "episode_000.pth", weights_only=True).round().to(torch.uint8)
