@@ -125,7 +125,7 @@ It samples the held-out
 `val/` trajectories with `task_source=dset`: goal 25 env steps ahead, stationary
 pairs included, frameskip 5, two plans executing 25 steps each, success checked
 every env step at the native 4 cm tolerance. CEM uses 300 samples, top 30,
-10 iterations, and a 25-env-step horizon; seed 42 and 50 evaluations.
+30 iterations, and a 25-env-step horizon; seed 42 and 50 evaluations.
 
 One deliberate difference: LeWM draws its evaluation start/goal pairs from
 its whole training file (`cube_single_expert`, of which it trains on 90%), so

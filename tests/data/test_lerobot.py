@@ -829,6 +829,6 @@ def test_cube_plan_composes():
     assert cfg.task_source == "dset" and cfg.goal_H == 25
     assert cfg.max_replans * cfg.agent.n_taken_env_steps == 50
     assert cfg.success_check == "every_env_step"
-    assert (cfg.planner.num_samples, cfg.planner.topk, cfg.planner.opt_steps) == (300, 30, 10)
+    assert (cfg.planner.num_samples, cfg.planner.topk, cfg.planner.opt_steps) == (300, 30, 30)
     assert cfg.planner.horizon_env_steps == 25
     assert not cfg.min_start_measures and not cfg.min_mean_measures
