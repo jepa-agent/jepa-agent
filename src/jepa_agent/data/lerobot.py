@@ -65,7 +65,7 @@ import tempfile
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -220,6 +220,9 @@ class _EpisodeRows:
     video_file: int
     columns: dict[str, np.ndarray]  # (length, D) float32
     valid: np.ndarray | None  # (length,) bool
+    #: per-frame digests of the episode's verified frames (cube kind); the
+    #: parent compares them against the joined video instead of re-decoding
+    hashes: list[str] = field(default_factory=list)
 
 
 def _sha256(path: Path) -> str:
@@ -567,14 +570,24 @@ def _probe(path: Path) -> tuple[str, int, int, str, float]:
     )
 
 
+#: hex characters kept of each frame digest; the kinds only need equality
+#: between frames, not the digest itself
+_FRAME_DIGEST_CHARS = 16
+
+
+def _frame_digest(frame: np.ndarray) -> str:
+    """Short sha1 of one frame's raw bytes (see ``_FRAME_DIGEST_CHARS``)."""
+    return hashlib.sha1(np.ascontiguousarray(frame).tobytes()).hexdigest()[:_FRAME_DIGEST_CHARS]
+
+
 def _decode_video(
     path: Path, sample_stride: int | None = None, image_stats: _ImageStats | None = None
 ) -> tuple[list[str], list[float]]:
     """Hash and timestamp of every decoded frame (exact seek).
 
     ``sample_stride`` also folds every stride-th decoded frame into
-    ``image_stats`` for the image statistics; the hash is sha1 over the raw frame
-    bytes, as the mp4 kind only needs equality, not the digest.
+    ``image_stats`` for the image statistics; the hash is a short sha1 over the
+    raw frame bytes, as only frame equality matters, not the digest.
     """
     VideoDecoder = video_decoder_cls()
 
@@ -587,7 +600,7 @@ def _decode_video(
     for start in range(0, n, 512):
         batch = decoder.get_frames_in_range(start, min(n, start + 512))
         frames = batch.data.numpy()
-        hashes += [hashlib.sha1(np.ascontiguousarray(f).tobytes()).hexdigest() for f in frames]
+        hashes += [_frame_digest(f) for f in frames]
         pts += batch.pts_seconds.tolist()
         if sample_stride is not None and image_stats is not None:
             image_stats.update(frames[(np.arange(start, start + len(frames)) % sample_stride == 0)])
@@ -1076,7 +1089,10 @@ def _cube_episode(job: tuple[Path, Path, int, int, int, str]) -> _EpisodeRows:
         block = np.zeros((length, values.shape[-1]), dtype=np.float32)
         block[:keep] = values[:keep].numpy()
         columns[name] = block
-    return _EpisodeRows(length, timestamps[0], file_index, columns, valid)
+    # _encode_episodes verified the segment decodes to these frames, so their
+    # digests stand in for the segment's: the parent never re-decodes a member.
+    hashes = [_frame_digest(f) for f in frames]
+    return _EpisodeRows(length, timestamps[0], file_index, columns, valid, hashes)
 
 
 def _cube_rows(
@@ -1114,7 +1130,9 @@ def _join_cube_episodes(
     """Join verified lossless segments and verify every final frame and timestamp.
 
     Every stride-th frame of the joined file is folded into ``image_stats``,
-    matching the mp4 kind's statistics over its joined videos.
+    matching the mp4 kind's statistics over its joined videos. The segments'
+    frames arrive as per-frame digests from the workers (each verified against
+    its raw frames there), so this decodes only the joined file.
     """
     path = dest / f"videos/{VIDEO_KEY}/chunk-000/file-{file_index:03d}.mp4"
     _join_mp4s(_ffmpeg_exe(), members, path, fps)
@@ -1123,9 +1141,8 @@ def _join_cube_episodes(
     hashes, pts = _decode_video(path, stats_frame_stride, image_stats)
     reference = []
     offset = 0
-    for member, rows in zip(members, group, strict=True):
-        member_hashes, _ = _decode_video(member)
-        reference.extend(member_hashes)
+    for rows in group:
+        reference.extend(rows.hashes)
         rows.video_file = file_index
         rows.from_timestamp = offset / fps
         offset += rows.length
