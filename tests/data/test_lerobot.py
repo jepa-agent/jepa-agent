@@ -17,7 +17,6 @@ import sys
 from typing import Any
 
 import numpy as np
-import pyarrow.parquet as pq
 import pytest
 
 torch = pytest.importorskip("torch")
