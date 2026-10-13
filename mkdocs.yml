@@ -129,6 +129,9 @@ nav:
       - Overview: projects/temporal-straightening/README.md
       - Reproduction: projects/temporal-straightening/reproduction.md
     - TD-MPC2: projects/tdmpc2/README.md
+    - LeWM:
+      - Overview: projects/lewm/README.md
+      - Reproduction: projects/lewm/reproduction.md
     - Planning optimization:
       - Overview: projects/planning_optimization/README.md
       - Active-set planning: projects/planning_optimization/active_set_planning.md
