@@ -28,7 +28,7 @@ source episode count), plus one entry per episode with its ``source_episode``
 and extra per-episode fields (PushT's ``shape``). ``info.json``'s ``splits`` is
 ``{"<its name>": "0:N"}``, true for that dataset.
 
-The converter (``python -m jepa_agent.data.lerobot convert ...``) has two source
+The converter (``python -m jepa_agent.data.lerobot convert ...``) has three source
 kinds. ``mp4`` is the PushT-family layout — ``<subset>/obses/episode_*.mp4`` plus
 ``states.pth``, ``rel_actions.pth``, ``abs_actions.pth``, ``velocities.pth``,
 ``seq_lengths.pkl``, optional ``shapes.pkl```` — one output dataset per source
@@ -47,17 +47,22 @@ and ``val/`` datasets, episodes in ascending source index. Float frames are
 accepted only as exact 0..255 integers, or rounded with ``round_float``. ffmpeg
 is found through ``imageio_ffmpeg.get_ffmpeg_exe()``; sources are probed with
 torchcodec, so no new system dependency.
+``ogbench-cube`` reuses the LeWM collection episode iterator and fixed split,
+encoding one lossless video per episode in worker processes. The terminal
+NaN action becomes zero and remains valid, matching the raw collection.
 """
 
 import argparse
 import hashlib
 import json
 import logging
+import multiprocessing
 import pickle
 import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -970,6 +975,130 @@ def convert_frames(
     return summary
 
 
+def _cube_episode(
+    job: tuple[Path, Path, int, int, int, str],
+) -> tuple[_EpisodeRows, list[np.ndarray]]:
+    """Read one episode in the worker; pixels never pass through the process queue."""
+    import h5py
+    import hdf5plugin  # noqa: F401
+
+    from jepa_agent.data.envs.ogbench_cube_convert import LOWDIM_KEYS, PROPRIO_H5_KEYS, _episodes
+
+    src, dst, source_episode, file_index, fps, preset = job
+    with h5py.File(src, "r") as f:
+        # Dataset slicing in the existing iterator reads only this episode's rows.
+        ep = next(_episodes(f, {k: f[k] for k in LOWDIM_KEYS + PROPRIO_H5_KEYS}, [source_episode]))
+    frames = ep.frames.numpy()
+    length, height, width, _ = frames.shape
+    timestamps, samples = _encode_episodes(
+        dst,
+        [0],
+        [length],
+        lambda _: frames,
+        width=width,
+        height=height,
+        fps=fps,
+        keyframe_interval=KEYFRAME_INTERVAL,
+        preset=preset,
+        stats_frame_stride=STATS_FRAME_STRIDE,
+    )
+    assert ep.proprio is not None
+    keep = min(length, len(ep.actions), len(ep.states), len(ep.proprio))
+    valid = np.arange(length) < keep
+    columns = {}
+    for name, values in (
+        ("observation.state", ep.states),
+        ("action", ep.actions),
+        ("observation.proprio", ep.proprio),
+    ):
+        block = np.zeros((length, values.shape[-1]), dtype=np.float32)
+        block[:keep] = values[:keep].numpy()
+        columns[name] = block
+    return _EpisodeRows(length, timestamps[0], file_index, columns, valid), samples
+
+
+def convert_ogbench_cube(
+    src: Path,
+    out: Path,
+    *,
+    n_episodes: int | None = None,
+    workers: int = 1,
+    val_fraction: float = 0.1,
+    split_seed: int = 42,
+    fps: int = DEFAULT_FPS,
+    preset: str = "veryslow",
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Convert LeWM Cube through its collection iterator, with parallel lossless encoding."""
+    import h5py
+
+    from jepa_agent.data.envs.ogbench_cube_convert import split_episodes
+    from jepa_agent.envs.ogbench.state import CUBE_PROPRIO_KEYS
+
+    if workers < 1 or (n_episodes is not None and n_episodes < 1) or fps < 1:
+        raise ValueError("workers, n_episodes and fps must be positive")
+    with h5py.File(src, "r") as f:
+        n = min(n_episodes or len(f["ep_offset"]), len(f["ep_offset"]))
+        train, val = split_episodes(n, val_fraction, split_seed)
+        height, width = f["pixels"].shape[1:3]
+    if not train or not val:
+        raise ValueError("train or val split is empty")
+    _prepare_root(out, overwrite)
+    with ProcessPoolExecutor(
+        max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        for split, ids in (("train", train), ("val", val)):
+            dest = out / split
+            _prepare_split(dest)
+            jobs = [
+                (src, dest / f"videos/{VIDEO_KEY}/chunk-000/file-{i:03d}.mp4", e, i, fps, preset)
+                for i, e in enumerate(ids)
+            ]
+            episodes, samples = [], []
+            for rows, images in pool.map(_cube_episode, jobs):
+                episodes.append(rows)
+                samples.extend(images)
+            _write_dataset(
+                dest,
+                episodes,
+                fps=fps,
+                task="ogbench_cube_single",
+                samples=samples,
+                video={"codec": "h264", "pix_fmt": "rgb24", "width": width, "height": height},
+                robot_type="ogbench_cube_single",
+                split_name=split,
+                sidecar={
+                    "source": str(src),
+                    "license": None,
+                    "split": split,
+                    "parent": out.resolve().name,
+                    "converter_version": CONVERTER_VERSION,
+                    "action_boundary": "zero",
+                    "split_rule": {
+                        "val_fraction": val_fraction,
+                        "seed": split_seed,
+                        "source_episodes": n,
+                    },
+                    "episodes": [{"source_episode": e} for e in ids],
+                },
+            )
+            info_path = dest / "meta/info.json"
+            info = json.loads(info_path.read_text())
+            info["features"]["observation.state"]["names"] = [
+                *[f"qpos_{i}" for i in range(21)],
+                *[f"qvel_{i}" for i in range(20)],
+            ]
+            info["features"]["observation.proprio"]["names"] = [
+                f"{key}_{i}"
+                for key, dim in zip(CUBE_PROPRIO_KEYS, (3, 1, 1, 1, 1, 6, 6), strict=True)
+                for i in range(dim)
+            ]
+            info_path.write_text(json.dumps(info, indent=2))
+    # The streaming hash visits the 102 GB source exactly once, after all workers finish.
+    _write_root_files(out, ("train", "val"), [src])
+    return {"kind": "ogbench-cube", "episodes": n}
+
+
 def _encode_episodes(
     video_path: Path,
     episode_indices: Sequence[int],
@@ -1099,7 +1228,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     conv = sub.add_parser("convert", help="convert a legacy dataset into the LeRobot v3.0 layout")
-    conv.add_argument("kind", choices=("mp4", "frames"), help="source layout kind")
+    conv.add_argument("kind", choices=("mp4", "frames", "ogbench-cube"), help="source layout kind")
     conv.add_argument("--src", type=Path, required=True, help="source dataset directory")
     conv.add_argument("--out", type=Path, required=True, help="output dataset root")
     conv.add_argument("--task", default="", help="task string written to meta/tasks.parquet")
@@ -1142,6 +1271,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=DEFAULT_SPLIT_SEED,
         help="seed of the written split (default %(default)s)",
     )
+    conv.add_argument("--n-episodes", type=int)
+    conv.add_argument("--workers", type=int, default=1)
+    conv.add_argument("--val_fraction", type=float, default=0.1)
     args = parser.parse_args(argv)
 
     if args.kind == "mp4":
@@ -1155,6 +1287,18 @@ def main(argv: Sequence[str] | None = None) -> None:
             license=args.license,
             chunk_cap_bytes=int(args.chunk_cap_mb * 2**20),
             stats_frame_stride=args.stats_frame_stride,
+            overwrite=args.overwrite,
+        )
+    elif args.kind == "ogbench-cube":
+        summary = convert_ogbench_cube(
+            args.src,
+            args.out,
+            n_episodes=args.n_episodes,
+            workers=args.workers,
+            val_fraction=args.val_fraction,
+            split_seed=args.split_seed,
+            fps=args.fps,
+            preset=args.preset,
             overwrite=args.overwrite,
         )
     else:

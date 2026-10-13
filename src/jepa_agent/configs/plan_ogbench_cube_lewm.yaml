@@ -1,0 +1,30 @@
+# LeWM's Cube budget and CEM settings on the converted expert val split.
+defaults:
+  - base/plan
+  - override /env: ogbench_cube_single
+  - override /dataset: ogbench_cube_single
+  - override /planner: cem
+  - _self_
+
+frameskip: 5
+task_source: dset
+n_evals: 50
+seed: 42
+goal_H: 25
+max_replans: 2
+success_check: every_env_step
+# Empty filters include stationary pairs. dset samples episodes uniformly.
+min_start_measures: {}
+min_mean_measures: {}
+n_plot_samples: 0
+decode_for_viz: false
+save_latents: false
+agent:
+  n_taken_env_steps: 25
+planner:
+  horizon_env_steps: 25
+  topk: 30
+  num_samples: 300
+  var_scale: 1
+  opt_steps: 10
+# CubeTask uses the native 0.04 m success tolerance.

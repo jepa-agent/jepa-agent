@@ -56,9 +56,9 @@ cube:         ‖block(cur) − block(goal)‖ ≤ 0.04 m   (qpos[14:17] of the 
   the goal (`goal_from_init`), final-state success is 0.99–1.00 and initial-state
   success 0.00 on all five collections.
 - The cube is judged against the goal state's block pose, so the goal must
-  come from data: use `task_source: dset_final`, whose goal is the episode's
-  own end state (the block has to move; under `dset` the block is often still
-  at rest 25 frames in and the task is trivially solved). There is no random
+  come from data. `task_source: dset_final` uses the episode's own end state;
+  the LeWM preset below uses `dset` with a goal 25 steps ahead, deliberately
+  including stationary pairs. There is no random
   task distribution: `sample_random_goal_state` raises. The tolerance is LeWM's
   own — the criterion reproduces the file's `success` flag on 99.95% of rows.
 - `metrics`: `state_dist` (mazes, raw units) and `block_dist` (cube, metres).
@@ -81,3 +81,44 @@ to the goal's (`qpos[:14]`), beside it, so a segment in which only the arm
 moves reads as arm motion without block motion; with the `dset` task source,
 `min_start_measures: {goal_distance: 0.04}` keeps only segments whose block has
 to move by the success tolerance.
+
+## Cube through LeRobot v3
+
+Install the existing `train` and `data-lewm` extras, then convert directly from
+LeWM's HDF5 file without materializing the ~300 GB raw collection:
+
+```bash
+uv sync --extra train --extra data-lewm
+uv run python -m jepa_agent.data.lerobot convert ogbench-cube \
+  --src /data/cube_single_expert.h5 --out /data/cube-v3 --workers 8
+```
+
+`--n-episodes N` converts a leading subset. `--val_fraction` defaults to 0.1;
+`--split-seed` defaults to 42, using the legacy converter's fixed permutation.
+Each worker reads one episode, encodes `libx264rgb -qp 0`, and verifies every
+frame. Each episode has its own video file. The source SHA256 is streamed once
+into the root manifest. `train/` and `val/` are separate complete datasets;
+the sidecars retain source episode IDs and the 41 state / 19 proprio columns
+have names. The terminal NaN action becomes zero and remains a valid row,
+matching the collection convention; frames beyond available actions are invalid.
+
+For training, compose `train` with `env=ogbench_cube_single`,
+`dataset=ogbench_cube_single`, and `dataset.data_path=/data/cube-v3` in the
+normal training entry point. Pass the parent directory, not `train/` or `val/`.
+The loader uses the written splits regardless of `split_ratio`, and computes
+shared normalization in legacy collection order (train then val), bitwise.
+No raw collection files are needed.
+
+For planning, compose the packaged `plan_ogbench_cube_lewm` config and set
+`ckpt_path` and `dataset.data_path=/data/cube-v3`. It samples the held-out
+`val/` trajectories with `task_source=dset`: goal 25 env steps ahead, stationary
+pairs included, frameskip 5, two plans executing 25 steps each, success checked
+every env step at the native 4 cm tolerance. CEM uses 300 samples, top 30,
+10 iterations, and a 25-env-step horizon; seed 42 and 50 evaluations.
+
+Main has no `min_goal_displacement` or `episode_balanced` config keys: empty
+measure filters include stationary pairs, and `dset` draws episodes uniformly
+with replacement (not a guaranteed balanced allocation). The branch's
+`ogbench_replay` task source, external validation-file list/hashes, and
+`save_task_success` switch are not ported. This evaluates the converted expert
+hold-out, not PR #63's separate validation corpus.

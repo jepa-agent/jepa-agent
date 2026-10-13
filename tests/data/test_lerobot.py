@@ -28,15 +28,57 @@ pytest.importorskip("pyarrow")
 iio = pytest.importorskip("imageio.v3")
 pytest.importorskip("imageio_ffmpeg")
 
+from jepa_agent.data.envs.ogbench import (  # noqa: E402
+    OGBenchDataset,
+    load_ogbench_slice_train_val,
+)
+from jepa_agent.data.envs.ogbench_cube_convert import (  # noqa: E402
+    PROPRIO_H5_KEYS,
+    split_episodes,
+)
+from jepa_agent.data.envs.ogbench_cube_convert import (  # noqa: E402
+    convert as convert_cube_legacy,
+)
 from jepa_agent.data.envs.point_maze import (  # noqa: E402
     PointMazeDataset,
     load_point_maze_slice_train_val,
 )
 from jepa_agent.data.envs.pusht import PushTDataset, load_pusht_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.tworoom import TwoRoomDataset, load_tworoom_slice_train_val  # noqa: E402
-from jepa_agent.data.lerobot import LeRobotV3Reader, convert_frames, convert_mp4  # noqa: E402
+from jepa_agent.data.lerobot import (  # noqa: E402
+    LeRobotV3Reader,
+    convert_frames,
+    convert_mp4,
+    convert_ogbench_cube,
+)
 from jepa_agent.data.traj_dataset import TrajSubset, split_traj_datasets  # noqa: E402
 from jepa_agent.data.video_io import read_frames  # noqa: E402
+
+
+@pytest.fixture
+def cube_data(tmp_path):
+    h5py = pytest.importorskip("h5py")
+    pytest.importorskip("hdf5plugin")
+    src = tmp_path / "cube.h5"
+    rng = np.random.default_rng(10)
+    with h5py.File(src, "w") as f:
+        f["ep_offset"] = np.arange(4) * 8
+        f["ep_len"] = np.full(4, 8)
+        for key, dim in [
+            ("qpos", 21),
+            ("qvel", 20),
+            ("action", 5),
+            *zip(PROPRIO_H5_KEYS, (3, 1, 1, 1, 1, 6, 6), strict=True),
+        ]:
+            f[key] = rng.standard_normal((32, dim)).astype(np.float32)
+        f["action"][7::8] = np.nan
+        f["reward"] = np.zeros(32, np.float32)
+        f["pixels"] = rng.integers(0, 256, (32, 16, 16, 3), dtype=np.uint8)
+    legacy, out = tmp_path / "legacy", tmp_path / "v3"
+    convert_cube_legacy(src, legacy, val_fraction=0.5)
+    convert_ogbench_cube(src, out, val_fraction=0.5, workers=2, preset="ultrafast")
+    return src, legacy, out
+
 
 # -- fixtures: PushT-family sources (mp4 kind) ----------------------------------------
 
@@ -376,13 +418,38 @@ def test_mp4_conversion(pusht_src, pusht_v3):
 # -- conversion: frames kind ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["pm", "wall"])
+@pytest.mark.parametrize("kind", ["pm", "wall", "cube"])
 def test_frames_conversion(kind, request, tmp_path):
     """The frames kind: split membership equals ``split_traj_datasets`` (its
     split_ratio/split_seed are plumbed through), and every stored frame —
     including ones past the recorded low-dim extent — keeps its row and
     decodes bitwise."""
     legacy: Any
+    if kind == "cube":
+        src, legacy_root, out = request.getfixturevalue("cube_data")
+        train, val = split_episodes(4, 0.5, 42)
+        assert _source_episodes(out, "train") == train
+        assert _source_episodes(out, "val") == val
+        legacy = OGBenchDataset("ogbench_cube_single", str(legacy_root), normalize_action=False)
+        for split, offset in (("train", 0), ("val", 2)):
+            reader = LeRobotV3Reader(out / split)
+            assert reader.valid_counts == [8, 8]
+            for i in range(2):
+                for column, attr in (
+                    ("action", "actions"),
+                    ("observation.state", "states"),
+                    ("observation.proprio", "proprios"),
+                ):
+                    assert torch.equal(reader.column(column)[i], getattr(legacy, attr)[offset + i])
+                frames = torch.load(
+                    legacy_root / "obses" / f"episode_{offset + i:03d}.pth", weights_only=True
+                )
+                assert torch.equal(reader.frames(i, list(range(8))), frames)
+            assert len(reader.info["features"]["observation.proprio"]["names"]) == 19
+            assert len(reader.info["features"]["observation.state"]["names"]) == 41
+        manifest = json.loads((out / "manifest.json").read_text())
+        assert manifest["sources"] == {str(src): hashlib.sha256(src.read_bytes()).hexdigest()}
+        return
     if kind == "pm":
         src = request.getfixturevalue("pm_src")
         ratio, seed = 0.7, 7  # not the defaults: proves the args reach the split
@@ -448,7 +515,7 @@ def test_frames_conversion(kind, request, tmp_path):
 # -- parity: legacy vs v3 dataset classes --------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["pusht", "point_maze", "wall"])
+@pytest.mark.parametrize("kind", ["pusht", "point_maze", "wall", "cube"])
 def test_loader_parity(kind, request):
     """The dataset classes over a v3 root match the legacy path bitwise, per
     split (pusht over every relative/with_velocity combination), under
@@ -456,6 +523,46 @@ def test_loader_parity(kind, request):
     with one set of statistics over both splits, matching the legacy
     loaders' bitwise."""
     legacy: Any
+    if kind == "cube":
+        _, legacy_root, out = request.getfixturevalue("cube_data")
+        kwargs: dict[str, Any] = dict(
+            transform=None,
+            env_name="ogbench_cube_single",
+            num_hist=2,
+            num_pred=1,
+            train_splits=["expert"],
+            val_splits=["val-expert"],
+        )
+        old: Any
+        new: Any
+        old_slices, old = load_ogbench_slice_train_val(data_path=str(legacy_root), **kwargs)
+        new_slices, new = load_ogbench_slice_train_val(
+            data_path=str(out), split_ratio=0.1, **kwargs
+        )
+        for split in ("train", "valid"):
+            for i in range(len(old[split])):
+                _assert_item_equal(old[split][i], new[split][i])
+            assert torch.equal(
+                torch.cat([old[split][i][1] for i in range(len(old[split]))]),
+                new[split].get_all_actions(),
+            )
+            for name in ("action", "state", "proprio"):
+                for stat in ("mean", "std"):
+                    assert torch.equal(
+                        getattr(old[split], f"{name}_{stat}"), getattr(new[split], f"{name}_{stat}")
+                    )
+            assert len(old_slices[split]) == len(new_slices[split])
+            # Slicer order is randomized; compare each window through its episode.
+            for i, start, end in new_slices[split].slices:
+                _assert_item_equal(
+                    new[split].get_frames(i, range(start, end)),
+                    old[split].dataset.get_frames(old[split].indices[i], range(start, end)),
+                )
+        with pytest.raises(ValueError, match="pass its parent"):
+            load_ogbench_slice_train_val(data_path=str(out / "train"), **kwargs)
+        head = OGBenchDataset("ogbench_cube_single", str(out / "train"), n_rollout=1)
+        assert len(head) == 1
+        return
     if kind == "pusht":
         root, _ = request.getfixturevalue("pusht_src")
         out = request.getfixturevalue("pusht_v3")
@@ -694,3 +801,17 @@ def test_float_frames_round(tmp_path):
     i = _source_episodes(out, split).index(0)
     want = torch.load(src / "obses" / "episode_000.pth", weights_only=True).round().to(torch.uint8)
     assert torch.equal(reader.frames(i, list(range(6))), want)
+
+
+def test_cube_plan_composes():
+    from hydra import compose, initialize_config_module
+
+    with initialize_config_module(config_module="jepa_agent.configs", version_base=None):
+        cfg = compose(config_name="plan_ogbench_cube_lewm")
+    assert cfg.env.name == "ogbench_cube_single"
+    assert cfg.task_source == "dset" and cfg.goal_H == 25
+    assert cfg.max_replans * cfg.agent.n_taken_env_steps == 50
+    assert cfg.success_check == "every_env_step"
+    assert (cfg.planner.num_samples, cfg.planner.topk, cfg.planner.opt_steps) == (300, 30, 10)
+    assert cfg.planner.horizon_env_steps == 25
+    assert not cfg.min_start_measures and not cfg.min_mean_measures

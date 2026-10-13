@@ -15,6 +15,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- Convert LeWM OGBench Cube directly to split LeRobot v3 datasets with parallel,
+  verified lossless video encoding; train through the collection loader and
+  evaluate with the packaged `plan_ogbench_cube_lewm` preset.
+
 - **LeRobot dataset format v3.0** (issue #114): datasets move to many episodes
   per mp4/parquet file, one complete dataset per split — adopters must not mix
   train and val, so the converter writes `<out>/train/` and `<out>/val/` (and
