@@ -8,6 +8,20 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Two-room planning from the dataset**: the released `wall_single` data stores
+  wall and door locations as `(N, T, 1)`, so each task's layout reached the env
+  as a one-element list and every two-room planning run with `task_source=dset`
+  crashed at reset. The loader now returns them as scalars.
+
+### Added
+
+- **v0.1 benchmark suites** (`benchmarks/v0.1/`): point-maze umaze, point-maze
+  medium, two-room and PushT, each under open-loop GD, closed-loop MPC (the paper's every-frame
+  objective; PushT: staged) and open-loop CEM. Each environment's suites
+  share one pinned temporal-straightening baseline checkpoint and task file. The
+  umaze suites read DINO-WM's point_maze release at `${DATASET_DIR}/point_maze`,
+  and the medium suites the 4,000-trajectory medium release at
+  `${DATASET_DIR}/point_maze_medium`.
 - **Release docs**: `RELEASING.md` covers versioning and cutting a release; release
   notes come from the version's CHANGELOG section. The go-public procedure moves to
   the private ops docs, and the repo docs no longer describe the private mirror.
@@ -23,6 +37,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   plus a placeholder landing page, built for Cloudflare Pages by
   `scripts/docs/build.sh` (staging by default: crawlers blocked).
 
+- **Wheel CI and nightly tier** (issue #66): the `wheel` job builds the wheel,
+  installs it into fresh venvs (the core, then the `train` extra on CPU) and runs
+  `scripts/ci/wheel_smoke.py`. The smoke imports the package, composes the `train`
+  config through `pkg://jepa_agent.configs` and takes one step through a tiny
+  world model. A nightly workflow runs the `slow` tier and the wheel smoke on main.
 - TD-MPC2 (Hansen et al., ICLR 2024) as a second world-model family, trained
   offline and goal-conditioned on the same trajectory datasets as the JEPA
   world models and evaluated under the same goal protocol
@@ -368,6 +387,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **`ja bench run`** checks an `hf://` checkpoint's pin against the sha256 the
+  Hub records for `model.safetensors` at the pinned commit, without downloading
+  the model on the login node. Each task still hashes the real file where it
+  runs. A repo you can't download from (e.g. gated), or whose weights are
+  missing or not LFS-tracked, is refused.
+- **`ja model push`** stages its copy of the export in the default temp
+  directory (`$TMPDIR`), so an export in a read-only folder can be pushed.
 - `TrajSubset` no longer forwards per-episode storage (`states`, `actions`,
   `proprios`, `load_visual_frames`, `get_frames`): by attribute a split would
   read the parent's episode numbering. Slicers read episodes through the new

@@ -116,6 +116,12 @@ and each metric's gaps (the seeds whose record lacks it);
 e.g. `{"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}`)
 adds deltas and regression flags.
 
+A suite evaluates one pinned task set, so its eval seeds don't resample tasks.
+GD and MPC start from zeros with no action noise, so their spread over seeds is
+GPU nondeterminism only (often exactly 0); CEM samples, so its spread is the
+planner's. Two checkpoints compared on the same suite therefore differ by the
+model, not by which tasks were drawn.
+
 `BENCH_DIR` is one of the storage paths `env.sh` sets (the template defaults it
 to `/scratch/$USER/jepa-bench`), so it is checked against `$HOME` and bound into
 the container — the tasks and their records live there. `bench run` hands the

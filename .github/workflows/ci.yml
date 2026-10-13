@@ -1,5 +1,7 @@
 # Job names (lint, types, test, test-extras, lock, gitleaks) are required-check contexts
 # in branch protection — renaming a job requires updating scripts/setup_branch_protection.sh.
+# `wheel` runs on every PR but is not in the required list yet; add it to both
+# places (with {"context": "wheel"}) once it has some green history.
 name: ci
 
 on:
@@ -82,6 +84,20 @@ jobs:
           SDL_VIDEODRIVER: dummy
           MUJOCO_GL: osmesa
           PYOPENGL_PLATFORM: osmesa
+
+  # The wheel is the artifact a stranger installs (issue #66): build it and
+  # prove it without the checkout — a fresh venv (core, then the train extra on
+  # CPU torch) with no repo path on sys.path, import, config composition through
+  # pkg://jepa_agent.configs, and a tiny CPU model step. Also runs nightly.
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv build
+      - run: uv run --no-project python scripts/ci/wheel_smoke.py dist/jepa_agent-*.whl
 
   lock:
     runs-on: ubuntu-latest
