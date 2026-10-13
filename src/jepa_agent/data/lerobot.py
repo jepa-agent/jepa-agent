@@ -297,10 +297,14 @@ def _list_column(blocks: list[np.ndarray]) -> pa.Array:
 
 
 def _episode_stat_columns(name: str, per_episode: list[np.ndarray]) -> dict[str, pa.Array]:
-    """``<name>/{min,max,mean,std}`` episodes-table columns, one entry per episode."""
+    """``stats/<name>/{min,max,mean,std,count}`` episodes-table columns (stock
+    LeRobot's names), one entry per episode."""
     columns = {}
     for stat, fn in (("min", np.min), ("max", np.max), ("mean", np.mean), ("std", np.std)):
-        columns[f"{name}/{stat}"] = _list_column([fn(rows, axis=0) for rows in per_episode])
+        columns[f"stats/{name}/{stat}"] = _list_column([fn(rows, axis=0) for rows in per_episode])
+    columns[f"stats/{name}/count"] = pa.FixedSizeListArray.from_arrays(
+        pa.array([len(rows) for rows in per_episode], pa.int64()), 1
+    )
     return columns
 
 
@@ -724,8 +728,13 @@ def convert_mp4(
             t = lowdim[subset]["lengths"][record["source_episode"]]
             t_max = min(values.shape[1] for values in columns_lowdim.values())
             n = record["n_frames"]  # every stored video frame gets a row
-            keep = min(n, t, t_max)  # rows past the recorded low-dim are padding
-            if keep != t:
+            if n < t or t_max < t:  # the frames kind and the legacy loaders refuse it too
+                raise ValueError(
+                    f"episode {subset}#{record['source_episode']}: {n} video frames and"
+                    f" {t_max} recorded rows, shorter than its seq_length {t}"
+                )
+            keep = t  # video frames past seq_length keep their rows as padding
+            if n != t:
                 log.warning(
                     "episode %s#%d: %d video frames but %d seq_length rows (t_max %d);"
                     " writing %d rows, %d valid",
@@ -990,8 +999,12 @@ def convert_frames(
             episodes.append(_EpisodeRows(lengths[e], from_ts[i], 0, columns, valid))
 
         sidecar = {
-            "source": source or f"{src}: raw frames re-encoded lossless (libx264rgb qp 0)",
+            "source": source
+            or f"{src}: raw frames "
+            + ("rounded to 8-bit, then re-encoded" if round_float else "re-encoded lossless")
+            + " (libx264rgb qp 0)",
             "license": license,
+            "round_float": round_float,
             "split": split,
             "parent": out.resolve().name,
             "split_rule": {
