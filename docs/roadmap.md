@@ -79,7 +79,8 @@ unported.]
 
 - [x] Encoders (DINOv2 hub, ResNet variants, ViT), ViTPredictor, decoders
       (VQVAE, transposed-conv), world-model composition, proprio/action tokenizers
-      [done except the standalone ViT encoder — dead code in adajepa, dropped;
+      [done except adajepa's standalone ViT encoder — dead code, dropped (LeWM's
+      `ViTEncoder` came later);
       composition is one Encoder/Predictor/Head contract each plus a
       weighted-sum objective of loss terms,
       see [docs/design/world-model.md](design/world-model.md); proprio fully

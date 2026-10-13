@@ -75,7 +75,7 @@ class ActionEmbedder(Encoder):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x.float()
+        x = x.to(self.patch_embed.weight.dtype)
         x = self.patch_embed(x.permute(0, 2, 1)).permute(0, 2, 1)
         return self.embed(x).unsqueeze(2)
 

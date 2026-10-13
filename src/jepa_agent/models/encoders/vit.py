@@ -179,6 +179,6 @@ class ViTEncoder(Encoder):
         frames = frames * 0.5 + 0.5  # [-1, 1] -> [0, 1]
         mean = frames.new_tensor(_MEAN).view(1, 3, 1, 1)
         std = frames.new_tensor(_STD).view(1, 3, 1, 1)
-        frames = (frames - mean) / std
+        frames = ((frames - mean) / std).to(self.backbone.patch_embed.weight.dtype)
         out = self.projector(self.backbone(frames))
         return out.unflatten(0, (b, t)).unsqueeze(2)

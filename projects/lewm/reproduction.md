@@ -41,9 +41,12 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
 ## Planning protocols
 
 - **GD / CEM / MPC**: the v0.1 benchmark suites (`benchmarks/v0.1/`), with the
-  LeWM checkpoint in place of the DINO-WM one. Same task file (50 episodes,
-  goal 25 env steps ahead), same overrides (PushT: `objective.alpha=1`
-  open-loop, `objective=staged` MPC).
+  LeWM checkpoint in place of the DINO-WM one. They use the same task file
+  (50 episodes, goal 25 env steps ahead) and the same planner configs: MPC
+  optimizes `objective=all`, except PushT, which uses `objective.alpha=1`
+  open-loop and `objective=staged` for MPC. Run each suite with
+  `bin/ja bench run <spec>`, setting `checkpoint.path` (and its `sha256`) to
+  the LeWM checkpoint.
 - **their CEM**: `plan_lewm_cem`, LeWM's `config/eval` settings. CEM with 300
   samples, 30 iterations, top 30, initial variance 1, over 5 action blocks.
   The whole plan is executed and then replanned, 50 env steps in all. The cost

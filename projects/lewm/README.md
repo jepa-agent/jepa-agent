@@ -38,7 +38,9 @@ python projects/lewm/train.py env=point_maze dataset=point_maze
 ## Planning
 
 ```bash
-# our protocols (the v0.1 benchmark suites' settings)
+# our protocols, with the v0.1 PushT settings (objective.alpha=1 open-loop,
+# objective=staged for MPC); other envs: env=<env> dataset=<env>, and
+# objective=all for plan_mpc
 python projects/lewm/plan.py --config-name=plan_gd  ckpt_path=<run>/checkpoints/model_latest.pt
 python projects/lewm/plan.py --config-name=plan_cem ckpt_path=...
 python projects/lewm/plan.py --config-name=plan_mpc ckpt_path=...
