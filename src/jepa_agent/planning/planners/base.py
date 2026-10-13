@@ -58,39 +58,13 @@ class BasePlanner(ABC):
         if (raw_action_low is None) != (raw_action_high is None):
             raise ValueError("raw_action_low and raw_action_high must both be set or both be null")
         if raw_action_low is not None:
-            values = []
-            for name, value in (
-                ("raw_action_low", raw_action_low),
-                ("raw_action_high", raw_action_high),
-                ("action_mean", action_spec.action_mean),
-                ("action_std", action_spec.action_std),
-            ):
-                try:
-                    tensor = torch.as_tensor(value, dtype=torch.float32, device=self.device)
-                except (TypeError, ValueError, RuntimeError) as exc:
-                    raise ValueError(f"{name} must be a finite numeric vector") from exc
-                if tensor.shape != (action_spec.env_action_dim,):
-                    raise ValueError(f"{name} must have length {action_spec.env_action_dim} (1-D)")
-                if not torch.isfinite(tensor).all():
-                    raise ValueError(f"{name} must be finite")
-                values.append(tensor)
-            low, high, mean, std = values
-            if not (low < high).all():
-                raise ValueError("raw_action_low must be strictly less than raw_action_high")
-            if not (std > 0).all():
-                raise ValueError("action_std must be positive")
-            model_low = ((low - mean) / std).repeat(action_spec.frameskip)
-            model_high = ((high - mean) / std).repeat(action_spec.frameskip)
-            if not (torch.isfinite(model_low) & torch.isfinite(model_high)).all():
-                raise ValueError("normalized action bounds must be finite")
-            if not (model_low < model_high).all():
-                raise ValueError("normalized action bounds must be strictly ordered")
-            self.action_bounds = model_low, model_high
+            model_low, model_high = action_spec.model_bounds(raw_action_low, raw_action_high)
+            self.action_bounds = model_low.to(self.device), model_high.to(self.device)
             log.info(
                 "%s action bounds: raw=%s..%s; model=%s..%s",
                 type(self).__name__,
-                low.tolist(),
-                high.tolist(),
+                list(raw_action_low),
+                list(raw_action_high),
                 model_low.tolist(),
                 model_high.tolist(),
             )
