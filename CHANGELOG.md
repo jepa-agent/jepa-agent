@@ -258,6 +258,15 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   frames, clears the value, and a start already at the goal is rejected; with
   both empty the draws are unchanged.
 
+- `scripts/pusht_segment_stats.py` and a "Dataset segments" section in
+  `docs/envs/pusht.md`: per split, the agent-block contact ratio and the
+  block's start-to-goal translation and rotation over every `goal_H` segment
+  of `pusht_noise`, `pushobj` and `pushtonly`, and over the AdaJEPA task pools
+  (`--segments`, the `plan_targets.pkl` files `task_source=segments` reads)
+  (issue #19). Train and val agree in every collection; `pusht_noise` has
+  11.5% / 5.5% of segments with no contact and a mean block translation of
+  40 / 35 px, the AdaJEPA collections at most 3.4% and about 120 px. The
+  JSON report records the sha256 of every input file, and the doc lists them.
 - **Exported weights**: `export_weights(checkpoint, out_dir)`
   (`jepa_agent/models/export.py`, also
   `python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
@@ -433,6 +442,7 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **Planning progress on disk**: each replan's record goes to `per_iter_logs.json`, and a batched run's `mpc/success_rate` point to `logs.json` and wandb, as soon as that replan finishes instead of after the last one, so a long or interrupted run shows its success over replans. Values and file formats are unchanged; a per-sample run's pooled curve still needs every sample and is written at the end. On wandb, `mpc/success_rate` is plotted against its logged replan `step` (`define_metric`), since its points now land between the planners' own logs.
 - **`ja bench run`** checks an `hf://` checkpoint's pin against the sha256 the
   Hub records for `model.safetensors` at the pinned commit, without downloading
   the model on the login node. Each task still hashes the real file where it

@@ -334,8 +334,8 @@ All logging is config-driven through `wandb.*` keys (`entity`, `project`,
 config. The default `mode: disabled` returns a no-op logger without importing
 wandb, so tests and CI run offline. Training logs per-epoch means of the
 objective's `logs` (one metric per term, named after the term) plus open-loop
-rollout errors; planning logs per-replan success rates (`mpc/success_rate`)
-and `adajepa/pred_loss`. Resume reuses the run id stored in checkpoint meta.
+rollout errors; planning logs per-replan success rates (`mpc/success_rate`,
+written as each replan finishes) and `adajepa/pred_loss`. Resume reuses the run id stored in checkpoint meta.
 
 ## Reproducibility notes
 
