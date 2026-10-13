@@ -1,0 +1,15 @@
+# LeWM (Maes et al., arXiv:2603.19312): online latent prediction MSE plus a
+# per-frame SIGReg that keeps the latents Gaussian. No decoder, no other terms.
+_target_: jepa_agent.models.objectives.Objective
+losses:
+  pred_mse:
+    _target_: jepa_agent.models.objectives.PredMSE
+    target: online # both sides train; sigreg is the anti-collapse term
+    weight: 1.0
+  sigreg:
+    _target_: jepa_agent.models.objectives.SigReg
+    num_slices: 1024 # random projection directions drawn per training forward
+    num_points: 17 # trapezoidal grid points over [0, t_max]
+    t_max: 3.0 # integration bound of the statistic
+    per_frame: true # each time step is its own population (LeWM)
+    weight: 0.09

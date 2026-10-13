@@ -1,0 +1,36 @@
+# LeWM's own planning settings (le-wm/config/eval/pusht.yaml + solver/cem.yaml):
+# CEM with 300 samples, 30 iterations, top 30, initial variance 1, over 5
+# action blocks (25 env steps); the whole plan is executed before replanning,
+# 50 env steps in all; cost is the last predicted latent's distance to the goal;
+# success counts at any env step.
+defaults:
+  - base/plan
+  - override /planner: cem
+  - override /objective: last
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/plan_lewm_cem/${env.name}_${task_source}_gH${goal_H}_seed${seed}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
+  sweep:
+    dir: outputs/plan_lewm_cem/${env.name}_${task_source}_gH${goal_H}_seed${seed}
+    subdir: ${hydra.job.num}
+
+planner:
+  num_samples: 300
+  opt_steps: 30
+  topk: 30
+  var_scale: 1
+  horizon_env_steps: 25
+max_replans: 2
+agent:
+  n_taken_env_steps: 25
+success_check: every_env_step
+goal_H: 25
+
+wandb:
+  project: lewm-plan

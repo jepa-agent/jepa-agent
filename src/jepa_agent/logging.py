@@ -1,12 +1,13 @@
 """Run logging: the wandb seam shared by training, planning, and the session.
 
-:class:`RunLogger` is the slice of a ``wandb.Run`` this code uses (``log``),
-a protocol because the real implementer is wandb's own class. :class:`NullRun`
-is "no logging", spelled out: what :func:`init_wandb` returns when
-``wandb.mode`` is ``disabled`` (the default), without importing wandb, so
-tests and CI never touch the network. Entity and project come from the
-config's ``wandb.*`` keys only — never hardcoded. :class:`MetricAccumulator`
-is what the trainers feed a run: per-key running means over an epoch.
+:class:`RunLogger` is the slice of a ``wandb.Run`` this code uses (``log``,
+``define_metric``), a protocol because the real implementer is wandb's own
+class. :class:`NullRun` is "no logging", spelled out: what :func:`init_wandb`
+returns when ``wandb.mode`` is ``disabled`` (the default), without importing
+wandb, so tests and CI never touch the network. Entity and project come from
+the config's ``wandb.*`` keys only — never hardcoded.
+:class:`MetricAccumulator` is what the trainers feed a run: per-key running
+means over an epoch.
 """
 
 import logging  # the standard library; this module is only ever ``jepa_agent.logging``
@@ -25,11 +26,16 @@ class RunLogger(Protocol):
 
     def log(self, data: dict[str, Any], /) -> None: ...
 
+    def define_metric(self, name: str, /, *, step_metric: str) -> Any: ...
+
 
 class NullRun:
     """No logging, spelled out: the run object when wandb is disabled."""
 
     def log(self, data: dict[str, Any], /) -> None:
+        pass
+
+    def define_metric(self, name: str, /, *, step_metric: str) -> None:
         pass
 
 

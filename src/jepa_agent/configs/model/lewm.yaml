@@ -1,0 +1,18 @@
+# LeWM (Maes et al., arXiv:2603.19312): a from-scratch ViT encoder + AdaLN
+# predictor trained end-to-end from pixels — no heads, no proprio encoder.
+# Compose the matching trainer with `training=lewm`.
+defaults:
+  - encoder: vit_tiny
+  - predictor: adaln
+  - action_encoder: action_embedder
+  - proprio_encoder: none
+  - objective: lewm
+  - _self_
+
+image_size: 224
+fusion: broadcast # no proprio encoder: fusion never applies
+num_proprio_repeat: 1
+action_emb_dim: 192 # the action embedding and the latents share the width
+train_encoder: true
+train_action_encoder: true
+train_predictor: true

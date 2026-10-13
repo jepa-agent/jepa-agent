@@ -12,8 +12,9 @@ B, T, P, D = 2, 3, 4, 5
 def make_z(seed=0, proprio=True):
     g = torch.Generator().manual_seed(seed)
     z = {"visual": torch.rand(B, T, P, D, generator=g)}
-    z["proprio"] = torch.rand(B, T, D, generator=g) if proprio else None
-    return z
+    if proprio:
+        z["proprio"] = torch.rand(B, T, D, generator=g)
+    return z  # ablated proprio: no key, as encoder.split returns it
 
 
 def test_last_matches_manual():
@@ -74,7 +75,7 @@ def test_proprio_none_is_visual_only(mode):
     fn = create_objective_fn(alpha=100.0, base=1.0, mode=mode)
     pred, tgt = make_z(0, proprio=False), make_z(1, proprio=False)
     if mode == "last":
-        tgt = {k: (v[:, -1:] if v is not None else None) for k, v in tgt.items()}
+        tgt = {k: v[:, -1:] for k, v in tgt.items()}
     loss = fn(pred, tgt, step=None)
     assert loss.shape == (B,)
     assert torch.isfinite(loss).all()

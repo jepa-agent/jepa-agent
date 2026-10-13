@@ -15,10 +15,12 @@ the current working directory; entry points are expected to chdir into their
 run directory (hydra's default job behavior).
 """
 
+import contextlib
 import copy
 import csv
 import json
 import logging
+import os
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -94,6 +96,9 @@ class PlanningSession:
         self.frameskip = frameskip
         # TODO(#31): rename to run_logger — the type is RunLogger, often a NullRun.
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
+        # success points arrive between the planners' own logs: plot them
+        # against the replan number they carry, not wandb's call counter
+        self.wandb_run.define_metric("mpc/success_rate", step_metric="step")
         self.device = next(wm.parameters()).device
 
         # have different seeds for each planning instance
@@ -153,6 +158,7 @@ class PlanningSession:
         self.keep_env_stride_frames = self.n_plot_samples > 0
 
         self.log_filename = "logs.json"  # per-step and final eval logs are dumped here
+        self.per_iter_filename = "per_iter_logs.json"  # one record per executed replan
         self.max_replans = int(self.cfg["max_replans"])
         # where in an executed block success counts: its end state (the DINO-WM
         # protocol, default) or any env step of it (jepa_agent.agents.episode)
@@ -170,6 +176,12 @@ class PlanningSession:
         planner_cfg["horizon_fs_actions"] = self.action_spec.to_fs_count(
             int(horizon_env_steps), "planner.horizon_env_steps"
         )
+        if (
+            self.cfg.get("raw_action_low") is not None
+            or self.cfg.get("raw_action_high") is not None
+        ):
+            planner_cfg["raw_action_low"] = self.cfg.get("raw_action_low")
+            planner_cfg["raw_action_high"] = self.cfg.get("raw_action_high")
         # _partial_: action_spec is a dataclass, which hydra would otherwise
         # re-wrap as a structured config (losing its properties and methods).
         self.planner = hydra.utils.instantiate(
@@ -219,6 +231,9 @@ class PlanningSession:
 
     def perform_planning(self) -> dict[str, Any]:
         warm_start = self.task_spec.gt_actions if self.debug_dset_init else None
+        # per-replan records stream in as each replan finishes (_stream_replan)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(self.per_iter_filename)
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
             action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])
@@ -307,6 +322,7 @@ class PlanningSession:
             max_replans=self.max_replans,
             keep_env_stride_frames=self.keep_env_stride_frames,
             success_check=self.success_check,
+            on_replan=self._stream_replan,
         )
 
     def _run_sample(self, index: int, warm_start: torch.Tensor | None) -> BatchEpisode:
@@ -335,6 +351,7 @@ class PlanningSession:
                 max_replans=self.max_replans,
                 keep_env_stride_frames=self.keep_env_stride_frames,
                 success_check=self.success_check,
+                on_replan=lambda episode: self._stream_replan(episode, sample_idx=index),
             )
         finally:
             self.planner.logging_suffix = ""
@@ -347,41 +364,56 @@ class PlanningSession:
         """One record per executed replan: protocol position, success-so-far,
         and whatever the adaptation logged (batched episodes pool the batch,
         so success becomes a rate)."""
-        n_taken = self.agent.n_taken_fs_actions
-        records = []
-        for entry in episode.logs:
-            step = entry["replan"]
-            reached = episode.fs_actions_to_success <= step * n_taken
-            rec: dict[str, Any] = {"step": step}
-            if sample_idx is None:
-                rec["success_rate"] = float(np.mean(reached))
-            else:
-                rec["sample_idx"] = sample_idx
-                rec["success"] = bool(reached[0])
-            rec.update({key: value for key, value in entry.items() if key != "replan"})
-            records.append(rec)
-        return records
+        return [self._replan_record(episode, entry, sample_idx) for entry in episode.logs]
+
+    def _replan_record(
+        self, episode: BatchEpisode, entry: dict[str, Any], sample_idx: int | None
+    ) -> dict[str, Any]:
+        # Success-so-far at a replan never changes later: a later reach counts
+        # at a later step, so a streamed record equals the end-of-run one.
+        step = entry["replan"]
+        reached = episode.fs_actions_to_success <= step * self.agent.n_taken_fs_actions
+        rec: dict[str, Any] = {"step": step}
+        if sample_idx is None:
+            rec["success_rate"] = float(np.mean(reached))
+        else:
+            rec["sample_idx"] = sample_idx
+            rec["success"] = bool(reached[0])
+        rec.update({key: value for key, value in entry.items() if key != "replan"})
+        return rec
+
+    def _stream_replan(self, episode: BatchEpisode, sample_idx: int | None = None) -> None:
+        """Report the replan that just finished: its record to ``per_iter_logs.json``
+        and, for a batched run, the success-over-replans point to wandb and
+        ``logs.json``. A per-sample run's pooled curve needs every sample, so
+        ``_write_reports`` writes it at the end."""
+        rec = self._replan_record(episode, episode.logs[-1], sample_idx)
+        rec.pop("adajepa/step_losses", None)  # CSV-only, written at the end
+        with open(self.per_iter_filename, "a") as f:
+            f.write(json.dumps(rec) + "\n")
+        if sample_idx is None:
+            entry = {"mpc/success_rate": rec["success_rate"], "step": rec["step"]}
+            self.wandb_run.log(entry)
+            self._dump_logs(entry)
 
     def _write_reports(self, records: list[dict[str, Any]], action_len: np.ndarray) -> None:
-        """Per-replan records to ``per_iter_logs.json``, adaptation step losses
-        to ``adajepa_losses.csv``, and the success-over-replans curve to wandb
-        and ``logs.json`` (legacy file formats and key names preserved)."""
+        """What only the finished run can write: adaptation step losses to
+        ``adajepa_losses.csv`` and, for a per-sample run, the pooled
+        success-over-replans curve to wandb and ``logs.json``. Per-replan records
+        and a batched run's curve are already out (``_stream_replan``); legacy
+        file formats and key names are preserved."""
         if not records:
             return
-        csv_rows = []
-        with open("per_iter_logs.json", "w") as f:
-            for rec in records:
-                rec = dict(rec)
-                for s, loss in enumerate(rec.pop("adajepa/step_losses", None) or []):
-                    csv_rows.append(
-                        {
-                            "sample_idx": rec.get("sample_idx", -1),
-                            "mpc_iter": rec["step"],
-                            "adajepa_step": s + 1,
-                            "loss": float(loss),
-                        }
-                    )
-                f.write(json.dumps(rec) + "\n")
+        csv_rows = [
+            {
+                "sample_idx": rec.get("sample_idx", -1),
+                "mpc_iter": rec["step"],
+                "adajepa_step": s + 1,
+                "loss": float(loss),
+            }
+            for rec in records
+            for s, loss in enumerate(rec.get("adajepa/step_losses") or [])
+        ]
         if csv_rows:
             with open("adajepa_losses.csv", "w", newline="") as f:
                 writer = csv.DictWriter(
@@ -389,6 +421,8 @@ class PlanningSession:
                 )
                 writer.writeheader()
                 writer.writerows(csv_rows)
+        if not self.per_sample:
+            return
         n_taken = self.agent.n_taken_fs_actions
         for step in range(1, max(rec["step"] for rec in records) + 1):
             entry = {

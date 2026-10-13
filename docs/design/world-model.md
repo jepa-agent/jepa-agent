@@ -68,8 +68,11 @@ VisualProprioEncoder(*, visual: Encoder, proprio: Encoder | None, fusion: Fusion
 DinoV2Encoder(name, feature_key, image_size)               # frozen DINO-WM backbone: patch grid or CLS token
 ProjectedDinoV2Encoder(name, projector, image_size)        # + ChannelProjector | GlobalProjector (dino_channel / dino_global)
 ResNet18Encoder / SmallResNet / SmallResNetGeM / ResNetSpatial
+ViTEncoder(image_size, patch_size, width, depth, heads, ...)      # LeWM's from-scratch HF-ViT-equivalent + projector, CLS token
 ProprioceptiveEmbedding / DummyRepeatActionEncoder                    # -> (b, t, 1, emb_dim)
+ActionEmbedder(in_chans, emb_dim)                                # LeWM's action embedder -> (b, t, 1, emb_dim)
 ViTPredictor(*, num_hist, num_pred, fusion: Fusion, num_action_repeat, depth, heads, ...)
+AdaLNPredictor(*, num_hist, num_pred, depth, heads, ...)          # LeWM's causal AdaLN-zero transformer + pred_proj
 VQVAEDecoder / TransposedConvDecoder                                   # Decoder
 AvgPoolHead / FlattenPoolHead / MLPPoolHead                            # Head, z[VISUAL] -> (b, t, d)
 ```
@@ -334,8 +337,8 @@ All logging is config-driven through `wandb.*` keys (`entity`, `project`,
 config. The default `mode: disabled` returns a no-op logger without importing
 wandb, so tests and CI run offline. Training logs per-epoch means of the
 objective's `logs` (one metric per term, named after the term) plus open-loop
-rollout errors; planning logs per-replan success rates (`mpc/success_rate`)
-and `adajepa/pred_loss`. Resume reuses the run id stored in checkpoint meta.
+rollout errors; planning logs per-replan success rates (`mpc/success_rate`,
+written as each replan finishes) and `adajepa/pred_loss`. Resume reuses the run id stored in checkpoint meta.
 
 ## Reproducibility notes
 

@@ -11,10 +11,16 @@ from jepa_agent.models.encoders.resnet import (
     SmallResNet,
     SmallResNetGeM,
 )
-from jepa_agent.models.encoders.vector import IdentityEmbedding, ProprioceptiveEmbedding
+from jepa_agent.models.encoders.vector import (
+    ActionEmbedder,
+    IdentityEmbedding,
+    ProprioceptiveEmbedding,
+)
 from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder
+from jepa_agent.models.encoders.vit import ViTEncoder
 
 __all__ = [
+    "ActionEmbedder",
     "ChannelProjector",
     "DinoV2Encoder",
     "GlobalProjector",
@@ -25,5 +31,6 @@ __all__ = [
     "ResNetSpatial",
     "SmallResNet",
     "SmallResNetGeM",
+    "ViTEncoder",
     "VisualProprioEncoder",
 ]

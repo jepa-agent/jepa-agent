@@ -16,7 +16,10 @@ applies the ``train_*`` config flags and heads their ``trainable`` flag before
 the trainer sees the model. Optimizer groups come from ``training.optimizers``
 (world-model attribute paths, an optimizer class, an lr), heads included; a
 group with nothing trainable is not built, and every trainable parameter must
-land in exactly one group.
+land in exactly one group. Optional ``training.grad_clip`` clips the global grad
+norm before stepping (the pre-clip norm is logged as ``grad_norm``), and
+optional ``training.lr_schedule`` scales each group's lr by a warmup-cosine
+factor advanced per optimizer step.
 
 The loss terms that read the ``decoder`` head are disabled before
 ``decoder_start_epoch`` (the step neither decodes nor scores reconstructions)
@@ -28,6 +31,7 @@ optimizer steps every iteration.
 
 import json
 import logging
+import math
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
@@ -95,11 +99,23 @@ def _trainable(module: nn.Module) -> list[nn.Parameter]:
     return [p for p in module.parameters() if p.requires_grad]
 
 
+def warmup_cosine_factor(counter: int, *, warmup_steps: int, max_steps: int) -> float:
+    """stable-pretraining's ``LinearWarmupCosineAnnealingLR`` as LeWM used it:
+    linear from 0 over ``warmup_steps`` optimizer steps, then a cosine decay to 0
+    at ``max_steps``. The caller owns the counter, so the LR stays a pure
+    function of (epoch, step-in-epoch) and resume needs no schedule state."""
+    if counter < warmup_steps:
+        return counter / warmup_steps
+    decay = max(max_steps - warmup_steps, 1)
+    return 0.5 * (1 + math.cos(math.pi * (counter - warmup_steps) / decay))
+
+
 def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torch.optim.Optimizer]:
     """Optimizers from ``training.optimizers``.
 
     Each group names world-model attribute paths (``encoder.visual``,
-    ``heads.decoder``, ...), a class in ``torch.optim``, and an lr; a path that
+    ``heads.decoder``, ...), a class in ``torch.optim``, an lr, and an optional
+    ``weight_decay``; a path that
     resolves to nothing (``encoder.proprio`` without a proprio tokenizer) is
     skipped, and a group with nothing trainable is not built. Every trainable
     parameter must land in exactly one group: anything uncovered or covered
@@ -128,7 +144,10 @@ def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torc
             params += _trainable(module)
         claim(name, params)
         if params:
-            optimizers[name] = getattr(torch.optim, spec.optimizer)(params, lr=float(spec.lr))
+            kwargs: dict[str, Any] = {"lr": float(spec.lr)}
+            if spec.get("weight_decay") is not None:
+                kwargs["weight_decay"] = float(spec.weight_decay)
+            optimizers[name] = getattr(torch.optim, spec.optimizer)(params, **kwargs)
 
     uncovered = [n for n, p in model.named_parameters() if p.requires_grad and id(p) not in owner]
     if uncovered:
@@ -217,6 +236,12 @@ class Trainer:
 
         self.epoch = 0
         self.total_epochs = int(training.epochs)
+        self.grad_clip = training.get("grad_clip", None)
+        # optional warmup-cosine LR schedule (training.lr_schedule); None = the
+        # fixed lr each optimizer was built with. Parsed here, applied per step.
+        self.lr_schedule_cfg = training.get("lr_schedule", None)
+        self.warmup_steps = 0
+        self.total_optimizer_steps = 0
         self.save_every_x_epoch = int(training.save_every_x_epoch)
         self.save_every_x_iterations = int(training.get("save_every_x_iterations", 0))
         self.log_every_x_iterations = int(training.get("log_every_x_iterations", 1000))
@@ -238,6 +263,9 @@ class Trainer:
         self._unsaved = False
 
         optimizers = build_optimizers(model, training)
+        # each group's configured lr: the schedule multiplies it, and optimizer
+        # state loaded below must not be able to overwrite it
+        self.base_lrs = {name: float(opt.param_groups[0]["lr"]) for name, opt in optimizers.items()}
         for name, state in (optim_states or {}).items():
             if name in optimizers:
                 try:
@@ -252,7 +280,9 @@ class Trainer:
         self.dataloaders = {
             split: self.accelerator.prepare(loader) for split, loader in dataloaders.items()
         }
-
+        self.steps_per_epoch = len(self.dataloaders["train"])
+        if self.lr_schedule_cfg is not None:
+            self._init_lr_schedule()
         if self.accelerator.is_main_process:
             self.wandb_run = init_wandb(
                 cfg,
@@ -385,27 +415,63 @@ class Trainer:
         """Every optimizer steps, except the decoder's before its start epoch."""
         return [name for name in self.optimizers if name != DECODER or decoder_active]
 
-    def _step_optimizers(self, loss: torch.Tensor, decoder_active: bool) -> None:
+    def _init_lr_schedule(self) -> None:
+        """``training.lr_schedule``: only ``warmup_cosine`` with ``warmup_fraction``."""
+        schedule = self.lr_schedule_cfg
+        if str(schedule.type) != "warmup_cosine":
+            raise ValueError(f"unsupported lr_schedule.type {schedule.type!r}: warmup_cosine")
+        self.total_optimizer_steps = self.total_epochs * self.steps_per_epoch
+        self.warmup_steps = max(
+            1, int(float(schedule.warmup_fraction) * self.total_optimizer_steps)
+        )
+
+    def _apply_lr(self, epoch: int, step: int) -> dict[str, list[float]]:
+        """Set every optimizer's lr for this iteration and return it per group,
+        keyed ``lr_<name>``. The counter is the global optimizer step, a pure
+        function of (epoch, step-in-epoch), so resume needs no schedule state."""
+        counter = (epoch - 1) * self.steps_per_epoch + step
+        factor = warmup_cosine_factor(
+            counter, warmup_steps=self.warmup_steps, max_steps=self.total_optimizer_steps
+        )
+        lrs = {}
+        for name, opt in self.optimizers.items():
+            lr = self.base_lrs[name] * factor
+            for group in opt.param_groups:
+                group["lr"] = lr
+            lrs[f"lr_{name}"] = [lr]
+        return lrs
+
+    def _step_optimizers(self, loss: torch.Tensor, decoder_active: bool) -> torch.Tensor | None:
+        """Backward + step, optionally clipping the global grad norm first.
+        Returns the pre-clip norm when ``training.grad_clip`` is set."""
         for opt in self.optimizers.values():
             opt.zero_grad()
         self.accelerator.backward(loss)
+        grad_norm: torch.Tensor | None = None
+        if self.grad_clip is not None:
+            trainable = [p for p in self.model.parameters() if p.requires_grad]
+            grad_norm = self.accelerator.clip_grad_norm_(trainable, float(self.grad_clip))
         for name in self._active_optimizers(decoder_active):
             self.optimizers[name].step()
         self._unsaved = True  # the weights moved; model_latest.pt is no longer them
+        return grad_norm
 
     def train_epoch(self) -> None:
-        steps_per_epoch = len(self.dataloaders["train"])
         for i, (obs, act, _state) in enumerate(
             tqdm(self.dataloaders["train"], desc=f"Epoch {self.epoch} Train")
         ):
             decoder_active = self.decoder_active()
             self._gate_decoder_terms(decoder_active)
             self.model.train()
+            lr_logs = self._apply_lr(self.epoch, i) if self.lr_schedule_cfg is not None else {}
             out = self.model(obs, act)
-            self._step_optimizers(out.loss, decoder_active)
+            grad_norm = self._step_optimizers(out.loss, decoder_active)
 
             logs = self._gathered_means(out.logs)
             self.metrics.update({f"train_{k}": [v] for k, v in logs.items()})
+            if grad_norm is not None:
+                self.metrics.update({"grad_norm": [grad_norm.item()]})
+            self.metrics.update(lr_logs)
 
             if i == 0 and decoder_active:
                 self._plot_batch(out, obs, phase="train", batch=i)
@@ -413,7 +479,7 @@ class Trainer:
             if self.log_every_x_iterations > 0 and i > 0 and i % self.log_every_x_iterations == 0:
                 val_probe = self._val_probe()
                 if self.accelerator.is_main_process:
-                    global_step = (self.epoch - 1) * steps_per_epoch + i
+                    global_step = (self.epoch - 1) * self.steps_per_epoch + i
                     self._log_metrics(
                         {
                             **self.metrics.means(),

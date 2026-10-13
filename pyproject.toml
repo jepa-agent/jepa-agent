@@ -85,6 +85,10 @@ train = [
     "torch>=2.6",
     "torchvision>=0.21",
     "torchcodec>=0.2",
+    # LeRobot v3.0 datasets (jepa_agent.data.lerobot): parquet tables for the
+    # reader, the ffmpeg binary the converter shells out to.
+    "pyarrow>=18",
+    "imageio-ffmpeg>=0.5",
     "accelerate>=1.0",
     "einops>=0.8",
     "wandb>=0.19",

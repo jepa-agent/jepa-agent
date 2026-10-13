@@ -51,6 +51,7 @@ class SigRegConfig:
     t_max: float = 3.0
     slice_seed: int = 0
     width_scaled: bool = False
+    per_frame: bool = False
 
     def __post_init__(self) -> None:
         if self.num_slices <= 0:
@@ -97,7 +98,19 @@ def sigreg_epps_pulley(z: torch.Tensor, config: SigRegConfig, *, step: int = 0) 
     per-slice characteristic-function means are reduced across ranks before
     squaring, with the global sample count, so every rank scores the whole
     population.
+
+    With ``config.per_frame``, ``z (b, t, ..., d)`` is ``t`` populations, one
+    per frame (``b`` times any token axes), and the value is the mean of their
+    statistics (LeWM's per-step SIGReg).
     """
+    if config.per_frame:
+        if z.ndim < 3:
+            raise ValueError(f"per_frame SIGReg needs (b, t, ..., d) latents, got {tuple(z.shape)}")
+        return torch.stack([_statistic(z[:, i], config, step) for i in range(z.shape[1])]).mean()
+    return _statistic(z, config, step)
+
+
+def _statistic(z: torch.Tensor, config: SigRegConfig, step: int) -> torch.Tensor:
     x = z.reshape(-1, z.shape[-1])
     n: int | torch.Tensor = x.shape[0]
     count: torch.Tensor | None = None
@@ -162,6 +175,7 @@ class SigReg(Loss):
         "t_max",
         "slice_seed",
         "width_scaled",
+        "per_frame",
     )
 
     config: SigRegConfig
@@ -175,6 +189,7 @@ class SigReg(Loss):
         t_max: float = _DEFAULTS.t_max,
         slice_seed: int = _DEFAULTS.slice_seed,
         width_scaled: bool = _DEFAULTS.width_scaled,
+        per_frame: bool = _DEFAULTS.per_frame,
         weight: float = 1.0,
     ) -> None:
         super().__init__(weight=weight)
@@ -184,6 +199,7 @@ class SigReg(Loss):
             t_max=t_max,
             slice_seed=slice_seed,
             width_scaled=width_scaled,
+            per_frame=per_frame,
         )
         self.register_buffer("global_step", torch.zeros((), dtype=torch.long))
 

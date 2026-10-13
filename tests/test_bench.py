@@ -168,7 +168,8 @@ def test_the_example_spec_loads(monkeypatch):
 
 
 #: each committed suite's protocol: planning config, env, objective mode and its
-#: alpha. A suite cannot quietly report another protocol's numbers under its name.
+#: alpha. A suite cannot quietly report another protocol's numbers under its name;
+#: a `-lewm` suite (the LeWM checkpoint) has its base suite's protocol.
 SUITE_PROTOCOLS = {
     "pointmaze-gd": ("plan_gd", "point_maze", "last", 0),
     "pointmaze-mpc": ("plan_mpc", "point_maze", "all", 0),
@@ -198,7 +199,7 @@ def test_every_committed_suite_composes(monkeypatch, tmp_path, path):
     monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
     spec = bench.load_spec(path, expand=True)
     assert spec.suite == path.stem
-    config, env, mode, alpha = SUITE_PROTOCOLS[spec.suite]
+    config, env, mode, alpha = SUITE_PROTOCOLS[spec.suite.removesuffix("-lewm")]
     assert spec.config == config
     argv = shlex.split(
         bench.task_command(
