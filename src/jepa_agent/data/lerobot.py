@@ -1074,6 +1074,7 @@ def _join_cube_episodes(
     file_index: int,
     fps: int,
     image_stats: _ImageStats,
+    stats_frame_stride: int = STATS_FRAME_STRIDE,
 ) -> None:
     """Join verified lossless segments and verify every final frame and timestamp.
 
@@ -1084,7 +1085,7 @@ def _join_cube_episodes(
     _join_mp4s(_ffmpeg_exe(), members, path, fps)
     if path.stat().st_size > CUBE_VIDEO_CAP:
         raise ValueError(f"{path}: joined video exceeds 200 MiB")
-    hashes, pts = _decode_video(path, STATS_FRAME_STRIDE, image_stats)
+    hashes, pts = _decode_video(path, stats_frame_stride, image_stats)
     reference = []
     offset = 0
     for member, rows in zip(members, group, strict=True):
@@ -1112,6 +1113,7 @@ def convert_ogbench_cube(
     fps: int = DEFAULT_FPS,
     preset: str = "veryslow",
     chunk_cap_bytes: int = MP4_CHUNK_CAP,
+    stats_frame_stride: int = STATS_FRAME_STRIDE,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Convert LeWM Cube through its collection iterator, with parallel lossless encoding."""
@@ -1164,7 +1166,15 @@ def convert_ogbench_cube(
                             video_bytes + size > chunk_cap_bytes
                             or data_bytes + data_size > CUBE_DATA_PACK_CAP
                         ):
-                            _join_cube_episodes(dest, members, group, file_index, fps, image_stats)
+                            _join_cube_episodes(
+                                dest,
+                                members,
+                                group,
+                                file_index,
+                                fps,
+                                image_stats,
+                                stats_frame_stride,
+                            )
                             file_index += 1
                             members, group = [], []
                             video_bytes = data_bytes = 0
@@ -1173,7 +1183,9 @@ def convert_ogbench_cube(
                         episodes.append(rows)
                         video_bytes += size
                         data_bytes += data_size
-                    _join_cube_episodes(dest, members, group, file_index, fps, image_stats)
+                    _join_cube_episodes(
+                        dest, members, group, file_index, fps, image_stats, stats_frame_stride
+                    )
                 except BaseException:
                     # Workers still hold open segment writes in this temporary
                     # directory: cancel the work still queued and wait for the
@@ -1432,6 +1444,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             fps=args.fps,
             preset=args.preset,
             chunk_cap_bytes=int(args.chunk_cap_mb * 2**20),
+            stats_frame_stride=args.stats_frame_stride,
             overwrite=args.overwrite,
         )
     else:
