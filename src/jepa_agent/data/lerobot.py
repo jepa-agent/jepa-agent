@@ -28,7 +28,7 @@ source episode count), plus one entry per episode with its ``source_episode``
 and extra per-episode fields (PushT's ``shape``). ``info.json``'s ``splits`` is
 ``{"<its name>": "0:N"}``, true for that dataset.
 
-The converter (``python -m jepa_agent.data.lerobot convert ...``) has two source
+The converter (``python -m jepa_agent.data.lerobot convert ...``) has three source
 kinds. ``mp4`` is the PushT-family layout — ``<subset>/obses/episode_*.mp4`` plus
 ``states.pth``, ``rel_actions.pth``, ``abs_actions.pth``, ``velocities.pth``,
 ``seq_lengths.pkl``, optional ``shapes.pkl```` — one output dataset per source
@@ -47,20 +47,26 @@ and ``val/`` datasets, episodes in the order the legacy split's subsets list
 them. Float frames are
 accepted only as exact 0..255 integers, or rounded with ``round_float``. ffmpeg
 is found through ``imageio_ffmpeg.get_ffmpeg_exe()``; sources are probed with
-torchcodec, which needs FFmpeg shared libraries (4-7) installed — a system package,
-``conda install ffmpeg``, or the project container.
+torchcodec, which needs FFmpeg shared libraries (4-7) installed — a system
+package, ``conda install ffmpeg``, or the project container. ``ogbench-cube``
+reuses the LeWM collection episode iterator and fixed split, encoding one
+lossless video per episode in worker processes. The terminal NaN action
+becomes zero and remains valid, matching the raw collection.
 """
 
 import argparse
 import hashlib
 import json
 import logging
+import multiprocessing
 import pickle
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections import deque
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future, ProcessPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +96,12 @@ PUSHT_COLUMNS = {
 }
 #: join small episode files into video files of at most this size (mp4 kind)
 MP4_CHUNK_CAP = 195 * 1024 * 1024
+#: cube kind: hard cap on a joined video file; packing targets --chunk-cap-mb
+#: (195 MiB by default), leaving room for mp4 container overhead in the join
+CUBE_VIDEO_CAP = 200 * 1024 * 1024
+#: cube kind: hard cap on one data parquet file, and the packing margin below it
+CUBE_DATA_CAP = 100 * 1024 * 1024
+CUBE_DATA_PACK_CAP = 95 * 1024 * 1024
 #: image statistics are computed over every ``stats_frame_stride``-th frame
 STATS_FRAME_STRIDE = 500
 #: frames kind: one keyframe at least every 20 frames, and at each episode start
@@ -209,6 +221,9 @@ class _EpisodeRows:
     video_file: int
     columns: dict[str, np.ndarray]  # (length, D) float32
     valid: np.ndarray | None  # (length,) bool
+    #: per-frame digests of the episode's verified frames (cube kind); the
+    #: parent compares them against the joined video instead of re-decoding
+    hashes: list[str] = field(default_factory=list)
 
 
 def _sha256(path: Path) -> str:
@@ -560,14 +575,24 @@ def _probe(path: Path) -> tuple[str, int, int, str, float]:
     )
 
 
+#: hex characters kept of each frame digest; the kinds only need equality
+#: between frames, not the digest itself
+_FRAME_DIGEST_CHARS = 16
+
+
+def _frame_digest(frame: np.ndarray) -> str:
+    """Short sha1 of one frame's raw bytes (see ``_FRAME_DIGEST_CHARS``)."""
+    return hashlib.sha1(np.ascontiguousarray(frame).tobytes()).hexdigest()[:_FRAME_DIGEST_CHARS]
+
+
 def _decode_video(
     path: Path, sample_stride: int | None = None, image_stats: _ImageStats | None = None
 ) -> tuple[list[str], list[float]]:
     """Hash and timestamp of every decoded frame (exact seek).
 
     ``sample_stride`` also folds every stride-th decoded frame into
-    ``image_stats`` for the image statistics; the hash is sha1 over the raw frame
-    bytes, as the mp4 kind only needs equality, not the digest.
+    ``image_stats`` for the image statistics; the hash is a short sha1 over the
+    raw frame bytes, as only frame equality matters, not the digest.
     """
     VideoDecoder = video_decoder_cls()
 
@@ -580,7 +605,7 @@ def _decode_video(
     for start in range(0, n, 512):
         batch = decoder.get_frames_in_range(start, min(n, start + 512))
         frames = batch.data.numpy()
-        hashes += [hashlib.sha1(np.ascontiguousarray(f).tobytes()).hexdigest() for f in frames]
+        hashes += [_frame_digest(f) for f in frames]
         pts += batch.pts_seconds.tolist()
         if sample_stride is not None and image_stats is not None:
             image_stats.update(frames[(np.arange(start, start + len(frames)) % sample_stride == 0)])
@@ -1035,6 +1060,259 @@ def convert_frames(
     return summary
 
 
+#: the cube source, opened once per worker process (never used in the parent)
+_CUBE_H5: dict[Path, Any] = {}
+
+
+def _cube_h5(src: Path) -> Any:
+    """This process's handle on the cube source (blosc pixels need ``hdf5plugin``)."""
+    import h5py
+    import hdf5plugin  # noqa: F401
+
+    if src not in _CUBE_H5:
+        _CUBE_H5[src] = h5py.File(src, "r")
+    return _CUBE_H5[src]
+
+
+def _cube_episode(job: tuple[Path, Path, int, int, int, str]) -> _EpisodeRows:
+    """Read one episode in the worker; pixels never pass through the process queue."""
+    from jepa_agent.data.envs.ogbench_cube_convert import LOWDIM_KEYS, PROPRIO_H5_KEYS, _episodes
+
+    src, dst, source_episode, file_index, fps, preset = job
+    f = _cube_h5(src)
+    # Dataset slicing in the existing iterator reads only this episode's rows.
+    ep = next(_episodes(f, {k: f[k] for k in LOWDIM_KEYS + PROPRIO_H5_KEYS}, [source_episode]))
+    frames = ep.frames.numpy()
+    length, height, width, _ = frames.shape
+    timestamps = _encode_episodes(
+        dst,
+        [0],
+        [length],
+        lambda _: frames,
+        width=width,
+        height=height,
+        fps=fps,
+        keyframe_interval=KEYFRAME_INTERVAL,
+        preset=preset,
+    )
+    assert ep.proprio is not None
+    keep = min(length, len(ep.actions), len(ep.states), len(ep.proprio))
+    valid = np.arange(length) < keep
+    columns = {}
+    for name, values in (
+        ("observation.state", ep.states),
+        ("action", ep.actions),
+        ("observation.proprio", ep.proprio),
+    ):
+        block = np.zeros((length, values.shape[-1]), dtype=np.float32)
+        block[:keep] = values[:keep].numpy()
+        columns[name] = block
+    # _encode_episodes verified the segment decodes to these frames, so their
+    # digests stand in for the segment's: the parent never re-decodes a member.
+    hashes = [_frame_digest(f) for f in frames]
+    return _EpisodeRows(length, timestamps[0], file_index, columns, valid, hashes)
+
+
+def _cube_rows(
+    pool: ProcessPoolExecutor, jobs: Sequence[tuple[Path, Path, int, int, int, str]], window: int
+) -> Iterator[_EpisodeRows]:
+    """``pool.map`` with at most ``window`` episodes in flight, in submission order.
+
+    ``Executor.map`` submits every task up front, so every job's future — and
+    every result finished while the caller is still joining earlier files —
+    stays in the parent for the whole run. The window keeps that, and the
+    queued work, O(window).
+    """
+    pending = iter(jobs)
+    inflight: deque[Future[_EpisodeRows]] = deque()
+    while True:
+        while len(inflight) < window:
+            try:
+                inflight.append(pool.submit(_cube_episode, next(pending)))
+            except StopIteration:
+                break
+        if not inflight:
+            return
+        yield inflight.popleft().result()
+
+
+def _join_cube_episodes(
+    dest: Path,
+    members: list[Path],
+    group: list[_EpisodeRows],
+    file_index: int,
+    fps: int,
+    image_stats: _ImageStats,
+    stats_frame_stride: int = STATS_FRAME_STRIDE,
+) -> None:
+    """Join verified lossless segments and verify every final frame and timestamp.
+
+    Every stride-th frame of the joined file is folded into ``image_stats``,
+    matching the mp4 kind's statistics over its joined videos. The segments'
+    frames arrive as per-frame digests from the workers (each verified against
+    its raw frames there), so this decodes only the joined file.
+    """
+    path = dest / f"videos/{VIDEO_KEY}/chunk-000/file-{file_index:03d}.mp4"
+    _join_mp4s(_ffmpeg_exe(), members, path, fps)
+    if path.stat().st_size > CUBE_VIDEO_CAP:
+        raise ValueError(f"{path}: joined video exceeds 200 MiB")
+    hashes, pts = _decode_video(path, stats_frame_stride, image_stats)
+    reference = []
+    offset = 0
+    for rows in group:
+        reference.extend(rows.hashes)
+        rows.video_file = file_index
+        rows.from_timestamp = offset / fps
+        offset += rows.length
+    if hashes != reference or len(hashes) != offset:
+        raise RuntimeError(f"{path}: joined frames differ from verified segments")
+    if _probe(path)[4] != fps or any(abs(p - i / fps) > 1e-6 for i, p in enumerate(pts)):
+        raise RuntimeError(f"{path}: joined timestamps are off the frame grid")
+    for member, rows in zip(members, group, strict=True):
+        member.unlink()
+        rows.hashes = []  # only needed to verify this file
+
+
+def convert_ogbench_cube(
+    src: Path,
+    out: Path,
+    *,
+    n_episodes: int | None = None,
+    workers: int = 1,
+    val_fraction: float = 0.1,
+    split_seed: int = 42,
+    fps: int = DEFAULT_FPS,
+    preset: str = "veryslow",
+    chunk_cap_bytes: int = MP4_CHUNK_CAP,
+    stats_frame_stride: int = STATS_FRAME_STRIDE,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Convert LeWM Cube through its collection iterator, with parallel lossless encoding.
+
+    Each worker reads its own episodes from the source (frames never cross the
+    process boundary) and the parent keeps at most ``2 * workers`` episodes in
+    flight, so its memory does not grow with the episode count.
+    """
+    import h5py
+
+    from jepa_agent.data.envs.ogbench_cube_convert import split_episodes
+    from jepa_agent.envs.ogbench.state import CUBE_PROPRIO_KEYS
+
+    if workers < 1 or (n_episodes is not None and n_episodes < 1) or fps < 1:
+        raise ValueError("workers, n_episodes and fps must be positive")
+    with h5py.File(src, "r") as f:
+        n = min(n_episodes or len(f["ep_offset"]), len(f["ep_offset"]))
+        train, val = split_episodes(n, val_fraction, split_seed)
+        height, width = f["pixels"].shape[1:3]
+    if not train or not val:
+        raise ValueError("train or val split is empty")
+    _prepare_root(out, overwrite)
+    with ProcessPoolExecutor(
+        max_workers=workers, mp_context=multiprocessing.get_context("spawn")
+    ) as pool:
+        for split, ids in (("train", train), ("val", val)):
+            dest = out / split
+            _prepare_split(dest)
+            episodes = []
+            image_stats = _ImageStats()
+            with tempfile.TemporaryDirectory(dir=out) as tmp:
+                jobs = [
+                    (src, Path(tmp) / f"episode-{i}.mp4", e, i, fps, preset)
+                    for i, e in enumerate(ids)
+                ]
+                members: list[Path] = []
+                group: list[_EpisodeRows] = []
+                video_bytes = data_bytes = 0
+                file_index = 0
+
+                try:
+                    for job, rows in zip(jobs, _cube_rows(pool, jobs, 2 * workers), strict=True):
+                        segment = job[1]
+                        size = segment.stat().st_size
+                        # Budget for uncompressed columns, list offsets, scalars and
+                        # parquet overhead; data shares the video's episode grouping.
+                        data_size = (
+                            2 * sum(column.nbytes for column in rows.columns.values())
+                            + rows.length * 128
+                            + 65_536
+                        )
+                        if size > chunk_cap_bytes or data_size > CUBE_DATA_PACK_CAP:
+                            raise ValueError("one cube episode exceeds the file size budget")
+                        if members and (
+                            video_bytes + size > chunk_cap_bytes
+                            or data_bytes + data_size > CUBE_DATA_PACK_CAP
+                        ):
+                            _join_cube_episodes(
+                                dest,
+                                members,
+                                group,
+                                file_index,
+                                fps,
+                                image_stats,
+                                stats_frame_stride,
+                            )
+                            file_index += 1
+                            members, group = [], []
+                            video_bytes = data_bytes = 0
+                        members.append(segment)
+                        group.append(rows)
+                        episodes.append(rows)
+                        video_bytes += size
+                        data_bytes += data_size
+                    _join_cube_episodes(
+                        dest, members, group, file_index, fps, image_stats, stats_frame_stride
+                    )
+                except BaseException:
+                    # Workers still hold open segment writes in this temporary
+                    # directory: cancel the work still queued and wait for the
+                    # running ones before the cleanup removes it out from under
+                    # them, so the original error surfaces, not a cleanup one.
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    raise
+            _write_dataset(
+                dest,
+                episodes,
+                fps=fps,
+                task="ogbench_cube_single",
+                image_stats=image_stats,
+                video={"codec": "h264", "pix_fmt": "rgb24", "width": width, "height": height},
+                robot_type="ogbench_cube_single",
+                split_name=split,
+                sidecar={
+                    "source": str(src),
+                    "license": None,
+                    "split": split,
+                    "parent": out.resolve().name,
+                    "converter_version": CONVERTER_VERSION,
+                    "action_boundary": "zero",
+                    "split_rule": {
+                        "val_fraction": val_fraction,
+                        "seed": split_seed,
+                        "source_episodes": n,
+                    },
+                    "episodes": [{"source_episode": e} for e in ids],
+                },
+            )
+            for data_path in (dest / "data").rglob("*.parquet"):
+                if data_path.stat().st_size > CUBE_DATA_CAP:
+                    raise ValueError(f"{data_path}: data file exceeds 100 MiB")
+            info_path = dest / "meta/info.json"
+            info = json.loads(info_path.read_text())
+            info["features"]["observation.state"]["names"] = [
+                *[f"qpos_{i}" for i in range(21)],
+                *[f"qvel_{i}" for i in range(20)],
+            ]
+            info["features"]["observation.proprio"]["names"] = [
+                f"{key}_{i}"
+                for key, dim in zip(CUBE_PROPRIO_KEYS, (3, 1, 1, 1, 1, 6, 6), strict=True)
+                for i in range(dim)
+            ]
+            info_path.write_text(json.dumps(info, indent=2))
+    # The streaming hash visits the 102 GB source exactly once, after all workers finish.
+    _write_root_files(out, ("train", "val"), [src])
+    return {"kind": "ogbench-cube", "episodes": n}
+
+
 def _encode_episodes(
     video_path: Path,
     episode_indices: Sequence[int],
@@ -1046,13 +1324,14 @@ def _encode_episodes(
     fps: int,
     keyframe_interval: int,
     preset: str,
-    stats_frame_stride: int,
-    image_stats: _ImageStats,
+    stats_frame_stride: int = STATS_FRAME_STRIDE,
+    image_stats: _ImageStats | None = None,
 ) -> list[float]:
     """Encode the given episodes losslessly into one video and verify the decode.
 
     Returns the per-episode ``from_timestamp`` (in ``episode_indices`` order);
-    every stride-th frame is folded into ``image_stats`` along the way.
+    when ``image_stats`` is given, every stride-th frame is folded into it along
+    the way.
     """
     episode_indices = list(episode_indices)
     offsets = np.concatenate([[0], np.cumsum([lengths[e] for e in episode_indices])]).astype(int)
@@ -1123,9 +1402,10 @@ def _encode_episodes(
         from_ts.append(float(batch.pts_seconds[0]))
         if abs(from_ts[-1] - offsets[i] / fps) > 1e-6:
             raise RuntimeError(f"{video_path}: episode {e} starts off the 1/{fps}s grid")
-        image_stats.update(
-            frames[(np.arange(offsets[i], offsets[i + 1]) % stats_frame_stride == 0)]
-        )
+        if image_stats is not None:
+            image_stats.update(
+                frames[(np.arange(offsets[i], offsets[i + 1]) % stats_frame_stride == 0)]
+            )
     return from_ts
 
 
@@ -1161,7 +1441,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     conv = sub.add_parser("convert", help="convert a legacy dataset into the LeRobot v3.0 layout")
-    conv.add_argument("kind", choices=("mp4", "frames"), help="source layout kind")
+    conv.add_argument("kind", choices=("mp4", "frames", "ogbench-cube"), help="source layout kind")
     conv.add_argument("--src", type=Path, required=True, help="source dataset directory")
     conv.add_argument("--out", type=Path, required=True, help="output dataset root")
     conv.add_argument("--task", default="", help="task string written to meta/tasks.parquet")
@@ -1175,6 +1455,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=STATS_FRAME_STRIDE,
         help="image statistics over every Nth frame (default %(default)s)",
     )
+    conv.add_argument(
+        "--chunk-cap-mb",
+        type=float,
+        default=MP4_CHUNK_CAP / 2**20,
+        help="size joined video files pack up to, in MiB (default %(default)s)",
+    )
     mp4 = conv.add_argument_group("mp4 kind")
     mp4.add_argument("--subsets", nargs="*", default=None, help="subsets to convert (default: all)")
     mp4.add_argument(
@@ -1182,12 +1468,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         nargs="*",
         default=EXTRA_FILES,
         help="subset files to copy (default: %(default)s); pass no names to disable",
-    )
-    mp4.add_argument(
-        "--chunk-cap-mb",
-        type=float,
-        default=MP4_CHUNK_CAP / 2**20,
-        help="max size of a joined video file in MB (default %(default)s)",
     )
     frames = conv.add_argument_group("frames kind")
     frames.add_argument("--fps", type=int, default=DEFAULT_FPS, help="output frame rate")
@@ -1210,6 +1490,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=DEFAULT_SPLIT_SEED,
         help="seed of the written split (default %(default)s)",
     )
+    conv.add_argument("--n-episodes", type=int)
+    conv.add_argument("--workers", type=int, default=1)
+    conv.add_argument("--val-fraction", type=float, default=0.1)
     args = parser.parse_args(argv)
 
     if args.kind == "mp4":
@@ -1222,6 +1505,20 @@ def main(argv: Sequence[str] | None = None) -> None:
             robot_type=args.robot_type,
             source=args.source,
             license=args.license,
+            chunk_cap_bytes=int(args.chunk_cap_mb * 2**20),
+            stats_frame_stride=args.stats_frame_stride,
+            overwrite=args.overwrite,
+        )
+    elif args.kind == "ogbench-cube":
+        summary = convert_ogbench_cube(
+            args.src,
+            args.out,
+            n_episodes=args.n_episodes,
+            workers=args.workers,
+            val_fraction=args.val_fraction,
+            split_seed=args.split_seed,
+            fps=args.fps,
+            preset=args.preset,
             chunk_cap_bytes=int(args.chunk_cap_mb * 2**20),
             stats_frame_stride=args.stats_frame_stride,
             overwrite=args.overwrite,

@@ -8,6 +8,16 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- Pack Cube LeRobot episodes into bounded shared video and data files, preserving
+  episode keyframes and verifying every frame after stream-copy joining. Packing
+  targets `--chunk-cap-mb` (195 MiB default, shared with the mp4 kind) below the
+  200 MiB check on joined videos, and 95 MiB below the 100 MiB check on data
+  files — a joined mp4 is slightly larger than the sum of its segments (container
+  overhead), which pushed a sum-at-the-cap file past the check. A failed Cube
+  conversion now cancels queued work and waits for running workers before the
+  temporary directory is removed, so the original error surfaces instead of a
+  `Directory not empty` cleanup error.
+
 - LeRobot mp4 conversion copies only `plan_targets.pkl` as an extra by default,
   overridable with `--extra-files` / `extra_files`; unused source files such as
   derived token caches are neither copied nor hashed in the manifest.
@@ -18,6 +28,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   crashed at reset. The loader now returns them as scalars.
 
 ### Added
+
+- Convert LeWM OGBench Cube directly to split LeRobot v3 datasets with parallel,
+  verified lossless video encoding; train through the collection loader and
+  evaluate with the packaged `plan_ogbench_cube_lewm` preset.
 
 - **LeRobot dataset format v3.0** (issue #114): datasets move to many episodes
   per mp4/parquet file, one complete dataset per split — adopters must not mix
