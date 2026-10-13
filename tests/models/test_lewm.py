@@ -1,8 +1,9 @@
 """LeWM components and composition (Maes et al., arXiv:2603.19312).
 
 Parameter counts pin each module to LeWM's released PushT model (action dim 2
-x frameskip 5 = 10); the rest is shapes, input mapping, causality, the
-AdaLN-zero identity at init, and the ``per_frame`` SIGReg option.
+x frameskip 5 = 10); the rest is the input mapping, causality, AdaLN-zero
+identity at init and config composition. ``per_frame`` SIGReg is pinned to
+LeWM's own values in test_sigreg.py.
 """
 
 import pytest
@@ -13,12 +14,6 @@ from hydra import compose, initialize_config_module  # noqa: E402
 
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.encoders import ActionEmbedder, ViTEncoder  # noqa: E402
-from jepa_agent.models.objectives import (  # noqa: E402
-    LossContext,
-    SigReg,
-    SigRegConfig,
-    sigreg_epps_pulley,
-)
 from jepa_agent.models.predictors.adaln import AdaLNPredictor  # noqa: E402
 
 # LeWM's released PushT model, per module (BatchNorm buffers hold no parameters).
@@ -137,34 +132,6 @@ def test_adaln_blocks_start_as_the_identity():
     out = predictor.transformer(z.squeeze(2), a.squeeze(2))
     expected = predictor.transformer.norm(z.squeeze(2) + predictor.transformer.pos_embedding[:, :3])
     assert torch.allclose(out, expected, atol=1e-6)
-
-
-# --- per_frame SIGReg ---------------------------------------------------------------
-
-
-def _ctx(z):
-    return LossContext(
-        obs={},
-        act=torch.zeros(1, 1),
-        z=z,
-        z_pred=z[:0],
-        z_tgt=z[:0],
-        heads={},
-        split=lambda t: {},
-    )
-
-
-def test_sigreg_per_frame_is_the_mean_of_the_per_frame_statistics():
-    """Each time step is its own population, scored with the same slices."""
-    torch.manual_seed(0)
-    z = torch.randn(4, 5, 1, 8)
-    term = SigReg(num_slices=64, per_frame=True).eval()
-    value = term(_ctx(z))
-    config = SigRegConfig(num_slices=64)
-    expected = torch.stack(
-        [sigreg_epps_pulley(z[:, t], config, step=0) for t in range(z.shape[1])]
-    ).mean()
-    assert value.item() == pytest.approx(expected.item(), rel=1e-6)
 
 
 # --- the model config --------------------------------------------------------------

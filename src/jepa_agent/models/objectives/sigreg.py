@@ -98,7 +98,17 @@ def sigreg_epps_pulley(z: torch.Tensor, config: SigRegConfig, *, step: int = 0) 
     per-slice characteristic-function means are reduced across ranks before
     squaring, with the global sample count, so every rank scores the whole
     population.
+
+    With ``config.per_frame``, ``z (b, t, ..., d)`` is ``t`` populations, one
+    per frame (``b`` times any token axes), and the value is the mean of their
+    statistics (LeWM's per-step SIGReg).
     """
+    if config.per_frame:
+        return torch.stack([_statistic(z[:, i], config, step) for i in range(z.shape[1])]).mean()
+    return _statistic(z, config, step)
+
+
+def _statistic(z: torch.Tensor, config: SigRegConfig, step: int) -> torch.Tensor:
     x = z.reshape(-1, z.shape[-1])
     n: int | torch.Tensor = x.shape[0]
     count: torch.Tensor | None = None
@@ -195,13 +205,4 @@ class SigReg(Loss):
         step = int(self.global_step.item())
         if self.training:
             self.global_step += 1
-        if self.config.per_frame:
-            # LeWM scores each time step as its own population: the pooled
-            # statistic of every frame (same slices, n = b * p), averaged over
-            # frames. ctx.z (b, t, p, d) → t populations of b * p samples.
-            values = [
-                sigreg_epps_pulley(ctx.z[:, t], self.config, step=step)
-                for t in range(ctx.z.shape[1])
-            ]
-            return torch.stack(values).mean()
         return sigreg_epps_pulley(ctx.z, self.config, step=step)
