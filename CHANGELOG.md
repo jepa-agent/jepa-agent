@@ -31,6 +31,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **Release docs**: `RELEASING.md` covers versioning and cutting a release; release
   notes come from the version's CHANGELOG section. The go-public procedure moves to
   the private ops docs, and the repo docs no longer describe the private mirror.
+
+### Fixed
+
+- **Planning a model without a proprio encoder** (#116): the planning
+  objectives raised `KeyError: 'proprio'`, since `encoder.split` omits the key
+  when proprio is ablated; they now treat a missing key as no proprio term.
+
 ### Security
 
 - **Advisory review workflow**: a fork PR is no longer reviewed automatically

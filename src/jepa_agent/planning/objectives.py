@@ -14,7 +14,8 @@ from torch import nn
 ObjectiveFn = Callable[..., torch.Tensor]
 """(z_obs_pred, z_obs_tgt, step=None) -> per-sample loss (B,).
 
-Both arguments are trajectory dicts {"visual": (B, T, *D), "proprio": (B, T, *D) | None}.
+Both arguments are trajectory dicts {"visual": (B, T, *D), "proprio": (B, T, *D)}; "proprio"
+is absent (or None) for a model without a proprio encoder.
 """
 
 _metric = nn.MSELoss(reduction="none")

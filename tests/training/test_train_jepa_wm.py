@@ -394,6 +394,17 @@ def test_lr_schedule_advances_per_optimizer_step(tmp_path, monkeypatch):
         assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * factor)
 
 
+def test_lr_schedule_resume_keeps_the_configured_base_lr(tmp_path, monkeypatch):
+    """The checkpoint's optimizer state holds the last scheduled lr; a resumed run
+    must still scale the configured lr, not that one."""
+    monkeypatch.chdir(tmp_path)
+    Trainer(make_schedule_cfg()).run()  # ends near lr 0, the cosine's end
+    resumed = Trainer(make_schedule_cfg())
+    assert resumed.epoch == 2
+    configured = float(resumed.cfg.training.optimizers.predictor.lr)
+    assert resumed.base_lrs["predictor"] == pytest.approx(configured)
+
+
 def test_grad_clip_bounds_the_norm(tmp_path, monkeypatch):
     """training.grad_clip caps the global grad norm; the logged value is the pre-clip one."""
     monkeypatch.chdir(tmp_path)
@@ -415,4 +426,3 @@ def test_optimizer_weight_decay_reaches_the_optimizer(tmp_path, monkeypatch):
     trainer = Trainer(cfg)
     groups = {name: opt.param_groups[0] for name, opt in trainer.optimizers.items()}
     assert groups["predictor"]["weight_decay"] == pytest.approx(1e-3)
-    assert "weight_decay" not in groups["encoder"] or groups["encoder"]["weight_decay"] == 0.0

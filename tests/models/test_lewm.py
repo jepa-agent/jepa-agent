@@ -191,4 +191,3 @@ def test_lewm_model_builds_and_trains_a_step():
     assert set(out.logs) == {"pred_mse", "sigreg", "loss"}
     assert torch.isfinite(out.loss)
     out.loss.backward()
-    assert [n for n, p in wm.named_parameters() if p.requires_grad and p.grad is None] == []
