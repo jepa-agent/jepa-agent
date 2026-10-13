@@ -103,6 +103,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Docs site**: MkDocs Material site (`mkdocs.yml`, `docs/`, `scripts/docs/`)
+  plus a placeholder landing page, built for Cloudflare Pages by
+  `scripts/docs/build.sh` (staging by default: crawlers blocked).
+
 - **Wheel CI and nightly tier** (issue #66): the `wheel` job builds the wheel,
   installs it into fresh venvs (the core, then the `train` extra on CPU) and runs
   `scripts/ci/wheel_smoke.py`. The smoke imports the package, composes the `train`

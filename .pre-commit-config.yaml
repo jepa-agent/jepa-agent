@@ -11,6 +11,7 @@ repos:
       - id: trailing-whitespace
       - id: check-merge-conflict
       - id: check-yaml
+        exclude: ^mkdocs\.yml$  # MkDocs tags (!ENV, !!python/name)
       - id: check-toml
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
