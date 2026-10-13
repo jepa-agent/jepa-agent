@@ -284,7 +284,7 @@ class _ImageStats:
             "min": acc[2].tolist(),
             "max": acc[3].tolist(),
             "mean": mean.tolist(),
-            "std": np.sqrt(acc[1] / self._pixels - mean**2).tolist(),
+            "std": np.sqrt(np.maximum(acc[1] / self._pixels - mean**2, 0.0)).tolist(),
             "count": [self.frames],
         }
 

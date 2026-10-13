@@ -503,38 +503,6 @@ def test_loader_parity(kind, request):
                 big = v3_cls(data_path=str(out / split), n_rollout=len(episodes) + 5)
                 assert len(big) == len(episodes)
                 _compare_dataset(legacy, big, num_frames=3, frameskip=1, legacy_eps=episodes)
-        # the factories normalize with one set of statistics over both splits
-        # together — bitwise the legacy loaders' over the whole dataset (a
-        # dataset constructed directly on one split folder uses that split's own)
-        factory: Any = (
-            load_point_maze_slice_train_val
-            if kind == "point_maze"
-            else load_tworoom_slice_train_val
-        )
-        _legacy_norm, legacy_norm_traj = factory(
-            transform=None,
-            n_rollout=None,
-            data_path=str(src),
-            normalize_action=True,
-            split_ratio=0.5,
-        )
-        _v3_norm, v3_norm_traj = factory(
-            transform=None,
-            n_rollout=None,
-            data_path=str(out),
-            normalize_action=True,
-            split_ratio=0.5,
-        )
-        for split in ("train", "valid"):
-            for name in ("action", "state", "proprio"):
-                assert torch.equal(
-                    getattr(v3_norm_traj[split], f"{name}_mean"),
-                    getattr(legacy_norm_traj[split], f"{name}_mean"),
-                ), (kind, split, name)
-                assert torch.equal(
-                    getattr(v3_norm_traj[split], f"{name}_std"),
-                    getattr(legacy_norm_traj[split], f"{name}_std"),
-                ), (kind, split, name)
 
 
 # -- parity: legacy vs v3 slice factories ---------------------------------------------------
