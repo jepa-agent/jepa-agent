@@ -34,9 +34,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `jepa_agent.data.lerobot` adds `LeRobotV3Reader` (a local v3.0 reader: padded
   per-episode tensors, lengths, sidecar fields, frame decode by position with
   one cached decoder per video file) and a converter CLI,
-  `python -m jepa_agent.data.lerobot convert mp4 <src> <out>`
+  `python -m jepa_agent.data.lerobot convert mp4 --src <src> --out <out>`
   (PushT-family per-episode mp4s, stream-copied with snapped timestamps and
-  every decoded frame verified) and `convert frames <src> <out>` (raw `.pth`
+  every decoded frame verified) and `convert frames --src <src> --out <out>` (raw `.pth`
   point-maze/two-room layouts, re-encoded losslessly with `libx264rgb -qp 0`;
   frames beyond the states or `seq_lengths` keep their row with `valid=False`
   and zeroed low-dim). The mp4 kind writes one dataset per source subset
