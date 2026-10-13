@@ -472,7 +472,8 @@ format won, and this note's full rewrite is still to come. What exists:
   splits) and a `README.md` beside them. The frames kind has no source split,
   so membership is computed exactly as `split_traj_datasets` on the full
   dataset (`--split-ratio`/`--split-seed`, defaults 0.9/42) and written as
-  `train/` and `val/`, episodes in ascending source index; each sidecar
+  `train/` and `val/`, episodes in the order the legacy split's subsets list
+  them; each sidecar
   records its split name, the parent dataset name and (frames kind) the split
   rule, and `info.json`'s `splits` is `{"<its name>": "0:N"}`. Train on
   `train`, report on `val`.

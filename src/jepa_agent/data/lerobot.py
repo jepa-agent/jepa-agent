@@ -43,7 +43,8 @@ two-room (``door_locations.pth`` + ``wall_locations.pth``, no
 has no source split, so membership is computed exactly as
 ``jepa_agent.data.traj_dataset.split_traj_datasets`` on the full dataset
 (``--split-ratio``/``--split-seed``, defaults 0.9/42) and written as ``train/``
-and ``val/`` datasets, episodes in ascending source index. Float frames are
+and ``val/`` datasets, episodes in the order the legacy split's subsets list
+them. Float frames are
 accepted only as exact 0..255 integers, or rounded with ``round_float``. ffmpeg
 is found through ``imageio_ffmpeg.get_ffmpeg_exe()``; sources are probed with
 torchcodec, which needs FFmpeg shared libraries (4-7) installed — a system
@@ -460,15 +461,15 @@ def _write_dataset(  # one writer shared by both source kinds
     _write_sidecar(out, sidecar)
 
 
-def _split_membership(n: int, train_fraction: float, random_seed: int) -> list[str]:
-    """Per-episode ``train``/``val`` membership, exactly as :func:`split_traj_datasets`
-    splits a dataset of ``n`` episodes: same ``int(fraction * n)`` lengths and the
-    same seeded generator, so the written split equals the loader-computed one."""
+def _split_order(n: int, train_fraction: float, random_seed: int) -> tuple[list[int], list[int]]:
+    """The train and val episode orders, exactly the ``indices`` of the two subsets
+    :func:`split_traj_datasets` returns for a dataset of ``n`` episodes: same
+    ``int(fraction * n)`` lengths and the same seeded generator, so the written
+    order equals the loader-computed one."""
     n_train = int(train_fraction * n)
     # randperm(sum(lengths)) in random_split_traj, with split_traj_datasets' generator
     indices = torch.randperm(n, generator=torch.Generator().manual_seed(random_seed)).tolist()
-    train = set(indices[:n_train])
-    return ["train" if e in train else "val" for e in range(n)]
+    return indices[:n_train], indices[n_train:]
 
 
 def _write_info(
@@ -888,7 +889,8 @@ def convert_frames(
     The source has no split, so membership is computed exactly as
     ``split_traj_datasets`` on the full dataset for ``split_ratio`` and
     ``split_seed``, and written as one complete ``train/`` and one complete
-    ``val/`` dataset, episodes in ascending source index. Frames are re-encoded
+    ``val/`` dataset, episodes in the order that split's subsets list them (each
+    keeps its ``source_episode``). Frames are re-encoded
     losslessly (``libx264rgb -qp 0``) with a keyframe every ``keyframe_interval``
     frames and at every episode start; every decoded frame is verified against
     its source. Every stored source frame gets a row; rows past the recorded
@@ -957,7 +959,10 @@ def convert_frames(
         min(seq[e] if seq is not None else t_sa, t_sa, lengths[e]) for e in range(num_episodes)
     ]
 
-    membership = _split_membership(num_episodes, split_ratio, split_seed)
+    # the order the legacy split's subsets list them, not ascending source index
+    split_order = dict(
+        zip(("train", "val"), _split_order(num_episodes, split_ratio, split_seed), strict=True)
+    )
     summary: dict[str, Any] = {
         "kind": "frames",
         "episodes": num_episodes,
@@ -969,7 +974,7 @@ def convert_frames(
         "splits": {},
     }
     for split in ("train", "val"):
-        episode_indices = [e for e in range(num_episodes) if membership[e] == split]
+        episode_indices = split_order[split]
         if not episode_indices:
             raise ValueError(
                 f"{src}: split {split!r} is empty (split_ratio={split_ratio} leaves it "

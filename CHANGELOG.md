@@ -50,9 +50,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   folder; the frames kind has no source split, so membership is computed
   exactly as `split_traj_datasets` on the full dataset
   (`--split-ratio`/`--split-seed`, defaults 0.9/42), written as `train/` and
-  `val/` in ascending source index. Each split's sidecar records its name, the
-  parent dataset and (frames kind) the split rule, and `info.json`'s `splits`
-  is `{"<its name>": "0:N"}`. Loaders read the split folders and never
+  `val/` in the order the legacy split's subsets list them. Each split's
+  sidecar records its name, the parent dataset and (frames kind) the split
+  rule, and `info.json`'s `splits` is `{"<its name>": "0:N"}`. Loaders read
+  the split folders and never
   re-split: when `<data_path>/train/meta/info.json` exists, train is
   `<data_path>/train` and valid is `<data_path>/val` (`n_rollout` keeps the
   first n episodes of each split); the legacy seed-42 random re-split applies
