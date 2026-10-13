@@ -91,7 +91,7 @@ construction, like a term that names a missing head.
 | `recon_mse`, `pred_recon_mse` | `decoder` | `z` / `z_pred` | `visual` | none: pixels | true / false | `head`, `source`, `modality`, `detach` |
 | `var`, `covar` | none | `z` | fused | none | false | nothing |
 | `curv` | `agg` or none | `z` | `visual` | none | false | `head` |
-| `sigreg` | none | `z` | fused | none | false | its five `params` |
+| `sigreg` | none | `z` | fused | none | false | its six `params` |
 
 What each term trains under the shipped defaults (`model/objective=jepa`):
 
@@ -140,14 +140,15 @@ holds the declared type on every shipped term.
   per visual token; with a pooling head, on the pooled global feature (the
   paper's `aggcos`). The head name must match a registered head, checked at
   construction.
-- `SigReg(num_slices=256, num_points=17, t_max=3.0, slice_seed=0, width_scaled=False)`
+- `SigReg(num_slices=256, num_points=17, t_max=3.0, slice_seed=0, width_scaled=False, per_frame=False)`
   (`objectives/sigreg.py`) — LeJEPA's sketched isotropic-Gaussian regularizer:
   the Epps--Pulley statistic of the latents' projections onto random unit
   directions, which enforces zero mean and unit variance along every slice,
   so it needs no separate mean or variance term. Directions redraw on every
   training forward from a checkpointed step counter; under a process group
   the statistic reduces across ranks before squaring, so every rank scores
-  the whole batch.
+  the whole batch. `per_frame=True` scores each time step as its own
+  population and averages over frames (LeWM's per-frame variant).
 
 ## Configs
 

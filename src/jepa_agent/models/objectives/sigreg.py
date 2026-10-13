@@ -51,6 +51,7 @@ class SigRegConfig:
     t_max: float = 3.0
     slice_seed: int = 0
     width_scaled: bool = False
+    per_frame: bool = False
 
     def __post_init__(self) -> None:
         if self.num_slices <= 0:
@@ -162,6 +163,7 @@ class SigReg(Loss):
         "t_max",
         "slice_seed",
         "width_scaled",
+        "per_frame",
     )
 
     config: SigRegConfig
@@ -175,6 +177,7 @@ class SigReg(Loss):
         t_max: float = _DEFAULTS.t_max,
         slice_seed: int = _DEFAULTS.slice_seed,
         width_scaled: bool = _DEFAULTS.width_scaled,
+        per_frame: bool = _DEFAULTS.per_frame,
         weight: float = 1.0,
     ) -> None:
         super().__init__(weight=weight)
@@ -184,6 +187,7 @@ class SigReg(Loss):
             t_max=t_max,
             slice_seed=slice_seed,
             width_scaled=width_scaled,
+            per_frame=per_frame,
         )
         self.register_buffer("global_step", torch.zeros((), dtype=torch.long))
 
@@ -191,4 +195,13 @@ class SigReg(Loss):
         step = int(self.global_step.item())
         if self.training:
             self.global_step += 1
+        if self.config.per_frame:
+            # LeWM scores each time step as its own population: the pooled
+            # statistic of every frame (same slices, n = b * p), averaged over
+            # frames. ctx.z (b, t, p, d) → t populations of b * p samples.
+            values = [
+                sigreg_epps_pulley(ctx.z[:, t], self.config, step=step)
+                for t in range(ctx.z.shape[1])
+            ]
+            return torch.stack(values).mean()
         return sigreg_epps_pulley(ctx.z, self.config, step=step)

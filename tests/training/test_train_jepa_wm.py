@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -15,7 +16,7 @@ from omegaconf import open_dict  # noqa: E402
 from jepa_agent.models.checkpoint import load_checkpoint, load_jepa_wm  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
-from jepa_agent.training.train_jepa_wm import _git_commit  # noqa: E402
+from jepa_agent.training.train_jepa_wm import _git_commit, warmup_cosine_factor  # noqa: E402
 
 SMOKE_OVERRIDES = [
     # a real composed model: the export a run writes must load, and load only
@@ -352,3 +353,81 @@ def test_frozen_components_get_no_optimizer(tmp_path, monkeypatch):
     assert all(
         torch.equal(p, b) for p, b in zip(trainer.wm.predictor.parameters(), before, strict=True)
     )
+
+
+# --- grad clipping, weight decay, and the LR schedule ------------------------------
+
+
+def test_warmup_cosine_factor_matches_the_reference_schedule():
+    """stable-pretraining's LinearWarmupCosineAnnealingLR: linear warmup, then cosine."""
+    factor = lambda c: warmup_cosine_factor(c, warmup_steps=10, max_steps=100)
+    assert factor(0) == 0.0
+    assert factor(5) == 0.5
+    assert factor(9) == 0.9
+    assert factor(10) == pytest.approx(1.0)
+    assert factor(55) == pytest.approx(0.5)  # the cosine's midpoint
+    assert factor(99) == pytest.approx(0.5 * (1 + math.cos(math.pi * 89 / 90)))
+
+
+def make_schedule_cfg(overrides=(), *, type="warmup_cosine", warmup_fraction=0.5):
+    cfg = make_cfg([*overrides, "training.batch_size=2", "training.epochs=2"])
+    with open_dict(cfg):
+        # the synthetic train set holds 40 windows, so batch 2 gives 20
+        # steps/epoch: 2 epochs x 20 steps, warmup_fraction 0.5 -> 20 warmup steps
+        cfg.training.lr_schedule = {"type": type, "warmup_fraction": warmup_fraction}
+    return cfg
+
+
+def test_lr_schedule_advances_per_optimizer_step(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_schedule_cfg())
+    base = trainer.base_lrs["predictor"]
+    # (epoch, step) -> the lr factor at global steps 0, 1, 20, 21
+    expected = [
+        (1, 0, 0.0),
+        (1, 1, 0.05),
+        (2, 0, 1.0),
+        (2, 1, 0.5 * (1 + math.cos(math.pi / 20))),
+    ]
+    for epoch, step, factor in expected:
+        trainer._apply_lr(epoch, step)
+        assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * factor)
+
+
+def test_lr_schedule_rejects_unknown_types(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="warmup_cosine"):
+        Trainer(make_schedule_cfg(type="step"))
+
+
+def test_trainer_logs_grad_norm_and_lr_with_the_schedule(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_schedule_cfg(["training.grad_clip=1.0"]))
+    trainer.run()
+    metrics = [json.loads(line) for line in Path("metrics.train.jsonl").read_text().splitlines()]
+    assert "grad_norm" in metrics[-1]
+    assert "lr_predictor" in metrics[-1]
+
+
+def test_grad_clip_bounds_the_norm(tmp_path, monkeypatch):
+    """training.grad_clip caps the global grad norm; the logged value is the pre-clip one."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.grad_clip=1e-8"]))
+    obs, act, _state = next(iter(trainer.dataloaders["train"]))
+    loss = trainer.model(obs, act).loss
+    pre_clip = trainer._step_optimizers(loss, trainer.decoder_active())
+    assert pre_clip is not None and pre_clip.item() > 1e-8  # the clip bit
+    grads = [p.grad.cpu().double() for p in trainer.model.parameters() if p.grad is not None]
+    clipped = torch.sqrt(sum(g.pow(2).sum() for g in grads))
+    assert clipped.item() == pytest.approx(1e-8, rel=1e-3)
+
+
+def test_optimizer_weight_decay_reaches_the_optimizer(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg()
+    with open_dict(cfg):
+        cfg.training.optimizers.predictor.weight_decay = 1e-3
+    trainer = Trainer(cfg)
+    groups = {name: opt.param_groups[0] for name, opt in trainer.optimizers.items()}
+    assert groups["predictor"]["weight_decay"] == pytest.approx(1e-3)
+    assert "weight_decay" not in groups["encoder"] or groups["encoder"]["weight_decay"] == 0.0

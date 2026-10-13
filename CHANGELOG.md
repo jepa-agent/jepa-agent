@@ -15,6 +15,12 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **LeWM support** (Maes et al., arXiv:2603.19312, #116): `model=lewm` is a
+  from-scratch ViT encoder (`ViTEncoder`), `ActionEmbedder` and
+  `AdaLNPredictor`, trained by online `pred_mse` plus per-frame `sigreg`;
+  `training=lewm` is its recipe (AdamW with weight decay, grad clipping,
+  warmup-cosine LR). The trainer gains optional per-group `weight_decay`,
+  `training.grad_clip` and `training.lr_schedule`.
 - **v0.1 benchmark suites** (`benchmarks/v0.1/`): point-maze umaze, point-maze
   medium, two-room and PushT, each under open-loop GD, closed-loop MPC (the paper's every-frame
   objective; PushT: staged) and open-loop CEM. Each environment's suites

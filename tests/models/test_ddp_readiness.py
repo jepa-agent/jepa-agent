@@ -35,6 +35,22 @@ SLIM_VQVAE = [
 ]
 DINO = ["model.image_size=224", *TINY_PREDICTOR]
 NO_DECODER = ["model/head@model.heads.decoder=none", "model/objective=latent"]
+# LeWM at a small geometry; the from-scratch ViT needs no hub stub
+LEWM = [
+    "model=lewm",
+    "model.image_size=56",
+    "+model.encoder.width=64",
+    "+model.encoder.depth=2",
+    "+model.encoder.heads=4",
+    "+model.encoder.proj_hidden_dim=32",
+    "+model.encoder.emb_dim=16",
+    "model.action_emb_dim=16",
+    "model.predictor.depth=2",
+    "model.predictor.heads=4",
+    "model.predictor.dim_head=8",
+    "model.predictor.mlp_dim=32",
+    "+model.predictor.proj_hidden_dim=32",
+]
 CURV = ["+model/loss@model.objective.losses.curv=curv"]
 POOLED = ["+model/loss=curv_pooled", "model.heads.agg.num_tokens=4", "model.heads.agg.in_dim=8"]
 TCONV = ["model/head@model.heads.decoder=transposed_conv"]
@@ -60,6 +76,7 @@ RECIPES = {
         True,
     ),
     "sigreg": ([*SMOKE, "+model/loss@model.objective.losses.sigreg=sigreg"], True),
+    "lewm": (LEWM, False),
     "frozen_decoder_attached": (
         [
             *SMOKE,
