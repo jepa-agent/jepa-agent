@@ -164,6 +164,23 @@ def drive(agent, env, max_replans=MAX_REPLANS):
     )
 
 
+def test_on_replan_sees_each_replan_after_it_is_logged():
+    agent, env = make_setup()
+    calls = []
+    episode = run_episode(
+        agent,
+        env,
+        make_obs(env.state),
+        ObsGoal(make_obs(env.goal)),
+        ACTION_SPEC,
+        tasks=env.goal,
+        max_replans=MAX_REPLANS,
+        on_replan=lambda ep: calls.append((ep.num_replans, len(ep.logs))),
+    )
+    assert episode.num_replans >= 2
+    assert calls == [(k, k) for k in range(1, episode.num_replans + 1)]
+
+
 def test_episode_runs_until_all_done():
     agent, env = make_setup()
     episode = drive(agent, env)
