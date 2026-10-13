@@ -13,6 +13,7 @@ cover them instead of dedicated ones.
 import hashlib
 import json
 import pickle
+import sys
 from typing import Any
 
 import numpy as np
@@ -732,9 +733,10 @@ def test_slice_train_val_parity(kind, request):
         "float_frames",
         "gapped_frames",
         "v3_split_folder",
+        "no_ffmpeg",
     ],
 )
-def test_refusals(case, request, tmp_path):
+def test_refusals(case, request, tmp_path, monkeypatch):
     if case == "mismatched_streams":
         src = tmp_path / "train"
         (src / "obses").mkdir(parents=True)
@@ -784,6 +786,13 @@ def test_refusals(case, request, tmp_path):
             )
         with pytest.raises(ValueError, match="does not cover"):
             convert_frames(src, tmp_path / "out")
+    elif case == "no_ffmpeg":  # torchcodec without FFmpeg shared libraries
+        src = tmp_path / "train"
+        _write_pusht_lowdim(src, n=1, t=T, seed=1)
+        _write_episode_video(src / "obses" / "episode_000.mp4", seed=1)
+        monkeypatch.setitem(sys.modules, "torchcodec.decoders", None)  # import fails
+        with pytest.raises(RuntimeError, match="FFmpeg shared libraries"):
+            convert_mp4(tmp_path, tmp_path / "out")
     else:  # a single v3 split folder is not a v3 root; each factory refuses it
         with pytest.raises(ValueError, match="pass its parent"):
             load_pusht_slice_train_val(

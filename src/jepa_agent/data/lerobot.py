@@ -46,10 +46,11 @@ has no source split, so membership is computed exactly as
 and ``val/`` datasets, episodes in ascending source index. Float frames are
 accepted only as exact 0..255 integers, or rounded with ``round_float``. ffmpeg
 is found through ``imageio_ffmpeg.get_ffmpeg_exe()``; sources are probed with
-torchcodec, so no new system dependency.
-``ogbench-cube`` reuses the LeWM collection episode iterator and fixed split,
-encoding one lossless video per episode in worker processes. The terminal
-NaN action becomes zero and remains valid, matching the raw collection.
+torchcodec, which needs FFmpeg shared libraries (4-7) installed — a system
+package, ``conda install ffmpeg``, or the project container. ``ogbench-cube``
+reuses the LeWM collection episode iterator and fixed split, encoding one
+lossless video per episode in worker processes. The terminal NaN action
+becomes zero and remains valid, matching the raw collection.
 """
 
 import argparse
@@ -72,7 +73,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from jepa_agent.data.video_io import get_video_decoder
+from jepa_agent.data.video_io import get_video_decoder, video_decoder_cls
 
 log = logging.getLogger(__name__)
 
@@ -93,6 +94,12 @@ PUSHT_COLUMNS = {
 }
 #: join small episode files into video files of at most this size (mp4 kind)
 MP4_CHUNK_CAP = 195 * 1024 * 1024
+#: cube kind: hard cap on a joined video file; packing targets --chunk-cap-mb
+#: (195 MiB by default), leaving room for mp4 container overhead in the join
+CUBE_VIDEO_CAP = 200 * 1024 * 1024
+#: cube kind: hard cap on one data parquet file, and the packing margin below it
+CUBE_DATA_CAP = 100 * 1024 * 1024
+CUBE_DATA_PACK_CAP = 95 * 1024 * 1024
 #: image statistics are computed over every ``stats_frame_stride``-th frame
 STATS_FRAME_STRIDE = 500
 #: frames kind: one keyframe at least every 20 frames, and at each episode start
@@ -540,7 +547,7 @@ def _ffmpeg_exe() -> str:
 
 def _probe(path: Path) -> tuple[str, int, int, str, float]:
     """Stream config of a video file from torchcodec metadata (no decode)."""
-    from torchcodec.decoders import VideoDecoder
+    VideoDecoder = video_decoder_cls()
 
     metadata = VideoDecoder(
         str(path), dimension_order="NHWC", seek_mode="approximate", num_ffmpeg_threads=1
@@ -568,7 +575,7 @@ def _decode_video(
     ``image_stats`` for the image statistics; the hash is sha1 over the raw frame
     bytes, as the mp4 kind only needs equality, not the digest.
     """
-    from torchcodec.decoders import VideoDecoder
+    VideoDecoder = video_decoder_cls()
 
     decoder = VideoDecoder(
         str(path), dimension_order="NHWC", seek_mode="exact", num_ffmpeg_threads=1
@@ -1075,8 +1082,8 @@ def _join_cube_episodes(
     """
     path = dest / f"videos/{VIDEO_KEY}/chunk-000/file-{file_index:03d}.mp4"
     _join_mp4s(_ffmpeg_exe(), members, path, fps)
-    if path.stat().st_size > 200_000_000:
-        raise ValueError(f"{path}: joined video exceeds 200 MB")
+    if path.stat().st_size > CUBE_VIDEO_CAP:
+        raise ValueError(f"{path}: joined video exceeds 200 MiB")
     hashes, pts = _decode_video(path, STATS_FRAME_STRIDE, image_stats)
     reference = []
     offset = 0
@@ -1104,7 +1111,7 @@ def convert_ogbench_cube(
     split_seed: int = 42,
     fps: int = DEFAULT_FPS,
     preset: str = "veryslow",
-    chunk_cap_bytes: int = 190_000_000,
+    chunk_cap_bytes: int = MP4_CHUNK_CAP,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Convert LeWM Cube through its collection iterator, with parallel lossless encoding."""
@@ -1140,31 +1147,40 @@ def convert_ogbench_cube(
                 video_bytes = data_bytes = 0
                 file_index = 0
 
-                for job, rows in zip(jobs, pool.map(_cube_episode, jobs), strict=True):
-                    segment = job[1]
-                    size = segment.stat().st_size
-                    # Budget for uncompressed columns, list offsets, scalars and
-                    # parquet overhead; data shares the video's episode grouping.
-                    data_size = (
-                        2 * sum(column.nbytes for column in rows.columns.values())
-                        + rows.length * 128
-                        + 65_536
-                    )
-                    if size > 190_000_000 or data_size > 90_000_000:
-                        raise ValueError("one cube episode exceeds the file size budget")
-                    if members and (
-                        video_bytes + size > chunk_cap_bytes or data_bytes + data_size > 90_000_000
-                    ):
-                        _join_cube_episodes(dest, members, group, file_index, fps, image_stats)
-                        file_index += 1
-                        members, group = [], []
-                        video_bytes = data_bytes = 0
-                    members.append(segment)
-                    group.append(rows)
-                    episodes.append(rows)
-                    video_bytes += size
-                    data_bytes += data_size
-                _join_cube_episodes(dest, members, group, file_index, fps, image_stats)
+                try:
+                    for job, rows in zip(jobs, pool.map(_cube_episode, jobs), strict=True):
+                        segment = job[1]
+                        size = segment.stat().st_size
+                        # Budget for uncompressed columns, list offsets, scalars and
+                        # parquet overhead; data shares the video's episode grouping.
+                        data_size = (
+                            2 * sum(column.nbytes for column in rows.columns.values())
+                            + rows.length * 128
+                            + 65_536
+                        )
+                        if size > chunk_cap_bytes or data_size > CUBE_DATA_PACK_CAP:
+                            raise ValueError("one cube episode exceeds the file size budget")
+                        if members and (
+                            video_bytes + size > chunk_cap_bytes
+                            or data_bytes + data_size > CUBE_DATA_PACK_CAP
+                        ):
+                            _join_cube_episodes(dest, members, group, file_index, fps, image_stats)
+                            file_index += 1
+                            members, group = [], []
+                            video_bytes = data_bytes = 0
+                        members.append(segment)
+                        group.append(rows)
+                        episodes.append(rows)
+                        video_bytes += size
+                        data_bytes += data_size
+                    _join_cube_episodes(dest, members, group, file_index, fps, image_stats)
+                except BaseException:
+                    # Workers still hold open segment writes in this temporary
+                    # directory: cancel the work still queued and wait for the
+                    # running ones before the cleanup removes it out from under
+                    # them, so the original error surfaces, not a cleanup one.
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    raise
             _write_dataset(
                 dest,
                 episodes,
@@ -1190,8 +1206,8 @@ def convert_ogbench_cube(
                 },
             )
             for data_path in (dest / "data").rglob("*.parquet"):
-                if data_path.stat().st_size > 100_000_000:
-                    raise ValueError(f"{data_path}: data file exceeds 100 MB")
+                if data_path.stat().st_size > CUBE_DATA_CAP:
+                    raise ValueError(f"{data_path}: data file exceeds 100 MiB")
             info_path = dest / "meta/info.json"
             info = json.loads(info_path.read_text())
             info["features"]["observation.state"]["names"] = [
@@ -1278,7 +1294,7 @@ def _encode_episodes(
         raise RuntimeError(f"ffmpeg failed encoding {video_path}: {stderr[:500]}")
 
     # verify every decoded frame against the raw tensors
-    from torchcodec.decoders import VideoDecoder
+    VideoDecoder = video_decoder_cls()
 
     decoder = VideoDecoder(
         str(video_path), dimension_order="NHWC", seek_mode="exact", num_ffmpeg_threads=1
@@ -1355,7 +1371,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--chunk-cap-mb",
         type=float,
         default=MP4_CHUNK_CAP / 2**20,
-        help="max size of a joined video file in MB (default %(default)s)",
+        help="size joined video files pack up to, in MiB (default %(default)s)",
     )
     mp4 = conv.add_argument_group("mp4 kind")
     mp4.add_argument("--subsets", nargs="*", default=None, help="subsets to convert (default: all)")

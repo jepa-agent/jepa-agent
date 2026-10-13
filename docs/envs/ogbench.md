@@ -96,8 +96,10 @@ uv run python -m jepa_agent.data.lerobot convert ogbench-cube \
 `--n-episodes N` converts a leading subset. `--val-fraction` defaults to 0.1;
 `--split-seed` defaults to 42, using the legacy converter's fixed permutation.
 Each worker reads one episode, encodes `libx264rgb -qp 0`, and verifies every
-frame. Episodes are joined into video/data files bounded by `--chunk-cap-mb`
-(default ~190 MB; the mp4 kind shares the option). The source SHA256 is streamed
+frame. Episodes are joined into video files packed up to `--chunk-cap-mb`
+(default 195 MiB; the mp4 kind shares the option) with a hard 200 MiB check on
+the joined file, and into data parquet files packed up to 95 MiB with a 100 MiB
+check. The source SHA256 is streamed
 once into the root manifest. `train/` and `val/` are separate complete datasets;
 the sidecars retain source episode IDs and the 41 state / 19 proprio columns
 have names. The terminal NaN action becomes zero and remains a valid row,

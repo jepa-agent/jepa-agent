@@ -9,8 +9,14 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 ### Changed
 
 - Pack Cube LeRobot episodes into bounded shared video and data files, preserving
-  episode keyframes and verifying every frame after stream-copy joining. The video
-  bound is `--chunk-cap-mb`, shared with the mp4 kind.
+  episode keyframes and verifying every frame after stream-copy joining. Packing
+  targets `--chunk-cap-mb` (195 MiB default, shared with the mp4 kind) below the
+  200 MiB check on joined videos, and 95 MiB below the 100 MiB check on data
+  files — a joined mp4 is slightly larger than the sum of its segments (container
+  overhead), which pushed a sum-at-the-cap file past the check. A failed Cube
+  conversion now cancels queued work and waits for running workers before the
+  temporary directory is removed, so the original error surfaces instead of a
+  `Directory not empty` cleanup error.
 
 - LeRobot mp4 conversion copies only `plan_targets.pkl` as an extra by default,
   overridable with `--extra-files` / `extra_files`; unused source files such as
