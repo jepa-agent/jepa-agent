@@ -136,7 +136,8 @@ class PushTDataset(TrajDataset):
         self.actions = reader.column(action_column)[episodes] / self.action_scale
         # the valid row count is the episode length; padded rows never enter
         # slicing, get_all_actions or the normalization statistics
-        self.seq_lengths = [reader.valid_counts[e] for e in episodes]
+        valid_counts = reader.valid_counts
+        self.seq_lengths = [valid_counts[e] for e in episodes]
         shapes = reader.episode_field("shape")
         self.shapes = (
             shapes[:n]

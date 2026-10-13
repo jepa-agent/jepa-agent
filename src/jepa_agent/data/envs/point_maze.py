@@ -118,7 +118,8 @@ class PointMazeDataset(TrajDataset):
         self.actions = reader.column("action")[episodes] / self.action_scale
         # the valid row count is the episode length; padded rows never enter
         # slicing, get_all_actions or the normalization statistics
-        self.seq_lengths = torch.tensor([reader.valid_counts[e] for e in episodes])
+        valid_counts = reader.valid_counts
+        self.seq_lengths = torch.tensor([valid_counts[e] for e in episodes])
         self.proprios = self.states.clone()
         log.info("Loaded %d rollouts (LeRobot v3.0)", n)
 
