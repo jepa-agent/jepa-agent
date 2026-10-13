@@ -176,6 +176,12 @@ class PlanningSession:
         planner_cfg["horizon_fs_actions"] = self.action_spec.to_fs_count(
             int(horizon_env_steps), "planner.horizon_env_steps"
         )
+        if (
+            self.cfg.get("raw_action_low") is not None
+            or self.cfg.get("raw_action_high") is not None
+        ):
+            planner_cfg["raw_action_low"] = self.cfg.get("raw_action_low")
+            planner_cfg["raw_action_high"] = self.cfg.get("raw_action_high")
         # _partial_: action_spec is a dataclass, which hydra would otherwise
         # re-wrap as a structured config (losing its properties and methods).
         self.planner = hydra.utils.instantiate(

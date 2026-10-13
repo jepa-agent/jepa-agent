@@ -43,8 +43,18 @@ class MPPIPlanner(BasePlanner):
         min_std=0.05,
         max_std=2.0,
         discount=0.99,
+        raw_action_low=None,
+        raw_action_high=None,
     ):
-        super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
+        super().__init__(
+            wm,
+            objective_fn,
+            preprocessor,
+            action_spec,
+            wandb_run,
+            raw_action_low=raw_action_low,
+            raw_action_high=raw_action_high,
+        )
         missing = [name for name in _MODEL_SURFACE if not hasattr(wm, name)]
         if missing:
             raise TypeError(
@@ -66,6 +76,11 @@ class MPPIPlanner(BasePlanner):
         self.min_std = min_std
         self.max_std = max_std
         self.discount = discount
+        self.action_scale = float(getattr(wm, "action_scale", 1.0))
+        if self.action_bounds is not None and (
+            not np.isfinite(self.action_scale) or self.action_scale <= 0
+        ):
+            raise ValueError("action_scale must be finite and positive")
 
     @torch.no_grad()
     def _estimate_value(
@@ -79,6 +94,7 @@ class MPPIPlanner(BasePlanner):
             z = self.wm.next(z, actions[:, t])
             discount = discount * self.discount
         terminal_action, _ = self.wm.pi(z, z_goal)
+        terminal_action = self._clamp_actions(terminal_action, self.action_scale)
         value = value + discount * self.wm.q_value(z, terminal_action, z_goal, reduce="mean")
         return value.nan_to_num(0)
 
@@ -91,6 +107,7 @@ class MPPIPlanner(BasePlanner):
         actions = []
         for _ in range(self.horizon_fs_actions):
             action, _ = self.wm.pi(z, zg)
+            action = self._clamp_actions(action, self.action_scale)
             actions.append(action)
             z = self.wm.next(z, action)
         return torch.stack(actions, dim=1).view(b, self.num_pi_trajs, self.horizon_fs_actions, -1)
@@ -133,6 +150,7 @@ class MPPIPlanner(BasePlanner):
             if pi_actions is not None:
                 samples = torch.cat([samples, pi_actions], dim=1)  # (B, num_samples, H, A)
 
+            samples = self._clamp_actions(samples, scale)
             values = self._estimate_value(
                 z0_flat, samples.view(b * self.num_samples, horizon, action_dim), zg_flat
             ).view(b, self.num_samples)
@@ -148,7 +166,7 @@ class MPPIPlanner(BasePlanner):
                 self.temperature * (elite_values - elite_values.max(dim=1, keepdim=True).values),
                 dim=1,
             ).view(b, self.num_elites, 1, 1)
-            mean = (weights * elites).sum(dim=1)
+            mean = self._clamp_actions((weights * elites).sum(dim=1), scale)
             std = (
                 ((weights * (elites - mean.unsqueeze(1)).pow(2)).sum(dim=1))
                 .sqrt()
@@ -158,4 +176,4 @@ class MPPIPlanner(BasePlanner):
                 {f"{self.logging_prefix}/value": elite_values.mean().item(), "step": i + 1}
             )
 
-        return mean.clamp(-bound, bound) * scale, np.full(b, np.inf)
+        return self._clamp_actions(mean.clamp(-bound, bound) * scale), np.full(b, np.inf)

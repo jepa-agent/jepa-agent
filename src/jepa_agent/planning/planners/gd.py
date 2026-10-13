@@ -1,8 +1,7 @@
 """Gradient-descent planner: optimizes an action sequence through the frozen
 world model with backprop, from noise or a warm start.
 
-Actions are deliberately NOT clamped to the env's bounds during optimization —
-the reference planners don't clamp either (docs/tbd.md #2)."""
+Action bounds are opt-in to preserve reference parity (docs/tbd.md #2)."""
 
 import numpy as np
 import torch
@@ -31,8 +30,18 @@ class GDPlanner(BasePlanner):
         adamw_weight_decay=0.01,
         precision="fp32",
         compile=False,
+        raw_action_low=None,
+        raw_action_high=None,
     ):
-        super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
+        super().__init__(
+            wm,
+            objective_fn,
+            preprocessor,
+            action_spec,
+            wandb_run,
+            raw_action_low=raw_action_low,
+            raw_action_high=raw_action_high,
+        )
         self.horizon_fs_actions = horizon_fs_actions
         self.action_noise = action_noise
         self.sample_type = sample_type
@@ -110,6 +119,7 @@ class GDPlanner(BasePlanner):
 
         n_evals = next(iter(obs_0.values())).shape[0]
         actions = self.init_actions(n_evals, warm_start).to(self.device)
+        actions = self._clamp_actions(actions)
         actions.requires_grad = True
         optimizer = self.get_action_optimizer(actions)
         scheduler = self.get_scheduler(optimizer)
@@ -137,10 +147,15 @@ class GDPlanner(BasePlanner):
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
             total_loss.backward()
             optimizer.step()
+            if self.action_bounds is not None:
+                with torch.no_grad():
+                    actions.copy_(self._clamp_actions(actions))
             if scheduler is not None:
                 scheduler.step()
             with torch.no_grad():
                 actions += torch.randn_like(actions) * self.action_noise  # Add Gaussian noise
+                if self.action_bounds is not None:
+                    actions.copy_(self._clamp_actions(actions))
 
             self.wandb_run.log({f"{self.logging_prefix}/loss": total_loss.item(), "step": i + 1})
         return actions, np.full(n_evals, np.inf)

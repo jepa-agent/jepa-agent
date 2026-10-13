@@ -29,6 +29,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Explicit planner action bounds**: plan-level `raw_action_low` /
+  `raw_action_high` constrain GD, CEM, and MPPI in raw env-action units,
+  normalized with dataset statistics and tiled across frameskip. Both default
+  to null to preserve reference behavior.
+
 - Convert LeWM OGBench Cube directly to split LeRobot v3 datasets with parallel,
   verified lossless video encoding; train through the collection loader and
   evaluate with the packaged `plan_ogbench_cube_lewm` preset.
