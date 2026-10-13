@@ -101,8 +101,9 @@ In every collection the two splits agree. The AdaJEPA collections move the
 block about three times as far per segment as `pusht_noise`, with contact in
 about 60% of frames and at most 3.4% of segments without any contact; in
 `pusht_noise` 11.5% (train) and 5.5% (val) of the segments never touch the
-block, and the median displacement of about 25 px sits just above the 20 px
-success radius.
+block, and the median block translation of about 25 px is close to the 20 px
+success threshold, which applies to the joint agent-plus-block position gap
+(never smaller than the block's own translation).
 
 AdaJEPA's planning tasks are the pools `pushobj/val_<shape>/plan_targets.pkl`,
 1,000 segments of 25 steps per shape, of which a run samples `n_evals`. Each
