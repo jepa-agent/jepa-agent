@@ -29,6 +29,14 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **LeWM support** (Maes et al., arXiv:2603.19312, #116): `model=lewm` is a
+  from-scratch ViT encoder (`ViTEncoder`), `ActionEmbedder` and
+  `AdaLNPredictor`, trained by online `pred_mse` plus per-frame `sigreg`;
+  `training=lewm` is its recipe (AdamW with weight decay, grad clipping,
+  warmup-cosine LR). The trainer gains optional per-group `weight_decay`,
+  `training.grad_clip` and `training.lr_schedule`. `projects/lewm` trains and
+  plans it, and `benchmarks/v0.1/*-mpc-lewm.yaml` are the v0.1 MPC suites with
+  the LeWM checkpoint.
 - **Explicit planner action bounds**: plan-level `raw_action_low` /
   `raw_action_high` constrain GD, CEM, and MPPI in raw env-action units,
   normalized with dataset statistics and tiled across frameskip. Both default
@@ -80,6 +88,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 - **Release docs**: `RELEASING.md` covers versioning and cutting a release; release
   notes come from the version's CHANGELOG section. The go-public procedure moves to
   the private ops docs, and the repo docs no longer describe the private mirror.
+
+### Fixed
+
+- **Planning a model without a proprio encoder** (#116): the planning
+  objectives raised `KeyError: 'proprio'`, since `encoder.split` omits the key
+  when proprio is ablated; they now treat a missing key as no proprio term.
+
 ### Security
 
 - **Advisory review workflow**: a fork PR is no longer reviewed automatically

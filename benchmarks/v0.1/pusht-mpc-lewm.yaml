@@ -1,0 +1,22 @@
+# v0.1 planning benchmark: pusht-mpc (same entry, config, task file and eval seeds)
+# with the LeWM checkpoint in place of the DINO-WM one: model=lewm,
+# training=lewm, seed 0, 10 epochs (projects/lewm, issue #116).
+suite: pusht-mpc-lewm
+entry: projects/temporal-straightening/plan.py
+config: plan_mpc
+overrides:
+  - env=pusht
+  - dataset=pusht
+  - objective=staged
+  - n_evals=50
+dataset:
+  data_path: ${DATASET_DIR}/pusht_noise
+  revision: null
+tasks:
+  file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pusht/task_spec.npz
+  sha256: "8cae6dc01264cf61bde3f04526f042561750d8fdbcad2d1feb941715923eebde"
+checkpoint:
+  path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pusht-lewm/model.pt
+  sha256: "4afc6d8feb39dc6fd882a9cb8aa65495d4616a315de3cb0af838cecc5549da67"
+eval_seeds: [100, 101, 102]
+sbatch: [--gres=gpu:1, "-t", "8:00:00"]

@@ -1,0 +1,22 @@
+# LeWM (Maes et al., arXiv:2603.19312) trained from scratch on our data.
+defaults:
+  - base/train
+  - override /model: lewm
+  - override /training: lewm
+  - override /env: pusht
+  - override /dataset: pusht
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/train/lewm_${env.name}_f${frameskip}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
+  sweep:
+    dir: outputs/train/lewm_${env.name}_f${frameskip}
+    subdir: ${hydra.job.num}
+
+wandb:
+  project: lewm

@@ -1,0 +1,21 @@
+# v0.1 planning benchmark: tworoom-mpc (same entry, config, task file and eval seeds)
+# with the LeWM checkpoint in place of the DINO-WM one: model=lewm,
+# training=lewm, seed 0, 10 epochs (projects/lewm, issue #116).
+suite: tworoom-mpc-lewm
+entry: projects/temporal-straightening/plan.py
+config: plan_mpc
+overrides:
+  - env=tworoom
+  - dataset=tworoom
+  - n_evals=50
+dataset:
+  data_path: ${DATASET_DIR}/wall_single
+  revision: null
+tasks:
+  file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/tworoom/task_spec.npz
+  sha256: "c60e2b6b8562d6125f7d67bf5c1686c7dc7c4d8d6698bef7ff215ca6982e3f9f"
+checkpoint:
+  path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/tworoom-lewm/model.pt
+  sha256: "98d6bb905da79970a6fdcab803288f2bcffb54ac50f0752ccc6ebcb6e8ce7332"
+eval_seeds: [100, 101, 102]
+sbatch: [--gres=gpu:1, "-t", "8:00:00"]

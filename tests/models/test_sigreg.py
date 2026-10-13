@@ -30,6 +30,8 @@ def _fixed_inputs() -> dict[str, torch.Tensor]:
         "gauss": torch.randn(64, 16, generator=g),
         "narrow": 0.05 * torch.randn(64, 16, generator=g),
         "collapsed": torch.ones(64, 16) * 0.7,
+        # (b, t, tokens, d): LeWM's CLS latents, scored per frame
+        "frames": torch.randn(32, 4, 1, 16, generator=torch.Generator().manual_seed(7)),
     }
 
 
@@ -42,14 +44,18 @@ REFERENCE = {
     ("narrow", 1): 25.4911842352,
     ("collapsed", 0): 49.5079803472,
     ("collapsed", 1): 50.5981369024,
+    # LeWM's own SIGReg (lucas-maes/le-wm module.py) on emb.transpose(0, 1),
+    # its directions drawn after torch.manual_seed(step): the per_frame values
+    ("frames", 0): 1.0755763054,
+    ("frames", 1): 1.0876754522,
 }
 
 
-@pytest.mark.parametrize("name", ["gauss", "narrow", "collapsed"])
+@pytest.mark.parametrize("name", ["gauss", "narrow", "collapsed", "frames"])
 @pytest.mark.parametrize("step", [0, 1])
 def test_matches_public_reference(name: str, step: int) -> None:
     z = _fixed_inputs()[name]
-    value = sigreg_epps_pulley(z, SigRegConfig(), step=step)
+    value = sigreg_epps_pulley(z, SigRegConfig(per_frame=name == "frames"), step=step)
     assert value.item() == pytest.approx(REFERENCE[(name, step)], abs=1e-4)
 
 

@@ -234,7 +234,14 @@ TERM_PARAMS = {
     "Curv": set(),
     "PredMSE": set(),
     "ReconMSE": set(),
-    "SigReg": {"num_slices", "num_points", "t_max", "slice_seed", "width_scaled"},
+    "SigReg": {
+        "num_slices",
+        "num_points",
+        "t_max",
+        "slice_seed",
+        "width_scaled",
+        "per_frame",
+    },
     "Var": set(),
 }
 

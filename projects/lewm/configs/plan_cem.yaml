@@ -1,0 +1,25 @@
+# Open-loop CEM: one plan, executed in full (the v0.1 PushT protocol).
+defaults:
+  - base/plan
+  - override /planner: cem
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/plan_cem/${env.name}_${task_source}_gH${goal_H}_seed${seed}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
+  sweep:
+    dir: outputs/plan_cem/${env.name}_${task_source}_gH${goal_H}_seed${seed}
+    subdir: ${hydra.job.num}
+
+max_replans: 1
+agent:
+  n_taken_env_steps: 25 # execute the full planned horizon
+objective:
+  alpha: 1
+
+wandb:
+  project: lewm-plan

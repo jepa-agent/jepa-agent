@@ -1,0 +1,10 @@
+# LeWM's predictor: causal AdaLN-zero transformer + pred_proj (BatchNorm MLP).
+_target_: jepa_agent.models.predictors.AdaLNPredictor
+num_hist: 3
+num_pred: 1
+depth: 6
+heads: 16
+dim_head: 64
+mlp_dim: 2048
+dropout: 0.1
+emb_dropout: 0.0
