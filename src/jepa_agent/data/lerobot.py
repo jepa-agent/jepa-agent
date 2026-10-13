@@ -1022,6 +1022,32 @@ def _cube_episode(
     return _EpisodeRows(length, timestamps[0], file_index, columns, valid), samples
 
 
+def _join_cube_episodes(
+    dest: Path, members: list[Path], group: list[_EpisodeRows], file_index: int, fps: int
+) -> list[np.ndarray]:
+    """Join verified lossless segments and verify every final frame and timestamp."""
+    path = dest / f"videos/{VIDEO_KEY}/chunk-000/file-{file_index:03d}.mp4"
+    _join_mp4s(_ffmpeg_exe(), members, path, fps)
+    if path.stat().st_size > 200_000_000:
+        raise ValueError(f"{path}: joined video exceeds 200 MB")
+    hashes, pts, images = _decode_video(path, STATS_FRAME_STRIDE)
+    reference = []
+    offset = 0
+    for member, rows in zip(members, group, strict=True):
+        member_hashes, _, _ = _decode_video(member)
+        reference.extend(member_hashes)
+        rows.video_file = file_index
+        rows.from_timestamp = offset / fps
+        offset += rows.length
+    if hashes != reference or len(hashes) != offset:
+        raise RuntimeError(f"{path}: joined frames differ from verified segments")
+    if _probe(path)[4] != fps or any(abs(p - i / fps) > 1e-6 for i, p in enumerate(pts)):
+        raise RuntimeError(f"{path}: joined timestamps are off the frame grid")
+    for member in members:
+        member.unlink()
+    return images
+
+
 def convert_ogbench_cube(
     src: Path,
     out: Path,
@@ -1055,14 +1081,42 @@ def convert_ogbench_cube(
         for split, ids in (("train", train), ("val", val)):
             dest = out / split
             _prepare_split(dest)
-            jobs = [
-                (src, dest / f"videos/{VIDEO_KEY}/chunk-000/file-{i:03d}.mp4", e, i, fps, preset)
-                for i, e in enumerate(ids)
-            ]
             episodes, samples = [], []
-            for rows, images in pool.map(_cube_episode, jobs):
-                episodes.append(rows)
-                samples.extend(images)
+            with tempfile.TemporaryDirectory(dir=out) as tmp:
+                jobs = [
+                    (src, Path(tmp) / f"episode-{i}.mp4", e, i, fps, preset)
+                    for i, e in enumerate(ids)
+                ]
+                members: list[Path] = []
+                group: list[_EpisodeRows] = []
+                video_bytes = data_bytes = 0
+                file_index = 0
+
+                for job, (rows, _) in zip(jobs, pool.map(_cube_episode, jobs), strict=True):
+                    segment = job[1]
+                    size = segment.stat().st_size
+                    # Budget for uncompressed columns, list offsets, scalars and
+                    # parquet overhead; data shares the video's episode grouping.
+                    data_size = (
+                        2 * sum(column.nbytes for column in rows.columns.values())
+                        + rows.length * 128
+                        + 65_536
+                    )
+                    if size > 190_000_000 or data_size > 90_000_000:
+                        raise ValueError("one cube episode exceeds the file size budget")
+                    if members and (
+                        video_bytes + size > 190_000_000 or data_bytes + data_size > 90_000_000
+                    ):
+                        samples.extend(_join_cube_episodes(dest, members, group, file_index, fps))
+                        file_index += 1
+                        members, group = [], []
+                        video_bytes = data_bytes = 0
+                    members.append(segment)
+                    group.append(rows)
+                    episodes.append(rows)
+                    video_bytes += size
+                    data_bytes += data_size
+                samples.extend(_join_cube_episodes(dest, members, group, file_index, fps))
             _write_dataset(
                 dest,
                 episodes,
@@ -1087,6 +1141,9 @@ def convert_ogbench_cube(
                     "episodes": [{"source_episode": e} for e in ids],
                 },
             )
+            for data_path in (dest / "data").rglob("*.parquet"):
+                if data_path.stat().st_size > 100_000_000:
+                    raise ValueError(f"{data_path}: data file exceeds 100 MB")
             info_path = dest / "meta/info.json"
             info = json.loads(info_path.read_text())
             info["features"]["observation.state"]["names"] = [

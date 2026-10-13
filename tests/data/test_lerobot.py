@@ -435,6 +435,8 @@ def test_frames_conversion(kind, request, tmp_path):
         legacy = OGBenchDataset("ogbench_cube_single", str(legacy_root), normalize_action=False)
         for split, offset in (("train", 0), ("val", 2)):
             reader = LeRobotV3Reader(out / split)
+            assert len(list((out / split / "videos").rglob("*.mp4"))) < 2
+            assert len(list((out / split / "data").rglob("*.parquet"))) < 2
             assert reader.valid_counts == [8, 8]
             for i in range(2):
                 for column, attr in (
