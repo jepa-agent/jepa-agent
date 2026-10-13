@@ -161,7 +161,9 @@ class AdaLNPredictor(Predictor):
 
     def forward(self, z: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
         """``z (b, t, 1, d)`` latents + ``a (b, t, 1, d)`` action embeddings,
-        aligned per frame -> ``(b, t, 1, d)`` latents one step ahead (causal)."""
+        aligned per frame -> ``(b, t, 1, d)`` latents one step ahead. Causal in
+        eval mode; in train mode ``pred_proj``'s BatchNorm pools over every
+        frame of the batch, as in the reference."""
         if z.shape[2] != self.num_tokens:
             raise ValueError(
                 f"Predictor was sized for {self.num_tokens} tokens/frame but received "

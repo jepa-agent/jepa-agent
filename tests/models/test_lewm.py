@@ -132,18 +132,40 @@ def test_adaln_predictor_rejects_unsupported_layouts():
         predictor(torch.randn(2, 3, 1, 32), torch.randn(2, 2, 1, 32))
 
 
-def test_adaln_predictor_is_causal():
-    """Perturbing a later frame (latent or action) must not change earlier outputs."""
+def _trained_predictor():
+    """A predictor whose AdaLN gates are open, so attention and actions matter."""
     torch.manual_seed(0)
     predictor = make_predictor().eval()
+    for block in predictor.transformer.layers:
+        torch.nn.init.normal_(block.adaLN_modulation[-1].weight, std=0.5)
+        torch.nn.init.normal_(block.adaLN_modulation[-1].bias, std=0.5)
+    return predictor
+
+
+@pytest.mark.parametrize("which", ["latent", "action"])
+def test_adaln_predictor_is_causal(which):
+    """Perturbing the last frame's latent or action changes only the last output."""
+    predictor = _trained_predictor()
     z, a = torch.randn(1, 3, 1, 32), torch.randn(1, 3, 1, 32)
     y1 = predictor(z, a)
     z2, a2 = z.clone(), a.clone()
-    z2[:, -1, 0, 0] += 10.0
-    a2[:, -1, 0, 0] += 10.0
+    # a random, not uniform, perturbation: LayerNorm removes a uniform shift
+    (z2 if which == "latent" else a2)[:, -1] += torch.randn(1, 1, 32)
     y2 = predictor(z2, a2)
     assert torch.allclose(y1[:, :-1], y2[:, :-1], atol=1e-6)
-    assert not torch.allclose(y1[:, -1], y2[:, -1], atol=1e-6)
+    assert not torch.allclose(y1[:, -1], y2[:, -1], atol=1e-4)
+
+
+def test_adaln_predictor_attends_to_earlier_frames():
+    """Perturbing the first frame's latent or action changes the later outputs."""
+    predictor = _trained_predictor()
+    z, a = torch.randn(1, 3, 1, 32), torch.randn(1, 3, 1, 32)
+    y = predictor(z, a)
+    z2, a2 = z.clone(), a.clone()
+    z2[:, 0] += torch.randn(1, 1, 32)
+    a2[:, 0] += torch.randn(1, 1, 32)
+    assert not torch.allclose(y[:, -1], predictor(z2, a)[:, -1], atol=1e-4)
+    assert not torch.allclose(y[:, -1], predictor(z, a2)[:, -1], atol=1e-4)
 
 
 def test_adaln_blocks_start_as_the_identity():
