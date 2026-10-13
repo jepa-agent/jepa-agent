@@ -37,6 +37,7 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
 | PushT | DINO-WM `pusht_noise` (18,685 episodes, the paper's PushT data) | 15,483 |
 | two-room | DINO-WM `wall_single` (1,920 episodes) | 419 |
 | point-maze (umaze) | DINO-WM `point_maze` (2,000 episodes) | 1,140 |
+| point-maze medium | `point_maze_medium` (the 4,000-trajectory release) | 2,279 |
 
 ## Planning protocols
 
@@ -53,23 +54,40 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
   is the last predicted latent's distance to the goal, and success counts at
   any env step.
 
-LeWM: mean ± sd over the 3 training seeds, eval seed 100. DINO-WM: mean over
-eval seeds 100, 101, 102 (one checkpoint).
+The committed LeWM suites are `benchmarks/v0.1/<env>-mpc-lewm.yaml`: the
+base suite with the seed-0 LeWM checkpoint. The GD and CEM numbers come from
+the same suites with `config: plan_gd` / `plan_cem`.
 
 ## Results
 
-Planning success (%):
+Planning success (%) on the v0.1 task sets (held-out goals). Seed-0 checkpoint
+of each model, mean over eval seeds 100, 101, 102:
 
 | env | model | GD | CEM | MPC | their CEM |
 |---|---|---|---|---|---|
-| PushT | LeWM | pending | pending | pending | pending |
+| PointMaze UMaze | LeWM | 24.0 | 88.0 | 96.7 | 99.3 |
+| PointMaze UMaze | DINO-WM | 54.0 | 80.7 | 87.3 | 100.0 |
+| PointMaze Medium | LeWM | 37.3 | 75.3 | 84.7 | 93.3 |
+| PointMaze Medium | DINO-WM | 86.0 | 92.7 | 99.3 | 100.0 |
+| TwoRoom | LeWM | 50.0 | 54.7 | 70.0 | 73.3 |
+| TwoRoom | DINO-WM | 82.0 | 94.0 | 92.0 | 94.0 |
+| PushT | LeWM | 76.0 | 56.7 | 90.0 | 92.0 |
 | PushT | DINO-WM | 66.0 | 64.7 | 83.3 | 67.3 |
-| two-room | LeWM | 51.3 ± 2.3 | 56.7 ± 6.1 | 66.7 ± 3.1 | 72.0 ± 2.0 |
-| two-room | DINO-WM | 82.0 | 94.0 | 92.0 | 94.0 |
-| point-maze | LeWM | 32.7 ± 3.1 | 88.0 ± 3.5 | 96.0 ± 2.0 | 99.3 ± 1.2 |
-| point-maze | DINO-WM | 54.0 | 80.7 | 87.3 | 100.0 |
 
-The paper reports PushT 96.0 ± 2.8 over 3 training seeds (Tab. 5) with its
-own eval. Its TwoRoom is stable-worldmodel's env, not DINO-WM's wall used here.
-There LeWM is also below DINO-WM (about 87 vs 100 in Fig. 6), which the paper
-attributes to SIGReg in a low-dimensional environment.
+MPC across the 3 LeWM training seeds (eval seed 100, mean ± sd): UMaze
+97.3 ± 1.2, Medium 86.7 ± 5.8, TwoRoom 66.7 ± 3.1, PushT 90.7 ± 1.2. GD and MPC
+are deterministic up to GPU nondeterminism. On the same checkpoint and tasks,
+reruns differ by up to a few episodes; UMaze GD, for example, gave 32 and 24.
+
+**Against the paper (PushT).** LeWM's own eval samples its goals from the
+file it trains on (`pusht_expert_train`; `train_split: 0.9` only holds out
+the validation loss). With their CEM on goals sampled from our training split
+(`dataset.data_path` with `val` pointing at `pusht_noise/train`,
+`task_source=dset`, seed 100), the 3 training seeds give 92.7 ± 1.2. The paper
+reports 96.0 ± 2.8 (Tab. 5). On held-out goals the same planner gives 92.0
+(seed 0, eval seeds 100–102), and our MPC gives 90.0.
+
+The paper's TwoRoom is stable-worldmodel's env, not the DINO-WM wall used
+here. There LeWM is also below DINO-WM (about 87 vs 100 in Fig. 6), which the
+paper attributes to SIGReg in a low-dimensional environment. The paper has no
+point-maze results.
