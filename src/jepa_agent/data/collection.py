@@ -127,35 +127,53 @@ class CollectionDataset(TrajDataset):
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
 
-        manifest = json.loads((self.data_path / "manifest.json").read_text())
-        self.manifest = manifest
-        conventions = manifest["conventions"]
-        if conventions["action"] != "outgoing":
-            raise ValueError(
-                f"{self.data_path} stores '{conventions['action']}' actions; this loader "
-                "expects the outgoing convention"
-            )
-        if conventions["action_dims_real"] != spec.action_dim:
-            raise ValueError(
-                f"manifest says {conventions['action_dims_real']} real action dims, "
-                f"but {env_name} declares {spec.action_dim}"
-            )
-        if conventions.get("proprio_dims_real", spec.proprio_dim) != spec.proprio_dim:
-            raise ValueError(
-                f"manifest says {conventions['proprio_dims_real']} real proprio dims, "
-                f"but {env_name} declares {spec.proprio_dim}"
-            )
+        self._lerobot = None
+        if (self.data_path / "meta/info.json").is_file():
+            from jepa_agent.data.lerobot import LeRobotV3Reader
 
-        states = torch.load(self.data_path / "states.pth", weights_only=True).float()
-        actions = torch.load(self.data_path / "actions.pth", weights_only=True).float()
-        proprios = torch.load(self.data_path / "proprio.pth", weights_only=True).float()
-        check_scripted_padding(manifest, actions, spec.action_dim, env_name)
-        if proprios.shape[-1] < spec.proprio_dim:
-            raise ValueError(
-                f"{self.data_path} stores {proprios.shape[-1]}-dim proprio, but {env_name} "
-                f"declares {spec.proprio_dim}"
-            )
-        self.seq_lengths = torch.load(self.data_path / "seq_lengths.pth", weights_only=True)
+            self._lerobot = LeRobotV3Reader(self.data_path)
+            states = self._lerobot.column("observation.state")
+            actions = self._lerobot.column("action")
+            proprios = self._lerobot.column("observation.proprio")
+            for values, width in (
+                (states, spec.state_dim),
+                (actions, spec.action_dim),
+                (proprios, spec.proprio_dim),
+            ):
+                if values.shape[-1] != width:
+                    raise ValueError(f"{env_name}: LeRobot feature width does not match {width}")
+            self.seq_lengths = torch.tensor(self._lerobot.valid_counts)
+            self.manifest = {}
+        else:
+            manifest = json.loads((self.data_path / "manifest.json").read_text())
+            self.manifest = manifest
+            conventions = manifest["conventions"]
+            if conventions["action"] != "outgoing":
+                raise ValueError(
+                    f"{self.data_path} stores '{conventions['action']}' actions; this loader "
+                    "expects the outgoing convention"
+                )
+            if conventions["action_dims_real"] != spec.action_dim:
+                raise ValueError(
+                    f"manifest says {conventions['action_dims_real']} real action dims, "
+                    f"but {env_name} declares {spec.action_dim}"
+                )
+            if conventions.get("proprio_dims_real", spec.proprio_dim) != spec.proprio_dim:
+                raise ValueError(
+                    f"manifest says {conventions['proprio_dims_real']} real proprio dims, "
+                    f"but {env_name} declares {spec.proprio_dim}"
+                )
+
+            states = torch.load(self.data_path / "states.pth", weights_only=True).float()
+            actions = torch.load(self.data_path / "actions.pth", weights_only=True).float()
+            proprios = torch.load(self.data_path / "proprio.pth", weights_only=True).float()
+            check_scripted_padding(manifest, actions, spec.action_dim, env_name)
+            if proprios.shape[-1] < spec.proprio_dim:
+                raise ValueError(
+                    f"{self.data_path} stores {proprios.shape[-1]}-dim proprio, but {env_name} "
+                    f"declares {spec.proprio_dim}"
+                )
+            self.seq_lengths = torch.load(self.data_path / "seq_lengths.pth", weights_only=True)
         n = n_rollout or len(states)
         # Slice the zero/noise padding down to the task's real widths.
         self.states = states[:n, :, : spec.state_dim]
@@ -210,9 +228,12 @@ class CollectionDataset(TrajDataset):
         return len(self.seq_lengths)
 
     def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        path = self.data_path / "obses" / f"episode_{episode_idx:03d}.pth"
-        episode = torch.load(path, map_location="cpu", weights_only=True)
-        visual = episode[list(frame_indices)] / 255.0
+        if self._lerobot is not None:
+            visual = self._lerobot.frames(episode_idx, list(frame_indices)) / 255.0
+        else:
+            path = self.data_path / "obses" / f"episode_{episode_idx:03d}.pth"
+            episode = torch.load(path, map_location="cpu", weights_only=True)
+            visual = episode[list(frame_indices)] / 255.0
         visual = rearrange(visual, "T H W C -> T C H W")
         return self.transform(visual) if self.transform else visual
 
@@ -234,6 +255,36 @@ def load_collection_slice_train_val(
     """Two split modes: named splits (``train_splits``/``val_splits``, resolved
     through the manifest) or, when both are null, an episode-level random split
     (ratio 0.9 @ seed 42 reproduces temporal-straightening's 252/28 partition)."""
+    root = resolve_data_path(data_path)
+    if (root / "meta/info.json").is_file():
+        raise ValueError("data_path is a single LeRobot split; pass its parent")
+    if (root / "train/meta/info.json").is_file():
+        train = CollectionDataset(spec, env_name, str(root / "train"), n_rollout, transform, False)
+        val = CollectionDataset(spec, env_name, str(root / "val"), n_rollout, transform, False)
+        # Legacy CollectionWriter stores train first, then val, each in file order.
+        # Preserve that reduction order for bitwise torch statistics.
+        if normalize_action:
+            for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios")):
+                rows = torch.cat(
+                    [
+                        getattr(d, attr)[i, : d.get_seq_length(i)]
+                        for d in (train, val)
+                        for i in range(len(d))
+                    ]
+                )
+                mean, std = mean_std_guarded(rows)
+                for d in (train, val):
+                    setattr(d, f"{name}_mean", mean)
+                    setattr(d, f"{name}_std", std)
+                    if name != "state":
+                        setattr(d, attr, (getattr(d, attr) - mean) / std)
+        return (
+            {
+                "train": TrajSlicerDataset(train, num_hist + num_pred, frameskip),
+                "valid": TrajSlicerDataset(val, num_hist + num_pred, frameskip),
+            },
+            {"train": train, "valid": val},
+        )
     dset = CollectionDataset(
         spec,
         env_name=env_name,
