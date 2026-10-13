@@ -15,6 +15,11 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **Explicit planner action bounds**: plan-level `raw_action_low` /
+  `raw_action_high` constrain GD, CEM, and MPPI in raw env-action units,
+  normalized with dataset statistics and tiled across frameskip. Both default
+  to null to preserve reference behavior.
+
 - **v0.1 benchmark suites** (`benchmarks/v0.1/`): point-maze umaze, point-maze
   medium, two-room and PushT, each under open-loop GD, closed-loop MPC (the paper's every-frame
   objective; PushT: staged) and open-loop CEM. Each environment's suites

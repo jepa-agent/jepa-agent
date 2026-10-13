@@ -42,6 +42,8 @@ class BasePlanner(ABC):
         preprocessor: Preprocessor,
         action_spec: ActionSpaceSpec,
         wandb_run: RunLogger | None = None,
+        raw_action_low=None,
+        raw_action_high=None,
     ) -> None:
         self.wm = wm
         self.wm.eval()
@@ -52,6 +54,48 @@ class BasePlanner(ABC):
         self.action_spec = action_spec
         self.action_dim = action_spec.action_dim
         self.device = next(wm.parameters()).device
+        self.action_bounds: tuple[torch.Tensor, torch.Tensor] | None = None
+        if (raw_action_low is None) != (raw_action_high is None):
+            raise ValueError("raw_action_low and raw_action_high must both be set or both be null")
+        if raw_action_low is not None:
+            values = []
+            for name, value in (
+                ("raw_action_low", raw_action_low),
+                ("raw_action_high", raw_action_high),
+                ("action_mean", action_spec.action_mean),
+                ("action_std", action_spec.action_std),
+            ):
+                try:
+                    tensor = torch.as_tensor(value, dtype=torch.float32, device=self.device)
+                except (TypeError, ValueError, RuntimeError) as exc:
+                    raise ValueError(f"{name} must be a finite numeric vector") from exc
+                if tensor.shape != (action_spec.env_action_dim,):
+                    raise ValueError(f"{name} must have length {action_spec.env_action_dim} (1-D)")
+                if not torch.isfinite(tensor).all():
+                    raise ValueError(f"{name} must be finite")
+                values.append(tensor)
+            low, high, mean, std = values
+            if not (low < high).all():
+                raise ValueError("raw_action_low must be strictly less than raw_action_high")
+            if not (std > 0).all():
+                raise ValueError("action_std must be positive")
+            model_low = ((low - mean) / std).repeat(action_spec.frameskip)
+            model_high = ((high - mean) / std).repeat(action_spec.frameskip)
+            if not (torch.isfinite(model_low) & torch.isfinite(model_high)).all():
+                raise ValueError("normalized action bounds must be finite")
+            if not (model_low < model_high).all():
+                raise ValueError("normalized action bounds must be strictly ordered")
+            self.action_bounds = model_low, model_high
+            log.info(
+                "%s action bounds: raw=%s..%s; model=%s..%s",
+                type(self).__name__,
+                low.tolist(),
+                high.tolist(),
+                model_low.tolist(),
+                model_high.tolist(),
+            )
+        else:
+            log.info("%s action bounds: unbounded (reference parity)", type(self).__name__)
         self.wandb_run: RunLogger = wandb_run if wandb_run is not None else NullRun()
         self.logging_prefix = "plan_0"
         #: appended to per-replan log names — the per-sample protocol sets "_s<i>"
@@ -61,6 +105,13 @@ class BasePlanner(ABC):
         #: this planner's own predictor, passed to every rollout it makes. None
         #: means "whatever the world model holds", which is the uncompiled case.
         self.predictor: torch.nn.Module | None = None
+
+    def _clamp_actions(self, actions: torch.Tensor, scale: float = 1.0) -> torch.Tensor:
+        """Project proposals; identity when disabled. MPPI uses fs actions / scale."""
+        if self.action_bounds is None:
+            return actions
+        low, high = self.action_bounds
+        return actions.clamp(min=low.to(actions) / scale, max=high.to(actions) / scale)
 
     def _init_acceleration(self, precision: str = "fp32") -> None:
         """Opt-in reduced precision: a planner calls this explicitly from its own

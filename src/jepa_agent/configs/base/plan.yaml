@@ -14,6 +14,9 @@ defaults:
 ckpt_path: ??? # path to a jepa_agent checkpoint (.pt)
 frameskip: null # null -> read from the checkpoint meta
 
+raw_action_low: null # per-dimension raw env-action bounds; both null preserves reference parity
+raw_action_high: null
+
 seed: 100
 n_evals: 50
 task_source: dset # dset | dset_final | random_action | random_state | file | segments (planning/tasks.py)

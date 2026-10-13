@@ -389,3 +389,25 @@ def test_bf16_full_session_with_adaptation(env, tmp_path, monkeypatch):
     assert any(not torch.equal(a, b) for a, b in zip(seen[0], seen[1], strict=True)), (
         "the shared model did not change between plans, so the refresh went untested"
     )
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_action_bounds_are_explicit_session_config(env, tmp_path, monkeypatch, explicit):
+    monkeypatch.chdir(tmp_path)
+
+    class BoundedDset(ph.DummyDset):
+        action_low = (-0.2, -0.1)
+        action_high = (0.3, 0.4)
+
+    dset = BoundedDset(traj_len=8)
+    cfg = make_cfg(
+        raw_action_low=dset.action_low if explicit else None,
+        raw_action_high=dset.action_high if explicit else None,
+    )
+    session = PlanningSession(cfg, ph.LinearWorldModel(), dset, env, "dummy", frameskip=1)
+    if explicit:
+        low, high = session.planner.action_bounds
+        assert torch.equal(low, torch.tensor(dset.action_low))
+        assert torch.equal(high, torch.tensor(dset.action_high))
+    else:
+        assert session.planner.action_bounds is None

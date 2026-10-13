@@ -378,6 +378,16 @@ episode = run_episode(
   `horizon_env_steps` (null = `goal_H`), and the episode budget is the
   plan-level `max_replans` (1 = open-loop).
 
+The top-level plan keys `raw_action_low` / `raw_action_high` optionally bound
+planner proposals. Set both to finite vectors of length `env_action_dim` in
+**raw env-action units**, with low strictly below high in every dimension.
+They default to `null`, preserving reference parity; dataset `action_low` /
+`action_high` attributes are never used implicitly. Bounds are normalized once
+with the dataset mean/std and repeated across frameskip, then applied to CEM
+candidates/means, GD initialization/updates/noise, and MPPI samples/policy
+actions (including its internal action scale). Construction logs the raw and
+model boxes, or the unbounded protocol. See [TBD #2](../tbd.md#2-planners-default-to-unbounded-actions-planningplannersgdpy-cempy).
+
 ## Status and follow-ups
 
 Everything above is implemented. `PlanningSession` is the evaluation layer,
