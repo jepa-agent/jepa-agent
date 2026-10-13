@@ -373,7 +373,7 @@ agent = MyAgent()</pre>
       <tbody>
         <tr><td><span class="meth">DINO-WM</span><span class="kind">world model + MPC</span></td><td>0.87<span class="sd">±0.02</span></td><td>0.99<span class="sd">±0.01</span></td><td>0.92<span class="sd">±0.00</span></td><td>0.83<span class="sd">±0.01</span></td></tr>
         <tr class="mockrow"><td><span class="meth">Temporal Straightening</span><span class="kind">world model + MPC</span></td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
-        <tr class="mockrow"><td><span class="meth">LeWM</span><span class="kind">world model + MPC</span></td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
+        <tr><td><span class="meth">LeWM</span><span class="kind">world model + MPC</span></td><td>0.97<span class="sd">±0.02</span></td><td>0.85<span class="sd">±0.08</span></td><td>0.70<span class="sd">±0.00</span></td><td>0.90<span class="sd">±0.00</span></td></tr>
         <tr class="mockrow"><td><span class="meth">AdaJEPA</span><span class="kind">world model + MPC, adapts</span></td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
         <tr class="mockrow"><td><span class="meth">JA-0.1</span><span class="kind">world model + MPC</span></td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
         <tr class="mockrow"><td><span class="meth">TD-MPC2</span><span class="kind">model-based RL</span></td><td>–</td><td>–</td><td>–</td><td>–</td></tr>
@@ -381,7 +381,7 @@ agent = MyAgent()</pre>
       </tbody>
     </table>
   </div>
-  <p class="note">Success rate in closed loop, mean ± sd over 3 seeds × 50 episodes.</p>
+  <p class="note">Success rate in closed loop, mean ± sd over 3 seeds × 50 episodes. Goals come from held-out trajectories; LeWM's paper samples them from its training data.</p>
 </section>
 </main>
 
