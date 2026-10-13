@@ -20,7 +20,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   `AdaLNPredictor`, trained by online `pred_mse` plus per-frame `sigreg`;
   `training=lewm` is its recipe (AdamW with weight decay, grad clipping,
   warmup-cosine LR). The trainer gains optional per-group `weight_decay`,
-  `training.grad_clip` and `training.lr_schedule`.
+  `training.grad_clip` and `training.lr_schedule`. `projects/lewm` trains and
+  plans it, and `benchmarks/v0.1/*-mpc-lewm.yaml` are the v0.1 MPC suites with
+  the LeWM checkpoint.
 - **v0.1 benchmark suites** (`benchmarks/v0.1/`): point-maze umaze, point-maze
   medium, two-room and PushT, each under open-loop GD, closed-loop MPC (the paper's every-frame
   objective; PushT: staged) and open-loop CEM. Each environment's suites

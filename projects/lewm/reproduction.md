@@ -55,8 +55,9 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
   any env step.
 
 The committed LeWM suites are `benchmarks/v0.1/<env>-mpc-lewm.yaml`: the
-base suite with the seed-0 LeWM checkpoint. The GD and CEM numbers come from
-the same suites with `config: plan_gd` / `plan_cem`.
+base MPC suite with the seed-0 LeWM checkpoint. The GD and CEM numbers come
+from the base `<env>-gd.yaml` / `<env>-cem.yaml` suites with the same
+checkpoint.
 
 ## Results
 
@@ -81,11 +82,18 @@ reruns differ by up to a few episodes; UMaze GD, for example, gave 32 and 24.
 
 **Against the paper (PushT).** LeWM's own eval samples its goals from the
 file it trains on (`pusht_expert_train`; `train_split: 0.9` only holds out
-the validation loss). With their CEM on goals sampled from our training split
-(`dataset.data_path` with `val` pointing at `pusht_noise/train`,
-`task_source=dset`, seed 100), the 3 training seeds give 92.7 ± 1.2. The paper
-reports 96.0 ± 2.8 (Tab. 5). On held-out goals the same planner gives 92.0
-(seed 0, eval seeds 100–102), and our MPC gives 90.0.
+the validation loss). With their CEM on goals sampled from our training split,
+the 3 training seeds give 92.7 ± 1.2. The planner samples tasks from the
+dataset's `val` directory, so a directory whose `train` and `val` both link to
+`pusht_noise/train` gives train-split goals:
+
+```bash
+python projects/lewm/plan.py --config-name=plan_lewm_cem ckpt_path=<run>/checkpoints/model_latest.pt \
+    dataset.data_path=<dir with train, val -> pusht_noise/train> task_source=dset seed=100
+```
+
+The paper reports 96.0 ± 2.8 (Tab. 5). On held-out goals the same planner
+gives 92.0 (seed 0, eval seeds 100–102), and our MPC gives 90.0.
 
 The paper's TwoRoom is stable-worldmodel's env, not the DINO-WM wall used
 here. There LeWM is also below DINO-WM (about 87 vs 100 in Fig. 6), which the

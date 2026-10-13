@@ -369,12 +369,12 @@ def test_warmup_cosine_factor_matches_the_reference_schedule():
     assert factor(99) == pytest.approx(0.5 * (1 + math.cos(math.pi * 89 / 90)))
 
 
-def make_schedule_cfg(overrides=(), *, type="warmup_cosine", warmup_fraction=0.5):
+def make_schedule_cfg(overrides=(), *, warmup_fraction=0.5):
     cfg = make_cfg([*overrides, "training.batch_size=2", "training.epochs=2"])
     with open_dict(cfg):
         # the synthetic train set holds 40 windows, so batch 2 gives 20
         # steps/epoch: 2 epochs x 20 steps, warmup_fraction 0.5 -> 20 warmup steps
-        cfg.training.lr_schedule = {"type": type, "warmup_fraction": warmup_fraction}
+        cfg.training.lr_schedule = {"type": "warmup_cosine", "warmup_fraction": warmup_fraction}
     return cfg
 
 

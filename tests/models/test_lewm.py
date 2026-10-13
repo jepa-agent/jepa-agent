@@ -1,8 +1,8 @@
 """LeWM components and composition (Maes et al., arXiv:2603.19312).
 
 Parameter counts pin each module to LeWM's released PushT model (action dim 2
-x frameskip 5 = 10); the rest is the input mapping, causality, AdaLN-zero
-identity at init and config composition. ``per_frame`` SIGReg is pinned to
+x frameskip 5 = 10); the rest is the input mapping, causality and AdaLN-zero
+identity at init (configs: tests/projects/lewm). ``per_frame`` SIGReg is pinned to
 LeWM's own values in test_sigreg.py.
 """
 
@@ -10,9 +10,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from hydra import compose, initialize_config_module  # noqa: E402
 
-from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.encoders import ActionEmbedder, ViTEncoder  # noqa: E402
 from jepa_agent.models.predictors.adaln import AdaLNPredictor  # noqa: E402
 
@@ -132,62 +130,3 @@ def test_adaln_blocks_start_as_the_identity():
     out = predictor.transformer(z.squeeze(2), a.squeeze(2))
     expected = predictor.transformer.norm(z.squeeze(2) + predictor.transformer.pos_embedding[:, :3])
     assert torch.allclose(out, expected, atol=1e-6)
-
-
-# --- the model config --------------------------------------------------------------
-
-
-def compose_model(overrides):
-    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        return compose(config_name="config", overrides=["+model=lewm", *overrides])
-
-
-def test_lewm_model_group_composes():
-    cfg = compose_model([])
-    model = cfg.model
-    assert model.encoder._target_.endswith("ViTEncoder")
-    assert model.predictor._target_.endswith("AdaLNPredictor")
-    assert model.predictor.num_hist == 3 and model.predictor.num_pred == 1
-    assert model.action_encoder._target_.endswith("ActionEmbedder")
-    assert model.proprio_encoder is None
-    assert not model.get("heads")
-    assert model.action_emb_dim == 192 and model.image_size == 224
-    assert model.train_encoder and model.train_action_encoder and model.train_predictor
-    losses = model.objective.losses
-    assert list(losses) == ["pred_mse", "sigreg"]
-    assert losses.pred_mse.target == "online" and losses.pred_mse.weight == 1.0
-    assert losses.sigreg.per_frame is True and losses.sigreg.weight == 0.09
-    assert losses.sigreg.num_slices == 1024 and losses.sigreg.t_max == 3.0
-
-
-TINY = [
-    "model.image_size=56",
-    "+model.encoder.width=64",
-    "+model.encoder.depth=2",
-    "+model.encoder.heads=4",
-    "+model.encoder.proj_hidden_dim=32",
-    "+model.encoder.emb_dim=16",
-    "model.action_emb_dim=16",
-    "model.predictor.depth=2",
-    "model.predictor.heads=4",
-    "model.predictor.dim_head=8",
-    "model.predictor.mlp_dim=32",
-    "+model.predictor.proj_hidden_dim=32",
-]
-
-
-def test_lewm_model_builds_and_trains_a_step():
-    """model=lewm composes with base/train and build_jepa_wm builds it."""
-    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        cfg = compose(config_name="train", overrides=["model=lewm", *TINY])
-    wm = build_jepa_wm(cfg.model, action_dim=10, proprio_dim=0)
-    assert wm.num_hist == 3 and wm.num_pred == 1
-    torch.manual_seed(0)
-    obs = {"visual": torch.rand(2, 4, 3, IMG, IMG) * 2 - 1}
-    act = torch.randn(2, 4, 10)
-    out = wm(obs, act)
-    assert out.z.shape == (2, 4, 1, DIM)
-    assert out.z_pred.shape == (2, 3, 1, DIM)
-    assert set(out.logs) == {"pred_mse", "sigreg", "loss"}
-    assert torch.isfinite(out.loss)
-    out.loss.backward()
