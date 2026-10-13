@@ -1150,8 +1150,9 @@ def _join_cube_episodes(
         raise RuntimeError(f"{path}: joined frames differ from verified segments")
     if _probe(path)[4] != fps or any(abs(p - i / fps) > 1e-6 for i, p in enumerate(pts)):
         raise RuntimeError(f"{path}: joined timestamps are off the frame grid")
-    for member in members:
+    for member, rows in zip(members, group, strict=True):
         member.unlink()
+        rows.hashes = []  # only needed to verify this file
 
 
 def convert_ogbench_cube(
