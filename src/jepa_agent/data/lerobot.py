@@ -62,8 +62,9 @@ import pickle
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from collections import deque
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1028,17 +1029,28 @@ def convert_frames(
     return summary
 
 
-def _cube_episode(job: tuple[Path, Path, int, int, int, str]) -> _EpisodeRows:
-    """Read one episode in the worker; pixels never pass through the process queue."""
+#: the cube source, opened once per worker process (never used in the parent)
+_CUBE_H5: dict[Path, Any] = {}
+
+
+def _cube_h5(src: Path) -> Any:
+    """This process's handle on the cube source (blosc pixels need ``hdf5plugin``)."""
     import h5py
     import hdf5plugin  # noqa: F401
 
+    if src not in _CUBE_H5:
+        _CUBE_H5[src] = h5py.File(src, "r")
+    return _CUBE_H5[src]
+
+
+def _cube_episode(job: tuple[Path, Path, int, int, int, str]) -> _EpisodeRows:
+    """Read one episode in the worker; pixels never pass through the process queue."""
     from jepa_agent.data.envs.ogbench_cube_convert import LOWDIM_KEYS, PROPRIO_H5_KEYS, _episodes
 
     src, dst, source_episode, file_index, fps, preset = job
-    with h5py.File(src, "r") as f:
-        # Dataset slicing in the existing iterator reads only this episode's rows.
-        ep = next(_episodes(f, {k: f[k] for k in LOWDIM_KEYS + PROPRIO_H5_KEYS}, [source_episode]))
+    f = _cube_h5(src)
+    # Dataset slicing in the existing iterator reads only this episode's rows.
+    ep = next(_episodes(f, {k: f[k] for k in LOWDIM_KEYS + PROPRIO_H5_KEYS}, [source_episode]))
     frames = ep.frames.numpy()
     length, height, width, _ = frames.shape
     timestamps = _encode_episodes(
@@ -1065,6 +1077,29 @@ def _cube_episode(job: tuple[Path, Path, int, int, int, str]) -> _EpisodeRows:
         block[:keep] = values[:keep].numpy()
         columns[name] = block
     return _EpisodeRows(length, timestamps[0], file_index, columns, valid)
+
+
+def _cube_rows(
+    pool: ProcessPoolExecutor, jobs: Sequence[tuple[Path, Path, int, int, int, str]], window: int
+) -> Iterator[_EpisodeRows]:
+    """``pool.map`` with at most ``window`` episodes in flight, in submission order.
+
+    ``Executor.map`` submits every task up front, so every job's future — and
+    every result finished while the caller is still joining earlier files —
+    stays in the parent for the whole run. The window keeps that, and the
+    queued work, O(window).
+    """
+    pending = iter(jobs)
+    inflight: deque[Future[_EpisodeRows]] = deque()
+    while True:
+        while len(inflight) < window:
+            try:
+                inflight.append(pool.submit(_cube_episode, next(pending)))
+            except StopIteration:
+                break
+        if not inflight:
+            return
+        yield inflight.popleft().result()
 
 
 def _join_cube_episodes(
@@ -1116,7 +1151,12 @@ def convert_ogbench_cube(
     stats_frame_stride: int = STATS_FRAME_STRIDE,
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    """Convert LeWM Cube through its collection iterator, with parallel lossless encoding."""
+    """Convert LeWM Cube through its collection iterator, with parallel lossless encoding.
+
+    Each worker reads its own episodes from the source (frames never cross the
+    process boundary) and the parent keeps at most ``2 * workers`` episodes in
+    flight, so its memory does not grow with the episode count.
+    """
     import h5py
 
     from jepa_agent.data.envs.ogbench_cube_convert import split_episodes
@@ -1150,7 +1190,7 @@ def convert_ogbench_cube(
                 file_index = 0
 
                 try:
-                    for job, rows in zip(jobs, pool.map(_cube_episode, jobs), strict=True):
+                    for job, rows in zip(jobs, _cube_rows(pool, jobs, 2 * workers), strict=True):
                         segment = job[1]
                         size = segment.stat().st_size
                         # Budget for uncompressed columns, list offsets, scalars and
