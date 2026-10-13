@@ -231,16 +231,60 @@ def _stats(values: np.ndarray) -> dict[str, list]:
     }
 
 
-def _image_stats(frames: list[np.ndarray]) -> dict[str, list]:
-    """Per-channel statistics of sampled uint8 frames, in the 0..1 range."""
-    x = np.stack(frames).astype(np.float64) / 255.0
-    return {
-        "min": x.min((0, 1, 2)).tolist(),
-        "max": x.max((0, 1, 2)).tolist(),
-        "mean": x.mean((0, 1, 2)).tolist(),
-        "std": x.std((0, 1, 2)).tolist(),
-        "count": [len(x)],
-    }
+class _ImageStats:
+    """Per-channel statistics of sampled uint8 frames, in the 0..1 range.
+
+    Frames are folded in as they are sampled, so they never have to be held in
+    memory: stacking them peaks ~9 GB on a 1.8M-frame dataset. The result equals
+    stacking every frame and reducing it over its frame/height/width axes (std
+    with ``ddof=0``) to within float64 rounding.
+    """
+
+    def __init__(self) -> None:
+        self.frames = 0  # sampled frame count, the stats' ``count``
+        self._pixels = 0
+        #: running ``[sum, sum of squares, min, max]`` over all sampled pixels
+        self._acc: np.ndarray | None = None
+
+    def update(self, frames: np.ndarray) -> None:
+        """Fold in one ``(H, W, C)`` frame or an ``(N, H, W, C)`` batch."""
+        x = np.asarray(frames, dtype=np.float64)
+        if x.ndim == 3:
+            x = x[None]
+        if not len(x):  # a selection that happens to pick no frame
+            return
+        pixels = x.reshape(-1, x.shape[-1]) / 255.0
+        total, total_sq, low, high = (
+            pixels.sum(0),
+            (pixels**2).sum(0),
+            pixels.min(0),
+            pixels.max(0),
+        )
+        self.frames += len(x)
+        self._pixels += len(pixels)
+        acc = self._acc
+        if acc is None:  # the first batch fixes the channel count
+            acc = np.zeros((4, pixels.shape[-1]))
+            acc[2], acc[3] = np.inf, -np.inf  # the running min and max rows
+        acc[0] += total
+        acc[1] += total_sq
+        acc[2] = np.minimum(acc[2], low)
+        acc[3] = np.maximum(acc[3], high)
+        self._acc = acc
+
+    def result(self) -> dict[str, list]:
+        """``min/max/mean/std/count`` per channel, as written to stats.json."""
+        acc = self._acc
+        if acc is None:
+            raise ValueError("no frames to compute statistics over")
+        mean = acc[0] / self._pixels
+        return {
+            "min": acc[2].tolist(),
+            "max": acc[3].tolist(),
+            "mean": mean.tolist(),
+            "std": np.sqrt(acc[1] / self._pixels - mean**2).tolist(),
+            "count": [self.frames],
+        }
 
 
 def _list_column(blocks: list[np.ndarray]) -> pa.Array:
@@ -284,7 +328,7 @@ def _write_dataset(  # one writer shared by both source kinds
     *,
     fps: int,
     task: str,
-    samples: list[np.ndarray],
+    image_stats: _ImageStats,
     video: dict[str, Any],
     sidecar: dict[str, Any],
     robot_type: str,
@@ -364,7 +408,7 @@ def _write_dataset(  # one writer shared by both source kinds
         out / "meta/tasks.parquet",
     )
     stats = {name: _stats(np.concatenate(blocks)) for name, blocks in stats_rows.items()}
-    stats[VIDEO_KEY] = _image_stats(samples)
+    stats[VIDEO_KEY] = image_stats.result()
     (out / "meta/stats.json").write_text(json.dumps(stats, indent=2))
 
     features: dict[str, Any] = {
@@ -511,13 +555,13 @@ def _probe(path: Path) -> tuple[str, int, int, str, float]:
 
 
 def _decode_video(
-    path: Path, sample_stride: int | None = None
-) -> tuple[list[str], list[float], list[np.ndarray]]:
-    """Hash and timestamp of every decoded frame (exact seek), plus samples.
+    path: Path, sample_stride: int | None = None, image_stats: _ImageStats | None = None
+) -> tuple[list[str], list[float]]:
+    """Hash and timestamp of every decoded frame (exact seek).
 
-    ``sample_stride`` also returns every stride-th decoded frame for the image
-    statistics; the hash is sha1 over the raw frame bytes, as the mp4 kind only
-    needs equality, not the digest.
+    ``sample_stride`` also folds every stride-th decoded frame into
+    ``image_stats`` for the image statistics; the hash is sha1 over the raw frame
+    bytes, as the mp4 kind only needs equality, not the digest.
     """
     from torchcodec.decoders import VideoDecoder
 
@@ -526,19 +570,15 @@ def _decode_video(
     )
     n = decoder.metadata.num_frames
     assert n is not None  # a video with no frames cannot be verified
-    hashes, pts, samples = [], [], []
+    hashes, pts = [], []
     for start in range(0, n, 512):
         batch = decoder.get_frames_in_range(start, min(n, start + 512))
         frames = batch.data.numpy()
         hashes += [hashlib.sha1(np.ascontiguousarray(f).tobytes()).hexdigest() for f in frames]
         pts += batch.pts_seconds.tolist()
-        if sample_stride is not None:
-            # copy each sample: a view would pin the whole decoded batch (up to
-            # 512 frames) in memory for the rest of the conversion
-            samples += [
-                frames[i].copy() for i in range(len(frames)) if (start + i) % sample_stride == 0
-            ]
-    return hashes, pts, samples
+        if sample_stride is not None and image_stats is not None:
+            image_stats.update(frames[(np.arange(start, start + len(frames)) % sample_stride == 0)])
+    return hashes, pts
 
 
 # -- converter: mp4 kind (PushT family) ----------------------------------------------
@@ -641,12 +681,11 @@ def convert_mp4(
         _prepare_split(split_out)
         video_dir = split_out / f"videos/{VIDEO_KEY}/chunk-000"
         records: list[dict[str, Any]] = []  # one per episode, in episode order
-        samples: list[np.ndarray] = []
+        image_stats = _ImageStats()
         for chunk_index, members in enumerate(jobs):
             video_path = video_dir / f"file-{chunk_index:03d}.mp4"
             _join_mp4s(ffmpeg, [path for _, path in members], video_path, fps)
-            joined_hashes, joined_pts, chunk_samples = _decode_video(video_path, stats_frame_stride)
-            samples += chunk_samples
+            joined_hashes, joined_pts = _decode_video(video_path, stats_frame_stride, image_stats)
             if _probe(video_path)[4] != fps:
                 raise RuntimeError(
                     f"{video_path}: joined video does not report the exact fps {fps}"
@@ -658,7 +697,7 @@ def convert_mp4(
                     )
             reference, counts, from_ts, offset = [], [], [], 0
             for _, path in members:
-                member_hashes, _, _ = _decode_video(path)
+                member_hashes, _ = _decode_video(path)
                 reference += member_hashes
                 counts.append(len(member_hashes))
                 from_ts.append(joined_pts[offset])
@@ -732,7 +771,7 @@ def convert_mp4(
             episodes,
             fps=fps,
             task=task,
-            samples=samples,
+            image_stats=image_stats,
             video={"codec": codec, "pix_fmt": pix_fmt, "width": width, "height": height},
             sidecar=sidecar,
             robot_type=robot_type,
@@ -913,7 +952,8 @@ def convert_frames(
         split_out = out / split
         _prepare_split(split_out)
         video_path = split_out / f"videos/{VIDEO_KEY}/chunk-000/file-000.mp4"
-        from_ts, samples = _encode_episodes(
+        image_stats = _ImageStats()
+        from_ts = _encode_episodes(
             video_path,
             episode_indices,
             lengths,
@@ -924,6 +964,7 @@ def convert_frames(
             keyframe_interval=keyframe_interval,
             preset=preset,
             stats_frame_stride=stats_frame_stride,
+            image_stats=image_stats,
         )
 
         episodes: list[_EpisodeRows] = []
@@ -960,7 +1001,7 @@ def convert_frames(
             episodes,
             fps=fps,
             task=task,
-            samples=samples,
+            image_stats=image_stats,
             video={"codec": "h264", "pix_fmt": "rgb24", "width": width, "height": height},
             sidecar=sidecar,
             robot_type=robot_type,
@@ -987,11 +1028,12 @@ def _encode_episodes(
     keyframe_interval: int,
     preset: str,
     stats_frame_stride: int,
-) -> tuple[list[float], list[np.ndarray]]:
+    image_stats: _ImageStats,
+) -> list[float]:
     """Encode the given episodes losslessly into one video and verify the decode.
 
-    Returns the per-episode ``from_timestamp`` (in ``episode_indices`` order)
-    and the frames sampled for the image statistics.
+    Returns the per-episode ``from_timestamp`` (in ``episode_indices`` order);
+    every stride-th frame is folded into ``image_stats`` along the way.
     """
     episode_indices = list(episode_indices)
     offsets = np.concatenate([[0], np.cumsum([lengths[e] for e in episode_indices])]).astype(int)
@@ -1054,7 +1096,6 @@ def _encode_episodes(
     if _probe(video_path)[4] != fps:
         raise RuntimeError(f"{video_path}: video does not report the exact fps {fps}")
     from_ts: list[float] = []
-    samples: list[np.ndarray] = []
     for i, e in enumerate(episode_indices):
         batch = decoder.get_frames_in_range(offsets[i], offsets[i + 1])
         frames = batch.data.numpy()
@@ -1063,13 +1104,10 @@ def _encode_episodes(
         from_ts.append(float(batch.pts_seconds[0]))
         if abs(from_ts[-1] - offsets[i] / fps) > 1e-6:
             raise RuntimeError(f"{video_path}: episode {e} starts off the 1/{fps}s grid")
-        # copied: a view would pin the episode's decoded frames
-        samples += [
-            frames[j].copy()
-            for j in range(len(frames))
-            if (offsets[i] + j) % stats_frame_stride == 0
-        ]
-    return from_ts, samples
+        image_stats.update(
+            frames[(np.arange(offsets[i], offsets[i + 1]) % stats_frame_stride == 0)]
+        )
+    return from_ts
 
 
 def _load_pth_frames(path: Path, round_float: bool) -> np.ndarray:

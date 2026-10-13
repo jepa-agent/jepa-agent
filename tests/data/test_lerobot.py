@@ -687,7 +687,9 @@ def test_refusals(case, request, tmp_path):
 
 
 def test_float_frames_round(tmp_path):
-    """``round_float=True`` stores the rounded frames bitwise."""
+    """``round_float=True`` stores the rounded frames bitwise; the written image
+    statistics equal stacking the sampled frames (computed running, so the
+    frames never sit in memory) to within float64 rounding."""
     src = _float_pm_src(tmp_path / "src")
     out = tmp_path / "out"
     convert_frames(src, out, round_float=True, stats_frame_stride=3)
@@ -696,3 +698,19 @@ def test_float_frames_round(tmp_path):
     i = _source_episodes(out, split).index(0)
     want = torch.load(src / "obses" / "episode_000.pth", weights_only=True).round().to(torch.uint8)
     assert torch.equal(reader.frames(i, list(range(6))), want)
+
+    # the split's video decodes bitwise (above), so its every-3rd frame in
+    # stored order is exactly the frame set the converter sampled
+    stored = torch.cat(
+        [reader.frames(j, list(range(length))) for j, length in enumerate(reader.episode_lengths)]
+    )
+    x = stored[::3].numpy().astype(np.float64) / 255.0
+    stats = json.loads((out / split / "meta" / "stats.json").read_text())["observation.image"]
+    assert stats["count"] == [len(x)]
+    for key, reference in (
+        ("min", x.min((0, 1, 2))),
+        ("max", x.max((0, 1, 2))),
+        ("mean", x.mean((0, 1, 2))),
+        ("std", x.std((0, 1, 2))),  # the same ddof=0 as the running computation
+    ):
+        assert np.allclose(stats[key], reference, rtol=1e-10, atol=1e-12), key
