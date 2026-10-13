@@ -460,7 +460,10 @@ format won, and this note's full rewrite is still to come. What exists:
   `python -m jepa_agent.data.lerobot convert mp4|frames`. The mp4 kind
   stream-copies PushT-family episode mp4s (timestamps snapped to the frame
   grid, every decoded frame verified); the frames kind re-encodes raw `.pth`
-  point-maze/two-room layouts losslessly (`libx264rgb -qp 0`).
+  point-maze/two-room layouts losslessly (`libx264rgb -qp 0`). Both decode
+  through torchcodec, which requires FFmpeg shared libraries (versions 4-7) on
+  the system (an ffmpeg package, `conda install ffmpeg`, or the project
+  container).
 - One complete dataset per split: adopters must not mix train and val, so the
   converter writes each split as its own v3.0 dataset in its own subfolder —
   `<out>/train/`, `<out>/val/` and any other source subset (`val_T_blur`, ...)

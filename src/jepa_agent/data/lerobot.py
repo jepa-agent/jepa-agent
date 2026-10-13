@@ -46,7 +46,8 @@ has no source split, so membership is computed exactly as
 and ``val/`` datasets, episodes in ascending source index. Float frames are
 accepted only as exact 0..255 integers, or rounded with ``round_float``. ffmpeg
 is found through ``imageio_ffmpeg.get_ffmpeg_exe()``; sources are probed with
-torchcodec, so no new system dependency.
+torchcodec, which needs FFmpeg shared libraries (4-7) installed — a system package,
+``conda install ffmpeg``, or the project container.
 """
 
 import argparse
@@ -67,7 +68,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from jepa_agent.data.video_io import get_video_decoder
+from jepa_agent.data.video_io import get_video_decoder, video_decoder_cls
 
 log = logging.getLogger(__name__)
 
@@ -535,7 +536,7 @@ def _ffmpeg_exe() -> str:
 
 def _probe(path: Path) -> tuple[str, int, int, str, float]:
     """Stream config of a video file from torchcodec metadata (no decode)."""
-    from torchcodec.decoders import VideoDecoder
+    VideoDecoder = video_decoder_cls()
 
     metadata = VideoDecoder(
         str(path), dimension_order="NHWC", seek_mode="approximate", num_ffmpeg_threads=1
@@ -563,7 +564,7 @@ def _decode_video(
     ``image_stats`` for the image statistics; the hash is sha1 over the raw frame
     bytes, as the mp4 kind only needs equality, not the digest.
     """
-    from torchcodec.decoders import VideoDecoder
+    VideoDecoder = video_decoder_cls()
 
     decoder = VideoDecoder(
         str(path), dimension_order="NHWC", seek_mode="exact", num_ffmpeg_threads=1
@@ -1084,7 +1085,7 @@ def _encode_episodes(
         raise RuntimeError(f"ffmpeg failed encoding {video_path}: {stderr[:500]}")
 
     # verify every decoded frame against the raw tensors
-    from torchcodec.decoders import VideoDecoder
+    VideoDecoder = video_decoder_cls()
 
     decoder = VideoDecoder(
         str(video_path), dimension_order="NHWC", seek_mode="exact", num_ffmpeg_threads=1

@@ -20,6 +20,24 @@ _DECODERS: OrderedDict[tuple[int, str], Any] = OrderedDict()
 _DECODER_CACHE_SIZE = 8
 
 
+def video_decoder_cls() -> Any:
+    """The torchcodec ``VideoDecoder`` class, imported lazily.
+
+    torchcodec loads FFmpeg's shared libraries at import time, so on a machine
+    without them the import itself fails with a bare loader error. This turns
+    that failure into a RuntimeError naming the requirement and how to meet it.
+    """
+    try:
+        from torchcodec.decoders import VideoDecoder
+    except Exception as e:
+        raise RuntimeError(
+            "torchcodec requires FFmpeg shared libraries (versions 4-7), which could "
+            "not be loaded. Install them with your system package manager, "
+            "`conda install ffmpeg`, or use the project container."
+        ) from e
+    return VideoDecoder
+
+
 def get_video_decoder(path: str | Path) -> Any:
     """A cached torchcodec decoder for one video file, per process.
 
@@ -27,7 +45,7 @@ def get_video_decoder(path: str | Path) -> Any:
     windows out of files that serve many episodes, so the decoder is kept
     resident (bounded, LRU) instead of re-opened per window.
     """
-    from torchcodec.decoders import VideoDecoder
+    VideoDecoder = video_decoder_cls()
 
     # seek_mode="approximate": exact mode's per-open full-file index scan leaks
     # native memory (~11KB/open), which OOM-kills long dataloader runs. Our
