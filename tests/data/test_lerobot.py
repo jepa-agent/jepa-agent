@@ -17,7 +17,6 @@ import sys
 from typing import Any
 
 import numpy as np
-import pyarrow.parquet as pq
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -26,7 +25,7 @@ try:
     from torchcodec.decoders import VideoDecoder
 except Exception:  # RuntimeError when FFmpeg is missing, not just ImportError
     pytest.skip("torchcodec/FFmpeg unavailable", allow_module_level=True)
-pytest.importorskip("pyarrow")
+pq = pytest.importorskip("pyarrow.parquet")
 iio = pytest.importorskip("imageio.v3")
 pytest.importorskip("imageio_ffmpeg")
 
