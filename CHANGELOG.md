@@ -15,6 +15,37 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- **LeRobot dataset format v3.0** (issue #114): datasets move to many episodes
+  per mp4/parquet file, one complete dataset per split — adopters must not mix
+  train and val, so the converter writes `<out>/train/` and `<out>/val/` (and
+  any other source subset, e.g. pushobj's `val_T_blur`, each as its own
+  dataset) with only a `manifest.json` and a `README.md` beside them.
+  `jepa_agent.data.lerobot` adds `LeRobotV3Reader` (a local v3.0 reader: padded
+  per-episode tensors, lengths, sidecar fields, frame decode by position with
+  one cached decoder per video file) and a converter CLI,
+  `python -m jepa_agent.data.lerobot convert mp4 <src> <out>`
+  (PushT-family per-episode mp4s, stream-copied with snapped timestamps and
+  every decoded frame verified) and `convert frames <src> <out>` (raw `.pth`
+  point-maze/two-room layouts, re-encoded losslessly with `libx264rgb -qp 0`;
+  frames beyond the states or `seq_lengths` keep their row with `valid=False`
+  and zeroed low-dim). The mp4 kind writes one dataset per source subset
+  folder; the frames kind has no source split, so membership is computed
+  exactly as `split_traj_datasets` on the full dataset
+  (`--split-ratio`/`--split-seed`, defaults 0.9/42), written as `train/` and
+  `val/` in ascending source index. Each split's sidecar records its name, the
+  parent dataset and (frames kind) the split rule, and `info.json`'s `splits`
+  is `{"<its name>": "0:N"}`. Loaders read the split folders and never
+  re-split: when `<data_path>/train/meta/info.json` exists, train is
+  `<data_path>/train` and valid is `<data_path>/val` (`n_rollout` keeps the
+  first n episodes of each split); the legacy seed-42 random re-split applies
+  only to a layout without those folders. `PushTDataset`, `PointMazeDataset`
+  and `TwoRoomDataset` dispatch on a `meta/info.json` under `data_path` and
+  read through the reader with unchanged semantics; with `normalize_action`,
+  both splits share one set of statistics, over the valid rows of the two
+  folders together — bitwise the legacy loaders' over the whole dataset (a
+  dataset constructed directly on one split folder uses that split's own).
+  Configs need no changes.
+  New deps in the `train` extra: `pyarrow`, `imageio-ffmpeg`.
 - **v0.1 benchmark suites** (`benchmarks/v0.1/`): point-maze umaze, point-maze
   medium, two-room and PushT, each under open-loop GD, closed-loop MPC (the paper's every-frame
   objective; PushT: staged) and open-loop CEM. Each environment's suites
