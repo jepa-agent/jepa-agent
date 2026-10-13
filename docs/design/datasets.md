@@ -448,6 +448,47 @@ deleting the code it replaces:
 
 Roadmap Phase 2 tracks this list.
 
+## What exists now: LeRobot v3.0 datasets
+
+Issue #114 moved the datasets to the LeRobot format v3.0 (many episodes per
+mp4/parquet file) instead of the collection layout above — the ecosystem's
+format won, and this note's full rewrite is still to come. What exists:
+
+- `jepa_agent/data/lerobot.py`: `LeRobotV3Reader`, a local v3.0 reader
+  (padded per-episode tensors, lengths, sidecar fields, frame decode by
+  position through one cached decoder per video file), and the converter
+  `python -m jepa_agent.data.lerobot convert mp4|frames`. The mp4 kind
+  stream-copies PushT-family episode mp4s (timestamps snapped to the frame
+  grid, every decoded frame verified); the frames kind re-encodes raw `.pth`
+  point-maze/two-room layouts losslessly (`libx264rgb -qp 0`). Both decode
+  through torchcodec, which requires FFmpeg shared libraries (versions 4-7) on
+  the system (an ffmpeg package, `conda install ffmpeg`, or the project
+  container).
+- One complete dataset per split: adopters must not mix train and val, so the
+  converter writes each split as its own v3.0 dataset in its own subfolder —
+  `<out>/train/`, `<out>/val/` and any other source subset (`val_T_blur`, ...)
+  each a full dataset (`meta/`, `data/`, `videos/`), with only a small
+  `manifest.json` (sha256 of every source file read and output file across
+  splits) and a `README.md` beside them. The frames kind has no source split,
+  so membership is computed exactly as `split_traj_datasets` on the full
+  dataset (`--split-ratio`/`--split-seed`, defaults 0.9/42) and written as
+  `train/` and `val/`, episodes in the order the legacy split's subsets list
+  them; each sidecar
+  records its split name, the parent dataset name and (frames kind) the split
+  rule, and `info.json`'s `splits` is `{"<its name>": "0:N"}`. Train on
+  `train`, report on `val`.
+- `PushTDataset`, `PointMazeDataset` and `TwoRoomDataset` dispatch on
+  `meta/info.json` under `data_path`: states/actions/velocities/lengths/
+  shapes/layout and frames come from the reader, semantics unchanged. The
+  loaders read the split folders — when `<data_path>/train/meta/info.json`
+  exists, train is `<data_path>/train` and valid is `<data_path>/val`, never
+  re-split (`n_rollout` keeps the first n episodes of each split); the legacy
+  seed-42 random re-split applies only to a layout without those folders.
+  With `normalize_action`, both splits share one set of statistics, computed
+  over the valid rows of the two folders together — bitwise the legacy
+  loaders' over the whole dataset (a dataset constructed directly on one
+  split folder normalizes with that split's own statistics).
+
 ## Open questions
 
 - Whether per-step success flags (Meta-World's `info["success"]`) and rewards
