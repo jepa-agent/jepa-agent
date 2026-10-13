@@ -82,6 +82,7 @@ def pusht_src(tmp_path_factory):
             pickle.dump(list(SHAPES), f)
         with open(d / "plan_targets.pkl", "wb") as f:  # a copied extra the converter never reads
             pickle.dump([[float(i)] for i in range(N_TRAJ)], f)
+        (d / "tokens.pth").write_bytes(b"unused derived cache")
         for i in range(N_TRAJ):
             _write_episode_video(
                 d / "obses" / f"episode_{i:03d}.mp4", seed=(SUBSETS.index(subset) + 1) * 100 + i
@@ -349,6 +350,7 @@ def test_mp4_conversion(pusht_src, pusht_v3):
         assert sha == hashlib.sha256((pusht_v3 / rel).read_bytes()).hexdigest(), rel
     sources = set()  # every source read: low-dim, lengths, shapes, extras, episode mp4s
     for subset in SUBSETS:
+        assert not (pusht_v3 / subset / "meta" / "jepa_agent" / "tokens.pth").exists()
         sources |= {
             root / subset / name
             for name in (

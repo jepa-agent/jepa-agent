@@ -78,6 +78,8 @@ VIDEO_KEY = "observation.image"
 LAYOUT_COLUMNS = {"door_locations.pth": "layout.door", "wall_locations.pth": "layout.wall"}
 #: the mp4 (PushT-family) source layout: low-dim files and the columns they map to
 PUSHT_LOWDIM_FILES = ("states.pth", "rel_actions.pth", "abs_actions.pth", "velocities.pth")
+#: optional per-subset files copied unchanged (mp4 kind)
+EXTRA_FILES = ("plan_targets.pkl",)
 PUSHT_COLUMNS = {
     "states.pth": "observation.state",
     "velocities.pth": "observation.velocity",
@@ -547,6 +549,7 @@ def convert_mp4(
     out: str | Path,
     *,
     subsets: Sequence[str] | None = None,
+    extra_files: Sequence[str] = EXTRA_FILES,
     task: str = "",
     robot_type: str = "unknown",
     source: str | None = None,
@@ -564,9 +567,9 @@ def convert_mp4(
     grid, and every decoded frame is verified bit-identical to its source. The
     episode numbering must cover exactly ``0..N-1`` of each subset's low-dim
     episodes. Video frames beyond an episode's seq_length keep their row with
-    ``valid=False`` and zeroed low-dim. Extra per-subset files (``shapes.pkl``,
-    ``plan_targets.pkl``...) are copied unchanged to the split's
-    ``meta/jepa_agent/``.
+    ``valid=False`` and zeroed low-dim. Only per-subset files named in
+    ``extra_files`` (default: ``plan_targets.pkl``) are copied unchanged to the
+    split's ``meta/jepa_agent/``. ``shapes.pkl`` is read into the episode field.
     """
     src, out = Path(src), Path(out)
     _prepare_root(out, overwrite)
@@ -704,7 +707,7 @@ def convert_mp4(
                 _EpisodeRows(n, record["from_timestamp"], record["video_file"], columns, valid)
             )
 
-        _copy_subset_extras(src, split_out, subset, sources)
+        _copy_subset_extras(src, split_out, subset, sources, extra_files)
         sidecar = {
             "source": source
             or f"{src}: episode mp4s stream-copied (timestamps snapped to the frame grid)",
@@ -782,11 +785,13 @@ def _join_mp4s(ffmpeg: str, members: list[Path], dst: Path, fps: int) -> None:
         raise RuntimeError(f"ffmpeg failed joining {dst.name}: {proc.stderr[:500]}")
 
 
-def _copy_subset_extras(src: Path, split_out: Path, subset: str, sources: list[Path]) -> None:
-    """Copy per-subset files the converter does not read (plan_targets.pkl, ...)."""
+def _copy_subset_extras(
+    src: Path, split_out: Path, subset: str, sources: list[Path], extra_files: Sequence[str]
+) -> None:
+    """Copy only explicitly selected per-subset files the converter does not read."""
     known = {*PUSHT_LOWDIM_FILES, "seq_lengths.pkl", "shapes.pkl"}
     for path in sorted((src / subset).iterdir()):
-        if path.is_file() and path.name not in known:
+        if path.name in extra_files and path.name not in known and path.is_file():
             dst = split_out / "meta" / "jepa_agent" / path.name
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, dst)
@@ -1116,6 +1121,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     mp4 = conv.add_argument_group("mp4 kind")
     mp4.add_argument("--subsets", nargs="*", default=None, help="subsets to convert (default: all)")
     mp4.add_argument(
+        "--extra-files",
+        nargs="*",
+        default=EXTRA_FILES,
+        help="subset files to copy (default: %(default)s); pass no names to disable",
+    )
+    mp4.add_argument(
         "--chunk-cap-mb",
         type=float,
         default=MP4_CHUNK_CAP / 2**20,
@@ -1149,6 +1160,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             args.src,
             args.out,
             subsets=args.subsets,
+            extra_files=args.extra_files,
             task=args.task,
             robot_type=args.robot_type,
             source=args.source,
