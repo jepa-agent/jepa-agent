@@ -104,6 +104,8 @@ def sigreg_epps_pulley(z: torch.Tensor, config: SigRegConfig, *, step: int = 0) 
     statistics (LeWM's per-step SIGReg).
     """
     if config.per_frame:
+        if z.ndim < 3:
+            raise ValueError(f"per_frame SIGReg needs (b, t, ..., d) latents, got {tuple(z.shape)}")
         return torch.stack([_statistic(z[:, i], config, step) for i in range(z.shape[1])]).mean()
     return _statistic(z, config, step)
 
