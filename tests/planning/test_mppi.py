@@ -266,3 +266,29 @@ def test_planner_discount_follows_the_checkpoint():
     cfg = OmegaConf.create({"lr": 0.1})
     fill_planner_discount(cfg, {"discount": 0.95})
     assert "discount" not in cfg
+
+
+@pytest.mark.parametrize("scale", [1.0, 2.0])
+def test_explicit_bounds_cover_gaussian_policy_terminal_and_execution(scale):
+    model = LinearValueModel()
+    model.action_scale = scale
+    seen = []
+    for name in ("next", "reward_value", "q_value"):
+        original = getattr(model, name)
+
+        def record(z, action, *args, _original=original, **kwargs):
+            seen.append(action.detach().clone() * scale)
+            return _original(z, action, *args, **kwargs)
+
+        setattr(model, name, record)
+    planner = make_planner(wm=model, raw_action_low=[-0.2, 0.1], raw_action_high=[0.3, 0.4])
+    torch.manual_seed(0)
+    actions, _ = planner.plan(
+        Context(obs=make_obs([[0.0, 0.0]]), actions=torch.zeros(1, 0, 2)),
+        ObsGoal(make_obs([[10.0, -10.0]])),
+        warm_start=torch.full((1, HORIZON, 2), 20.0),
+    )
+    assert seen
+    for value in [*seen, actions]:
+        assert (value >= torch.tensor([-0.2, 0.1])).all()
+        assert (value <= torch.tensor([0.3, 0.4])).all()
