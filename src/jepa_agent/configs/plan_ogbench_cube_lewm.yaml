@@ -1,4 +1,5 @@
-# LeWM's Cube budget and CEM settings on the converted expert val split.
+# LeWM's Cube budget and CEM settings on the converted expert val split
+# (LeWM itself samples goals from its training file).
 defaults:
   - base/plan
   - override /env: ogbench_cube_single
