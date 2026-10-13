@@ -9,6 +9,7 @@ revision run ``run_suite`` in this process, so the mocked Hub of ``a_hub``
 answers the one call submit makes. No torch is needed anywhere.
 """
 
+import hashlib
 import json
 import os
 import shlex
@@ -151,19 +152,69 @@ def test_the_example_spec_loads(monkeypatch):
     assert spec.entry == "projects/temporal-straightening/plan.py"
     assert spec.config == "plan_cem"
     assert spec.overrides == ["env=point_maze", "dataset=point_maze", "n_evals=50"]
-    assert spec.data_path == "/scratch/user/datasets/point_maze/umaze"
+    assert spec.data_path == "/scratch/user/datasets/point_maze"
     assert spec.revision is None
-    assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-cem/task_spec.npz"
-    assert spec.task_sha256 == "3d14b9987a50bcb03f2f8f42439865d6cdaac65bfdd8c9123d910963c8f2ceac"
-    assert spec.ckpt_path == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-cem/model.pt"
-    assert spec.ckpt_sha256 == "cd5bfb750d0753f82db36516efdcd6e33b7b71ba5a62d1ce9d89b465dceef582"
+    assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/task_spec.npz"
+    assert spec.task_sha256 == "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
+    assert spec.ckpt_path == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/model.pt"
+    assert spec.ckpt_sha256 == "a19be023c99e90857edb8f0215e769c2c12071d4cd85494f853effde69a583c8"
     assert spec.eval_seeds == [100, 101, 102]
     assert spec.sbatch == ["--gres=gpu:1", "--time=4:00:00"]
     assert spec.expanded_from == {
-        "dataset.data_path": "${DATASET_DIR}/point_maze/umaze",
-        "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-cem/task_spec.npz",
-        "checkpoint.path": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-cem/model.pt",
+        "dataset.data_path": "${DATASET_DIR}/point_maze",
+        "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz",
+        "checkpoint.path": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/model.pt",
     }
+
+
+#: each committed suite's protocol: planning config, env, objective mode and its
+#: alpha. A suite cannot quietly report another protocol's numbers under its name.
+SUITE_PROTOCOLS = {
+    "pointmaze-gd": ("plan_gd", "point_maze", "last", 0),
+    "pointmaze-mpc": ("plan_mpc", "point_maze", "all", 0),
+    "pointmaze-cem": ("plan_cem", "point_maze", "last", 0),
+    "tworoom-gd": ("plan_gd", "tworoom", "last", 0),
+    "tworoom-mpc": ("plan_mpc", "tworoom", "all", 0),
+    "tworoom-cem": ("plan_cem", "tworoom", "last", 0),
+    "pointmaze-medium-gd": ("plan_gd", "point_maze_medium", "last", 0),
+    "pointmaze-medium-mpc": ("plan_mpc", "point_maze_medium", "all", 0),
+    "pointmaze-medium-cem": ("plan_cem", "point_maze_medium", "last", 0),
+    # PushT uses the paper repo's settings: alpha=1 open-loop, staged for MPC
+    "pusht-gd": ("plan_gd", "pusht", "last", 1),
+    "pusht-mpc": ("plan_mpc", "pusht", "staged", 1),
+    "pusht-cem": ("plan_cem", "pusht", "last", 1),
+}
+
+
+@pytest.mark.parametrize(
+    "path", sorted((ROOT / "benchmarks").glob("*/*.yaml")), ids=lambda p: p.stem
+)
+def test_every_committed_suite_composes(monkeypatch, tmp_path, path):
+    """Each suite's task line composes: its config with the spec's overrides and
+    the ones `run` adds, exactly as the array task passes them."""
+    from hydra import compose, initialize_config_dir
+
+    monkeypatch.setenv("DATASET_DIR", "/scratch/user/datasets")
+    monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
+    spec = bench.load_spec(path, expand=True)
+    assert spec.suite == path.stem
+    config, env, mode, alpha = SUITE_PROTOCOLS[spec.suite]
+    assert spec.config == config
+    argv = shlex.split(
+        bench.task_command(
+            spec, ROOT, spec.eval_seeds[0], tmp_path / "run", spec.data_path, spec.ckpt_path
+        )
+    )
+    start = argv.index(spec.entry)
+    args = argv[start + 1 : argv.index("&&", start)]
+    assert args[0] == f"--config-name={spec.config}"
+    overrides = [a for a in args[1:] if not a.startswith("hydra.")]
+    config_dir = (ROOT / spec.entry).parent / "configs"
+    with initialize_config_dir(config_dir=str(config_dir), version_base="1.3"):
+        cfg = compose(config_name=spec.config, overrides=overrides)
+    assert cfg.task_source == "file"
+    assert cfg.seed == spec.eval_seeds[0]
+    assert (cfg.env.name, cfg.objective.mode, cfg.objective.alpha) == (env, mode, alpha)
 
 
 @pytest.mark.parametrize(
@@ -405,7 +456,7 @@ def a_spec_naming_variables(artifacts: Path) -> dict:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(content)
     return {
-        "dataset": {"data_path": "${DATASET_DIR}/point_maze/umaze", "revision": None},
+        "dataset": {"data_path": "${DATASET_DIR}/point_maze", "revision": None},
         "tasks": {
             "file": "${JEPA_ARTIFACTS}/task_spec.npz",
             "sha256": sha256_file(artifacts / "task_spec.npz"),
@@ -432,11 +483,11 @@ def test_run_expands_each_path_field_from_the_submitting_shell(cluster, tmp_path
     root = Path(result.stdout.strip().splitlines()[-1]).parent
 
     manifest = json.loads((root / "manifest.json").read_text())
-    assert manifest["spec"]["data_path"] == str(datasets / "point_maze/umaze")
+    assert manifest["spec"]["data_path"] == str(datasets / "point_maze")
     assert manifest["spec"]["task_file"] == str(artifacts / "task_spec.npz")
     assert manifest["spec"]["ckpt_path"] == str(artifacts / "model.pt")
     assert manifest["spec"]["expanded_from"] == {
-        "dataset.data_path": "${DATASET_DIR}/point_maze/umaze",
+        "dataset.data_path": "${DATASET_DIR}/point_maze",
         "tasks.file": "${JEPA_ARTIFACTS}/task_spec.npz",
         "checkpoint.path": "${JEPA_ARTIFACTS}/model.pt",
     }
@@ -445,7 +496,7 @@ def test_run_expands_each_path_field_from_the_submitting_shell(cluster, tmp_path
     )  # the expanded path is what runs, and it is a local one
 
     for line in (root / "commands.txt").read_text().splitlines():
-        assert f"dataset.data_path='{datasets / 'point_maze/umaze'}'" in shlex.split(line)
+        assert f"dataset.data_path='{datasets / 'point_maze'}'" in shlex.split(line)
         assert f"task_spec_path='{artifacts / 'task_spec.npz'}'" in shlex.split(line)
         assert f"ckpt_path='{artifacts / 'model.pt'}'" in shlex.split(line)
 
@@ -483,7 +534,7 @@ def test_a_task_runs_the_whole_line_without_the_variables(cluster, tmp_path):
     record = json.loads((root / "seed100" / "record.json").read_text())
     assert record["config"]["ckpt_path"] == str(artifacts / "model.pt")
     assert record["config"]["task_spec_path"] == str(artifacts / "task_spec.npz")
-    assert record["config"]["dataset"]["data_path"] == str(tmp_path / "datasets/point_maze/umaze")
+    assert record["config"]["dataset"]["data_path"] == str(tmp_path / "datasets/point_maze")
     assert record["provenance"]["task_sha256"] == sha256_file(artifacts / "task_spec.npz")
     assert record["provenance"]["checkpoint_sha256"] == sha256_file(artifacts / "model.pt")
 
@@ -1021,31 +1072,53 @@ def test_run_records_a_failed_submission_in_the_manifest(cluster, tmp_path):
     assert manifest["job_ids"]["unavailable"] == "submit failed (1): no array was submitted"
 
 
+#: the bytes a model snapshot's ``model.safetensors`` holds, and their digest —
+#: what the Hub's file metadata reports for it and a spec's checkpoint.sha256 pins
+_MODEL_WEIGHTS = b"weights"
+_MODEL_WEIGHTS_SHA = hashlib.sha256(_MODEL_WEIGHTS).hexdigest()
+
+
 def a_hub(
     monkeypatch,
     dataset_sha: str = "b" * 40,
     model_sha: str = "c" * 40,
+    weights_sha: str = _MODEL_WEIGHTS_SHA,
     error: Exception | None = None,
 ) -> list[tuple]:
     """The Hub as ``run_suite`` asks it: ``dataset_info`` and ``model_info``
     each answer their own commit (distinct, so a repo-type swap cannot pass
-    unnoticed), or one error, and every call records the repo type it asked
-    about."""
+    unnoticed), or one error, and every call records the repo type and
+    revision it asked about. A ``model_info`` asked for file metadata — the
+    file list at the pinned commit — answers the LFS sha256 of
+    ``model.safetensors``, by default the digest of the bytes
+    ``a_model_snapshot`` writes."""
     import huggingface_hub
 
     calls = []
 
     class Api:
+        def auth_check(self, repo_id, *, repo_type=None):
+            pass
+
         def dataset_info(self, repo_id, *, revision=None):
             calls.append(("dataset", repo_id, revision))
             if error is not None:
                 raise error
             return SimpleNamespace(sha=dataset_sha)
 
-        def model_info(self, repo_id, *, revision=None):
+        def model_info(self, repo_id, *, revision=None, files_metadata=False):
             calls.append(("model", repo_id, revision))
             if error is not None:
                 raise error
+            if files_metadata:
+                return SimpleNamespace(
+                    sha=model_sha,
+                    siblings=[
+                        SimpleNamespace(
+                            rfilename=WEIGHTS_FILE, lfs=SimpleNamespace(sha256=weights_sha)
+                        )
+                    ],
+                )
             return SimpleNamespace(sha=model_sha)
 
     monkeypatch.setattr(huggingface_hub, "HfApi", Api)
@@ -1171,7 +1244,7 @@ def a_model_snapshot(monkeypatch, tmp_path, commit: str = MODEL_COMMIT) -> Simpl
 
     snap = tmp_path / "hub" / "models--org--jepa-agent-pointmaze-dino-base" / "snapshots" / commit
     snap.mkdir(parents=True)
-    (snap / WEIGHTS_FILE).write_bytes(b"weights")
+    (snap / WEIGHTS_FILE).write_bytes(_MODEL_WEIGHTS)
     calls = []
 
     def snapshot_download(repo_id, *, repo_type, revision):
@@ -1195,17 +1268,20 @@ def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
 ):
     """What a run loads is fixed at submit: an ``hf://`` checkpoint names a model
     repo, whose revision is resolved once — to its immutable commit, never a
-    movable tag — whose snapshot's ``model.safetensors`` (the file the spec's
-    sha256 names) is digest-checked against that pin, and whose repo and commit
-    every task's command line pins and the manifest, provenance and record
-    carry."""
+    movable tag — whose ``model.safetensors`` (the file the spec's sha256
+    names) is checked against the digest the Hub records for it at that
+    commit, with nothing downloaded, and whose repo and commit every task's
+    command line pins and the manifest, provenance and record carry."""
     checkout, _, _ = cluster
     calls = a_hub(monkeypatch)  # the model repo's commit, distinct from any dataset's
     hub_repo = a_model_snapshot(monkeypatch, tmp_path)
     spec = write_spec(checkout, checkpoint=an_hf_checkpoint(hub_repo.snap))
     manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
-    assert calls == [("model", MODEL_REPO, None)]  # the model revision, resolved once
-    assert hub_repo.calls == [(MODEL_REPO, "model", MODEL_COMMIT)]  # the pinned commit
+    assert calls == [
+        ("model", MODEL_REPO, None),  # the model revision, resolved once
+        ("model", MODEL_REPO, MODEL_COMMIT),  # the weights digest, at that commit
+    ]
+    assert hub_repo.calls == []  # the pin was checked without a download
     root = manifest_path.parent
     pinned = f"hf://{MODEL_REPO}@{MODEL_COMMIT}"
     for line in (root / "commands.txt").read_text().splitlines():
@@ -1218,6 +1294,7 @@ def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
     # the task chain runs in this process, against the mocked Hub
     run_dir = root / "seed100"
     bench.begin(run_dir)
+    assert hub_repo.calls == [(MODEL_REPO, "model", MODEL_COMMIT)]  # the task's download
     a_run(run_dir, seed=100, final={"success_rate": 0.42})
     bench.end(run_dir)
     bench.write_record(run_dir)
@@ -1227,16 +1304,89 @@ def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
 
 
 def test_run_refuses_an_hf_checkpoint_that_fails_its_pin(cluster, tmp_path, monkeypatch):
-    """The model's ``model.safetensors`` is digest-checked before anything is
-    submitted or created, like a local checkpoint file."""
+    """The model's ``model.safetensors`` is digest-checked against the sha256
+    the Hub records before anything is submitted or created, like a local
+    checkpoint file — with nothing downloaded."""
     checkout, env, _ = cluster
-    a_hub(monkeypatch)
-    a_model_snapshot(monkeypatch, tmp_path)
+    a_hub(monkeypatch)  # the Hub records the digest of the snapshot's weights
+    hub_repo = a_model_snapshot(monkeypatch, tmp_path)
     spec = write_spec(checkout, checkpoint={"path": f"hf://{MODEL_REPO}", "sha256": "0" * 64})
     with pytest.raises(bench.BenchError, match=f"{WEIGHTS_FILE} sha256"):
         run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert hub_repo.calls == []  # the refusal came without a download
     assert not Path(env["SBATCH_LOG"]).exists()
     assert not (tmp_path / "bench").exists()
+
+
+@pytest.mark.parametrize(
+    ("siblings", "fragment"),
+    [
+        pytest.param([], "holds no model.safetensors", id="no-weights-file"),
+        pytest.param(
+            [SimpleNamespace(rfilename=WEIGHTS_FILE, lfs=None)],
+            "not LFS-tracked",
+            id="not-lfs-tracked",
+        ),
+    ],
+)
+def test_run_refuses_an_hf_checkpoint_the_hub_names_no_digest_for(
+    cluster, tmp_path, monkeypatch, siblings, fragment
+):
+    """The pin compares against the sha256 the Hub records for
+    ``model.safetensors`` as an LFS file at the pinned commit: a repo that
+    holds no such file, or holds it outside LFS, records no digest to compare
+    against, so the run is refused before anything is submitted — or
+    downloaded."""
+    import huggingface_hub
+
+    class Api:
+        def auth_check(self, repo_id, *, repo_type=None):
+            pass
+
+        def model_info(self, repo_id, *, revision=None, files_metadata=False):
+            if not files_metadata:
+                return SimpleNamespace(sha=MODEL_COMMIT)
+            return SimpleNamespace(sha=MODEL_COMMIT, siblings=siblings)
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    hub_repo = a_model_snapshot(monkeypatch, tmp_path)
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, checkpoint=an_hf_checkpoint(hub_repo.snap))
+    with pytest.raises(bench.BenchError, match=fragment):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert hub_repo.calls == []  # the refusal came without a download
+    assert not Path(env["SBATCH_LOG"]).exists()
+    assert not (tmp_path / "bench").exists()
+
+
+def test_run_refuses_an_hf_checkpoint_this_user_cannot_download(cluster, tmp_path, monkeypatch):
+    """A gated repo shows its file metadata, digest included, to anyone, so a
+    matching digest is not enough: the run is refused when the Hub says this
+    user cannot download from the repo, before anything is submitted."""
+    import huggingface_hub
+
+    class Api:
+        def auth_check(self, repo_id, *, repo_type=None):
+            raise PermissionError(f"{repo_id} is gated")
+
+        def model_info(self, repo_id, *, revision=None, files_metadata=False):
+            return SimpleNamespace(
+                sha=MODEL_COMMIT,
+                siblings=[
+                    SimpleNamespace(
+                        rfilename=WEIGHTS_FILE, lfs=SimpleNamespace(sha256=_MODEL_WEIGHTS_SHA)
+                    )
+                ],
+            )
+
+    monkeypatch.setattr(huggingface_hub, "HfApi", Api)
+    hub_repo = a_model_snapshot(monkeypatch, tmp_path)
+    checkout, env, _ = cluster
+    spec = write_spec(checkout, checkpoint=an_hf_checkpoint(hub_repo.snap))
+    with pytest.raises(bench.BenchError, match="is gated"):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert hub_repo.calls == []
+    assert not Path(env["SBATCH_LOG"]).exists()
 
 
 @pytest.mark.parametrize(
@@ -1273,7 +1423,7 @@ def test_begin_re_verifies_the_pinned_model_where_the_task_runs(cluster, tmp_pat
         bench.begin(root / "seed100")
     assert not (root / "seed100" / "provenance.json").exists()
 
-    (hub_repo.snap / WEIGHTS_FILE).write_bytes(b"weights")
+    (hub_repo.snap / WEIGHTS_FILE).write_bytes(_MODEL_WEIGHTS)
     manifest = json.loads((root / "manifest.json").read_text())
     del manifest["model"]
     (root / "manifest.json").write_text(json.dumps(manifest))

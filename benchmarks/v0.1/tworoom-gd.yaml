@@ -1,0 +1,23 @@
+# v0.1 planning benchmark (issue #76): two-room (wall), open-loop GD (plan_gd). The
+# checkpoint is the temporal-straightening dino_channel baseline (encoder lr
+# 1e-6, seed 0, 20 epochs, main at f633a29); the task file is the
+# task_spec.npz that plan.py with task_source=dset seed=100 saved, the same for
+# GD, MPC and CEM.
+suite: tworoom-gd
+entry: projects/temporal-straightening/plan.py
+config: plan_gd
+overrides:
+  - env=tworoom
+  - dataset=tworoom
+  - n_evals=50
+dataset:
+  data_path: ${DATASET_DIR}/wall_single
+  revision: null
+tasks:
+  file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/tworoom/task_spec.npz
+  sha256: "c60e2b6b8562d6125f7d67bf5c1686c7dc7c4d8d6698bef7ff215ca6982e3f9f"
+checkpoint:
+  path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/tworoom/model.pt
+  sha256: "e83812c8796ee44a7c3f160b084916103bfa3977600ef95b087006cf62d9cb17"
+eval_seeds: [100, 101, 102]
+sbatch: [--gres=gpu:1, "-t", "4:00:00"]

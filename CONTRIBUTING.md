@@ -12,17 +12,26 @@ uv run pre-commit install
 - `main` is protected: all changes land via PR with green CI.
 - Branch off `main`: `feat/<topic>`, `fix/<topic>`, or `proj/<name>` for paper projects.
 - **Merge commits only — squash and rebase merges are disabled at the repo level.**
-  Commit hashes must stay shared with the private `-dev` mirror after the public flip
-  (see RELEASING.md); rewriting history breaks that permanently.
+  History is never rewritten: commit hashes are permanent once public.
 - Keep long-lived branches fresh with `git merge main`, never rebase.
 - Never force-push a shared branch.
 
 ## Pull requests
 
-- All five CI checks must pass: `lint`, `types`, `test`, `lock`, `gitleaks`.
+- All six required CI checks must pass: `lint`, `types`, `test`, `test-extras`,
+  `lock`, `gitleaks`; the `wheel` job also runs on every PR (it builds the wheel
+  and proves it from a clean install via `scripts/ci/wheel_smoke.py`) but is not
+  yet in the required list.
 - Every PR needs an approving review from a code owner (`.github/CODEOWNERS`),
   who are auto-requested. Your own approval doesn't count, even as a code owner.
 - Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
+  Entries from other PRs often land first. GitHub then shows a conflict, but
+  `git merge origin/main` resolves `CHANGELOG.md` by itself (it is
+  `merge=union` in `.gitattributes`), so merge `main` locally and push. Check
+  the result for a duplicated `###` heading or a missing blank line.
+  Git reads the attribute from the branch you merge into, so a branch cut
+  before it landed conflicts once; adding `CHANGELOG.md merge=union` to
+  `.git/info/attributes` covers every branch in that clone.
 
 ### The PR message
 
@@ -96,10 +105,13 @@ Fenced examples count as content, never headings, checklist boxes, or comments.
 | --- | --- | --- | --- |
 | unit | *(none)* | CI, every PR | `uv run pytest` |
 | env | `@pytest.mark.env` | CI (headless sims); self-skips if extra not installed | included in `uv run pytest` |
-| slow | `@pytest.mark.slow` | nightly / manual | `uv run pytest -m slow` |
+| slow | `@pytest.mark.slow` | nightly workflow on main; manual | `uv run pytest -m slow` |
 | gpu | `@pytest.mark.gpu` | cluster only, never CI | `uv run pytest -m gpu` |
 
 Every ported or new component lands with tests in the appropriate tier.
+The nightly workflow ([.github/workflows/nightly.yml](.github/workflows/nightly.yml))
+runs the slow tier and the wheel smoke on main daily, with the same extras as
+`test-extras`.
 
 ## Dependencies
 
@@ -118,4 +130,4 @@ Every ported or new component lands with tests in the appropriate tier.
 ## Confidentiality
 
 Research is confidential until published. See SECURITY.md for the never-commit list —
-remember that today's private history becomes public at first release.
+remember that `main`'s history becomes public at first release.

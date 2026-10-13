@@ -1,1 +1,3 @@
 containers/fixtures/*.mp4 binary
+# Concurrent PRs all add entries at the top of [Unreleased]; keep both sides.
+CHANGELOG.md merge=union

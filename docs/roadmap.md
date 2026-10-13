@@ -44,10 +44,10 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
       `sub_env` views + `AsyncVectorAgentEnv` over gymnasium with an
       index-slicing worker shim]
-- [ ] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
+- [x] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
       `schedule:` workflow for the `slow` tier
-      [env tier runs in the `test-extras` CI job; the nightly `slow` workflow
-      is still open]
+      [env tier runs in the `test-extras` CI job; the nightly `slow` workflow is
+      `.github/workflows/nightly.yml`]
 - [ ] Port validation: run released adajepa checkpoints, compare planning success
       rates old vs. new envs
       [checkpoint converter was descoped, so released-checkpoint parity is
@@ -153,8 +153,8 @@ unported.]
       duplicate and non-finite runs and each metric's gaps — the seeds whose
       record lacks the metric — listed, never averaged; baselines give deltas
       and regression flags)
-      [the second suite's pins, clean snapshots for runs and weekly scheduling
-      are the follow-up]
+      [the v0.1 suites (point-maze, two-room, PushT; GD, MPC and CEM) are
+      pinned; clean snapshots for runs and weekly scheduling are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
       (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")
@@ -178,7 +178,6 @@ unported.]
 
 ## Ongoing
 
-- Consolidate other ongoing lab research onto `proj/<name>` branches of the `-dev`
-  mirror as it matures toward release.
+- Bring other lab research into `projects/` as its papers are published.
 - Robot deployment: a real-robot interface implements the same `AgentEnv` Protocol;
   no code until hardware plans are concrete.
