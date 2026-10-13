@@ -216,28 +216,27 @@ def _compare_dataset(legacy, v3, num_frames, frameskip, legacy_eps=None):
 def _slice_keys(datasets, traj, source_episode):
     """Per split, the ``(source episode, window start)`` pairs, no decoding.
 
-    Order-insensitive: the legacy random split lists episodes in randperm
-    order while a split folder lists them ascending, so slicer item order
-    differs while the windows themselves are the same.
+    Order-sensitive: a split folder lists episodes in the legacy split's
+    order, so the slicer's item order must match it too.
     """
     keys = {}
     for split in ("train", "valid"):
         dset = traj[split]
-        keys[split] = {
+        keys[split] = [
             (source_episode(split, dset, i), start) for i, start, _end in datasets[split].slices
-        }
+        ]
     return keys
 
 
 def _slice_items(datasets, traj, source_episode):
-    """Per split, ``{(source episode, window start): item}``."""
+    """Per split, ``[(source episode, window start), item]`` pairs in slicer order."""
     items = {}
     for split in ("train", "valid"):
         slicer, dset = datasets[split], traj[split]
-        items[split] = {
-            (source_episode(split, dset, i), start): slicer[j]
+        items[split] = [
+            ((source_episode(split, dset, i), start), slicer[j])
             for j, (i, start, _end) in enumerate(slicer.slices)
-        }
+        ]
     return items
 
 
@@ -252,10 +251,9 @@ def _assert_slice_items_equal(legacy, legacy_traj, v3, v3_traj, v3_root):
     legacy_items = _slice_items(legacy, legacy_traj, legacy_key)
     v3_items = _slice_items(v3, v3_traj, v3_key)
     assert set(legacy_items) == set(v3_items) == {"train", "valid"}
-    for split in ("train", "valid"):  # membership per split, not pooled
-        assert set(legacy_items[split]) == set(v3_items[split]), split
-        for key, a in legacy_items[split].items():
-            b = v3_items[split][key]
+    for split in ("train", "valid"):  # membership and order per split, not pooled
+        assert [key for key, _ in legacy_items[split]] == [key for key, _ in v3_items[split]], split
+        for (key, a), (_key, b) in zip(legacy_items[split], v3_items[split], strict=True):
             assert torch.equal(a[0]["visual"], b[0]["visual"]), (split, key)
             assert torch.equal(a[0]["proprio"], b[0]["proprio"]), (split, key)
             assert torch.equal(a[1], b[1]) and torch.equal(a[2], b[2]), (split, key)
@@ -412,9 +410,8 @@ def test_frames_conversion(kind, request, tmp_path):
 
     want_train, want_val = split_traj_datasets(legacy, train_fraction=ratio, random_seed=seed)
     train, val = _source_episodes(out, "train"), _source_episodes(out, "val")
-    assert set(train) == set(want_train.indices)
-    assert set(val) == set(want_val.indices)
-    assert train == sorted(train) and val == sorted(val)  # ascending source index
+    assert train == want_train.indices  # the legacy split's order, not ascending
+    assert val == want_val.indices
     assert not set(train) & set(val)  # no source episode in both splits
     assert set(train) | set(val) == set(range(len(legacy)))
 
@@ -593,6 +590,7 @@ def test_slice_train_val_parity(kind, request):
             return _source_episodes(v3_root, "train" if split == "train" else "val")[i]
 
         def keys_at(ratio):
+            np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
             datasets, traj = factory(data_path=str(v3_root), **common, split_ratio=ratio)
             return _slice_keys(datasets, traj, v3_key)
 
