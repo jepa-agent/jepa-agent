@@ -112,8 +112,16 @@ The loader uses the written splits regardless of `split_ratio`, and computes
 shared normalization in legacy collection order (train then val), bitwise.
 No raw collection files are needed.
 
-For planning, compose the packaged `plan_ogbench_cube_lewm` config and set
-`ckpt_path` and `dataset.data_path=/data/cube-v3`. It samples the held-out
+For planning, run the packaged `plan_ogbench_cube_lewm` config through any
+planning entry point:
+
+```bash
+python projects/temporal-straightening/plan.py \
+    --config-path=pkg://jepa_agent.configs --config-name=plan_ogbench_cube_lewm \
+    ckpt_path=<run>/checkpoints/model_latest.pt dataset.data_path=/data/cube-v3
+```
+
+It samples the held-out
 `val/` trajectories with `task_source=dset`: goal 25 env steps ahead, stationary
 pairs included, frameskip 5, two plans executing 25 steps each, success checked
 every env step at the native 4 cm tolerance. CEM uses 300 samples, top 30,
