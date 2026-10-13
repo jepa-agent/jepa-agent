@@ -1104,6 +1104,7 @@ def convert_ogbench_cube(
     split_seed: int = 42,
     fps: int = DEFAULT_FPS,
     preset: str = "veryslow",
+    chunk_cap_bytes: int = 190_000_000,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Convert LeWM Cube through its collection iterator, with parallel lossless encoding."""
@@ -1152,7 +1153,7 @@ def convert_ogbench_cube(
                     if size > 190_000_000 or data_size > 90_000_000:
                         raise ValueError("one cube episode exceeds the file size budget")
                     if members and (
-                        video_bytes + size > 190_000_000 or data_bytes + data_size > 90_000_000
+                        video_bytes + size > chunk_cap_bytes or data_bytes + data_size > 90_000_000
                     ):
                         _join_cube_episodes(dest, members, group, file_index, fps, image_stats)
                         file_index += 1
@@ -1350,6 +1351,12 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=STATS_FRAME_STRIDE,
         help="image statistics over every Nth frame (default %(default)s)",
     )
+    conv.add_argument(
+        "--chunk-cap-mb",
+        type=float,
+        default=MP4_CHUNK_CAP / 2**20,
+        help="max size of a joined video file in MB (default %(default)s)",
+    )
     mp4 = conv.add_argument_group("mp4 kind")
     mp4.add_argument("--subsets", nargs="*", default=None, help="subsets to convert (default: all)")
     mp4.add_argument(
@@ -1357,12 +1364,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         nargs="*",
         default=EXTRA_FILES,
         help="subset files to copy (default: %(default)s); pass no names to disable",
-    )
-    mp4.add_argument(
-        "--chunk-cap-mb",
-        type=float,
-        default=MP4_CHUNK_CAP / 2**20,
-        help="max size of a joined video file in MB (default %(default)s)",
     )
     frames = conv.add_argument_group("frames kind")
     frames.add_argument("--fps", type=int, default=DEFAULT_FPS, help="output frame rate")
@@ -1387,7 +1388,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     conv.add_argument("--n-episodes", type=int)
     conv.add_argument("--workers", type=int, default=1)
-    conv.add_argument("--val_fraction", type=float, default=0.1)
+    conv.add_argument("--val-fraction", type=float, default=0.1)
     args = parser.parse_args(argv)
 
     if args.kind == "mp4":
@@ -1414,6 +1415,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             split_seed=args.split_seed,
             fps=args.fps,
             preset=args.preset,
+            chunk_cap_bytes=int(args.chunk_cap_mb * 2**20),
             overwrite=args.overwrite,
         )
     else:

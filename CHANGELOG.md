@@ -9,7 +9,8 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 ### Changed
 
 - Pack Cube LeRobot episodes into bounded shared video and data files, preserving
-  episode keyframes and verifying every frame after stream-copy joining.
+  episode keyframes and verifying every frame after stream-copy joining. The video
+  bound is `--chunk-cap-mb`, shared with the mp4 kind.
 
 - LeRobot mp4 conversion copies only `plan_targets.pkl` as an extra by default,
   overridable with `--extra-files` / `extra_files`; unused source files such as

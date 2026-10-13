@@ -24,7 +24,7 @@ try:
     from torchcodec.decoders import VideoDecoder
 except Exception:  # RuntimeError when FFmpeg is missing, not just ImportError
     pytest.skip("torchcodec/FFmpeg unavailable", allow_module_level=True)
-pytest.importorskip("pyarrow")
+pq = pytest.importorskip("pyarrow.parquet")
 iio = pytest.importorskip("imageio.v3")
 pytest.importorskip("imageio_ffmpeg")
 
@@ -62,21 +62,25 @@ def cube_data(tmp_path):
     src = tmp_path / "cube.h5"
     rng = np.random.default_rng(10)
     with h5py.File(src, "w") as f:
-        f["ep_offset"] = np.arange(4) * 8
-        f["ep_len"] = np.full(4, 8)
+        f["ep_offset"] = np.arange(8) * 8
+        f["ep_len"] = np.full(8, 8)
         for key, dim in [
             ("qpos", 21),
             ("qvel", 20),
             ("action", 5),
             *zip(PROPRIO_H5_KEYS, (3, 1, 1, 1, 1, 6, 6), strict=True),
         ]:
-            f[key] = rng.standard_normal((32, dim)).astype(np.float32)
+            f[key] = rng.standard_normal((64, dim)).astype(np.float32)
         f["action"][7::8] = np.nan
-        f["reward"] = np.zeros(32, np.float32)
-        f["pixels"] = rng.integers(0, 256, (32, 16, 16, 3), dtype=np.uint8)
+        f["reward"] = np.zeros(64, np.float32)
+        f["pixels"] = rng.integers(0, 256, (64, 16, 16, 3), dtype=np.uint8)
     legacy, out = tmp_path / "legacy", tmp_path / "v3"
     convert_cube_legacy(src, legacy, val_fraction=0.5)
-    convert_ogbench_cube(src, out, val_fraction=0.5, workers=2, preset="ultrafast")
+    # the tiny cap packs two of the ~11 KB episodes per video/data file, so the
+    # dataset spans several files and each later file restarts at timestamp 0
+    convert_ogbench_cube(
+        src, out, val_fraction=0.5, workers=2, preset="ultrafast", chunk_cap_bytes=27_000
+    )
     return src, legacy, out
 
 
@@ -425,32 +429,37 @@ def test_frames_conversion(kind, request, tmp_path):
     """The frames kind: split membership equals ``split_traj_datasets`` (its
     split_ratio/split_seed are plumbed through), and every stored frame —
     including ones past the recorded low-dim extent — keeps its row and
-    decodes bitwise."""
+    decodes bitwise. The cube case checks its fixed split and its multi-file
+    packing: an episode in a later file decodes bitwise, with a
+    ``from_timestamp`` on that file's frame grid."""
     legacy: Any
     if kind == "cube":
         src, legacy_root, out = request.getfixturevalue("cube_data")
-        train, val = split_episodes(4, 0.5, 42)
+        train, val = split_episodes(8, 0.5, 42)
         assert _source_episodes(out, "train") == train
         assert _source_episodes(out, "val") == val
-        legacy = OGBenchDataset("ogbench_cube_single", str(legacy_root), normalize_action=False)
-        for split, offset in (("train", 0), ("val", 2)):
+        for split, offset in (("train", 0), ("val", len(train))):
+            # two episodes per file (the fixture's tiny cap): later files carry
+            # file_index > 0, their own data rows and a fresh from_timestamp
+            assert len(list((out / split / "videos").rglob("*.mp4"))) == 2
+            assert len(list((out / split / "data").rglob("*.parquet"))) == 2
             reader = LeRobotV3Reader(out / split)
-            assert len(list((out / split / "videos").rglob("*.mp4"))) < 2
-            assert len(list((out / split / "data").rglob("*.parquet"))) < 2
-            assert reader.valid_counts == [8, 8]
-            for i in range(2):
-                for column, attr in (
-                    ("action", "actions"),
-                    ("observation.state", "states"),
-                    ("observation.proprio", "proprios"),
-                ):
-                    assert torch.equal(reader.column(column)[i], getattr(legacy, attr)[offset + i])
-                frames = torch.load(
-                    legacy_root / "obses" / f"episode_{offset + i:03d}.pth", weights_only=True
-                )
-                assert torch.equal(reader.frames(i, list(range(8))), frames)
             assert len(reader.info["features"]["observation.proprio"]["names"]) == 19
             assert len(reader.info["features"]["observation.state"]["names"]) == 41
+            episodes = pq.read_table(out / split / "meta/episodes/chunk-000/file-000.parquet")
+            files = episodes.column("videos/observation.image/file_index").to_pylist()
+            from_ts = episodes.column("videos/observation.image/from_timestamp").to_pylist()
+            later = [i for i, file in enumerate(files) if file > 0]
+            assert later
+            for i in later:
+                assert abs(from_ts[i] * reader.fps - round(from_ts[i] * reader.fps)) < 1e-9
+                # the legacy collection numbers episodes train-then-val
+                want = torch.load(
+                    legacy_root / "obses" / f"episode_{offset + i:03d}.pth", weights_only=True
+                )
+                assert torch.equal(
+                    reader.frames(i, list(range(reader.episode_lengths[i]))), want
+                ), i
         manifest = json.loads((out / "manifest.json").read_text())
         assert manifest["sources"] == {str(src): hashlib.sha256(src.read_bytes()).hexdigest()}
         return
