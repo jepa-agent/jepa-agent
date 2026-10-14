@@ -12,7 +12,9 @@ a subset beyond train/val) so the main tests cover them instead of dedicated one
 import hashlib
 import json
 import pickle
+import shutil
 import sys
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -28,6 +30,7 @@ pq = pytest.importorskip("pyarrow.parquet")
 iio = pytest.importorskip("imageio.v3")
 pytest.importorskip("imageio_ffmpeg")
 
+from jepa_agent.data.collection import load_collection_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.dmc import check_manifest, load_dmc_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.metaworld import load_metaworld_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.ogbench import load_ogbench_slice_train_val  # noqa: E402
@@ -682,6 +685,7 @@ def test_loaders(kind, request):
         "v3_split_folder",
         "not_v3",
         "dmc_manifest",
+        "dims_real",
         "no_ffmpeg",
     ],
 )
@@ -761,6 +765,15 @@ def test_refusals(case, request, tmp_path, monkeypatch):
         ):
             with pytest.raises(ValueError):
                 check_manifest(manifest, env_name, action_repeat)
+    elif case == "dims_real":  # a collection whose declared widths are not the task's
+        src = tmp_path / "src"
+        shutil.copytree(request.getfixturevalue("mw_src"), src)
+        conventions = {"action": "outgoing", "action_dims_real": 3}
+        (src / "manifest.json").write_text(json.dumps({"conventions": conventions}))
+        convert_frames(src, tmp_path / "v3", split_ratio=0.5, preset="ultrafast")
+        spec = SimpleNamespace(state_dim=S_MW, action_dim=4, proprio_dim=4)
+        with pytest.raises(ValueError, match="real action dims"):
+            load_collection_slice_train_val(spec, None, "metaworld_reach", str(tmp_path / "v3"))
     else:  # a single v3 split folder is not a v3 root; each factory refuses it
         cases: list[tuple[str, Any, dict[str, Any]]] = [
             ("pusht_v3", load_pusht_slice_train_val, {}),

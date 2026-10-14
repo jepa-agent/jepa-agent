@@ -137,6 +137,16 @@ class CollectionDataset(TrajDataset):
                     f"{reader.root} stores {conventions['action']!r} actions; this loader "
                     "expects the outgoing convention"
                 )
+            if spec is not None:  # the collector's declared real widths must be the task's
+                for key, width in (
+                    ("action_dims_real", spec.action_dim),
+                    ("proprio_dims_real", spec.proprio_dim),
+                ):
+                    if key in conventions and conventions[key] != width:
+                        raise ValueError(
+                            f"{reader.root}: the collection says {conventions[key]} real "
+                            f"{key.split('_')[0]} dims, but {env_name} declares {width}"
+                        )
             actions = reader.column("action")
             split = str(reader.sidecar.get("split", reader.root.name))
             if spec is not None:
@@ -390,7 +400,7 @@ class CollectionWriter:
         return {
             "schema_version": 2,
             "created": datetime.now(UTC).isoformat(timespec="seconds"),
-            "task": self.out.name,
+            "task": self.final.name,
             "source_task": task,
             "env_name": self.env_name,
             "conventions": {
