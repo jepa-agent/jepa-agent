@@ -34,7 +34,7 @@ import numpy as np
 import torch
 
 from jepa_agent.data.envs.dmc import FORMAT
-from jepa_agent.data.lerobot import convert_frames
+from jepa_agent.data.lerobot import convert_staged
 from jepa_agent.envs.dmc.spec import TASK_SPECS, get_task_spec
 
 
@@ -130,7 +130,9 @@ def collect(
     if output.exists():
         raise FileExistsError(f"{output} exists")
     final, output = output, output.parent / f".{output.name}.raw"
-    output.mkdir(parents=True, exist_ok=False)
+    if output.exists():  # left by an interrupted run
+        shutil.rmtree(output)
+    output.mkdir(parents=True)
     (output / "obses").mkdir()
 
     cfg = CollectConfig(
@@ -219,7 +221,7 @@ def collect(
         fps = round(1 / (probe.env.control_timestep() * action_repeat))
     finally:
         probe.close()
-    convert_frames(
+    convert_staged(
         output,
         final,
         fps=fps,
@@ -228,7 +230,6 @@ def collect(
         source=f"scripts/collect_dmc.py: {spec.env_name}, {episodes} uniform-random episodes, "
         f"seed {seed}",
     )
-    shutil.rmtree(output)
     print(f"finished {episodes} episodes at {final}")
 
 

@@ -18,6 +18,7 @@ Usage::
 
 import argparse
 import json
+from itertools import accumulate
 from pathlib import Path
 
 import numpy as np
@@ -57,12 +58,17 @@ def main() -> None:
 
     root = split_root(args.data_path)
     sidecar = json.loads((root / args.splits[0] / "meta" / "jepa_agent.json").read_text())
+    # every split, so actions and proprio normalize with the whole collection's
+    # statistics (as in training); only the --splits episodes are scored
+    names = json.loads((root / "manifest.json").read_text())["splits"]
     dset = ManiSkillDataset(
         env_name=sidecar["source_manifest"]["env_name"],
-        data_path=[root / s for s in args.splits],
+        data_path=[root / s for s in names],
         transform=default_transform(224),
     )
-    episodes = list(range(len(dset)))
+    counts = [reader.num_episodes for reader in dset.readers]
+    starts = dict(zip(names, accumulate([0, *counts]), strict=False))
+    episodes = [starts[s] + e for s in args.splits for e in range(counts[names.index(s)])]
     wins = list(windows(dset, episodes, num_hist, args.horizon, args.stride))
 
     import lpips as lpips_lib

@@ -29,7 +29,7 @@ os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
 import numpy as np
 import torch
 
-from jepa_agent.data.lerobot import convert_frames
+from jepa_agent.data.lerobot import convert_staged
 from jepa_agent.envs.metaworld.state import MT50_TASKS, OBS_DIM, STATE_HEAD, SUCCESS_IDX, slug
 from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
 
@@ -166,7 +166,7 @@ def collect(
             "episode_variation": ep_variation,
         }
         (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
-        convert_frames(
+        convert_staged(
             out,
             final,
             fps=round(1 / float(sim.dt)),  # one sim step (frame_skip physics steps) per frame
@@ -175,7 +175,6 @@ def collect(
             source=f"jepa_agent.data.envs.metaworld_collect: {task}, {n_episodes} scripted "
             f"episodes, seed {seed}, action noise {action_noise}",
         )
-        shutil.rmtree(out)
         sr = n_success / n_episodes
         print(f"[collect] {task}: {n_episodes} eps -> {final}  sr={sr:.2f} state_dim={state_dim}")
         return sr

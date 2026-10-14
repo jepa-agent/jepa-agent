@@ -20,7 +20,7 @@ declared width.
 
 :class:`CollectionWriter` writes a collection: episodes go to a raw staging
 folder beside the output, which the frames-kind converter
-(:func:`jepa_agent.data.lerobot.convert_frames`) turns into the split datasets.
+(:func:`jepa_agent.data.lerobot.convert_staged`) turns into the split datasets.
 """
 
 import json
@@ -35,7 +35,7 @@ from typing import Protocol
 import torch
 from einops import rearrange
 
-from jepa_agent.data.lerobot import LeRobotV3Reader, convert_frames, split_root
+from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
 
@@ -70,9 +70,9 @@ def check_scripted_padding(
     """
     if split.removeprefix("val-") not in SCRIPTED_SPLITS:
         return
-    tail = torch.nan_to_num(actions[..., action_dim:]).reshape(-1, actions.shape[-1] - action_dim)
-    if tail.numel() == 0:
+    if actions.shape[-1] <= action_dim or actions.numel() == 0:
         return
+    tail = torch.nan_to_num(actions[..., action_dim:]).reshape(-1, actions.shape[-1] - action_dim)
     live = (tail.abs().amax(dim=0) > 1e-8).nonzero().flatten()
     if live.numel():
         dims = (live + action_dim).tolist()
@@ -131,6 +131,12 @@ class CollectionDataset(TrajDataset):
             proprio_key = "observation.proprio"
             if proprio_key not in reader.info["features"]:
                 raise ValueError(f"{reader.root}: no {proprio_key} column")
+            conventions = reader.sidecar.get("source_manifest", {}).get("conventions", {})
+            if conventions.get("action", "outgoing") != "outgoing":
+                raise ValueError(
+                    f"{reader.root} stores {conventions['action']!r} actions; this loader "
+                    "expects the outgoing convention"
+                )
             actions = reader.column("action")
             split = str(reader.sidecar.get("split", reader.root.name))
             if spec is not None:
@@ -425,7 +431,7 @@ class CollectionWriter:
         torch.save(proprios, self.out / "proprio.pth")
         torch.save(lengths, self.out / "seq_lengths.pth")
         (self.out / "manifest.json").write_text(json.dumps(manifest, indent=1))
-        convert_frames(
+        convert_staged(
             self.out,
             self.final,
             fps=self.fps,
@@ -437,8 +443,6 @@ class CollectionWriter:
                 entry["split"]: range(entry["global_range"][0], entry["global_range"][1] + 1)
                 for entry in self.index_map
             },
-            overwrite=True,
         )
-        shutil.rmtree(self.out)
         log.info("wrote %d episodes (T_max=%d) to %s", len(lengths), t_max, self.final)
         return manifest

@@ -632,7 +632,7 @@ def test_loaders(kind, request):
     root, factory, extra, source = _reference(kind, request)
     common = {"transform": None, "n_rollout": None, "num_hist": 2, "num_pred": 1, **extra}
     _slices, trajs = factory(data_path=str(root), normalize_action=False, **common)
-    rows: dict[str, list[Any]] = {"action": [], "proprio": []}
+    rows: dict[str, list[Any]] = {"action": [], "proprio": [], "state": []}
     for key, folder in (("train", "train"), ("valid", "val")):
         dset, episodes = trajs[key], _source_episodes(root, folder)
         assert len(dset) == len(episodes)
@@ -652,10 +652,11 @@ def test_loaders(kind, request):
                 assert torch.equal(info["door_location"], ref["door_location"].reshape(()))
             rows["action"].append(ref["action"][:length])
             rows["proprio"].append(ref["proprio"][:length])
+            rows["state"].append(ref["state"][:length])
     if kind == "pusht":
         return
     _slices, trajs = factory(data_path=str(root), normalize_action=True, **common)
-    for name in ("action", "proprio"):
+    for name in ("action", "proprio", "state"):
         want = torch.cat(rows[name]).double()
         for key in ("train", "valid"):
             assert torch.allclose(getattr(trajs[key], f"{name}_mean").double(), want.mean(0))

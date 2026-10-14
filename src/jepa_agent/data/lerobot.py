@@ -1109,6 +1109,23 @@ def convert_frames(
     return summary
 
 
+def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
+    """Convert a collector's raw staging folder into ``out`` (frames kind), then
+    remove the staging folder. The conversion is written beside ``out`` and moved
+    into place only once complete, so ``out`` never holds a partial collection."""
+    staging, out = Path(staging), Path(out)
+    tmp = out.parent / f".{out.name}.converting"
+    if tmp.exists():  # left by an interrupted run
+        shutil.rmtree(tmp)
+    summary = convert_frames(staging, tmp / out.name, **kwargs)  # the parent keeps its name
+    if out.exists():
+        shutil.rmtree(out)
+    (tmp / out.name).rename(out)
+    tmp.rmdir()
+    shutil.rmtree(staging)
+    return summary
+
+
 #: the cube source, opened once per worker process (never used in the parent)
 _CUBE_H5: dict[Path, Any] = {}
 
