@@ -489,6 +489,9 @@ def test_frames_conversion(kind, request, tmp_path):
             "layout.wall": torch.load(src / "wall_locations.pth", weights_only=True),
         }
         stored = [T_WALL_FRAMES] * N_WALL
+        # stock LeRobot reads a shape [1] feature as a scalar column, not a list
+        schema = pq.read_schema(out / "train" / "data" / "chunk-000" / "file-000.parquet")
+        assert str(schema.field("layout.door").type) == "float"
 
     want_train, want_val = split_traj_datasets(legacy, train_fraction=ratio, random_seed=seed)
     train, val = _source_episodes(out, "train"), _source_episodes(out, "val")
