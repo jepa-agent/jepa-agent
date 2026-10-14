@@ -47,30 +47,34 @@ The thresholds are defined in `jepa_agent.envs.dmc.spec` and pinned by
 
 ## Collection
 
-The collector writes one frame tensor per episode, state/action tensors, and a
-manifest. MuJoCo state is stored as float64 so a mid-trajectory row can replay
-the original suffix exactly; the loader derives float32 proprioception for the
-model without downcasting the replay master. Row `t` holds frame/state `t` and
-the outgoing action that produces the next state. `manifest.json` is written
-last, and the output directory must not already exist.
+The collector writes a LeRobot v3.0 collection with `train/` and `val/`
+datasets (a seeded 0.9 split): it collects into a staging folder beside the
+output, converts it (`jepa_agent.data.lerobot`, frames kind, lossless) and
+removes the staging folder. MuJoCo state is stored as float64 so a
+mid-trajectory row can replay the original suffix exactly; the loader derives
+float32 proprioception for the model without downcasting the replay master.
+Row `t` holds frame/state `t` and the outgoing action that produces the next
+state. The collector's manifest (task identity, state layout, conventions)
+rides in each split's sidecar and the loader checks it. The output directory
+must not already exist.
 
 ```bash
 MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
   python scripts/collect_dmc.py \
   --env dmc_cartpole_swingup \
-  --output "$DATASET_DIR/dmc/cartpole_swingup" \
+  --output "$DATASET_DIR/dmc_cartpole_swingup" \
   --episodes 3000 --steps 100 --workers 8
 
 MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
   python scripts/collect_dmc.py \
   --env dmc_ball_in_cup_catch \
-  --output "$DATASET_DIR/dmc/ball_in_cup_catch" \
+  --output "$DATASET_DIR/dmc_ball_in_cup_catch" \
   --episodes 3000 --steps 100 --workers 8
 ```
 
-Use `dmc_reacher_hard` and `$DATASET_DIR/dmc/reacher_hard` for Reacher. Use
+Use `dmc_reacher_hard` and `$DATASET_DIR/dmc_reacher_hard` for Reacher. Use
 `MUJOCO_GL=osmesa` on a CPU host with OSMesa installed. Collection progress is
-appended to `collection_progress.jsonl`.
+appended to the staging folder's `collection_progress.jsonl`.
 
 ## Temporal-straightening configs
 

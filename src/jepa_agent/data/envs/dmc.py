@@ -8,7 +8,6 @@ state layout, conventions) rides in each split's sidecar as ``source_manifest``
 and is checked on load.
 """
 
-import json
 import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -17,8 +16,8 @@ from typing import Any
 import torch
 from einops import rearrange
 
-from jepa_agent.data.lerobot import LeRobotV3Reader
-from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset, get_train_val_sliced
+from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
+from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.envs.dmc.spec import DMCTaskSpec, get_task_spec
 from jepa_agent.hub import resolve_data_path
 
@@ -96,35 +95,19 @@ class DMControlDataset(TrajDataset):
     ) -> None:
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
-        self._lerobot: LeRobotV3Reader | None = None
+        reader = LeRobotV3Reader(self.data_path)
+        manifest = reader.sidecar.get("source_manifest")
+        if not isinstance(manifest, dict):
+            raise ValueError(f"{self.data_path}: its sidecar has no DM Control manifest")
+        self._lerobot = reader
+        states = reader.column("observation.state")
+        actions = reader.column("action")
+        seq_lengths = torch.tensor(reader.valid_counts)
+        sources = reader.episode_field("source_episode")
         #: per episode, its index in the collection; None when the sidecar has none
-        self.source_episodes: list[int] | None = None
-        if (self.data_path / "meta" / "info.json").is_file():
-            reader = LeRobotV3Reader(self.data_path)
-            manifest = reader.sidecar.get("source_manifest")
-            if not isinstance(manifest, dict):
-                raise ValueError(f"{self.data_path}: its sidecar has no DM Control manifest")
-            self._lerobot = reader
-            states = reader.column("observation.state")
-            actions = reader.column("action")
-            seq_lengths = torch.tensor(reader.valid_counts)
-            sources = reader.episode_field("source_episode")
-            if len(sources) == reader.num_episodes:
-                self.source_episodes = sources
-        else:  # legacy layout, kept until the swap
-            manifest_path = self.data_path / "manifest.json"
-            if not manifest_path.exists():
-                raise ValueError(f"Missing DM Control collection manifest: {manifest_path}")
-            manifest = json.loads(manifest_path.read_text())
-            states = torch.load(
-                self.data_path / "states.pth", map_location="cpu", weights_only=True
-            )
-            actions = torch.load(
-                self.data_path / "actions.pth", map_location="cpu", weights_only=True
-            )
-            seq_lengths = torch.load(
-                self.data_path / "seq_lengths.pth", map_location="cpu", weights_only=True
-            )
+        self.source_episodes: list[int] | None = (
+            sources if len(sources) == reader.num_episodes else None
+        )
         self.manifest: dict[str, Any] = manifest
         spec = check_manifest(manifest, env_name, action_repeat)
         state_metadata = manifest.get("states")
@@ -229,24 +212,9 @@ class DMControlDataset(TrajDataset):
             [self.actions[i, : self.get_seq_length(i)] for i in range(len(self))], dim=0
         )
 
-    def _episode_frames(self, idx: int) -> torch.Tensor:
-        path = self.data_path / "obses" / f"episode_{idx:06d}.pth"
-        if not path.exists():
-            raise ValueError(f"Missing visual episode: {path}")
-        frames = torch.load(path, map_location="cpu", weights_only=True)
-        expected = (self.get_seq_length(idx), *self.manifest["frames"]["shape"])
-        if tuple(frames.shape) != expected:
-            raise ValueError(f"{path} has shape {tuple(frames.shape)}, expected {expected}")
-        if frames.dtype != torch.uint8:
-            raise ValueError(f"{path} must contain uint8 frames, got {frames.dtype}")
-        return frames
-
     def load_visual_frames(self, episode_idx: int, frame_indices: Sequence[int]) -> torch.Tensor:
         frame_indices = list(frame_indices)
-        if self._lerobot is not None:
-            raw = self._lerobot.frames(episode_idx, frame_indices)
-        else:
-            raw = self._episode_frames(episode_idx)[frame_indices]
+        raw = self._lerobot.frames(episode_idx, frame_indices)
         visual = rearrange(raw.float() / 255.0, "t h w c -> t c h w")
         return self.transform(visual) if self.transform else visual
 
@@ -269,12 +237,11 @@ class DMControlDataset(TrajDataset):
 
 def load_dmc_slice_train_val(
     transform: Callable | None,
-    data_path: str = "data/dmc/reacher_hard",
+    data_path: str = "data/dmc_reacher_hard",
     n_rollout: int | None = None,
     normalize_action: bool = True,
     action_repeat: int = 2,
     env_name: str | None = None,
-    split_ratio: float = 0.9,
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
@@ -284,26 +251,9 @@ def load_dmc_slice_train_val(
     ``n_rollout`` keeps the first n episodes of each split. With
     ``normalize_action`` both splits share one set of statistics over their
     valid rows together, in collection order, so they equal the statistics over
-    the whole collection. ``split_ratio`` is the ratio the converter split by
-    (recorded in each split's sidecar); it is not applied again.
+    the whole collection.
     """
-    root = resolve_data_path(data_path)
-    if not (root / "train" / "meta" / "info.json").is_file():  # legacy layout, until the swap
-        dset = DMControlDataset(
-            data_path=root,
-            n_rollout=n_rollout,
-            transform=transform,
-            normalize_action=normalize_action,
-            action_repeat=action_repeat,
-            env_name=env_name,
-        )
-        train, valid, train_slices, valid_slices = get_train_val_sliced(
-            traj_dataset=dset,
-            train_fraction=split_ratio,
-            num_frames=num_hist + num_pred,
-            frameskip=frameskip,
-        )
-        return {"train": train_slices, "valid": valid_slices}, {"train": train, "valid": valid}
+    root = split_root(data_path)
     splits = {
         key: DMControlDataset(
             data_path=root / folder,

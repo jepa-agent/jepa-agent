@@ -2,8 +2,8 @@
 
 Set ``MANISKILL_COLLECTIONS`` to a directory of converted collections (one
 subdirectory per collection, see ``jepa_agent.data.envs.maniskill_convert``) to
-enable these; each collection is matched to its env by the ``env_name`` in its
-manifest, and the tests skip otherwise. Two tiers:
+enable these; each collection is matched to its env by its split datasets'
+``robot_type``, and the tests skip otherwise. Two tiers:
 
 - state-only (no sim): the transcribed success criteria must call the expert
   split's final states successes far more often than the random-ish regimes' —
@@ -22,20 +22,21 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from jepa_agent.data.lerobot import LeRobotV3Reader  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
 ROOT = os.environ.get("MANISKILL_COLLECTIONS")
 
 
 def _discover() -> dict[str, Path]:
-    """env_name -> collection directory, from the manifests under ``ROOT``."""
+    """env_name -> collection directory, from its split datasets' ``robot_type``."""
     if ROOT is None:
         return {}
-    found = {}
-    for manifest_path in sorted(Path(ROOT).glob("*/manifest.json")):
-        env_name = json.loads(manifest_path.read_text()).get("env_name")
+    found: dict[str, Path] = {}
+    for info in sorted(Path(ROOT).glob("*/*/meta/info.json")):
+        env_name = json.loads(info.read_text()).get("robot_type")
         if env_name in TASKS:
-            found[env_name] = manifest_path.parent
+            found.setdefault(env_name, info.parents[2])
     return found
 
 
@@ -44,30 +45,37 @@ COLLECTIONS = _discover()
 pytestmark = pytest.mark.skipif(ROOT is None, reason="MANISKILL_COLLECTIONS not set")
 
 
-def _collection(task):
+def _split(task, split):
+    """(states, actions, lengths, reader) of one split dataset of the task's collection."""
     if task not in COLLECTIONS:
         pytest.skip(f"no collection for {task} under {ROOT}")
-    path = COLLECTIONS[task]
-    manifest = json.loads((path / "manifest.json").read_text())
-    states = torch.load(path / "states.pth", weights_only=True)
-    actions = torch.load(path / "actions.pth", weights_only=True)
-    lengths = torch.load(path / "seq_lengths.pth", weights_only=True)
-    return path, manifest, states, actions, lengths
+    path = COLLECTIONS[task] / split
+    if not (path / "meta" / "info.json").is_file():
+        pytest.skip(f"split {split!r} not in collection")
+    reader = LeRobotV3Reader(path)
+    states, actions = reader.column("observation.state"), reader.column("action")
+    return states, actions, torch.tensor(reader.valid_counts), reader
 
 
-def _split_range(manifest, split):
-    for entry in manifest["episode_index_map"]:
-        if entry["split"] == split:
-            lo, hi = entry["global_range"]
-            return range(lo, hi + 1)
-    pytest.skip(f"split {split!r} not in collection")
+def _live_widths(task):
+    """The last live state and action column over every split of the collection."""
+    if task not in COLLECTIONS:
+        pytest.skip(f"no collection for {task} under {ROOT}")
+    live_state = live_action = 0
+    for info in sorted(COLLECTIONS[task].glob("*/meta/info.json")):
+        states, actions, _, _ = _split(task, info.parents[1].name)
+        live_state = max(live_state, int((states.abs().amax(dim=(0, 1)) > 0).nonzero().max()) + 1)
+        live_action = max(
+            live_action, int((actions.abs().amax(dim=(0, 1)) > 0).nonzero().max()) + 1
+        )
+    return live_state, live_action
 
 
 def _final_success_rate(task, split):
-    _, manifest, states, _, lengths = _collection(task)
+    states, _, lengths, _ = _split(task, split)
     spec = TASKS[task]
     hits = []
-    for e in _split_range(manifest, split):
+    for e in range(len(states)):
         final = states[e, int(lengths[e]) - 1, : spec.state_dim].double().numpy()
         hits.append(spec.eval(final, final).success)
     return float(np.mean(hits))
@@ -85,11 +93,9 @@ def test_expert_final_states_succeed(task):
 
 @pytest.mark.parametrize("task", sorted(TASKS))
 def test_state_layout_matches_collection(task):
-    _, _, states, actions, _ = _collection(task)
     spec = TASKS[task]
-    live_state = int((states.abs().amax(dim=(0, 1)) > 0).nonzero().max()) + 1
+    live_state, live_action = _live_widths(task)
     assert live_state == spec.state_dim
-    live_action = int((actions.abs().amax(dim=(0, 1)) > 0).nonzero().max()) + 1
     assert live_action >= spec.action_dim  # mixed regimes carry noise past it
 
 
@@ -105,13 +111,12 @@ def test_expert_replay_reproduces_collection(task):
     pytest.importorskip("mani_skill", exc_type=ImportError)
     from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
 
-    path, manifest, states, actions, lengths = _collection(task)
+    states, actions, lengths, reader = _split(task, "expert")
     spec = TASKS[task]
-    e = _split_range(manifest, "expert")[0]
-    T = int(lengths[e])
-    rec_states = states[e, :T, : spec.state_dim].double().numpy()
-    rec_actions = actions[e, : T - 1, : spec.action_dim].numpy()  # outgoing, unnormalized
-    rec_frames = torch.load(path / "obses" / f"episode_{e:03d}.pth", weights_only=True).numpy()
+    T = int(lengths[0])
+    rec_states = states[0, :T, : spec.state_dim].double().numpy()
+    rec_actions = actions[0, : T - 1, : spec.action_dim].numpy()  # outgoing, unnormalized
+    rec_frames = reader.frames(0, list(range(T))).numpy()
 
     env = ManiSkillAgentEnv(task=task, image_size=224)
     try:

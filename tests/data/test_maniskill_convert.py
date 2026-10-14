@@ -1,6 +1,8 @@
-"""maniskill_convert over a synthetic raw mmbench2 layout (plain-dict .pt + PNG strips)."""
+"""maniskill_convert over a synthetic raw mmbench2 layout (plain-dict .pt + PNG strips),
+and the collection loader over its output (named split datasets, padded widths)."""
 
 import json
+from typing import Any
 
 import numpy as np
 import pytest
@@ -8,8 +10,9 @@ import pytest
 torch = pytest.importorskip("torch")
 PIL_Image = pytest.importorskip("PIL.Image")
 
-from jepa_agent.data.envs.maniskill import ManiSkillDataset  # noqa: E402
+from jepa_agent.data.envs.maniskill import load_maniskill_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.maniskill_convert import convert, env_name_for  # noqa: E402
+from jepa_agent.data.lerobot import LeRobotV3Reader  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
 TASK = "ms-push-cube"
@@ -78,29 +81,47 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     conv = manifest["conventions"]
     assert conv["action"] == "outgoing" and conv["action_dims_real"] == SPEC.action_dim
     assert conv["state_dims_real"] == SPEC.state_dim
+    # one split dataset per regime; the raw staging folder is gone
+    splits = ["expert", "mixed-a", "val-expert", "val-mixed-a"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["collection", "raw"]
+    assert json.loads((out / "manifest.json").read_text())["splits"] == splits
 
-    actions = torch.load(out / "actions.pth", weights_only=True)
-    assert actions.shape == (7, T, 16) and not torch.isnan(actions).any()
+    expert = LeRobotV3Reader(out / "expert")
+    assert expert.sidecar["source_manifest"]["env_name"] == "maniskill_pushcube"
+    actions = expert.column("action")
+    assert actions.shape == (3, T, 16) and not torch.isnan(actions).any()
     # outgoing[t] = incoming[t+1]; the last real step is zero
     a_in, _ = ref["expert"]
     assert torch.equal(actions[0, : T - 1], a_in[1:T])
     assert torch.equal(actions[0, T - 1], torch.zeros(16))
-    rewards = torch.load(out / "rewards.pth", weights_only=True)
-    assert rewards.shape == (7, T) and rewards[:, 0].abs().sum() == 0
+    rewards = expert.column("reward")
+    assert rewards.shape == (3, T, 1) and rewards[:, 0].abs().sum() == 0
 
-    # frames land per episode, trimmed, THWC uint8, in row order
+    # frames land per episode, in row order
     _, frames = ref["mixed-a"]
-    ep3 = torch.load(out / "obses" / "episode_003.pth", weights_only=True)
-    assert ep3.shape == (T, H, H, 3) and ep3.dtype == torch.uint8
-    assert torch.equal(ep3, torch.from_numpy(frames[:T]))
-    # and each file holds only its own episode, not the regime's whole storage
-    # (torch.save of a view would silently write ~200x the bytes)
-    assert (out / "obses" / "episode_003.pth").stat().st_size < 1.1 * T * H * H * 3 + 4096
+    mixed = LeRobotV3Reader(out / "mixed-a")
+    assert torch.equal(mixed.frames(0, list(range(T))), torch.from_numpy(frames[:T]))
 
-    # and the loader consumes it with the named splits
-    dset = ManiSkillDataset("maniskill_pushcube", str(out))
-    assert len(dset) == 7 and dset.action_dim == SPEC.action_dim
-    assert json.loads((out / "manifest.json").read_text())["env_name"] == "maniskill_pushcube"
+    # the loader trains on the named training regimes and validates on the held-out
+    # ones, at the task's real widths, with one set of statistics for both
+    _, trajs = load_maniskill_slice_train_val(
+        None,
+        "maniskill_pushcube",
+        str(out),
+        train_splits=["expert", "mixed-a"],
+        val_splits=["val-expert", "val-mixed-a"],
+        num_hist=2,
+        num_pred=1,
+    )
+    train: Any = trajs["train"]
+    val: Any = trajs["valid"]
+    assert (len(train), len(val)) == (5, 2)
+    assert train.action_dim == SPEC.action_dim and train.state_dim == SPEC.state_dim
+    assert train.action_mean is val.action_mean
+    _obs, act, state, _ = train.get_frames(3, range(T))  # mixed-a's first episode
+    assert torch.equal(state, mixed.column("observation.state")[0, :, : SPEC.state_dim])
+    want = (mixed.column("action")[0, :, : SPEC.action_dim] - train.action_mean) / train.action_std
+    assert torch.allclose(act, want)
 
 
 def test_convert_refuses_live_padding_in_expert(raw, tmp_path):
@@ -112,7 +133,7 @@ def test_convert_refuses_live_padding_in_expert(raw, tmp_path):
     write_regime(root / "expert", 3, live_pad=True, seed=9)
     with pytest.raises(ValueError, match="drives action dims"):
         convert(root, TASK, ["expert"], tmp_path / "bad")
-    assert not (tmp_path / "bad" / "states.pth").exists()
+    assert not (tmp_path / "bad").exists()
 
 
 def test_convert_refuses_nonempty_out_without_overwrite(raw, tmp_path):

@@ -89,10 +89,11 @@ unported.]
       (unmaintained) with maintained video IO
       [torchcodec behind `data/video_io.py`; per-env loaders under
       `data/envs/`]
-- [ ] One collection layout and one loader for every env, one memory-mapped
-      file per collection, and publishing on the Hugging Face Hub
-      ([docs/design/datasets.md](design/datasets.md); the ManiSkill manifest
-      from #16 is the starting point)
+- [x] One collection layout for every env: LeRobot v3.0, one dataset per
+      split (#114) — every loader reads it and nothing else, the collectors
+      write it, and the legacy readers are gone
+      [`jepa_agent/data/lerobot.py`, [docs/design/datasets.md](design/datasets.md)
+      "What exists now"; one memory-mapped file per collection is not built]
 - [x] Checkpoint policy: **state_dicts + config only — never pickled modules**
       [format v1 in `jepa_agent/models/checkpoint.py`]
 - [x] A second world-model family on the same contracts: TD-MPC2
@@ -172,8 +173,9 @@ unported.]
       Drive links
       [loaders resolve `hf://<org>/<name>@<rev>` paths, and
       `scripts/fetch_data.py` fetches or publishes a collection with a checksum
-      file (`jepa_agent/hub.py`); the collections themselves are
-      still to publish — #66]
+      file (`jepa_agent/hub.py`); the LeRobot v3.0 collections the configs
+      read are uploaded privately and the v0.1 suites pin them; public
+      release is #66]
 - [x] Trained models on the Hub (#84): `model.safetensors` + `config.json`
       exports (`jepa_agent/models/export.py`, trainer `training.export_weights`)
       publish to model repos — `ja model push` uploads the export's two files

@@ -8,7 +8,7 @@ both GD and CEM sub-planners.
 
 Everything below runs from the repo root with the `pushobj` dataset available
 at `$DATASET_DIR/pushobj` (`train/`, `val/`, and per-shape
-`val_<shape>/plan_targets.pkl` segment files). On SLURM, `source env.sh` and
+`val_<shape>/meta/jepa_agent/plan_targets.pkl` segment files). On SLURM, `source env.sh` and
 wrap any command with `scripts/slurm/submit --`
 ([docs/cluster.md](../../docs/cluster.md)).
 
@@ -62,7 +62,7 @@ which also enables batched evaluation:
 python projects/adajepa/plan.py --config-name=pushobj_eval \
     max_replans=30 seed=42 \
     ckpt_path=outputs/train/pushobj_str1e-2/checkpoints/model_latest.pt \
-    segments_path=$DATASET_DIR/pushobj/val_T/plan_targets.pkl \
+    segments_path=$DATASET_DIR/pushobj/val_T/meta/jepa_agent/plan_targets.pkl \
     agent=planner   # frozen arm only
 ```
 

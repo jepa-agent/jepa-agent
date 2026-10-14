@@ -10,7 +10,7 @@ Example::
 
     MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
       python scripts/collect_dmc.py --env dmc_reacher_hard \
-      --output "$DATASET_DIR/dmc/reacher_hard" \
+      --output "$DATASET_DIR/dmc_reacher_hard" \
       --episodes 3000 --steps 100 --workers 8
 
 The output directory must not already exist; it is written only once every

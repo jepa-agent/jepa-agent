@@ -1,13 +1,12 @@
-"""LeRobot v3.0 converter + reader over tiny synthetic datasets (issue #114).
+"""LeRobot v3.0 converter, reader and the env loaders over tiny synthetic sources.
 
-Parity here means bitwise: the mp4 kind stream-copies its sources (so a decoded
+Equality here is bitwise: the mp4 kind stream-copies its sources (so a decoded
 joined frame is the decoded source frame), and the frames kind re-encodes
-losslessly. Every check compares the v3 path of a dataset class against the
-legacy path over the same synthetic source. The converter writes one complete
-dataset per split (``train/``, ``val/``, ...); the loaders read those folders
-directly and never re-split. The sources deliberately carry edge cases (frames
-past the recorded low-dim extent, a subset beyond train/val) so the main tests
-cover them instead of dedicated ones.
+losslessly. The converter writes one complete dataset per split (``train/``,
+``val/``, ...); the loaders read those folders directly and never re-split, and
+every loader's items are checked against the source rows and frames. The
+sources deliberately carry edge cases (frames past the recorded low-dim extent,
+a subset beyond train/val) so the main tests cover them instead of dedicated ones.
 """
 
 import hashlib
@@ -29,31 +28,24 @@ pq = pytest.importorskip("pyarrow.parquet")
 iio = pytest.importorskip("imageio.v3")
 pytest.importorskip("imageio_ffmpeg")
 
-from jepa_agent.data.envs.ogbench import (  # noqa: E402
-    OGBenchDataset,
-    load_ogbench_slice_train_val,
-)
+from jepa_agent.data.envs.dmc import check_manifest, load_dmc_slice_train_val  # noqa: E402
+from jepa_agent.data.envs.metaworld import load_metaworld_slice_train_val  # noqa: E402
+from jepa_agent.data.envs.ogbench import load_ogbench_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.ogbench_cube_convert import (  # noqa: E402
     PROPRIO_H5_KEYS,
     split_episodes,
 )
-from jepa_agent.data.envs.ogbench_cube_convert import (  # noqa: E402
-    convert as convert_cube_legacy,
-)
-from jepa_agent.data.envs.point_maze import (  # noqa: E402
-    PointMazeDataset,
-    load_point_maze_slice_train_val,
-)
+from jepa_agent.data.envs.point_maze import load_point_maze_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.pusht import PushTDataset, load_pusht_slice_train_val  # noqa: E402
-from jepa_agent.data.envs.tworoom import TwoRoomDataset, load_tworoom_slice_train_val  # noqa: E402
+from jepa_agent.data.envs.tworoom import load_tworoom_slice_train_val  # noqa: E402
 from jepa_agent.data.lerobot import (  # noqa: E402
     LeRobotV3Reader,
     convert_frames,
     convert_mp4,
     convert_ogbench_cube,
 )
-from jepa_agent.data.traj_dataset import TrajSubset, split_traj_datasets  # noqa: E402
-from jepa_agent.data.video_io import read_frames  # noqa: E402
+from jepa_agent.data.traj_dataset import split_traj_datasets  # noqa: E402
+from jepa_agent.envs.dmc.spec import get_task_spec  # noqa: E402
 
 
 @pytest.fixture
@@ -75,14 +67,31 @@ def cube_data(tmp_path):
         f["action"][7::8] = np.nan
         f["reward"] = np.zeros(64, np.float32)
         f["pixels"] = rng.integers(0, 256, (64, 16, 16, 3), dtype=np.uint8)
-    legacy, out = tmp_path / "legacy", tmp_path / "v3"
-    convert_cube_legacy(src, legacy, val_fraction=0.5)
+    out = tmp_path / "v3"
     # the tiny cap packs two of the ~11 KB episodes per video/data file, so the
     # dataset spans several files and each later file restarts at timestamp 0
     convert_ogbench_cube(
         src, out, val_fraction=0.5, workers=2, preset="ultrafast", chunk_cap_bytes=27_000
     )
-    return src, legacy, out
+    return src, out
+
+
+def _cube_episode(src, e):
+    """Source episode ``e`` of the cube file: states, outgoing actions, proprio, frames."""
+    import h5py
+
+    with h5py.File(src, "r") as f:
+        lo, n = int(f["ep_offset"][e]), int(f["ep_len"][e])
+        rows = slice(lo, lo + n)
+        action = torch.from_numpy(f["action"][rows]).nan_to_num(0.0)
+        return {
+            "state": torch.from_numpy(np.concatenate([f["qpos"][rows], f["qvel"][rows]], 1)),
+            "action": action,
+            "proprio": torch.from_numpy(
+                np.concatenate([f[k][rows].reshape(n, -1) for k in PROPRIO_H5_KEYS], 1)
+            ),
+            "visual": torch.from_numpy(f["pixels"][rows]),
+        }
 
 
 # -- fixtures: PushT-family sources (mp4 kind) ----------------------------------------
@@ -216,6 +225,80 @@ def wall_v3(wall_src, tmp_path_factory):
     return out
 
 
+# -- fixtures: DMC and Meta-World sources (frames kind, collector manifests) ------------
+
+N_DMC, T_DMC, H_DMC = 6, 8, 8
+N_MW, T_MW, S_MW, H_MW = 4, 6, 44, 8  # S: obs 39 + success 1 + qpos 2 + qvel 2
+MW_SEQ = [6, 5, 6, 4]
+
+
+def _dmc_manifest(**conventions):
+    spec = get_task_spec("dmc_reacher_hard")
+    return {
+        "format": "jepa_agent.dmc.v1",
+        "env_name": spec.env_name,
+        "suite": {"domain": spec.domain, "task": spec.task},
+        "state_layout": spec.state_layout,
+        "states": {"shape": [spec.state_dim], "dtype": "float64"},
+        "goal": spec.goal_contract,
+        "conventions": {
+            "control_steps_per_frame": 2,
+            "proprio": {"source": "state", "slice": [0, spec.state_dim]},
+            "native_target_visible": spec.native_target_visible,
+            **conventions,
+        },
+    }
+
+
+@pytest.fixture(scope="module")
+def dmc_src(tmp_path_factory):
+    """The DMC collector's raw layout: a float64 replay master and its manifest."""
+    root = tmp_path_factory.mktemp("dmc_src")
+    (root / "obses").mkdir()
+    g = torch.Generator().manual_seed(5)
+    torch.save(torch.randn(N_DMC, T_DMC, 4, dtype=torch.float64, generator=g), root / "states.pth")
+    torch.save(torch.rand(N_DMC, T_DMC, 2, generator=g) * 2 - 1, root / "actions.pth")
+    torch.save(torch.full((N_DMC,), T_DMC), root / "seq_lengths.pth")
+    for e in range(N_DMC):
+        frames = torch.randint(0, 256, (T_DMC, H_DMC, H_DMC, 3), dtype=torch.uint8, generator=g)
+        torch.save(frames, root / "obses" / f"episode_{e:06d}.pth")
+    (root / "manifest.json").write_text(json.dumps(_dmc_manifest()))
+    return root
+
+
+@pytest.fixture(scope="module")
+def dmc_v3(dmc_src, tmp_path_factory):
+    out = tmp_path_factory.mktemp("dmc_v3") / "v3"
+    convert_frames(dmc_src, out, fps=25, split_ratio=0.5, preset="ultrafast")
+    return out
+
+
+@pytest.fixture(scope="module")
+def mw_src(tmp_path_factory):
+    """The Meta-World collector's raw layout: separate proprios, variable lengths."""
+    root = tmp_path_factory.mktemp("mw_src")
+    (root / "obses").mkdir()
+    g = torch.Generator().manual_seed(6)
+    states = torch.zeros(N_MW, T_MW, S_MW)
+    for e, n in enumerate(MW_SEQ):
+        states[e, :n] = torch.randn(n, S_MW, generator=g)
+        frames = torch.randint(0, 256, (n, H_MW, H_MW, 3), dtype=torch.uint8, generator=g)
+        torch.save(frames, root / "obses" / f"episode_{e:03d}.pth")
+    torch.save(states, root / "states.pth")
+    torch.save(torch.randn(N_MW, T_MW, 4, generator=g), root / "actions.pth")
+    torch.save(torch.randn(N_MW, T_MW, 4, generator=g), root / "proprios.pth")
+    torch.save(torch.tensor(MW_SEQ), root / "seq_lengths.pth")
+    (root / "manifest.json").write_text(json.dumps({"env_name": "metaworld_reach"}))
+    return root
+
+
+@pytest.fixture(scope="module")
+def mw_v3(mw_src, tmp_path_factory):
+    out = tmp_path_factory.mktemp("mw_v3") / "v3"
+    convert_frames(mw_src, out, fps=80, split_ratio=0.5, preset="ultrafast")
+    return out
+
+
 # -- shared helpers ----------------------------------------------------------------------
 
 
@@ -233,76 +316,16 @@ def _split_of(root, episode):
     raise AssertionError(f"source episode {episode} is in no split of {root}")
 
 
-def _windows(length, num_frames, frameskip):
-    span = num_frames * frameskip
-    return [range(s, s + span, frameskip) for s in range(length - span + 1)]
+def _decode(path, indices):
+    """Frames of a video file by position, uint8 ``(T, H, W, C)``."""
+    decoder = VideoDecoder(str(path), dimension_order="NHWC", seek_mode="exact")
+    return decoder.get_frames_at(indices=list(indices)).data
 
 
-def _assert_item_equal(a, b):
-    (obs_a, act_a, state_a, info_a), (obs_b, act_b, state_b, info_b) = a, b
-    assert set(obs_a) == set(obs_b)
-    for key in obs_a:
-        assert torch.equal(obs_a[key], obs_b[key]), key
-    assert torch.equal(act_a, act_b)
-    assert torch.equal(state_a, state_b)
-    assert info_a == info_b
-
-
-def _compare_dataset(legacy, v3, num_frames, frameskip, legacy_eps=None):
-    """v3 episode i against legacy episode ``legacy_eps[i]`` (default i), bitwise."""
-    eps = list(range(len(legacy))) if legacy_eps is None else list(legacy_eps)
-    assert len(v3) == len(eps)
-    for i, e in enumerate(eps):
-        length = int(legacy.get_seq_length(e))
-        assert v3.get_seq_length(i) == length
-        for window in _windows(length, num_frames, frameskip):
-            _assert_item_equal(legacy.get_frames(e, window), v3.get_frames(i, window))
-
-
-def _slice_keys(datasets, traj, source_episode):
-    """Per split, the ``(source episode, window start)`` pairs, no decoding.
-
-    Order-sensitive: a split folder lists episodes in the legacy split's
-    order, so the slicer's item order must match it too.
-    """
-    keys = {}
-    for split in ("train", "valid"):
-        dset = traj[split]
-        keys[split] = [
-            (source_episode(split, dset, i), start) for i, start, _end in datasets[split].slices
-        ]
-    return keys
-
-
-def _slice_items(datasets, traj, source_episode):
-    """Per split, ``[(source episode, window start), item]`` pairs in slicer order."""
-    items = {}
-    for split in ("train", "valid"):
-        slicer, dset = datasets[split], traj[split]
-        items[split] = [
-            ((source_episode(split, dset, i), start), slicer[j])
-            for j, (i, start, _end) in enumerate(slicer.slices)
-        ]
-    return items
-
-
-def _assert_slice_items_equal(legacy, legacy_traj, v3, v3_traj, v3_root):
-    def legacy_key(split, dset, i):
-        d = legacy_traj[split]
-        return d.indices[i] if isinstance(d, TrajSubset) else i
-
-    def v3_key(split, dset, i):
-        return _source_episodes(v3_root, "train" if split == "train" else "val")[i]
-
-    legacy_items = _slice_items(legacy, legacy_traj, legacy_key)
-    v3_items = _slice_items(v3, v3_traj, v3_key)
-    assert set(legacy_items) == set(v3_items) == {"train", "valid"}
-    for split in ("train", "valid"):  # membership and order per split, not pooled
-        assert [key for key, _ in legacy_items[split]] == [key for key, _ in v3_items[split]], split
-        for (key, a), (_key, b) in zip(legacy_items[split], v3_items[split], strict=True):
-            assert torch.equal(a[0]["visual"], b[0]["visual"]), (split, key)
-            assert torch.equal(a[0]["proprio"], b[0]["proprio"]), (split, key)
-            assert torch.equal(a[1], b[1]) and torch.equal(a[2], b[2]), (split, key)
+def _split_membership(n, ratio, seed):
+    """``split_traj_datasets``' train/val episode indices for an n-episode dataset."""
+    train, val = split_traj_datasets(range(n), train_fraction=ratio, random_seed=seed)  # type: ignore[arg-type]
+    return list(train.indices), list(val.indices)
 
 
 def _write_pusht_lowdim(subset_dir, n, t, seed):
@@ -374,7 +397,7 @@ def test_mp4_conversion(pusht_src, pusht_v3):
         for i in range(N_TRAJ):
             # frames decode to exactly what the source episode mp4 decodes to
             source = root / subset / "obses" / f"episode_{i:03d}.mp4"
-            want = read_frames(source, list(range(T)))
+            want = _decode(source, range(T))
             got = reader.frames(i, list(range(T)))
             assert got.dtype == torch.uint8 and got.shape == (T, H, H, 3), (subset, i)
             assert torch.equal(got, want), (subset, i)
@@ -435,13 +458,12 @@ def test_frames_conversion(kind, request, tmp_path):
     decodes bitwise. The cube case checks its fixed split and its multi-file
     packing: an episode in a later file decodes bitwise, with a
     ``from_timestamp`` on that file's frame grid."""
-    legacy: Any
     if kind == "cube":
-        src, legacy_root, out = request.getfixturevalue("cube_data")
+        src, out = request.getfixturevalue("cube_data")
         train, val = split_episodes(8, 0.5, 42)
         assert _source_episodes(out, "train") == train
         assert _source_episodes(out, "val") == val
-        for split, offset in (("train", 0), ("val", len(train))):
+        for split in ("train", "val"):
             # two episodes per file (the fixture's tiny cap): later files carry
             # file_index > 0, their own data rows and a fresh from_timestamp
             assert len(list((out / split / "videos").rglob("*.mp4"))) == 2
@@ -456,10 +478,7 @@ def test_frames_conversion(kind, request, tmp_path):
             assert later
             for i in later:
                 assert abs(from_ts[i] * reader.fps - round(from_ts[i] * reader.fps)) < 1e-9
-                # the legacy collection numbers episodes train-then-val
-                want = torch.load(
-                    legacy_root / "obses" / f"episode_{offset + i:03d}.pth", weights_only=True
-                )
+                want = _cube_episode(src, _source_episodes(out, split)[i])["visual"]
                 assert torch.equal(
                     reader.frames(i, list(range(reader.episode_lengths[i]))), want
                 ), i
@@ -471,7 +490,7 @@ def test_frames_conversion(kind, request, tmp_path):
         ratio, seed = 0.7, 7  # not the defaults: proves the args reach the split
         out = tmp_path / "out"
         convert_frames(src, out, fps=10, split_ratio=ratio, split_seed=seed)
-        legacy = PointMazeDataset(data_path=str(src))
+        valid = PM_SEQ
         columns = {
             "observation.state": torch.load(src / "states.pth", weights_only=True),
             "action": torch.load(src / "actions.pth", weights_only=True),
@@ -481,7 +500,7 @@ def test_frames_conversion(kind, request, tmp_path):
         src = request.getfixturevalue("wall_src")
         out = request.getfixturevalue("wall_v3")  # converted at 0.5 / default seed 42
         ratio, seed = 0.5, 42
-        legacy = TwoRoomDataset(data_path=str(src))
+        valid = [T_WALL] * N_WALL  # the frame past the states is padding
         columns = {
             "observation.state": torch.load(src / "states.pth", weights_only=True),
             "action": torch.load(src / "actions.pth", weights_only=True),
@@ -490,14 +509,14 @@ def test_frames_conversion(kind, request, tmp_path):
         }
         stored = [T_WALL_FRAMES] * N_WALL
 
-    want_train, want_val = split_traj_datasets(legacy, train_fraction=ratio, random_seed=seed)
+    n = len(valid)
+    want_train, want_val = _split_membership(n, ratio, seed)
     train, val = _source_episodes(out, "train"), _source_episodes(out, "val")
-    assert train == want_train.indices  # the legacy split's order, not ascending
-    assert val == want_val.indices
+    assert train == want_train  # split_traj_datasets' order, not ascending
+    assert val == want_val
     assert not set(train) & set(val)  # no source episode in both splits
-    assert set(train) | set(val) == set(range(len(legacy)))
+    assert set(train) | set(val) == set(range(n))
 
-    valid = [int(legacy.get_seq_length(e)) for e in range(len(legacy))]
     for split, episodes in (("train", train), ("val", val)):
         info = json.loads((out / split / "meta" / "info.json").read_text())
         assert info["splits"] == {split: f"0:{len(episodes)}"}  # true for that dataset
@@ -505,7 +524,7 @@ def test_frames_conversion(kind, request, tmp_path):
         assert sidecar["split_rule"] == {
             "ratio": ratio,
             "seed": seed,
-            "source_episodes": len(legacy),
+            "source_episodes": n,
         }
         reader = LeRobotV3Reader(out / split)
         assert reader.num_episodes == len(episodes)
@@ -527,167 +546,117 @@ def test_frames_conversion(kind, request, tmp_path):
             assert torch.equal(reader.frames(i, list(range(stored[e]))), want), e
 
 
-# -- parity: legacy vs v3 dataset classes --------------------------------------------------
+# -- the env loaders over converted collections ------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["pusht", "point_maze", "wall", "cube"])
-def test_loader_parity(kind, request):
-    """The dataset classes over a v3 root match the legacy path bitwise, per
-    split (pusht over every relative/with_velocity combination), under
-    ``n_rollout``, and in their ``get_all_actions``; the factories normalize
-    with one set of statistics over both splits, matching the legacy
-    loaders' bitwise."""
-    legacy: Any
+def _reference(kind, request):
+    """(collection root, factory kwargs, source episode e -> its rows and frames)."""
+    if kind == "pusht":
+        root, reference = request.getfixturevalue("pusht_src")
+
+        def pusht(split, e):
+            r = reference[split]
+            return {
+                "length": T,
+                "state": torch.cat([r["states"][e], r["velocities"][e]], -1),
+                "proprio": torch.cat([r["states"][e, :, :2], r["velocities"][e]], -1),
+                "action": r["rel_actions"][e] / 100.0,  # the loader's action_scale
+                "visual": _decode(root / split / "obses" / f"episode_{e:03d}.mp4", range(T)),
+            }
+
+        return request.getfixturevalue("pusht_v3"), load_pusht_slice_train_val, {}, pusht
     if kind == "cube":
-        _, legacy_root, out = request.getfixturevalue("cube_data")
-        kwargs: dict[str, Any] = dict(
-            transform=None,
-            env_name="ogbench_cube_single",
-            num_hist=2,
-            num_pred=1,
-            train_splits=["expert"],
-            val_splits=["val-expert"],
-        )
-        old: Any
-        new: Any
-        old_slices, old = load_ogbench_slice_train_val(data_path=str(legacy_root), **kwargs)
-        new_slices, new = load_ogbench_slice_train_val(
-            data_path=str(out), split_ratio=0.1, **kwargs
-        )
-        for split in ("train", "valid"):
-            for i in range(len(old[split])):
-                _assert_item_equal(old[split][i], new[split][i])
-            assert torch.equal(
-                torch.cat([old[split][i][1] for i in range(len(old[split]))]),
-                new[split].get_all_actions(),
-            )
-            for name in ("action", "state", "proprio"):
-                for stat in ("mean", "std"):
-                    assert torch.equal(
-                        getattr(old[split], f"{name}_{stat}"), getattr(new[split], f"{name}_{stat}")
-                    )
-            assert len(old_slices[split]) == len(new_slices[split])
-            # Slicer order is randomized; compare each window through its episode.
-            for i, start, end in new_slices[split].slices:
-                _assert_item_equal(
-                    new[split].get_frames(i, range(start, end)),
-                    old[split].dataset.get_frames(old[split].indices[i], range(start, end)),
-                )
-        with pytest.raises(ValueError, match="pass its parent"):
-            load_ogbench_slice_train_val(data_path=str(out / "train"), **kwargs)
-        head = OGBenchDataset("ogbench_cube_single", str(out / "train"), n_rollout=1)
-        assert len(head) == 1
+        src, out = request.getfixturevalue("cube_data")
+
+        def cube(split, e):
+            return {"length": 8, **_cube_episode(src, e)}
+
+        return out, load_ogbench_slice_train_val, {"env_name": "ogbench_cube_single"}, cube
+    src, out, factory, extra, frame_name, lengths = {
+        "point_maze": ("pm_src", "pm_v3", load_point_maze_slice_train_val, {}, "{:03d}", PM_SEQ),
+        "wall": ("wall_src", "wall_v3", load_tworoom_slice_train_val, {}, "{:03d}", None),
+        "dmc": (
+            "dmc_src",
+            "dmc_v3",
+            load_dmc_slice_train_val,
+            {"env_name": "dmc_reacher_hard"},
+            "{:06d}",
+            None,
+        ),
+        "metaworld": (
+            "mw_src",
+            "mw_v3",
+            load_metaworld_slice_train_val,
+            {"env_name": "metaworld_reach"},
+            "{:03d}",
+            MW_SEQ,
+        ),
+    }[kind]
+    src, out = request.getfixturevalue(src), request.getfixturevalue(out)
+    states = torch.load(src / "states.pth", weights_only=True)
+    actions = torch.load(src / "actions.pth", weights_only=True)
+    proprio_file = src / "proprios.pth"
+    proprios = torch.load(proprio_file, weights_only=True) if proprio_file.exists() else states
+
+    def frames_kind(split, e):
+        visual = torch.load(src / "obses" / f"episode_{frame_name.format(e)}.pth")
+        if kind == "wall":  # stored CHW, like the released wall data
+            visual = visual.permute(0, 2, 3, 1)
+        return {
+            "length": lengths[e] if lengths else len(actions[e]),
+            "state": states[e],
+            "proprio": proprios[e].float(),
+            "action": actions[e],
+            "visual": visual,
+            "door_location": torch.load(src / "door_locations.pth")[e, 0]
+            if kind == "wall"
+            else None,
+        }
+
+    return out, factory, extra, frames_kind
+
+
+@pytest.mark.parametrize("kind", ["pusht", "point_maze", "wall", "dmc", "cube", "metaworld"])
+def test_loaders(kind, request):
+    """Each env's factory over a converted collection serves its source: the split
+    folders as written (never re-split), every episode's valid length, and the
+    frames, states, actions and proprio of strided windows bitwise (normalization
+    off). With normalization on, both splits share one set of statistics, the
+    source's over its valid rows (pusht: the module constants)."""
+    root, factory, extra, source = _reference(kind, request)
+    common = {"transform": None, "n_rollout": None, "num_hist": 2, "num_pred": 1, **extra}
+    _slices, trajs = factory(data_path=str(root), normalize_action=False, **common)
+    rows: dict[str, list[Any]] = {"action": [], "proprio": []}
+    for key, folder in (("train", "train"), ("valid", "val")):
+        dset, episodes = trajs[key], _source_episodes(root, folder)
+        assert len(dset) == len(episodes)
+        for i, e in enumerate(episodes):
+            ref = source(folder, e)
+            length = ref["length"]
+            assert dset.get_seq_length(i) == length, (key, e)
+            idx = list(range(0, length, 2))
+            obs, act, state, info = dset.get_frames(i, idx)
+            want_visual = ref["visual"][idx].permute(0, 3, 1, 2) / 255.0
+            assert torch.equal(obs["visual"], want_visual), (key, e)
+            assert torch.equal(obs["proprio"], ref["proprio"][idx]), (key, e)
+            assert torch.equal(act, ref["action"][idx]), (key, e)
+            assert state.dtype == ref["state"].dtype  # DMC's replay master stays float64
+            assert torch.equal(state, ref["state"][idx]), (key, e)
+            if ref.get("door_location") is not None:
+                assert torch.equal(info["door_location"], ref["door_location"].reshape(()))
+            rows["action"].append(ref["action"][:length])
+            rows["proprio"].append(ref["proprio"][:length])
+    if kind == "pusht":
         return
-    if kind == "pusht":
-        root, _ = request.getfixturevalue("pusht_src")
-        out = request.getfixturevalue("pusht_v3")
-        for subset in SUBSETS:
-            for relative in (True, False):
-                for with_velocity in (True, False):
-                    legacy = PushTDataset(
-                        data_path=root / subset, relative=relative, with_velocity=with_velocity
-                    )
-                    v3 = PushTDataset(
-                        data_path=out / subset, relative=relative, with_velocity=with_velocity
-                    )
-                    _compare_dataset(legacy, v3, num_frames=3, frameskip=1)
-                    _compare_dataset(legacy, v3, num_frames=2, frameskip=2)
-                    assert torch.equal(v3.get_all_actions(), legacy.get_all_actions())
-            legacy = PushTDataset(data_path=root / subset, n_rollout=1)
-            v3 = PushTDataset(data_path=out / subset, n_rollout=1)
-            assert len(legacy) == len(v3) == 1  # keeps the first episode of the split
-            _compare_dataset(legacy, v3, num_frames=3, frameskip=1)
-    else:
-        if kind == "point_maze":
-            src = request.getfixturevalue("pm_src")
-            out = request.getfixturevalue("pm_v3")
-            legacy = PointMazeDataset(data_path=str(src))
-            lengths_of = PM_SEQ  # valid rows are the seq_length rows
-        else:
-            src = request.getfixturevalue("wall_src")
-            out = request.getfixturevalue("wall_v3")
-            legacy = TwoRoomDataset(data_path=str(src))
-            lengths_of = [T_WALL] * N_WALL  # the padded 7th row is excluded
-        for split in ("train", "val"):
-            episodes = _source_episodes(out, split)
-            v3_cls: Any = PointMazeDataset if kind == "point_maze" else TwoRoomDataset
-            v3 = v3_cls(data_path=str(out / split))
-            _compare_dataset(legacy, v3, num_frames=3, frameskip=1, legacy_eps=episodes)
-            _compare_dataset(legacy, v3, num_frames=2, frameskip=2, legacy_eps=episodes)
-            assert torch.equal(
-                v3.get_all_actions(),
-                torch.cat([legacy.actions[e, : lengths_of[e]] for e in episodes]),
-            )
-            head = v3_cls(data_path=str(out / split), n_rollout=1)
-            assert len(head) == 1  # keeps the first episode of the split
-            _compare_dataset(legacy, head, num_frames=3, frameskip=1, legacy_eps=episodes[:1])
-            if kind == "wall":  # a split smaller than n_rollout: len is the count loaded
-                big = v3_cls(data_path=str(out / split), n_rollout=len(episodes) + 5)
-                assert len(big) == len(episodes)
-                _compare_dataset(legacy, big, num_frames=3, frameskip=1, legacy_eps=episodes)
-
-
-# -- parity: legacy vs v3 slice factories ---------------------------------------------------
-
-
-@pytest.mark.parametrize("kind", ["pusht", "point_maze", "wall"])
-def test_slice_train_val_parity(kind, request):
-    """The factories give the same (source episode, frame) -> item sets as the
-    legacy loaders; a v3 root is never re-split, whatever ``split_ratio`` says,
-    and both splits share the legacy loaders' normalization statistics."""
-    common = {
-        "transform": None,
-        "n_rollout": None,
-        "normalize_action": True,
-        "num_hist": 2,
-        "num_pred": 1,
-        "frameskip": 2,
-    }
-    factory: Any
-    if kind == "pusht":
-        factory, extra = load_pusht_slice_train_val, {}
-        legacy_root = request.getfixturevalue("pusht_src")[0]
-    elif kind == "point_maze":
-        factory, extra = load_point_maze_slice_train_val, {"split_ratio": 0.5}
-        legacy_root = request.getfixturevalue("pm_src")
-    else:
-        factory, extra = load_tworoom_slice_train_val, {"split_ratio": 0.5}
-        legacy_root = request.getfixturevalue("wall_src")
-    v3_root = request.getfixturevalue(
-        {"pusht": "pusht_v3", "point_maze": "pm_v3", "wall": "wall_v3"}[kind]
-    )
-
-    np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
-    legacy, legacy_traj = factory(data_path=str(legacy_root), **common, **extra)
-    np.random.seed(0)  # noqa: NPY002
-    v3, v3_traj = factory(data_path=str(v3_root), **common, **extra)
-    assert set(v3) == {"train", "valid"}
-    _assert_slice_items_equal(legacy, legacy_traj, v3, v3_traj, v3_root)
-    for split in ("train", "valid"):  # one set of statistics, shared by both splits
-        for name in ("action", "state", "proprio"):
-            assert torch.equal(
-                getattr(v3_traj[split], f"{name}_mean"),
-                getattr(legacy_traj[split], f"{name}_mean"),
-            ), (kind, split, name)
-            assert torch.equal(
-                getattr(v3_traj[split], f"{name}_std"),
-                getattr(legacy_traj[split], f"{name}_std"),
-            ), (kind, split, name)
-
-    if kind != "pusht":  # the written folders win over split_ratio
-
-        def v3_key(split, dset, i):
-            return _source_episodes(v3_root, "train" if split == "train" else "val")[i]
-
-        def keys_at(ratio):
-            np.random.seed(0)  # noqa: NPY002 -- the slicer's permutation reads the global RNG
-            datasets, traj = factory(data_path=str(v3_root), **common, split_ratio=ratio)
-            return _slice_keys(datasets, traj, v3_key)
-
-        keys_025, keys_075 = keys_at(0.25), keys_at(0.75)  # each split separately
-        assert set(keys_025) == set(keys_075) == {"train", "valid"}
-        assert keys_025["train"] == keys_075["train"]
-        assert keys_025["valid"] == keys_075["valid"]
+    _slices, trajs = factory(data_path=str(root), normalize_action=True, **common)
+    for name in ("action", "proprio"):
+        want = torch.cat(rows[name]).double()
+        for key in ("train", "valid"):
+            assert torch.allclose(getattr(trajs[key], f"{name}_mean").double(), want.mean(0))
+            assert torch.allclose(getattr(trajs[key], f"{name}_std").double(), want.std(0))
+    if kind == "point_maze":  # n_rollout keeps the first episodes of each split
+        _slices, head = factory(data_path=str(root), **{**common, "n_rollout": 1})
+        assert len(head["train"]) == len(head["valid"]) == 1
 
 
 # -- converter guards ---------------------------------------------------------------------
@@ -704,6 +673,8 @@ def test_slice_train_val_parity(kind, request):
         "float_frames",
         "gapped_frames",
         "v3_split_folder",
+        "not_v3",
+        "dmc_manifest",
         "no_ffmpeg",
     ],
 )
@@ -770,21 +741,32 @@ def test_refusals(case, request, tmp_path, monkeypatch):
         monkeypatch.setitem(sys.modules, "torchcodec.decoders", None)  # import fails
         with pytest.raises(RuntimeError, match="FFmpeg shared libraries"):
             convert_mp4(tmp_path, tmp_path / "out")
-    else:  # a single v3 split folder is not a v3 root; each factory refuses it
-        with pytest.raises(ValueError, match="pass its parent"):
-            load_pusht_slice_train_val(
-                transform=None, data_path=str(request.getfixturevalue("pusht_v3") / "train")
-            )
-        with pytest.raises(ValueError, match="pass its parent"):
+    elif case == "not_v3":  # a legacy layout names the converter
+        with pytest.raises(FileNotFoundError, match="convert a legacy dataset"):
             load_point_maze_slice_train_val(
-                transform=None, data_path=str(request.getfixturevalue("pm_v3") / "train")
+                transform=None, data_path=str(request.getfixturevalue("pm_src"))
             )
-        wall_train = request.getfixturevalue("wall_v3") / "train"
-        for split_mode in ("random", "folder"):  # the check precedes both modes
+    elif case == "dmc_manifest":  # the collector's manifest must match the task and env
+        for manifest, action_repeat, env_name in (
+            (_dmc_manifest(), 4, "dmc_reacher_hard"),  # action_repeat drift
+            (_dmc_manifest(), 2, "dmc_cartpole_swingup"),  # another task's collection
+            ({**_dmc_manifest(), "state_layout": {"qpos": [0, 4]}}, 2, None),
+        ):
+            with pytest.raises(ValueError):
+                check_manifest(manifest, env_name, action_repeat)
+    else:  # a single v3 split folder is not a v3 root; each factory refuses it
+        cases: list[tuple[str, Any, dict[str, Any]]] = [
+            ("pusht_v3", load_pusht_slice_train_val, {}),
+            ("pm_v3", load_point_maze_slice_train_val, {}),
+            ("wall_v3", load_tworoom_slice_train_val, {}),
+            ("dmc_v3", load_dmc_slice_train_val, {}),
+            ("mw_v3", load_metaworld_slice_train_val, {"env_name": "metaworld_reach"}),
+        ]
+        for fixture, factory, extra in cases:
+            train = request.getfixturevalue(fixture) / "train"
             with pytest.raises(ValueError, match="pass its parent"):
-                load_tworoom_slice_train_val(
-                    transform=None, data_path=str(wall_train), split_mode=split_mode
-                )
+                factory(transform=None, data_path=str(train), **extra)
+        assert len(PushTDataset(data_path=request.getfixturevalue("pusht_v3") / "train")) == N_TRAJ
 
 
 # -- float-frame policy --------------------------------------------------------------------

@@ -181,7 +181,7 @@ def test_env_group_dmc_reacher_hard():
     assert cfg.dataset._target_ == "jepa_agent.data.envs.dmc.load_dmc_slice_train_val"
     assert cfg.dataset.env_name == cfg.env.name
     assert cfg.dataset.action_repeat == cfg.env.kwargs.action_repeat == 2
-    assert cfg.dataset.data_path.endswith("dmc/reacher_hard")
+    assert cfg.dataset.data_path.endswith("dmc_reacher_hard")
 
     train_cfg = make_cfg("train", ["env=dmc_reacher_hard", "dataset=dmc_reacher_hard"])
     assert train_cfg.env.name == "dmc_reacher_hard"
@@ -191,8 +191,8 @@ def test_env_group_dmc_reacher_hard():
 @pytest.mark.parametrize(
     ("option", "data_suffix"),
     [
-        ("dmc_cartpole_swingup", "dmc/cartpole_swingup"),
-        ("dmc_ball_in_cup_catch", "dmc/ball_in_cup_catch"),
+        ("dmc_cartpole_swingup", "dmc_cartpole_swingup"),
+        ("dmc_ball_in_cup_catch", "dmc_ball_in_cup_catch"),
     ],
 )
 def test_new_dmc_env_groups(option, data_suffix):

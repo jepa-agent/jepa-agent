@@ -2,9 +2,9 @@
 
 Set ``OGBENCH_COLLECTIONS`` to a directory of converted collections (one
 subdirectory per collection: ``ogbench_convert`` for the mmbench2 point mazes,
-``ogbench_cube_convert`` for LeWM's cube) to enable these; each collection is
-matched to its env by the ``env_name`` in its manifest, and the tests skip
-otherwise. ``OGBENCH_CUBE_H5`` (the LeWM file itself) enables the cube criterion's
+the ``ogbench-cube`` converter kind for LeWM's cube) to enable these; each
+collection is matched to its env by its split datasets' ``robot_type``, and the
+tests skip otherwise. ``OGBENCH_CUBE_H5`` (the LeWM file itself) enables the cube criterion's
 ground-truth check. Two tiers:
 
 - state-only (no sim): the transcribed success criteria against recorded states —
@@ -25,6 +25,7 @@ from ogbench_helpers import needs_gl
 
 torch = pytest.importorskip("torch")
 
+from jepa_agent.data.lerobot import LeRobotV3Reader  # noqa: E402
 from jepa_agent.envs.ogbench.state import (  # noqa: E402
     CUBE_BLOCK_SLICE,
     CUBE_SUCCESS_DIST,
@@ -41,14 +42,14 @@ CUBE_TASKS = sorted(name for name, spec in TASKS.items() if isinstance(spec, Cub
 
 
 def _discover() -> dict[str, Path]:
-    """env_name -> collection directory, from the manifests under ``ROOT``."""
+    """env_name -> collection directory, from its split datasets' ``robot_type``."""
     if ROOT is None:
         return {}
-    found = {}
-    for manifest_path in sorted(Path(ROOT).glob("*/manifest.json")):
-        env_name = json.loads(manifest_path.read_text()).get("env_name")
+    found: dict[str, Path] = {}
+    for info in sorted(Path(ROOT).glob("*/*/meta/info.json")):
+        env_name = json.loads(info.read_text()).get("robot_type")
         if env_name in TASKS:
-            found[env_name] = manifest_path.parent
+            found.setdefault(env_name, info.parents[2])
     return found
 
 
@@ -57,35 +58,41 @@ COLLECTIONS = _discover()
 pytestmark = pytest.mark.skipif(ROOT is None, reason="OGBENCH_COLLECTIONS not set")
 
 
-def _collection(task):
+def _split(task, split):
+    """(states, actions, lengths, reader) of one split dataset of the task's collection."""
     if task not in COLLECTIONS:
         pytest.skip(f"no collection for {task} under {ROOT}")
-    path = COLLECTIONS[task]
-    manifest = json.loads((path / "manifest.json").read_text())
-    states = torch.load(path / "states.pth", weights_only=True)
-    actions = torch.load(path / "actions.pth", weights_only=True)
-    lengths = torch.load(path / "seq_lengths.pth", weights_only=True)
-    return path, manifest, states, actions, lengths
+    path = COLLECTIONS[task] / split
+    if not (path / "meta" / "info.json").is_file():
+        pytest.skip(f"split {split!r} not in collection")
+    reader = LeRobotV3Reader(path)
+    states, actions = reader.column("observation.state"), reader.column("action")
+    return states, actions, torch.tensor(reader.valid_counts), reader
 
 
-def _range(manifest, split):
-    for entry in manifest["episode_index_map"]:
-        if entry["split"] == split:
-            lo, hi = entry["global_range"]
-            return range(lo, hi + 1)
-    pytest.skip(f"split {split!r} not in collection")
+def _live_widths(task):
+    """The last live state and action column over every split of the collection."""
+    if task not in COLLECTIONS:
+        pytest.skip(f"no collection for {task} under {ROOT}")
+    live_state = live_action = 0
+    for info in sorted(COLLECTIONS[task].glob("*/meta/info.json")):
+        states, actions, _, _ = _split(task, info.parents[1].name)
+        live_state = max(live_state, int((states.abs().amax(dim=(0, 1)) > 0).nonzero().max()) + 1)
+        live_action = max(
+            live_action, int((actions.abs().amax(dim=(0, 1)) > 0).nonzero().max()) + 1
+        )
+    return live_state, live_action
 
 
-def _episode(task, e):
-    """(states, outgoing actions, frames) of episode ``e`` at the task's real widths."""
-    path, _, states, actions, lengths = _collection(task)
+def _episode(task, split, e):
+    """(states, outgoing actions, frames) of one episode at the task's real widths."""
+    states, actions, lengths, reader = _split(task, split)
     spec = TASKS[task]
     ttl = int(lengths[e])
-    frames = torch.load(path / "obses" / f"episode_{e:03d}.pth", weights_only=True).numpy()
     return (
         states[e, :ttl, : spec.state_dim].double().numpy(),
         actions[e, : ttl - 1, : spec.action_dim].numpy(),
-        frames,
+        reader.frames(e, list(range(ttl))).numpy(),
     )
 
 
@@ -94,12 +101,12 @@ def _episode(task, e):
 
 @pytest.mark.parametrize("task", POINT_MAZE_TASKS)
 def test_expert_final_states_succeed(task):
-    _, manifest, states, _, lengths = _collection(task)
     spec = TASKS[task]
 
     def rate(split, pos):
+        states, _, lengths, _ = _split(task, split)
         hits = []
-        for e in _range(manifest, split):
+        for e in range(len(states)):
             idx = 0 if pos == "init" else int(lengths[e]) - 1
             s = states[e, idx, : spec.state_dim].double().numpy()
             # the episode's marker as the goal: the state graded against itself
@@ -115,11 +122,9 @@ def test_expert_final_states_succeed(task):
 
 @pytest.mark.parametrize("task", sorted(TASKS))
 def test_state_layout_matches_collection(task):
-    _, _, states, actions, _ = _collection(task)
     spec = TASKS[task]
-    live_state = int((states.abs().amax(dim=(0, 1)) > 0).nonzero().max()) + 1
+    live_state, live_action = _live_widths(task)
     assert live_state == spec.state_dim
-    live_action = int((actions.abs().amax(dim=(0, 1)) > 0).nonzero().max()) + 1
     assert live_action >= spec.action_dim
 
 
@@ -129,9 +134,8 @@ def test_state_layout_matches_collection(task):
 def test_expert_replay_tracks_collection(task):
     from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
 
-    _, manifest, _, _, _ = _collection(task)
     spec = TASKS[task]
-    rec_states, rec_actions, _ = _episode(task, _range(manifest, "expert")[0])
+    rec_states, rec_actions, _ = _episode(task, "expert", 0)
 
     env = OGBenchAgentEnv(task=task, image_size=64)
     try:
@@ -160,10 +164,10 @@ def test_expert_replay_tracks_collection(task):
 def test_cube_expert_episodes_move_the_block_to_the_goal(task):
     """Judged against its own last frame, an expert episode starts unsolved (the
     block is moved >= the tolerance) and ends solved."""
-    _, manifest, states, _, lengths = _collection(task)
+    states, _, lengths, _ = _split(task, "train")
     spec = TASKS[task]
     unsolved_starts = []
-    for e in _range(manifest, "expert"):
+    for e in range(len(states)):
         first = states[e, 0, : spec.state_dim].double().numpy()
         last = states[e, int(lengths[e]) - 1, : spec.state_dim].double().numpy()
         assert spec.eval(last, last).success
@@ -206,11 +210,10 @@ def test_cube_replay_tracks_collection_and_frames(task):
     purple gripper) — the pixel parity the trained encoders depend on."""
     from jepa_agent.envs.ogbench.wrapper import OGBenchAgentEnv
 
-    _, manifest, _, _, _ = _collection(task)
     spec = TASKS[task]
-    rec_states, rec_actions, rec_frames = _episode(task, _range(manifest, "expert")[0])
+    rec_states, rec_actions, rec_frames = _episode(task, "train", 0)
     n = 12  # osmesa renders the 224² arm scene at ~2 s per step
-    image_size = int(manifest["conventions"]["image"]["size"])
+    image_size = int(rec_frames.shape[1])
 
     env = OGBenchAgentEnv(task=task, image_size=image_size)
     try:

@@ -381,19 +381,22 @@ def test_tworoom_loader_params_save(tmp_path):
     """Regression at the loader boundary: a real TwoRoomDataset through the dset
     source, saved and reloaded (the bot's finding, twice)."""
     from jepa_agent.data.envs.tworoom import TwoRoomDataset
+    from jepa_agent.data.lerobot import convert_frames
 
     n_traj, traj_len = 4, GOAL_H + 2
     g = torch.Generator().manual_seed(0)
+    src = tmp_path / "src"
+    (src / "obses").mkdir(parents=True)
     actions = torch.rand(n_traj, traj_len, 2, generator=g) - 0.5
-    torch.save(torch.cumsum(actions, dim=1) + 30, tmp_path / "states.pth")
-    torch.save(actions, tmp_path / "actions.pth")
-    torch.save(torch.full((n_traj, traj_len), 30), tmp_path / "door_locations.pth")
-    torch.save(torch.full((n_traj, traj_len), 32), tmp_path / "wall_locations.pth")
-    (tmp_path / "obses").mkdir()
+    torch.save(torch.cumsum(actions, dim=1) + 30, src / "states.pth")
+    torch.save(actions, src / "actions.pth")
+    torch.save(torch.full((n_traj, traj_len), 30), src / "door_locations.pth")
+    torch.save(torch.full((n_traj, traj_len), 32), src / "wall_locations.pth")
     for i in range(n_traj):
         frames = torch.randint(0, 256, (traj_len, 3, 8, 8), dtype=torch.uint8, generator=g)
-        torch.save(frames, tmp_path / "obses" / f"episode_{i:03d}.pth")
-    dset = TwoRoomDataset(data_path=str(tmp_path), normalize_action=False)
+        torch.save(frames, src / "obses" / f"episode_{i:03d}.pth")
+    convert_frames(src, tmp_path / "v3", split_ratio=0.5, preset="ultrafast")
+    dset = TwoRoomDataset(data_path=str(tmp_path / "v3" / "train"), normalize_action=False)
     assert isinstance(dset[0][3]["wall_location"], torch.Tensor)  # the loader's currency
 
     env = SyncVectorAgentEnv([ph.DummyAgentEnv for _ in range(N_EVALS)])

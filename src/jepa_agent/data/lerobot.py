@@ -67,7 +67,7 @@ import shutil
 import subprocess
 import tempfile
 from collections import deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -79,14 +79,22 @@ import pyarrow.parquet as pq
 import torch
 
 from jepa_agent.data.video_io import get_video_decoder, video_decoder_cls
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
 #: bumped whenever the converter's output layout changes in a reader-visible way
 CONVERTER_VERSION = "1"
 VIDEO_KEY = "observation.image"
-#: wall's per-frame layout tensors become these data-table columns
-LAYOUT_COLUMNS = {"door_locations.pth": "layout.door", "wall_locations.pth": "layout.wall"}
+#: frames kind: optional per-frame low-dim files and the data-table columns they become
+#: (wall's door and wall layout; the proprio and rewards a collection writer stores)
+EXTRA_COLUMNS = {
+    "door_locations.pth": "layout.door",
+    "wall_locations.pth": "layout.wall",
+    "proprio.pth": "observation.proprio",
+    "proprios.pth": "observation.proprio",
+    "rewards.pth": "reward",
+}
 #: the mp4 (PushT-family) source layout: low-dim files and the columns they map to
 PUSHT_LOWDIM_FILES = ("states.pth", "rel_actions.pth", "abs_actions.pth", "velocities.pth")
 #: optional per-subset files copied unchanged (mp4 kind)
@@ -115,10 +123,16 @@ DEFAULT_SPLIT_RATIO = 0.9
 DEFAULT_SPLIT_SEED = 42
 
 
-def lerobot_v3_root(data_path: str | Path) -> Path | None:
-    """The LeRobot v3.0 dataset root under ``data_path``, or None for legacy layouts."""
-    root = Path(data_path)
-    return root if (root / "meta" / "info.json").is_file() else None
+def split_root(data_path: str | Path) -> Path:
+    """A collection root, resolved (``hf://`` included): the folder holding one
+    LeRobot v3.0 dataset per split. One split folder itself is refused."""
+    root = resolve_data_path(data_path)
+    if (root / "meta" / "info.json").is_file():
+        raise ValueError(
+            f"{root} is itself one LeRobot v3.0 dataset (a single split); pass its parent "
+            f"{root.parent} (the folder holding the split datasets) instead"
+        )
+    return root
 
 
 # -- reader ------------------------------------------------------------------------
@@ -129,7 +143,13 @@ class LeRobotV3Reader:
 
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root)
-        self.info = json.loads((self.root / "meta" / "info.json").read_text())
+        info = self.root / "meta" / "info.json"
+        if not info.is_file():
+            raise FileNotFoundError(
+                f"{self.root} is not a LeRobot v3.0 dataset (no meta/info.json); convert "
+                "a legacy dataset with `python -m jepa_agent.data.lerobot convert`"
+            )
+        self.info = json.loads(info.read_text())
         sidecar = self.root / "meta" / "jepa_agent.json"
         self.sidecar: dict[str, Any] = json.loads(sidecar.read_text()) if sidecar.is_file() else {}
         episodes = _read_tables(self.root, "meta/episodes/*/*.parquet").sort_by(
@@ -903,15 +923,17 @@ def convert_frames(
     stats_frame_stride: int = STATS_FRAME_STRIDE,
     split_ratio: float = DEFAULT_SPLIT_RATIO,
     split_seed: int = DEFAULT_SPLIT_SEED,
+    splits: Mapping[str, Sequence[int]] | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Convert a raw ``.pth`` dataset (point-maze / two-room layout) to LeRobot v3.0.
 
-    The source has no split, so membership is computed exactly as
-    ``split_traj_datasets`` on the full dataset for ``split_ratio`` and
-    ``split_seed``, and written as one complete ``train/`` and one complete
+    Without ``splits`` the source has no split, so membership is computed
+    exactly as ``split_traj_datasets`` on the full dataset for ``split_ratio``
+    and ``split_seed``, and written as one complete ``train/`` and one complete
     ``val/`` dataset, episodes in the order that split's subsets list them (each
-    keeps its ``source_episode``). Frames are re-encoded
+    keeps its ``source_episode``). ``splits`` names the split datasets and their
+    source episodes instead (a collection's named regimes). Frames are re-encoded
     losslessly (``libx264rgb -qp 0``) with a keyframe every ``keyframe_interval``
     frames and at every episode start; every decoded frame is verified against
     its source. Every stored source frame gets a row; rows past the recorded
@@ -942,9 +964,10 @@ def convert_frames(
         ]
         sources.append(lengths_path)
     layouts: dict[str, np.ndarray] = {}
-    for file, column in LAYOUT_COLUMNS.items():
+    for file, column in EXTRA_COLUMNS.items():
         if (src / file).is_file():
-            layouts[column] = torch.load(src / file, weights_only=True).float().numpy()
+            values = torch.load(src / file, weights_only=True).float().numpy()
+            layouts[column] = values[..., None] if values.ndim == 2 else values  # (E, T) rewards
             sources.append(src / file)
 
     num_episodes = len(seq) if seq is not None else states.shape[0]
@@ -988,9 +1011,15 @@ def convert_frames(
     ]
 
     # the order the legacy split's subsets list them, not ascending source index
-    split_order = dict(
-        zip(("train", "val"), _split_order(num_episodes, split_ratio, split_seed), strict=True)
-    )
+    if splits is None:
+        split_order = dict(
+            zip(("train", "val"), _split_order(num_episodes, split_ratio, split_seed), strict=True)
+        )
+    else:
+        split_order = {name: [int(e) for e in ids] for name, ids in splits.items()}
+        given = [e for ids in split_order.values() for e in ids]
+        if len(set(given)) != len(given) or not set(given) <= set(range(num_episodes)):
+            raise ValueError(f"{src}: the given splits overlap or name unknown episodes")
     summary: dict[str, Any] = {
         "kind": "frames",
         "episodes": num_episodes,
@@ -1001,8 +1030,7 @@ def convert_frames(
         "pix_fmt": "rgb24",
         "splits": {},
     }
-    for split in ("train", "val"):
-        episode_indices = split_order[split]
+    for split, episode_indices in split_order.items():
         if not episode_indices:
             raise ValueError(
                 f"{src}: split {split!r} is empty (split_ratio={split_ratio} leaves it "
@@ -1051,11 +1079,11 @@ def convert_frames(
             "round_float": round_float,
             "split": split,
             "parent": out.resolve().name,
-            "split_rule": {
-                "ratio": split_ratio,
-                "seed": split_seed,
-                "source_episodes": num_episodes,
-            },
+            "split_rule": (
+                {"ratio": split_ratio, "seed": split_seed, "source_episodes": num_episodes}
+                if splits is None
+                else {"given": list(split_order), "source_episodes": num_episodes}
+            ),
             "converter_version": CONVERTER_VERSION,
             "episodes": [{"source_episode": e} for e in episode_indices],
         }
@@ -1077,7 +1105,7 @@ def convert_frames(
             "frames": sum(ep.length for ep in episodes),
         }
 
-    _write_root_files(out, ("train", "val"), sources)
+    _write_root_files(out, list(split_order), sources)
     return summary
 
 

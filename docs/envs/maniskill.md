@@ -15,7 +15,7 @@ Vulkan-capable GPU node.
 | observation | `visual` uint8 HWC from the task's **human render camera** at `image_size` (default 224²) — bitwise-identical to the mmbench2 frames, goal markers visible; `proprio` = zeros(1) placeholder (mmbench2 carries no proprio; models ablate it) |
 | knobs (constructor kwargs) | `task`, `image_size`, `action_repeat`, `max_episode_steps` |
 | per-episode `reset` params | none |
-| dataset | `jepa_agent.data.envs.maniskill` — the mmbench2 `-full` collections (280 eps × 26 frames) converted to the temporal-straightening layout; actions *outgoing*, padding sliced to the real widths |
+| dataset | `jepa_agent.data.envs.maniskill` — the mmbench2 `-full` collections (280 eps × 26 frames) converted by `data.envs.maniskill_convert` into one LeRobot v3.0 dataset per regime; actions *outgoing*, padding sliced to the real widths on load |
 | vectorization | no gymnasium vector surface -> `SyncVectorAgentEnv` only (`env.sync_only`) |
 
 State restore (`reset`): reset the sim with the seed, then overwrite robot

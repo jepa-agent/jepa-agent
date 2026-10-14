@@ -36,7 +36,7 @@ are one-line overrides (`model/encoder=...`,
 ```bash
 # AdaJEPA arm on pre-sampled segments (paper protocol; agent=adajepa is the config default)
 uv run python projects/adajepa/plan.py --config-name=pushobj_eval \
-    ckpt_path=... segments_path=$DATASET_DIR/pushobj/val_T/plan_targets.pkl
+    ckpt_path=... segments_path=$DATASET_DIR/pushobj/val_T/meta/jepa_agent/plan_targets.pkl
 
 # frozen baseline under the identical protocol (batched)
 uv run python projects/adajepa/plan.py --config-name=pushobj_eval agent=planner \

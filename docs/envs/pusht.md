@@ -105,7 +105,7 @@ block, and the median block translation of about 25 px is close to the 20 px
 success threshold, which applies to the joint agent-plus-block position gap
 (never smaller than the block's own translation).
 
-AdaJEPA's planning tasks are the pools `pushobj/val_<shape>/plan_targets.pkl`,
+AdaJEPA's planning tasks are the pools `pushobj/val_<shape>/meta/jepa_agent/plan_targets.pkl`,
 1,000 segments of 25 steps per shape, of which a run samples `n_evals`. Each
 pool was sampled from its shape's val episodes with seed 42 (`random.Random(42)`,
 recorded in the file): draw an episode and a start offset uniformly, replay the
@@ -136,15 +136,18 @@ the likely cause; the script does not check it.
 ```bash
 python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pusht_noise
 python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
-    --segments $DATASET_DIR/pushobj/val_{T,L,Z,+,I,small_tee,square}/plan_targets.pkl
+    --segments $DATASET_DIR/pushobj/val_{T,L,Z,+,I,small_tee,square}/meta/jepa_agent/plan_targets.pkl
 python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushtonly
 ```
 
-`pusht_noise` is DINO-WM's release ([OSF](https://osf.io/bmw48/)). `pushobj`
-and `pushtonly` are AdaJEPA's collections and are not on the Hub; AdaJEPA
-ships its pools with its released eval data. The numbers above come from the
-files below, the ones the script reads; `sha256sum -c` from `$DATASET_DIR`
-checks a copy, and the script's JSON records the same checksums.
+`pusht_noise` is DINO-WM's release ([OSF](https://osf.io/bmw48/)); `pushobj`
+and `pushtonly` are AdaJEPA's collections. `pusht_noise` and `pushobj` are
+converted to LeRobot v3.0 and published (privately for now) as
+`agentic-learning-ai-lab/jepa-agent-pusht_noise` and `jepa-agent-pushobj`, with
+the pools copied unchanged into each split's `meta/jepa_agent/`; `pushtonly` is
+not on the Hub. The numbers above come from the files below, as they were
+before the conversion (the converted states are the same rows); the script's
+JSON records the checksums of the files it reads.
 
 ```text
 e539d89d18637f5d35cf429c13ba04ce9a578d208e3e8a8d93043ea60213042e  pusht_noise/train/states.pth

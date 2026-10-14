@@ -24,8 +24,8 @@ import numpy as np
 import torch
 
 from jepa_agent.data.envs.maniskill import ManiSkillDataset
+from jepa_agent.data.lerobot import split_root
 from jepa_agent.data.transforms import default_transform
-from jepa_agent.hub import resolve_data_path
 from jepa_agent.models.checkpoint import load_jepa_wm
 
 
@@ -55,13 +55,14 @@ def main() -> None:
         raise SystemExit(f"{args.ckpt}: model has no decoder head; use a decoder-run checkpoint")
     num_hist = int(ckpt.config.predictor.num_hist)
 
-    data_path = resolve_data_path(args.data_path)
-    manifest = json.loads((data_path / "manifest.json").read_text())
+    root = split_root(args.data_path)
+    sidecar = json.loads((root / args.splits[0] / "meta" / "jepa_agent.json").read_text())
     dset = ManiSkillDataset(
-        env_name=manifest["env_name"], data_path=data_path, transform=default_transform(224)
+        env_name=sidecar["source_manifest"]["env_name"],
+        data_path=[root / s for s in args.splits],
+        transform=default_transform(224),
     )
-    ranges = {e["split"]: e["global_range"] for e in manifest["episode_index_map"]}
-    episodes = [i for s in args.splits for i in range(ranges[s][0], ranges[s][1] + 1)]
+    episodes = list(range(len(dset)))
     wins = list(windows(dset, episodes, num_hist, args.horizon, args.stride))
 
     import lpips as lpips_lib

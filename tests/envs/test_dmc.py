@@ -1,4 +1,3 @@
-import json
 import os
 import subprocess
 import sys
@@ -282,8 +281,11 @@ def test_collector_keeps_float64_replay_master(tmp_path) -> None:
         env=os.environ,
     )
 
-    states = torch.load(output / "states.pth", weights_only=True)
-    manifest = json.loads((output / "manifest.json").read_text())
+    from jepa_agent.data.lerobot import LeRobotV3Reader
+
+    reader = LeRobotV3Reader(output / "train")
+    states = reader.column("observation.state")
+    manifest = reader.sidecar["source_manifest"]
     assert states.dtype == torch.float64
     assert not torch.equal(states, states.float().double())
     assert manifest["states"] == {"shape": [4], "dtype": "float64"}

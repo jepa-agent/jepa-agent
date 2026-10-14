@@ -1,28 +1,31 @@
-"""One on-disk layout for converted trajectory collections, and the loader over it.
+"""Converted trajectory collections: one LeRobot v3.0 dataset per named split.
 
-Every collection a converter writes — the mmbench2 ManiSkill and OGBench
-point-maze regimes, the LeWM cube episodes — has this layout, so one dataset
-class reads them all and the per-env modules only bind their task table::
+The mmbench2 ManiSkill and OGBench point-maze regimes, the LeWM cube episodes and
+the Meta-World collections all share this layout, so one dataset class reads
+them and the per-env modules only bind their task table::
 
-    states.pth       (E, T, S_disk) float32, zero-padded past the task's real width
-    actions.pth      (E, T, A_disk) float32, OUTGOING: action[t] leaves frame t; the
-                                    last real step is zero (no NaN survives)
-    rewards.pth      (E, T)         float32, incoming, reward[0] = 0
-    proprio.pth      (E, T, P_disk) float32; zeros(1) when the source carries none
-    seq_lengths.pth  (E,)           int64
-    obses/episode_XXX.pth  (T_e, H, W, 3) uint8, trimmed to the real length
-    manifest.json    conventions (widths, action convention) + episode_index_map
-                     (named splits as inclusive global ranges) + sources
+    <collection>/
+      <split>/        one LeRobot v3.0 dataset per split (jepa_agent.data.lerobot):
+                      expert/, holdout/, ..., val-expert/, ... or train/, val/
+      manifest.json   the split names in written order, and every file's sha256
 
-Widths on disk may exceed the real ones (mmbench2 pads to 128/16). The real widths
-come from the env's task table — the same table the env uses — and are sliced off
-on load. In mmbench2's mixed/val splits the action dims past the real width are
-live noise from the collection policy, so slicing is load-bearing, not cosmetic;
-the scripted ``expert`` split is exactly zero there, which pins the declared width.
+Each split's ``observation.state``, ``action`` (OUTGOING: ``action[t]`` leaves
+frame ``t``; the last real step is zero), ``observation.proprio`` and ``reward``
+columns may be wider than the task's real widths (mmbench2 pads to 128/16). The
+real widths come from the env's task table, the same table the env uses, and are
+sliced off on load. In mmbench2's mixed/val splits the action dims past the real
+width are live noise from the collection policy, so slicing is load-bearing, not
+cosmetic; the scripted ``expert`` split is exactly zero there, which pins the
+declared width.
+
+:class:`CollectionWriter` writes a collection: episodes go to a raw staging
+folder beside the output, which the frames-kind converter
+(:func:`jepa_agent.data.lerobot.convert_frames`) turns into the split datasets.
 """
 
 import json
 import logging
+import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,12 +35,8 @@ from typing import Protocol
 import torch
 from einops import rearrange
 
-from jepa_agent.data.traj_dataset import (
-    TrajDataset,
-    TrajSlicerDataset,
-    TrajSubset,
-    get_train_val_sliced,
-)
+from jepa_agent.data.lerobot import LeRobotV3Reader, convert_frames, split_root
+from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
@@ -61,43 +60,28 @@ class CollectionSpec(Protocol):
 
 
 def check_scripted_padding(
-    manifest: Mapping, actions: torch.Tensor, action_dim: int, env_name: str
+    split: str, actions: torch.Tensor, action_dim: int, env_name: str
 ) -> None:
-    """Refuse a collection whose scripted split drives dims past ``action_dim``.
+    """Refuse a scripted split whose actions drive dims past ``action_dim``.
 
     A live value there means the declared width is wrong, not that the data is
     noisy — ms-push-cube shipped with ``action_dims_real: 4`` while its expert
     split drives all 7 ``pd_ee_delta_pose`` dims.
     """
-    ranges = {entry["split"]: entry["global_range"] for entry in manifest["episode_index_map"]}
-    for split in SCRIPTED_SPLITS:
-        if split not in ranges:
-            continue
-        lo, hi = ranges[split]
-        tail = actions[lo : hi + 1, :, action_dim:]
-        if tail.numel() == 0:
-            continue
-        live = (tail.abs().amax(dim=(0, 1)) > 1e-8).nonzero().flatten()
-        if live.numel():
-            dims = (live + action_dim).tolist()
-            raise ValueError(
-                f"{env_name}: the {split!r} split drives action dims {dims} beyond the "
-                f"declared width {action_dim}; the real action dim is at least "
-                f"{dims[-1] + 1}. Fix the task's action_dim / control_mode (and the "
-                "collection's manifest) rather than slicing these dims off."
-            )
-
-
-def split_episode_indices(manifest: Mapping, names: Sequence[str]) -> list[int]:
-    """Global episode indices of the named splits, per the manifest."""
-    ranges = {entry["split"]: entry["global_range"] for entry in manifest["episode_index_map"]}
-    indices: list[int] = []
-    for name in names:
-        if name not in ranges:
-            raise ValueError(f"Split {name!r} not in this collection; known: {sorted(ranges)}")
-        lo, hi = ranges[name]
-        indices.extend(range(lo, hi + 1))
-    return indices
+    if split.removeprefix("val-") not in SCRIPTED_SPLITS:
+        return
+    tail = torch.nan_to_num(actions[..., action_dim:]).reshape(-1, actions.shape[-1] - action_dim)
+    if tail.numel() == 0:
+        return
+    live = (tail.abs().amax(dim=0) > 1e-8).nonzero().flatten()
+    if live.numel():
+        dims = (live + action_dim).tolist()
+        raise ValueError(
+            f"{env_name}: the {split!r} split drives action dims {dims} beyond the "
+            f"declared width {action_dim}; the real action dim is at least "
+            f"{dims[-1] + 1}. Fix the task's action_dim / control_mode (and the "
+            "collection) rather than slicing these dims off."
+        )
 
 
 def mean_std_guarded(data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
@@ -111,98 +95,112 @@ def mean_std_guarded(data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 # -- loader -------------------------------------------------------------------
 
 
+def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
+    """``(E_i, T_i, D)`` blocks -> one ``(sum E_i, max T_i, D)`` zero-padded tensor."""
+    out = torch.zeros(
+        sum(len(b) for b in blocks), max(b.shape[1] for b in blocks), blocks[0].shape[-1]
+    )
+    row = 0
+    for b in blocks:
+        out[row : row + len(b), : b.shape[1]] = b
+        row += len(b)
+    return out
+
+
 class CollectionDataset(TrajDataset):
-    """A converted collection at its real widths; ``dset[i]`` is the whole episode."""
+    """Named splits of a collection, concatenated in the given order, at the task's
+    real widths (``spec``; None keeps the stored widths). ``dset[i]`` is the whole
+    episode."""
 
     def __init__(
         self,
-        spec: CollectionSpec,
+        spec: CollectionSpec | None,
         env_name: str,
-        data_path: str,
+        data_path: str | Path | Sequence[str | Path],
         n_rollout: int | None = None,
         transform: Callable | None = None,
         normalize_action: bool = True,
     ) -> None:
         self.env_name = env_name
-        self.data_path = resolve_data_path(data_path)
         self.transform = transform
-
-        self._lerobot = None
-        if (self.data_path / "meta/info.json").is_file():
-            from jepa_agent.data.lerobot import LeRobotV3Reader
-
-            self._lerobot = LeRobotV3Reader(self.data_path)
-            states = self._lerobot.column("observation.state")
-            actions = self._lerobot.column("action")
-            proprios = self._lerobot.column("observation.proprio")
-            for values, width in (
-                (states, spec.state_dim),
-                (actions, spec.action_dim),
-                (proprios, spec.proprio_dim),
+        paths = [data_path] if isinstance(data_path, str | Path) else list(data_path)
+        self.readers = [LeRobotV3Reader(resolve_data_path(p)) for p in paths]
+        self.data_path = self.readers[0].root
+        columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
+        for reader in self.readers:
+            proprio_key = "observation.proprio"
+            if proprio_key not in reader.info["features"]:
+                raise ValueError(f"{reader.root}: no {proprio_key} column")
+            actions = reader.column("action")
+            split = str(reader.sidecar.get("split", reader.root.name))
+            if spec is not None:
+                check_scripted_padding(split, actions, spec.action_dim, env_name)
+            for name, values in (
+                ("states", reader.column("observation.state")),
+                ("actions", actions),
+                ("proprios", reader.column(proprio_key)),
             ):
-                if values.shape[-1] != width:
-                    raise ValueError(f"{env_name}: LeRobot feature width does not match {width}")
-            self.seq_lengths = torch.tensor(self._lerobot.valid_counts)
-            self.manifest = {}
-        else:
-            manifest = json.loads((self.data_path / "manifest.json").read_text())
-            self.manifest = manifest
-            conventions = manifest["conventions"]
-            if conventions["action"] != "outgoing":
-                raise ValueError(
-                    f"{self.data_path} stores '{conventions['action']}' actions; this loader "
-                    "expects the outgoing convention"
-                )
-            if conventions["action_dims_real"] != spec.action_dim:
-                raise ValueError(
-                    f"manifest says {conventions['action_dims_real']} real action dims, "
-                    f"but {env_name} declares {spec.action_dim}"
-                )
-            if conventions.get("proprio_dims_real", spec.proprio_dim) != spec.proprio_dim:
-                raise ValueError(
-                    f"manifest says {conventions['proprio_dims_real']} real proprio dims, "
-                    f"but {env_name} declares {spec.proprio_dim}"
-                )
-
-            states = torch.load(self.data_path / "states.pth", weights_only=True).float()
-            actions = torch.load(self.data_path / "actions.pth", weights_only=True).float()
-            proprios = torch.load(self.data_path / "proprio.pth", weights_only=True).float()
-            check_scripted_padding(manifest, actions, spec.action_dim, env_name)
-            if proprios.shape[-1] < spec.proprio_dim:
-                raise ValueError(
-                    f"{self.data_path} stores {proprios.shape[-1]}-dim proprio, but {env_name} "
-                    f"declares {spec.proprio_dim}"
-                )
-            self.seq_lengths = torch.load(self.data_path / "seq_lengths.pth", weights_only=True)
-        n = n_rollout or len(states)
-        # Slice the zero/noise padding down to the task's real widths.
-        self.states = states[:n, :, : spec.state_dim]
-        self.actions = actions[:n, :, : spec.action_dim]
-        self.proprios = proprios[:n, :, : spec.proprio_dim]
-        self.seq_lengths = self.seq_lengths[:n]
-        log.info("Loaded %d rollouts from %s", len(self.seq_lengths), self.data_path)
+                columns[name].append(values)
+        #: (reader, episode) of every loaded episode, for its frames
+        self._episodes = [(r, e) for r in self.readers for e in range(r.num_episodes)]
+        lengths = [n for r in self.readers for n in r.valid_counts]
+        n = n_rollout or len(lengths)
+        self._episodes = self._episodes[:n]
+        states, actions, proprios = (_padded_cat(columns[k])[:n] for k in columns)
+        if spec is not None:
+            for values, width, what in (
+                (states, spec.state_dim, "state"),
+                (actions, spec.action_dim, "action"),
+                (proprios, spec.proprio_dim, "proprio"),
+            ):
+                if values.shape[-1] < width:
+                    raise ValueError(
+                        f"{env_name}: stored {what} is {values.shape[-1]} wide, but the task "
+                        f"declares {width}"
+                    )
+            # Slice the zero/noise padding down to the task's real widths.
+            states = states[..., : spec.state_dim]
+            actions = actions[..., : spec.action_dim]
+            proprios = proprios[..., : spec.proprio_dim]
+        self.states, self.actions, self.proprios = states, actions, proprios
+        self.seq_lengths = torch.tensor(lengths[:n])
+        log.info("Loaded %d rollouts from %s", len(self.seq_lengths), ", ".join(map(str, paths)))
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
         self.proprio_dim = self.proprios.shape[-1]
 
-        lengths = self.seq_lengths.tolist()
-        valid_actions = torch.cat([self.actions[i, : lengths[i]] for i in range(len(lengths))])
-        valid_states = torch.cat([self.states[i, : lengths[i]] for i in range(len(lengths))])
-        valid_proprios = torch.cat([self.proprios[i, : lengths[i]] for i in range(len(lengths))])
         if normalize_action:
-            self.action_mean, self.action_std = mean_std_guarded(valid_actions)
-            self.state_mean, self.state_std = mean_std_guarded(valid_states)
-            self.proprio_mean, self.proprio_std = mean_std_guarded(valid_proprios)
+            self.set_normalization_stats(
+                action=mean_std_guarded(self.valid_rows(self.actions)),
+                state=mean_std_guarded(self.valid_rows(self.states)),
+                proprio=mean_std_guarded(self.valid_rows(self.proprios)),
+            )
         else:
-            self.action_mean = torch.zeros(self.action_dim)
-            self.action_std = torch.ones(self.action_dim)
-            self.state_mean = torch.zeros(self.state_dim)
-            self.state_std = torch.ones(self.state_dim)
-            self.proprio_mean = torch.zeros(self.proprio_dim)
-            self.proprio_std = torch.ones(self.proprio_dim)
-        # States stay raw (the env restores from them); actions and proprio are
-        # what the model consumes, normalized like the other loaders do.
+            self.set_normalization_stats(
+                action=(torch.zeros(self.action_dim), torch.ones(self.action_dim)),
+                state=(torch.zeros(self.state_dim), torch.ones(self.state_dim)),
+                proprio=(torch.zeros(self.proprio_dim), torch.ones(self.proprio_dim)),
+            )
+
+    def valid_rows(self, values: torch.Tensor) -> torch.Tensor:
+        """The unpadded rows of every episode, in order, as ``(N, D)``."""
+        return torch.cat([values[i, : self.get_seq_length(i)] for i in range(len(self))])
+
+    def set_normalization_stats(
+        self,
+        *,
+        action: tuple[torch.Tensor, torch.Tensor],
+        state: tuple[torch.Tensor, torch.Tensor],
+        proprio: tuple[torch.Tensor, torch.Tensor],
+    ) -> None:
+        """Adopt ``(mean, std)`` per kind. States stay raw (the env restores from
+        them); actions and proprio, what the model consumes, are normalized. The
+        split factory calls it on splits built without normalization (their
+        identity statistics leave the values exact)."""
+        self.action_mean, self.action_std = action
+        self.state_mean, self.state_std = state
+        self.proprio_mean, self.proprio_std = proprio
         self.actions = (self.actions - self.action_mean) / self.action_std
         self.proprios = (self.proprios - self.proprio_mean) / self.proprio_std
 
@@ -210,9 +208,7 @@ class CollectionDataset(TrajDataset):
         return int(self.seq_lengths[idx])
 
     def get_all_actions(self) -> torch.Tensor:
-        return torch.cat(
-            [self.actions[i, : self.seq_lengths[i]] for i in range(len(self.seq_lengths))]
-        )
+        return self.valid_rows(self.actions)
 
     def get_frames(self, idx: int, frames):
         obs = {
@@ -228,92 +224,52 @@ class CollectionDataset(TrajDataset):
         return len(self.seq_lengths)
 
     def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        if self._lerobot is not None:
-            visual = self._lerobot.frames(episode_idx, list(frame_indices)) / 255.0
-        else:
-            path = self.data_path / "obses" / f"episode_{episode_idx:03d}.pth"
-            episode = torch.load(path, map_location="cpu", weights_only=True)
-            visual = episode[list(frame_indices)] / 255.0
+        reader, episode = self._episodes[episode_idx]
+        visual = reader.frames(episode, list(frame_indices)) / 255.0
         visual = rearrange(visual, "T H W C -> T C H W")
         return self.transform(visual) if self.transform else visual
 
 
 def load_collection_slice_train_val(
-    spec: CollectionSpec,
+    spec: CollectionSpec | None,
     transform: Callable | None,
     env_name: str,
     data_path: str,
     n_rollout: int | None = None,
     normalize_action: bool = True,
-    split_ratio: float = 0.9,
-    train_splits: Sequence[str] | None = None,
-    val_splits: Sequence[str] | None = None,
+    train_splits: Sequence[str] = ("train",),
+    val_splits: Sequence[str] = ("val",),
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
-    """Two split modes: named splits (``train_splits``/``val_splits``, resolved
-    through the manifest) or, when both are null, an episode-level random split
-    (ratio 0.9 @ seed 42 reproduces temporal-straightening's 252/28 partition)."""
-    root = resolve_data_path(data_path)
-    if (root / "meta/info.json").is_file():
-        raise ValueError("data_path is a single LeRobot split; pass its parent")
-    if (root / "train/meta/info.json").is_file():
-        train = CollectionDataset(spec, env_name, str(root / "train"), n_rollout, transform, False)
-        val = CollectionDataset(spec, env_name, str(root / "val"), n_rollout, transform, False)
-        # Legacy CollectionWriter stores train first, then val, each in file order.
-        # Preserve that reduction order for bitwise torch statistics.
-        if normalize_action:
-            for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios")):
-                rows = torch.cat(
-                    [
-                        getattr(d, attr)[i, : d.get_seq_length(i)]
-                        for d in (train, val)
-                        for i in range(len(d))
-                    ]
-                )
-                mean, std = mean_std_guarded(rows)
-                for d in (train, val):
-                    setattr(d, f"{name}_mean", mean)
-                    setattr(d, f"{name}_std", std)
-                    if name != "state":
-                        setattr(d, attr, (getattr(d, attr) - mean) / std)
-        return (
-            {
-                "train": TrajSlicerDataset(train, num_hist + num_pred, frameskip),
-                "valid": TrajSlicerDataset(val, num_hist + num_pred, frameskip),
-            },
-            {"train": train, "valid": val},
+    """Train on the named ``train_splits`` (concatenated in order), validate on
+    ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
+    ``normalize_action`` both sides share one set of statistics over all their
+    valid rows, train then val."""
+    root = split_root(data_path)
+    train, val = (
+        CollectionDataset(
+            spec, env_name, [root / s for s in names], n_rollout, transform, normalize_action=False
         )
-    dset = CollectionDataset(
-        spec,
-        env_name=env_name,
-        data_path=data_path,
-        n_rollout=n_rollout,
-        transform=transform,
-        normalize_action=normalize_action,
+        for names in (train_splits, val_splits)
     )
-    if train_splits or val_splits:
-        if not (train_splits and val_splits):
-            raise ValueError("set both train_splits and val_splits, or neither")
-        if n_rollout is not None:
-            raise ValueError("n_rollout does not compose with named splits")
-        dset_train: TrajDataset = TrajSubset(
-            dset, split_episode_indices(dset.manifest, train_splits)
-        )
-        dset_val: TrajDataset = TrajSubset(dset, split_episode_indices(dset.manifest, val_splits))
-        train_slices = TrajSlicerDataset(dset_train, num_hist + num_pred, frameskip)
-        val_slices = TrajSlicerDataset(dset_val, num_hist + num_pred, frameskip)
-    else:
-        dset_train, dset_val, train_slices, val_slices = get_train_val_sliced(
-            traj_dataset=dset,
-            train_fraction=split_ratio,
-            num_frames=num_hist + num_pred,
-            frameskip=frameskip,
-        )
-    datasets = {"train": train_slices, "valid": val_slices}
-    traj_dset: dict[str, TrajDataset] = {"train": dset_train, "valid": dset_val}
-    return datasets, traj_dset
+    if normalize_action:
+        stats = {
+            name: mean_std_guarded(
+                torch.cat([d.valid_rows(getattr(d, attr)) for d in (train, val)])
+            )
+            for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios"))
+        }
+        for d in (train, val):
+            d.set_normalization_stats(**stats)
+    return (
+        {
+            "train": TrajSlicerDataset(train, num_hist + num_pred, frameskip),
+            "valid": TrajSlicerDataset(val, num_hist + num_pred, frameskip),
+        },
+        {"train": train, "valid": val},
+    )
 
 
 # -- writer -------------------------------------------------------------------
@@ -332,13 +288,17 @@ class Episode:
 
 
 class CollectionWriter:
-    """Accumulates episodes split by split — frames go to disk as they arrive, the
-    low-dim tensors are padded and written once at :meth:`write`. Every check that
-    can fail fails before a tensor file exists, so a misdeclared width is never
-    baked into a manifest."""
+    """Accumulates episodes split by split into a raw staging folder beside ``out``
+    (frames go to disk as they arrive; the low-dim tensors are padded and written
+    once at :meth:`write`), then converts it into the collection at ``out`` and
+    removes the staging folder. Every check that can fail fails before a tensor
+    file exists, so a misdeclared width is never baked into a collection."""
 
-    def __init__(self, spec: CollectionSpec, env_name: str, out: Path) -> None:
-        self.spec, self.env_name, self.out = spec, env_name, out
+    def __init__(self, spec: CollectionSpec, env_name: str, out: Path, fps: int = 10) -> None:
+        self.spec, self.env_name, self.final, self.fps = spec, env_name, Path(out), fps
+        self.out = self.final.parent / f".{self.final.name}.raw"
+        if self.out.exists():  # left by an interrupted run
+            shutil.rmtree(self.out)
         self.states: list[torch.Tensor] = []
         self.actions: list[torch.Tensor] = []
         self.rewards: list[torch.Tensor] = []
@@ -454,12 +414,31 @@ class CollectionWriter:
         rewards = self._pad(self.rewards, t_max)
         proprios = self._pad(self.proprios, t_max)
         manifest = self.manifest(task, actions, states, proprios)
-        check_scripted_padding(manifest, actions, self.spec.action_dim, self.env_name)
+        for entry in self.index_map:
+            lo, hi = entry["global_range"]
+            check_scripted_padding(
+                entry["split"], actions[lo : hi + 1], self.spec.action_dim, self.env_name
+            )
         torch.save(states, self.out / "states.pth")
         torch.save(actions, self.out / "actions.pth")
         torch.save(rewards, self.out / "rewards.pth")
         torch.save(proprios, self.out / "proprio.pth")
         torch.save(lengths, self.out / "seq_lengths.pth")
         (self.out / "manifest.json").write_text(json.dumps(manifest, indent=1))
-        log.info("wrote %d episodes (T_max=%d) to %s", len(lengths), t_max, self.out)
+        convert_frames(
+            self.out,
+            self.final,
+            fps=self.fps,
+            task=task,
+            robot_type=self.env_name,
+            source=f"{self.env_name} collection: "
+            + "; ".join(str(source.get("path", source)) for source in self.sources),
+            splits={
+                entry["split"]: range(entry["global_range"][0], entry["global_range"][1] + 1)
+                for entry in self.index_map
+            },
+            overwrite=True,
+        )
+        shutil.rmtree(self.out)
+        log.info("wrote %d episodes (T_max=%d) to %s", len(lengths), t_max, self.final)
         return manifest

@@ -8,6 +8,27 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Changed
 
+- **One dataset format: LeRobot v3.0** (#114). Every loader reads a collection
+  root of per-split LeRobot v3.0 datasets and nothing else; the legacy
+  per-episode `.pth`/mp4 readers, their tests and the options only they had
+  (`split_ratio`, `split_mode`, `use_preprocessed`, `use_frame_files`) are
+  removed. Convert old data with `python -m jepa_agent.data.lerobot convert`.
+  The frames kind keeps a float64 replay master (DMC) float64, carries a
+  collector's `manifest.json` into the sidecar, reads `proprio`/`reward` files
+  and writes named splits. DMC reads v3 (`scripts/collect_dmc.py` collects,
+  converts and removes its staging folder; data paths are now
+  `$DATASET_DIR/dmc_<task>`). The ManiSkill, OGBench and Meta-World loaders
+  share the collection loader, whose `train_splits`/`val_splits` name split
+  datasets (concatenated); `CollectionWriter` (mmbench2 converters) and the
+  Meta-World collector convert their staging folders the same way, and the
+  Meta-World collector's `--val_fraction` is gone (a seeded 0.9 split). The
+  Cube config reads `$DATASET_DIR/cube_single_expert`; the legacy
+  `ogbench_cube_convert` CLI is gone (the `ogbench-cube` kind converts).
+  PushObj pools move to `<split>/meta/jepa_agent/plan_targets.pkl`.
+  `scripts/pusht_segment_stats.py` and `scripts/openloop_decode_metrics.py`
+  read v3. The v0.1 suites pin the converted Hub datasets, which also points
+  the U-maze suites at DINO-WM's point maze.
+
 - Pack Cube LeRobot episodes into bounded shared video and data files, preserving
   episode keyframes and verifying every frame after stream-copy joining. Packing
   targets `--chunk-cap-mb` (195 MiB default, shared with the mp4 kind) below the

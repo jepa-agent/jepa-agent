@@ -3,8 +3,9 @@
 One on-disk layout for every environment's trajectory collections, one loader
 over it, a single memory-mapped file per collection so a training window never
 loads a whole episode, and a path to publishing preprocessed collections on the
-Hugging Face Hub. Status: proposal (2026-09). The ManiSkill collection layout
-from #16 is the starting point; nothing else here is built.
+Hugging Face Hub. Status: proposal (2026-09), superseded in part: every
+collection is now a LeRobot v3.0 dataset per split (see "What exists now" at
+the end), and the parts of this note about one safetensors file are not built.
 
 ## Why now
 
@@ -424,8 +425,8 @@ Two things deliberately not adopted as the canonical format:
   license allows redistribution; do not make it the layout we train from.
 
 Licenses ride in the manifest and the card: mmbench2 and Meta-World are MIT,
-ManiSkill Apache-2.0, the PushT data descends from DINO-WM (MIT). A collection
-without a recorded license does not publish.
+ManiSkill Apache-2.0, the DINO-WM datasets (PushT, point maze, two-room) are
+CC BY 4.0. A collection without a recorded license does not publish.
 
 ## Migration
 
@@ -451,43 +452,48 @@ Roadmap Phase 2 tracks this list.
 ## What exists now: LeRobot v3.0 datasets
 
 Issue #114 moved the datasets to the LeRobot format v3.0 (many episodes per
-mp4/parquet file) instead of the collection layout above — the ecosystem's
-format won, and this note's full rewrite is still to come. What exists:
+mp4/parquet file) instead of the collection layout above; the ecosystem's
+format won. It is the only layout the loaders read; the per-episode `.pth` and
+mp4 layouts survive only as converter inputs and as the staging folders the
+collectors write before converting. What exists:
 
 - `jepa_agent/data/lerobot.py`: `LeRobotV3Reader`, a local v3.0 reader
   (padded per-episode tensors, lengths, sidecar fields, frame decode by
   position through one cached decoder per video file), and the converter
-  `python -m jepa_agent.data.lerobot convert mp4|frames`. The mp4 kind
-  stream-copies PushT-family episode mp4s (timestamps snapped to the frame
+  `python -m jepa_agent.data.lerobot convert mp4|frames|ogbench-cube`. The mp4
+  kind stream-copies PushT-family episode mp4s (timestamps snapped to the frame
   grid, every decoded frame verified); the frames kind re-encodes raw `.pth`
-  point-maze/two-room layouts losslessly (`libx264rgb -qp 0`). Both decode
-  through torchcodec, which requires FFmpeg shared libraries (versions 4-7) on
-  the system (an ffmpeg package, `conda install ffmpeg`, or the project
+  layouts losslessly (`libx264rgb -qp 0`): point maze, two-room, DMC (its
+  float64 replay-master states stay float64 and its collector manifest rides
+  in the sidecar as `source_manifest`) and the collection writer's staging
+  folders (proprio and reward columns, named splits); the ogbench-cube kind
+  reads LeWM's cube HDF5 file in parallel workers. All decode through
+  torchcodec, which requires FFmpeg shared libraries (versions 4-7) on the
+  system (an ffmpeg package, `conda install ffmpeg`, or the project
   container).
 - One complete dataset per split: adopters must not mix train and val, so the
   converter writes each split as its own v3.0 dataset in its own subfolder —
-  `<out>/train/`, `<out>/val/` and any other source subset (`val_T_blur`, ...)
-  each a full dataset (`meta/`, `data/`, `videos/`), with only a small
-  `manifest.json` (sha256 of every source file read and output file across
-  splits) and a `README.md` beside them. The frames kind has no source split,
-  so membership is computed exactly as `split_traj_datasets` on the full
-  dataset (`--split-ratio`/`--split-seed`, defaults 0.9/42) and written as
-  `train/` and `val/`, episodes in the order the legacy split's subsets list
-  them; each sidecar
-  records its split name, the parent dataset name and (frames kind) the split
-  rule, and `info.json`'s `splits` is `{"<its name>": "0:N"}`. Train on
-  `train`, report on `val`.
-- `PushTDataset`, `PointMazeDataset` and `TwoRoomDataset` dispatch on
-  `meta/info.json` under `data_path`: states/actions/velocities/lengths/
-  shapes/layout and frames come from the reader, semantics unchanged. The
-  loaders read the split folders — when `<data_path>/train/meta/info.json`
-  exists, train is `<data_path>/train` and valid is `<data_path>/val`, never
-  re-split (`n_rollout` keeps the first n episodes of each split); the legacy
-  seed-42 random re-split applies only to a layout without those folders.
-  With `normalize_action`, both splits share one set of statistics, computed
-  over the valid rows of the two folders together — bitwise the legacy
-  loaders' over the whole dataset (a dataset constructed directly on one
-  split folder normalizes with that split's own statistics).
+  `<out>/train/`, `<out>/val/` and any other subset (`val_T_blur`, an mmbench2
+  regime, ...) each a full dataset (`meta/`, `data/`, `videos/`), with only a
+  small `manifest.json` (split names, sha256 of every source file read and
+  output file) and a `README.md` beside them. A frames-kind source with no
+  split of its own gets one computed exactly as `split_traj_datasets` on the
+  full dataset (`--split-ratio`/`--split-seed`, defaults 0.9/42), episodes in
+  that split's order; each sidecar records its split name, the parent dataset
+  name and the split rule, and `info.json`'s `splits` is
+  `{"<its name>": "0:N"}`. Train on `train`, report on `val`.
+- The loaders (`pusht`, `point_maze`, `tworoom`, `dmc`, and the collection
+  loader behind `maniskill`, `ogbench` and `metaworld`) take the collection
+  root and read its split folders, never re-split (`n_rollout` keeps the first
+  n episodes of each split); the collection loader concatenates the named
+  `train_splits`/`val_splits` folders. With `normalize_action`, both sides
+  share one set of statistics over their valid rows together (a dataset
+  constructed directly on one split folder normalizes with that split's own
+  statistics).
+- The collectors write v3: `scripts/collect_dmc.py`,
+  `data/envs/metaworld_collect.py` and the mmbench2 converters stage raw
+  episodes beside the output, convert them with the frames kind and remove the
+  staging folder.
 
 ## Open questions
 

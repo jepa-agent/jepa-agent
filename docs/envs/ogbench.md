@@ -19,7 +19,7 @@ GL backend; stepping and rendering need one (`MUJOCO_GL=egl` on GPU nodes,
 | observation | `visual` uint8 HWC at `image_size` (default 224): point mazes from OGBench's default camera; cube from OGBench's `front_pixels` camera with the gripper recoloured to OGBench's pixel-task purple — how LeWM's `cube_single_expert` collection was rendered (mean abs pixel difference < 1 against it). `proprio`: zeros(1) placeholder for the mazes (OGBench mazes have none; models ablate it), the arm's 19-dim `compute_ob_info` vector for cube (`CUBE_PROPRIO_KEYS` order) |
 | knobs (constructor kwargs) | `task`, `image_size`, `action_repeat` (default: the task's), `max_episode_steps` |
 | per-episode `reset` params | none |
-| dataset | `jepa_agent.data.envs.ogbench` over the collection layout ([data/collection.py](../../src/jepa_agent/data/collection.py)): point mazes converted from the mmbench2 regimes by `data.envs.ogbench_convert`; cube from LeWM's `cube_single_expert.h5` (Hugging Face `quentinll/lewm-cube`, 10k × 201 frames) by `data.envs.ogbench_cube_convert` (`data-lewm` extra; ~300 GB uncompressed, so convert in a job) |
+| dataset | `jepa_agent.data.envs.ogbench` over the collection loader ([data/collection.py](../../src/jepa_agent/data/collection.py), one LeRobot v3.0 dataset per split): point mazes converted from the mmbench2 regimes by `data.envs.ogbench_convert`; cube from LeWM's `cube_single_expert.h5` (Hugging Face `quentinll/lewm-cube`, 10k × 201 frames) by the `ogbench-cube` kind of `python -m jepa_agent.data.lerobot convert` (`data-lewm` extra; below) |
 | vectorization | no gymnasium vector surface -> `SyncVectorAgentEnv` only (`env.sync_only`) |
 
 Maze provenance: `arena` and `medium` are OGBench's own maps; `bottleneck`,
@@ -94,7 +94,7 @@ uv run python -m jepa_agent.data.lerobot convert ogbench-cube \
 ```
 
 `--n-episodes N` converts a leading subset. `--val-fraction` defaults to 0.1;
-`--split-seed` defaults to 42, using the legacy converter's fixed permutation.
+`--split-seed` defaults to 42 (a fixed permutation of the file's episodes).
 Each worker reads one episode, encodes `libx264rgb -qp 0`, and verifies every
 frame. Episodes are joined into video files packed up to `--chunk-cap-mb`
 (default 195 MiB; the mp4 kind shares the option) with a hard 200 MiB check on
@@ -107,10 +107,10 @@ matching the collection convention; frames beyond available actions are invalid.
 
 For training, compose `train` with `env=ogbench_cube_single`,
 `dataset=ogbench_cube_single`, and `dataset.data_path=/data/cube-v3` in the
-normal training entry point. Pass the parent directory, not `train/` or `val/`.
-The loader uses the written splits regardless of `split_ratio`, and computes
-shared normalization in legacy collection order (train then val), bitwise.
-No raw collection files are needed.
+normal training entry point (the config's default is
+`$DATASET_DIR/cube_single_expert`). Pass the parent directory, not `train/` or
+`val/`. The loader uses the written splits and computes shared normalization
+over train then val.
 
 For planning, run the packaged `plan_ogbench_cube_lewm` config through any
 planning entry point:
