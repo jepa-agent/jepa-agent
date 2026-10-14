@@ -76,7 +76,8 @@ class PointMazeDataset(TrajDataset):
         self._lerobot_source_episodes = (
             [sources[e] for e in episodes] if len(sources) == reader.num_episodes else None
         )
-        self.states = reader.column("observation.state")[episodes]
+        # float32 whatever the stored dtype (a float64 source stays float64 on disk)
+        self.states = reader.column("observation.state")[episodes].float()
         self.actions = reader.column("action")[episodes] / self.action_scale
         # the valid row count is the episode length; padded rows never enter
         # slicing, get_all_actions or the normalization statistics

@@ -92,7 +92,7 @@ class PushTDataset(TrajDataset):
         episodes = list(range(reader.num_episodes))[:n]
         self._lerobot = reader
 
-        states = reader.column("observation.state")[episodes]
+        states = reader.column("observation.state")[episodes].float()
         action_column = "action" if self.relative else "action.absolute"
         self.actions = reader.column(action_column)[episodes] / self.action_scale
         # the valid row count is the episode length; padded rows never enter
@@ -108,7 +108,7 @@ class PushTDataset(TrajDataset):
         # for pusht, the first 2 dims of state are the agent position (proprio)
         self.proprios = states[..., :2].clone()
         if self.with_velocity:
-            self.velocities = reader.column("observation.velocity")[episodes]
+            self.velocities = reader.column("observation.velocity")[episodes].float()
             states = torch.cat([states, self.velocities], dim=-1)
             self.proprios = torch.cat([self.proprios, self.velocities], dim=-1)
         self.states = states

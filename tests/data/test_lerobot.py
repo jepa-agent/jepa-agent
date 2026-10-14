@@ -167,12 +167,13 @@ def pm_src(tmp_path_factory):
     """A point-maze layout: seq_lengths.pth plus per-episode uint8 frame tensors.
 
     Episode 0 stores two frames past its PM_SEQ length, so the raw
-    extra-frames path rides along in the main tests.
+    extra-frames path rides along in the main tests. The states are float64,
+    as in the medium-maze release: stored float64, served float32.
     """
     root = tmp_path_factory.mktemp("pm_src")
     g = torch.Generator().manual_seed(7)
     actions = torch.rand(N_PM, T_PM, 2, generator=g) - 0.5
-    states = torch.cumsum(actions, dim=1).repeat(1, 1, 2)
+    states = torch.cumsum(actions, dim=1).repeat(1, 1, 2).double()
     torch.save(states, root / "states.pth")
     torch.save(actions, root / "actions.pth")
     torch.save(torch.tensor(PM_SEQ), root / "seq_lengths.pth")
@@ -534,7 +535,11 @@ def test_frames_conversion(kind, request, tmp_path):
             got = reader.column(name)
             for i, e in enumerate(episodes):
                 # valid rows are the source rows; rows past them are zeros
-                assert torch.equal(got[i, : valid[e]], source[e, : valid[e]].float()), (name, e)
+                want = source[e, : valid[e]]  # float64 stays float64, the rest float32
+                assert torch.equal(got[i, : valid[e]], want.to(got.dtype)), (name, e)
+                assert got.dtype == (
+                    torch.float64 if want.dtype == torch.float64 else torch.float32
+                )
                 assert torch.equal(got[i, valid[e] :], torch.zeros_like(got[i, valid[e] :])), (
                     name,
                     e,
@@ -604,7 +609,8 @@ def _reference(kind, request):
             visual = visual.permute(0, 2, 3, 1)
         return {
             "length": lengths[e] if lengths else len(actions[e]),
-            "state": states[e],
+            # DMC's replay master stays float64; every other loader serves float32
+            "state": states[e] if kind == "dmc" else states[e].float(),
             "proprio": proprios[e].float(),
             "action": actions[e],
             "visual": visual,
