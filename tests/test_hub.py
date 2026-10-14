@@ -1131,9 +1131,20 @@ def test_the_card_names_a_given_training_dataset_and_refuses_an_unpinned_one(tmp
     card = fake_api.uploaded[CARD].decode()
     assert "Training data: `org/jepa-agent-point_maze` at commit `" + "3" * 40 in card
     assert "local dataset" not in card
-    for bad in ("hf://org/jepa-agent-point_maze", "hf://org/x@main", "hf://a/b/c@" + "3" * 40):
+    config = json.loads((src / CONFIG_FILE).read_text())
+    bad_refs = (
+        "hf://org/jepa-agent-point_maze",  # unpinned
+        "hf://org/x@main",
+        "hf://a/b/c@" + "3" * 40,  # deeper than a repo id
+        "hf://org/x`\n## Injected@" + "3" * 40,
+    )
+    for bad in bad_refs:
         with pytest.raises(ValueError):
-            hub.push_model(src, "m", "mit", training_data=bad)
+            hub.model_card("m", "mit", "org/jepa-agent-m", config, training_data=bad)
+    # an export whose provenance names a Hub dataset already keeps it
+    hub_config = json.loads((an_export(tmp_path / "h") / CONFIG_FILE).read_text())
+    with pytest.raises(ValueError, match="already names the training data"):
+        hub.model_card("m", "mit", "org/jepa-agent-m", hub_config, training_data=ref)
 
 
 def test_the_dinov2_line_appears_only_for_dino_encoders(tmp_path):

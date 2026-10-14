@@ -1015,30 +1015,38 @@ def model_card(
     rid: str,
     config: dict,
     results: dict | None = None,
-    training_data: HubRef | None = None,
+    training_data: str | None = None,
 ) -> str:
     """The card the Hub shows for an exported model: front matter it indexes,
     then what a reader needs. ``config`` is the published one — the allowlist
     :func:`_published_config` validated — so every value the card states is a
     token that cannot carry a path or Markdown structure; a field the config
     does not record is omitted, a results table appears only when one is
-    given, never invented. ``training_data`` names the Hub dataset the
-    weights trained on when the provenance does not (a run on a local copy);
-    that dataset's card carries the data's license and credit."""
+    given, never invented. ``training_data``, an ``hf://`` dataset pinned to
+    its commit, names the Hub dataset the weights trained on when the
+    provenance records only a local copy; that dataset's card carries the
+    data's license and credit. Provenance that already names a Hub dataset
+    refuses it, so the card cannot contradict ``config.json``."""
     _check_license(license_id)
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
     repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
     model_cfg = config.get("model") or {}
     prov = config.get("checkpoint") or {}
     dataset = prov.get("dataset") or {}
+    data_ref = None if training_data is None else _training_data_ref(training_data)
+    if data_ref is not None and dataset.get("repo"):
+        raise ValueError(
+            f"the provenance already names the training data ({dataset['repo']}); "
+            "--training-data is for a run on a local copy"
+        )
     body = [f"# {name}", "", f"A [jepa-agent]({repo_url}) JEPA world model."]
     if prov.get("env"):
         body.append(f"- Environment: `{prov['env']}`.")
     if encoder := _encoder_line(model_cfg):
         body.append(f"- Encoder: {encoder}.")
-    if training_data is not None:
+    if data_ref is not None:
         body.append(
-            f"- Training data: `{training_data.repo_id}` at commit `{training_data.revision}` "
+            f"- Training data: `{data_ref.repo_id}` at commit `{data_ref.revision}` "
             "(its card gives the data's license and credit)."
         )
     elif dataset.get("repo"):
@@ -1100,7 +1108,6 @@ def push_model(
     the card as the training data."""
     _check_name(name)  # what fetch will accept later
     _check_license(license_id)  # before any upload, card or not
-    data_ref = None if training_data is None else _training_data_ref(training_data)
     from huggingface_hub import HfApi
     from huggingface_hub.errors import RepositoryNotFoundError
 
@@ -1129,7 +1136,7 @@ def push_model(
         if results is not None:
             _check_results_identity(results, config)
         rid = repo_id(name)
-        (stage / CARD).write_text(model_card(name, license_id, rid, config, results, data_ref))
+        (stage / CARD).write_text(model_card(name, license_id, rid, config, results, training_data))
         # the backstop over the exact bytes about to leave: every published
         # field is validated before this, so what is left to catch is a word
         # that names a path or a credential shape the fields missed
@@ -1138,7 +1145,8 @@ def push_model(
             CONFIG_FILE: (stage / CONFIG_FILE).read_text(),
         }
         _refuse_local_paths(files)
-        _refuse_secrets(files, config, data_ref.revision if data_ref else None)
+        data_commit = None if training_data is None else HubRef.parse(training_data).revision
+        _refuse_secrets(files, config, data_commit)
         api = HfApi()
         try:
             existing = api.model_info(rid)
