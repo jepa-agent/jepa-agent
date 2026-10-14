@@ -9,8 +9,8 @@ overrides:
   - dataset=tworoom
   - n_evals=50
 dataset:
-  data_path: ${DATASET_DIR}/wall_single
-  revision: null
+  data_path: hf://agentic-learning-ai-lab/jepa-agent-wall_single
+  revision: 72b436f865a51f65c7620e45541e622ca035e381
 tasks:
   file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/tworoom/task_spec.npz
   sha256: "c60e2b6b8562d6125f7d67bf5c1686c7dc7c4d8d6698bef7ff215ca6982e3f9f"

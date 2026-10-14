@@ -152,8 +152,10 @@ def test_the_example_spec_loads(monkeypatch):
     assert spec.entry == "projects/temporal-straightening/plan.py"
     assert spec.config == "plan_cem"
     assert spec.overrides == ["env=point_maze", "dataset=point_maze", "n_evals=50"]
-    assert spec.data_path == "/scratch/user/datasets/point_maze"
-    assert spec.revision is None
+    assert spec.data_path == (
+        "hf://agentic-learning-ai-lab/jepa-agent-point_maze@e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29"
+    )
+    assert spec.revision == "e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29"
     assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/task_spec.npz"
     assert spec.task_sha256 == "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
     assert spec.ckpt_path == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/model.pt"
@@ -161,7 +163,6 @@ def test_the_example_spec_loads(monkeypatch):
     assert spec.eval_seeds == [100, 101, 102]
     assert spec.sbatch == ["--gres=gpu:1", "--time=4:00:00"]
     assert spec.expanded_from == {
-        "dataset.data_path": "${DATASET_DIR}/point_maze",
         "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz",
         "checkpoint.path": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/model.pt",
     }
