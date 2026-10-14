@@ -1124,6 +1124,18 @@ def test_the_model_card_states_what_the_config_records(tmp_path):
     assert "## Results" not in card  # never invented
 
 
+def test_the_card_names_a_given_training_dataset_and_refuses_an_unpinned_one(tmp_path, fake_api):
+    src = an_export(tmp_path / "e", dataset={"local": "point_maze"})
+    ref = "hf://org/jepa-agent-point_maze@" + "3" * 40
+    hub.push_model(src, "m", "mit", training_data=ref)
+    card = fake_api.uploaded[CARD].decode()
+    assert "Training data: `org/jepa-agent-point_maze` at commit `" + "3" * 40 in card
+    assert "local dataset" not in card
+    for bad in ("hf://org/jepa-agent-point_maze", "hf://org/x@main", "hf://a/b/c@" + "3" * 40):
+        with pytest.raises(ValueError):
+            hub.push_model(src, "m", "mit", training_data=bad)
+
+
 def test_the_dinov2_line_appears_only_for_dino_encoders(tmp_path):
     rid = "org/jepa-agent-m"
     dino = json.loads((an_export(tmp_path / "d") / CONFIG_FILE).read_text())

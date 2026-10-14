@@ -949,7 +949,7 @@ _SECRET_SHAPES = (
 _HIGH_ENTROPY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 
 
-def _refuse_secrets(files: dict[str, str], config: dict) -> None:
+def _refuse_secrets(files: dict[str, str], config: dict, data_commit: str | None = None) -> None:
     """Nothing uploaded may carry a credential. Every published field is
     validated before this runs, so this is the backstop over the bytes about
     to leave the machine: a credential shape — a token prefix, a PEM header,
@@ -962,7 +962,12 @@ def _refuse_secrets(files: dict[str, str], config: dict) -> None:
     known = {str(value) for value in (config.get("sha256") or {}).values()}
     known |= {
         str(value)
-        for value in (prov.get("sha256"), prov.get("git_commit"), dataset.get("commit"))
+        for value in (
+            prov.get("sha256"),
+            prov.get("git_commit"),
+            dataset.get("commit"),
+            data_commit,
+        )
         if value is not None
     }
     for name, text in files.items():
@@ -994,15 +999,32 @@ def _check_results_identity(results: dict, config: dict) -> None:
         raise ValueError(f"the results table is for checkpoint sha256 {sha256}, not this export")
 
 
+def _training_data_ref(ref: str) -> HubRef:
+    """The ``hf://<org>/<name>@<commit>`` dataset a card names as the training
+    data, pinned to a 40-hex commit: the card quotes it, so it is validated
+    like the provenance it stands in for."""
+    parsed = HubRef.parse(ref)
+    _check_repo_id(parsed.repo_id)
+    _check_hex(parsed.revision, "the training data's commit", 40)
+    return parsed
+
+
 def model_card(
-    name: str, license_id: str, rid: str, config: dict, results: dict | None = None
+    name: str,
+    license_id: str,
+    rid: str,
+    config: dict,
+    results: dict | None = None,
+    training_data: HubRef | None = None,
 ) -> str:
     """The card the Hub shows for an exported model: front matter it indexes,
     then what a reader needs. ``config`` is the published one — the allowlist
     :func:`_published_config` validated — so every value the card states is a
     token that cannot carry a path or Markdown structure; a field the config
     does not record is omitted, a results table appears only when one is
-    given, never invented."""
+    given, never invented. ``training_data`` names the Hub dataset the
+    weights trained on when the provenance does not (a run on a local copy);
+    that dataset's card carries the data's license and credit."""
     _check_license(license_id)
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
     repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
@@ -1014,7 +1036,12 @@ def model_card(
         body.append(f"- Environment: `{prov['env']}`.")
     if encoder := _encoder_line(model_cfg):
         body.append(f"- Encoder: {encoder}.")
-    if dataset.get("repo"):
+    if training_data is not None:
+        body.append(
+            f"- Training data: `{training_data.repo_id}` at commit `{training_data.revision}` "
+            "(its card gives the data's license and credit)."
+        )
+    elif dataset.get("repo"):
         data = f"`{dataset['repo']}`"
         if dataset.get("commit"):
             data += f" at commit `{dataset['commit']}`"
@@ -1048,6 +1075,7 @@ def push_model(
     private: bool = True,
     message: str | None = None,
     results: dict | None = None,
+    training_data: str | None = None,
 ) -> str:
     """Card and upload the export directory ``export_dir`` as the model
     ``name``; returns the commit.
@@ -1067,9 +1095,12 @@ def push_model(
     ``results`` — a ``ja bench table --format json``
     output — is quoted in the card only after its checkpoint identity names
     these weights. A repo that already exists keeps its visibility, so a
-    public one is refused unless ``private=False`` says that is intended."""
+    public one is refused unless ``private=False`` says that is intended.
+    ``training_data``, an ``hf://`` dataset pinned to its commit, is named in
+    the card as the training data."""
     _check_name(name)  # what fetch will accept later
     _check_license(license_id)  # before any upload, card or not
+    data_ref = None if training_data is None else _training_data_ref(training_data)
     from huggingface_hub import HfApi
     from huggingface_hub.errors import RepositoryNotFoundError
 
@@ -1098,7 +1129,7 @@ def push_model(
         if results is not None:
             _check_results_identity(results, config)
         rid = repo_id(name)
-        (stage / CARD).write_text(model_card(name, license_id, rid, config, results))
+        (stage / CARD).write_text(model_card(name, license_id, rid, config, results, data_ref))
         # the backstop over the exact bytes about to leave: every published
         # field is validated before this, so what is left to catch is a word
         # that names a path or a credential shape the fields missed
@@ -1107,7 +1138,7 @@ def push_model(
             CONFIG_FILE: (stage / CONFIG_FILE).read_text(),
         }
         _refuse_local_paths(files)
-        _refuse_secrets(files, config)
+        _refuse_secrets(files, config, data_ref.revision if data_ref else None)
         api = HfApi()
         try:
             existing = api.model_info(rid)
@@ -1195,6 +1226,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="a bench table --format json output, quoted in the card",
     )
+    p.add_argument(
+        "--training-data",
+        default=None,
+        help="hf://<org>/<name>@<commit>: the Hub dataset the card names as the training data",
+    )
     p = msub.add_parser("fetch", help="download a model repo into the Hub cache, verified")
     p.add_argument("name", help="<name>[@<revision>] or an hf:// model path")
 
@@ -1231,7 +1267,13 @@ def main(argv: list[str] | None = None) -> int:
             results = None if args.results is None else json.loads(args.results.read_text())
             print(
                 push_model(
-                    args.dir, args.name, args.license_id, not args.public, args.message, results
+                    args.dir,
+                    args.name,
+                    args.license_id,
+                    not args.public,
+                    args.message,
+                    results,
+                    args.training_data,
                 )
             )
         else:
