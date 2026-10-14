@@ -45,7 +45,10 @@ has no source split, so membership is computed exactly as
 (``--split-ratio``/``--split-seed``, defaults 0.9/42) and written as ``train/``
 and ``val/`` datasets, episodes in the order the legacy split's subsets list
 them. Float frames are
-accepted only as exact 0..255 integers, or rounded with ``round_float``. ffmpeg
+accepted only as exact 0..255 integers, or rounded with ``round_float``. A
+float64 ``states.pth`` (DMC's simulator replay master) stays float64, and a
+source ``manifest.json`` (the DMC collector's conventions) is carried into the
+sidecar as ``source_manifest``. ffmpeg
 is found through ``imageio_ffmpeg.get_ffmpeg_exe()``; sources are probed with
 torchcodec, which needs FFmpeg shared libraries (4-7) installed — a system
 package, ``conda install ffmpeg``, or the project container. ``ogbench-cube``
@@ -168,17 +171,19 @@ class LeRobotV3Reader:
         return [int(self._valid[a:b].sum()) for a, b in zip(self._from, self._to, strict=True)]
 
     def column(self, name: str) -> torch.Tensor:
-        """A low-dim feature as a zero-padded ``(E, T_max, D)`` float32 tensor."""
+        """A low-dim feature as a zero-padded ``(E, T_max, D)`` tensor: float64 when
+        stored so (a simulator replay master), else float32."""
         feature = self.info["features"][name]
         dim = feature["shape"][0]
+        dtype = np.float64 if feature["dtype"] == "float64" else np.float32
         values = np.concatenate(
             [
                 np.asarray(c.flatten().to_numpy(zero_copy_only=False))
                 for c in self._data.column(name).chunks
             ]
-        ).astype(np.float32, copy=False)
+        ).astype(dtype, copy=False)
         values = values.reshape(-1, dim)
-        padded = np.zeros((self.num_episodes, max(self._length, default=0), dim), dtype=np.float32)
+        padded = np.zeros((self.num_episodes, max(self._length, default=0), dim), dtype=dtype)
         for e, (a, b) in enumerate(zip(self._from, self._to, strict=True)):
             padded[e, : b - a] = values[a:b]
         return torch.from_numpy(padded)
@@ -219,7 +224,7 @@ class _EpisodeRows:
     length: int
     from_timestamp: float
     video_file: int
-    columns: dict[str, np.ndarray]  # (length, D) float32
+    columns: dict[str, np.ndarray]  # (length, D) float32, or float64 for a replay master
     valid: np.ndarray | None  # (length,) bool
     #: per-frame digests of the episode's verified frames (cube kind); the
     #: parent compares them against the joined video instead of re-decoding
@@ -304,10 +309,16 @@ class _ImageStats:
         }
 
 
+def _float_dtype(values: np.ndarray) -> type:
+    """float64 stays float64 (a simulator replay master); everything else is float32."""
+    return np.float64 if values.dtype == np.float64 else np.float32
+
+
 def _list_column(blocks: list[np.ndarray]) -> pa.Array:
     """``[(L, D), ...]`` float arrays -> one fixed-size-list parquet column."""
     dim = blocks[0].shape[-1]
-    flat = np.concatenate([np.asarray(b, dtype=np.float32).reshape(-1) for b in blocks])
+    dtype = _float_dtype(blocks[0])
+    flat = np.concatenate([np.asarray(b, dtype=dtype).reshape(-1) for b in blocks])
     return pa.FixedSizeListArray.from_arrays(pa.array(flat), dim)
 
 
@@ -447,7 +458,8 @@ def _write_dataset(  # one writer shared by both source kinds
         }
     }
     for name in names:
-        features[name] = _scalar_feature("float32", [episodes[0].columns[name].shape[-1]])
+        values = episodes[0].columns[name]
+        features[name] = _scalar_feature(np.dtype(_float_dtype(values)).name, [values.shape[-1]])
     if has_valid:
         features["valid"] = _scalar_feature("bool", [1])
     for name in ("episode_index", "frame_index", "index", "task_index"):
@@ -910,9 +922,16 @@ def convert_frames(
     """
     src, out = Path(src), Path(out)
     _prepare_root(out, overwrite)
-    states = torch.load(src / "states.pth", weights_only=True).float().numpy()
+    states_t = torch.load(src / "states.pth", weights_only=True)
+    # a float64 state is a simulator replay master (DMC): keep it exact
+    states = (states_t if states_t.dtype == torch.float64 else states_t.float()).numpy()
     actions = torch.load(src / "actions.pth", weights_only=True).float().numpy()
     sources = [src / "states.pth", src / "actions.pth"]
+    manifest_path = src / "manifest.json"
+    source_manifest = None
+    if manifest_path.is_file():  # a collector's conventions (DMC), carried into the sidecar
+        source_manifest = json.loads(manifest_path.read_text())
+        sources.append(manifest_path)
 
     lengths_path = src / "seq_lengths.pth"
     seq: list[int] | None = None
@@ -1016,7 +1035,7 @@ def convert_frames(
                 ("action", actions),
                 *layouts.items(),
             ):
-                block = np.zeros((lengths[e], values.shape[-1]), dtype=np.float32)
+                block = np.zeros((lengths[e], values.shape[-1]), dtype=_float_dtype(values))
                 block[:keep] = values[e, :keep]
                 columns[name] = block
             valid = np.zeros(lengths[e], dtype=bool)
@@ -1040,6 +1059,8 @@ def convert_frames(
             "converter_version": CONVERTER_VERSION,
             "episodes": [{"source_episode": e} for e in episode_indices],
         }
+        if source_manifest is not None:
+            sidecar["source_manifest"] = source_manifest
         _write_dataset(
             split_out,
             episodes,
@@ -1185,6 +1206,8 @@ def convert_ogbench_cube(
     preset: str = "veryslow",
     chunk_cap_bytes: int = MP4_CHUNK_CAP,
     stats_frame_stride: int = STATS_FRAME_STRIDE,
+    source: str | None = None,
+    license: str | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Convert LeWM Cube through its collection iterator, with parallel lossless encoding.
@@ -1279,8 +1302,8 @@ def convert_ogbench_cube(
                 robot_type="ogbench_cube_single",
                 split_name=split,
                 sidecar={
-                    "source": str(src),
-                    "license": None,
+                    "source": source or str(src),
+                    "license": license,
                     "split": split,
                     "parent": out.resolve().name,
                     "converter_version": CONVERTER_VERSION,
@@ -1521,6 +1544,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             preset=args.preset,
             chunk_cap_bytes=int(args.chunk_cap_mb * 2**20),
             stats_frame_stride=args.stats_frame_stride,
+            source=args.source,
+            license=args.license,
             overwrite=args.overwrite,
         )
     else:

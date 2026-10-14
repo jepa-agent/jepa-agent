@@ -1,8 +1,10 @@
 """Collect random-policy trajectories from a DM Control environment.
 
 Supported tasks: ``dmc_reacher_hard``, ``dmc_cartpole_swingup``, and
-``dmc_ball_in_cup_catch``. The output is consumed by
-``jepa_agent.data.envs.dmc.DMControlDataset``.
+``dmc_ball_in_cup_catch``. Episodes are collected into a raw staging folder
+beside the output, then converted (``jepa_agent.data.lerobot``, frames kind) into
+a LeRobot v3.0 collection with ``train/`` and ``val/`` datasets, which
+``jepa_agent.data.envs.dmc`` reads; the staging folder is removed after.
 
 Example::
 
@@ -11,9 +13,8 @@ Example::
       --output "$DATASET_DIR/dmc/reacher_hard" \
       --episodes 3000 --steps 100 --workers 8
 
-The output directory must not already exist. The manifest is written last, so
-an interrupted collection is visibly incomplete and is never mistaken for a
-finished dataset.
+The output directory must not already exist; it is written only once every
+episode is collected, so an interrupted collection never looks finished.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import argparse
 import json
 import multiprocessing as mp
 import os
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -32,6 +34,7 @@ import numpy as np
 import torch
 
 from jepa_agent.data.envs.dmc import FORMAT
+from jepa_agent.data.lerobot import convert_frames
 from jepa_agent.envs.dmc.spec import TASK_SPECS, get_task_spec
 
 
@@ -124,6 +127,9 @@ def collect(
     if workers < 1:
         raise ValueError("workers must be positive")
     spec = get_task_spec(env_name)
+    if output.exists():
+        raise FileExistsError(f"{output} exists")
+    final, output = output, output.parent / f".{output.name}.raw"
     output.mkdir(parents=True, exist_ok=False)
     (output / "obses").mkdir()
 
@@ -208,7 +214,22 @@ def collect(
         },
     }
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f"finished {episodes} episodes at {output}")
+    probe = _make_env(cfg)
+    try:  # the frame period: one control step per action repeat
+        fps = round(1 / (probe.env.control_timestep() * action_repeat))
+    finally:
+        probe.close()
+    convert_frames(
+        output,
+        final,
+        fps=fps,
+        task=f"{spec.domain}/{spec.task}",
+        robot_type=spec.env_name,
+        source=f"scripts/collect_dmc.py: {spec.env_name}, {episodes} uniform-random episodes, "
+        f"seed {seed}",
+    )
+    shutil.rmtree(output)
+    print(f"finished {episodes} episodes at {final}")
 
 
 def main() -> None:
