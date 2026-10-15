@@ -15,7 +15,7 @@ tasks:
   file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-medium/task_spec.npz
   sha256: "fc999b31a8a0e33322eb76098a6e292a5a8690ada9e6ecb465a89c0c71e52a57"
 checkpoint:
-  path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-medium-lewm/model.pt
-  sha256: "5d5d0ff1c5ac3e34c04d2a29e91008cc1dbd4685ffdaf72948f8438004ce79aa"
+  path: hf://agentic-learning-ai-lab/jepa-agent-pointmaze-medium-vit-lewm@da9b1e199515df18c2fb6f962a0f9ae8bdb59d47
+  sha256: "3f2e6cc463f78c9a2e769faeb82bf6cbad3f7176dc99791247cce73b12cffb36"
 eval_seeds: [100, 101, 102]
 sbatch: [--gres=gpu:1, "-t", "8:00:00"]
