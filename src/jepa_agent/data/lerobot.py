@@ -147,7 +147,8 @@ class LeRobotV3Reader:
         if not info.is_file():
             raise FileNotFoundError(
                 f"{self.root} is not a LeRobot v3.0 dataset (no meta/info.json); convert "
-                "a legacy dataset with `python -m jepa_agent.data.lerobot convert`"
+                "a legacy dataset with `python -m jepa_agent.data.lerobot convert`, or a "
+                "named-split collection with `jepa_agent.data.envs.{maniskill,ogbench}_convert`"
             )
         self.info = json.loads(info.read_text())
         sidecar = self.root / "meta" / "jepa_agent.json"
@@ -350,7 +351,8 @@ def _data_column(blocks: list[np.ndarray]) -> pa.Array:
     """A data-table column; width 1 is a plain scalar, which stock LeRobot
     expects for a ``shape: [1]`` feature."""
     if blocks[0].shape[-1] == 1:
-        return pa.array(np.concatenate([np.asarray(b, np.float32).reshape(-1) for b in blocks]))
+        dtype = _float_dtype(blocks[0])
+        return pa.array(np.concatenate([np.asarray(b, dtype).reshape(-1) for b in blocks]))
     return _list_column(blocks)
 
 
