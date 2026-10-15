@@ -1,18 +1,18 @@
 # Environment API design
 
-How `jepa_agent.envs` exposes environments to the episode driver, the goal
-sources, and the reports: one small contract, the goal bound on the env apart
-from the world reset, success judged by the env and applied by the episode, and
-batched execution behind a matching vector contract. Sensor corruption lives at
-the env boundary, and vectorization is two implementations of one contract.
+`jepa_agent.envs` puts every environment behind one small contract. The
+episode driver, the goal sources and the reports all use it. The goal is bound
+to the env apart from the world reset. The env judges success, and the episode
+applies it. Batched execution sits behind a matching vector contract, which has
+two implementations. Sensor corruption is applied at the env boundary.
 
 ## Composition
 
 An env is a world plus a way to judge a state under a task, behind one
-contract; it remembers nothing about an episode. The episode holds the tasks,
+contract. It remembers nothing about an episode. The episode holds the tasks,
 so `env.evaluate(states, tasks)` inside it is the only place a task and a live
-state meet; it is also the only thing that builds a `Feedback` and the only
-record of what happened. Nothing is ever re-executed.
+state meet. The episode is also the only thing that builds a `Feedback`, and
+the only record of what happened. Nothing is ever re-executed.
 
 ```
  dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, params, state_g, goal)
@@ -129,72 +129,77 @@ report (planning/report.py)
 
 ## Rules
 
-What the contract assumes, and nothing more:
+### Contract assumptions
 
-- **A flat state vector** that, with the episode's params, determines the frame.
-  Every env here has one.
-- **The criterion is a function of one state and one task**, judged against
-  the bound task — never against a goal the env carries in its own state, so
+The contract assumes four things and nothing more.
+
+- The state is a flat vector. With the episode's params, it determines the
+  frame. Every env here has one.
+- The criterion is a function of one state and one task. It judges against
+  the bound task, never against a goal the env carries in its own state, so
   the verdict cannot disagree with the goal the agent was shown.
-- **Actions are `(T, A)` arrays applied incrementally** to a live sim.
-- **Observations are a dict of arrays** with env-defined keys.
+- Actions are `(T, A)` arrays applied incrementally to a live sim.
+- Observations are a dict of arrays with env-defined keys.
 
 It does not assume a goal vector in the criterion, a gymnasium surface,
 proprioception, a random task distribution, per-episode params, determinism,
 or exact restore. Each of those is per-env and either opt-in or absent.
 
-- **Numpy in, numpy out.** Torch stays above the env boundary;
+### Design rules
+
+- Envs take and return numpy arrays. Torch stays above the env boundary.
   `Feedback.executed` is the one torch field, and the episode fills it.
-- **The task is a value, not env state.** `evaluate(state, task)` takes both
-  and remembers neither, so no call's meaning depends on an earlier one; a
-  replay that has no task (a task source replaying dataset actions) is `reset`
-  then `step` with nothing to evaluate.
-- **`evaluate` never needs a sim.** Lazy-sim envs (ManiSkill) do not boot for
-  it, which is what lets the criterion tests — and reward callbacks in
-  dataloader workers — score stored states. Each env's criterion is a science
-  constant with a page under [docs/envs/](../envs/) and a `TestSuccessCriterion`
-  boundary suite.
-- **The episode is the seam and the record.** States, params, and goal states
-  flow into it; `Feedback` flows out to the agent; everything the reports
-  say is read from its ledger. Nothing is re-executed, so metrics and videos
-  describe the trajectory that produced the success flags.
-- **No rewards, dones, or infos at the boundary.** `step` returns frames and
+- The task is a value, not env state. `evaluate(state, task)` takes both and
+  remembers neither, so no call's meaning depends on an earlier one. A replay
+  that has no task, such as a task source replaying dataset actions, is
+  `reset` then `step` with nothing to evaluate.
+- `evaluate` never needs a sim. Lazy-sim envs (ManiSkill) do not boot for it.
+  That lets the criterion tests, and reward callbacks in dataloader workers,
+  score stored states. Each env's criterion is a science constant with a page
+  under [docs/envs/](../envs/) and a `TestSuccessCriterion` boundary suite.
+- The episode sits between the env and the agent and keeps the record. States,
+  params and goal states flow into it. `Feedback` flows out to the agent. The
+  reports read everything they say from its ledger. Nothing is re-executed, so
+  metrics and videos describe the trajectory that produced the success flags.
+- The boundary carries no rewards, dones or infos. `step` returns frames and
   states. When a consumer needs rewards, they go on `step`'s return and on
   `Feedback` (docs/tbd.md).
-- **Two ABCs, one per shape.** `AgentEnv` for env authors, `VectorAgentEnv` for
-  consumers. A missing method fails at instantiation.
-- **Knobs are kwargs.** Whatever an env can vary — block shape and colors,
-  maze spec and dynamics scales, wall and door — is a constructor argument
-  listed in the env's config group, so `env.kwargs.shape=L` is a shape shift
+- There are two ABCs, one per shape. `AgentEnv` is for env authors and
+  `VectorAgentEnv` for consumers. A missing method fails at instantiation.
+- Knobs are kwargs. Whatever an env can vary, such as block shape and colors,
+  maze spec and dynamics scales, or wall and door, is a constructor argument
+  listed in the env's config group. So `env.kwargs.shape=L` is a shape shift,
   and an unknown knob is a `TypeError`. Per-episode knobs repeat as
-  keyword-only arguments of `reset`, overriding the constructor value for that
-  episode; a knob left out reverts to it.
-- **Corruption is a sensor property**, identical for every env: `make_env`
-  installs `CorruptionWrapper` around whatever env it built when `corruption`
-  is set (plan-level `corruption:` key). Each frame is rendered and corrupted
-  once; the episode prepends its own copy of the acted-on frame.
-- **Adding an env** is one wrapper with the three verbs (plus the two samplers if
-  it has a random task distribution), one `register_env` entry, one criterion
-  test pinning `evaluate` against dataset states, and one page under
-  `docs/envs/`.
+  keyword-only arguments of `reset` and override the constructor value for
+  that episode. A knob left out reverts to it.
+- Corruption is a sensor property, identical for every env. When `corruption`
+  is set (plan-level `corruption:` key), `make_env` installs
+  `CorruptionWrapper` around whatever env it built. Each frame is rendered and
+  corrupted once. The episode prepends its own copy of the acted-on frame.
+- Adding an env takes one wrapper with the three verbs, plus the two samplers
+  if it has a random task distribution. It also takes one `register_env`
+  entry, one criterion test pinning `evaluate` against dataset states, and one
+  page under `docs/envs/`.
 
 ## Gymnasium integration
 
 - The ids `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0` expose the raw sim
-  (`PushTEnv`); the `AgentEnv` composes it at `.sim` and is not itself a
+  (`PushTEnv`). The `AgentEnv` composes it at `.sim` and is not itself a
   `gymnasium.Env`.
-- `AsyncVectorAgentEnv` needs that composed sim: its worker shim reads the
+- `AsyncVectorAgentEnv` needs that composed sim. Its worker shim reads the
   sim's spaces and adapts the `AgentEnv` to the surface
   `gymnasium.vector.AsyncVectorEnv` requires. gymnasium's `call()` broadcasts
   identical arguments to every worker, so the shim slices the batched seeds,
-  states, params, and actions down to its own row — without it every worker
-  would run env 0's episode (guarded by the Async == Sync equivalence test).
-  Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill, OGBench) set
-  `env.sync_only` and vectorize in process.
-- Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`; runtime MJCF
-  generation uses `mujoco.MjSpec` (the dynamics knobs live there).
+  states, params and actions down to its own row. Without the shim, every
+  worker would run env 0's episode. The Async == Sync equivalence test guards
+  this. Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill, OGBench)
+  set `env.sync_only` and vectorize in process.
+- Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`. Runtime MJCF
+  generation uses `mujoco.MjSpec`, where the dynamics knobs live.
 
-## Rendering (single source of truth)
+## Rendering
 
-- CI (no GPU): `MUJOCO_GL=osmesa` with apt `libosmesa6-dev`.
-- GPU nodes: `MUJOCO_GL=egl`.
+This section is the single source of truth for the `MUJOCO_GL` backend.
+
+- CI (no GPU) uses `MUJOCO_GL=osmesa` with apt `libosmesa6-dev`.
+- GPU nodes use `MUJOCO_GL=egl`.

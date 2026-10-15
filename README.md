@@ -7,12 +7,13 @@
 
 [![ci](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml)
 
-JEPA world models, planners, and environments for embodied agents.
-[Agentic Learning AI Lab](https://agenticlearning.ai), New York University.
+jepa-agent is a Python package of JEPA world models, planners and environments
+for embodied agents. It comes from the
+[Agentic Learning AI Lab](https://agenticlearning.ai) at New York University.
 
-> **Private — unpublished research.** This repo is confidential until its first public
-> release (lab policy: research is confidential until published). Do not share code,
-> results, or ideas outside the lab.
+> **Private, unpublished research.** This repo is confidential until its first
+> public release, under the lab policy that research stays confidential until
+> published. Do not share code, results or ideas outside the lab.
 
 ## Quickstart
 
@@ -26,7 +27,8 @@ uv run pre-commit install    # local gates: ruff, gitleaks, large-file blocker
 uv run pytest                # unit tests (slow/gpu tiers excluded by default)
 ```
 
-Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatically.
+You need [uv](https://docs.astral.sh/uv/). It provisions Python 3.12
+automatically.
 
 ## Layout
 
@@ -53,16 +55,18 @@ bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 
 `submit` pulls the image and builds the `.venv` in a short CPU job when they are
 missing or stale. `bin/ja` works without PATH changes and finds the checkout
-itself; symlink it into `~/.local/bin` to type just `ja`. Setup, sweeps and
-troubleshooting: [docs/cluster.md](docs/cluster.md).
+itself. To call it as plain `ja`, symlink it into `~/.local/bin`.
+[docs/cluster.md](docs/cluster.md) covers setup, sweeps and troubleshooting.
 
 ## Lifecycle
 
-Private now → **public at first release, with `main`'s full git history** (so: public-repo
-hygiene from day 1, enforced by gitleaks and pre-commit). The release procedure, and where
-unpublished work lives afterwards, are in the private `jepa-agent-ops` repo.
+The repo is private now. It becomes **public at first release, with `main`'s
+full git history**, so it keeps public-repo hygiene from day 1. Gitleaks and
+pre-commit enforce it. The private `jepa-agent-ops` repo holds the release
+procedure and says where unpublished work lives after the release.
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) (branching, gates, style, tests) and
-[SECURITY.md](SECURITY.md) (what must never be committed) before your first PR.
+Before your first PR, read [CONTRIBUTING.md](CONTRIBUTING.md) for branching,
+gates, style and tests. Read [SECURITY.md](SECURITY.md) for what must never be
+committed.

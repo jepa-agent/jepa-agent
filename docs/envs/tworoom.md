@@ -1,11 +1,12 @@
 # TwoRoom
 
-Two rooms separated by a vertical wall with a door (the DINO-WM "wall" task);
-a Gaussian dot agent moves by continuous 2-D displacement actions
-(`next = pos + 2·action`) and is clipped against walls, door lips, and borders
-(`jepa_agent.envs.tworoom.TwoRoomAgentEnv`). Goals sampled by
-`sample_random_goal_state` always lie in the *other* room from the start, so success
-implies crossing through the door.
+Two rooms are separated by a vertical wall with a door, as in the DINO-WM
+"wall" task. A Gaussian dot agent moves by continuous 2-D displacement actions
+(`next = pos + 2·action`). It is clipped against walls, door lips and borders.
+The env class is `jepa_agent.envs.tworoom.TwoRoomAgentEnv`.
+
+Goals sampled by `sample_random_goal_state` always lie in the *other* room from
+the start, so success implies crossing through the door.
 
 | | |
 |---|---|
@@ -27,7 +28,11 @@ success  iff  ‖goal[:2] − cur[:2]‖ < 4.5 px   (on the raw 65px grid)
 The state is the 2-D dot position, so `metrics["state_dist"]` coincides with
 the success distance.
 
-This threshold is a science constant — planning success rates are only
-comparable across runs if it never drifts. It is pinned by
-`tests/envs/test_tworoom.py::TestSuccessCriterion`; change either only
-together, with a CHANGELOG entry.
+The threshold is a science constant. Planning success rates are comparable
+across runs only while it stays fixed.
+`tests/envs/test_tworoom.py::TestSuccessCriterion` pins it. Change the
+threshold and the test together, with a CHANGELOG entry.
+
+## Measures
+
+TwoRoom does not implement `measure`.
