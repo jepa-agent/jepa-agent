@@ -1,17 +1,14 @@
-"""Video decoding for episode files, isolated behind one function.
+"""Video decoding, isolated behind one module.
 
-torchcodec decodes through FFmpeg, replacing the unmaintained decord. Datasets
-import :func:`read_frames` (or :func:`get_video_decoder`) rather than torchcodec
-directly so the backend can be swapped in one place.
+torchcodec decodes through FFmpeg, replacing the unmaintained decord. Readers
+use :func:`get_video_decoder` rather than torchcodec directly so the backend
+can be swapped in one place.
 """
 
 import os
 from collections import OrderedDict
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
-
-import torch
 
 #: Decoders kept resident per process, most recently used last. Keyed by pid:
 #: a forked dataloader worker inherits the parent's entries, but their FFmpeg
@@ -69,12 +66,3 @@ def get_video_decoder(path: str | Path) -> Any:
     else:
         _DECODERS.move_to_end(key)
     return decoder
-
-
-def read_frames(path: str | Path, indices: Sequence[int]) -> torch.Tensor:
-    """Decode the given frame indices from a video file.
-
-    Returns a uint8 tensor of shape (len(indices), H, W, C).
-    """
-    decoder = get_video_decoder(path)
-    return decoder.get_frames_at(indices=[int(i) for i in indices]).data

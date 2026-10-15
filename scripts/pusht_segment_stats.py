@@ -5,7 +5,8 @@ dataset. Two measures say whether such a segment asks for manipulation at all
 (issue #19): the share of its frames in which the agent disc touches the block,
 and how far the block moves between the segment's first and last state. This
 script reports both per split, over every segment of ``goal_H`` env steps (one
-per start frame), from ``states.pth`` alone; no frames are decoded.
+per start frame), from each split dataset's states alone (the LeRobot v3.0
+``observation.state`` column); no frames are decoded.
 
 Contact and the block's distances are the env's own measures
 (``PushTAgentEnv.measure``, ``docs/envs/pusht.md``), one env per block shape, so
@@ -23,7 +24,7 @@ Usage::
 
     python scripts/pusht_segment_stats.py                      # $DATASET_DIR/pusht_noise
     python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
-        --segments $DATASET_DIR/pushobj/val_T/plan_targets.pkl --out stats.json
+        --segments $DATASET_DIR/pushobj/val_T/meta/jepa_agent/plan_targets.pkl --out stats.json
 """
 
 import argparse
@@ -95,16 +96,14 @@ def segment_measures(env: Any, states: np.ndarray, goal_h: int) -> dict[str, np.
 
 def load_split(root: Path) -> tuple[np.ndarray, np.ndarray, list[str]]:
     """Padded ``(N, T_max, 5)`` states, per-episode lengths, per-episode block shapes."""
-    import torch  # only the .pth files need it; the measures and their tests do not
+    # only the split datasets need it; the measures and their tests do not
+    from jepa_agent.data.lerobot import LeRobotV3Reader
 
-    states = torch.load(root / "states.pth", weights_only=True).double().numpy()
-    with open(root / "seq_lengths.pkl", "rb") as f:
-        lengths = np.asarray(pickle.load(f), dtype=np.int64)
-    shapes_file = root / "shapes.pkl"
-    if shapes_file.exists():
-        with open(shapes_file, "rb") as f:
-            shapes = list(pickle.load(f))
-    else:
+    reader = LeRobotV3Reader(root)
+    states = reader.column("observation.state").double().numpy()
+    lengths = np.asarray(reader.valid_counts, dtype=np.int64)
+    shapes = reader.episode_field("shape")
+    if len(shapes) != len(states) or None in shapes:
         shapes = ["T"] * len(states)
     return states, lengths, shapes
 
@@ -171,8 +170,8 @@ def split_stats(root: Path, goal_h: int, envs: dict[str, Any]) -> dict[str, Any]
     states, lengths, shapes = load_split(root)
     trajs = [(ep[:n], shape) for ep, n, shape in zip(states, lengths, shapes, strict=True)]
     out = aggregate(trajs, goal_h, envs, episodes=len(lengths))
-    names = ("states.pth", "seq_lengths.pkl", "shapes.pkl")
-    out["inputs"] = {name: sha256(root / name) for name in names if (root / name).exists()}
+    files = [*sorted(root.glob("data/*/*.parquet")), root / "meta" / "jepa_agent.json"]
+    out["inputs"] = {f.relative_to(root).as_posix(): sha256(f) for f in files if f.exists()}
     return out
 
 
@@ -240,7 +239,7 @@ def main() -> None:
         type=Path,
         nargs="*",
         default=[],
-        help="plan_targets.pkl task pools to add as columns, named by their parent directory",
+        help="plan_targets.pkl task pools to add as columns, named by their split directory",
     )
     parser.add_argument("--out", type=Path, help="also write the report as JSON here")
     args = parser.parse_args()
@@ -248,7 +247,9 @@ def main() -> None:
     envs: dict[str, Any] = {}
     columns = {split: split_stats(root / split, args.goal_H, envs) for split in ("train", "val")}
     for path in args.segments:
-        columns[path.parent.name] = segments_stats(path, envs)
+        # a pool copied into a split dataset's meta/jepa_agent/ is named by the split
+        split_dir = path.parents[2] if path.parent.name == "jepa_agent" else path.parent
+        columns[split_dir.name] = segments_stats(path, envs)
     for env in envs.values():
         env.close()
     report: dict[str, Any] = {"data_path": str(root), "goal_H": args.goal_H, "splits": columns}

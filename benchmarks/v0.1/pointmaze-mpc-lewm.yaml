@@ -9,8 +9,8 @@ overrides:
   - dataset=point_maze
   - n_evals=50
 dataset:
-  data_path: ${DATASET_DIR}/point_maze
-  revision: null
+  data_path: hf://agentic-learning-ai-lab/jepa-agent-point_maze
+  revision: e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29
 tasks:
   file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz
   sha256: "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"

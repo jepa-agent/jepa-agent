@@ -10,8 +10,8 @@ overrides:
   - objective=staged
   - n_evals=50
 dataset:
-  data_path: ${DATASET_DIR}/pusht_noise
-  revision: null
+  data_path: hf://agentic-learning-ai-lab/jepa-agent-pusht_noise
+  revision: cbdc21908eccfcfef17f1806654abc6aa73f4195
 tasks:
   file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pusht/task_spec.npz
   sha256: "8cae6dc01264cf61bde3f04526f042561750d8fdbcad2d1feb941715923eebde"

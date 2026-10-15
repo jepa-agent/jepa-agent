@@ -234,7 +234,7 @@ must not exist yet.
 ```bash
 uv run python scripts/collect_dmc.py \
   --env dmc_reacher_hard \
-  --output "$DATASET_DIR/dmc/reacher_hard" \
+  --output "$DATASET_DIR/dmc_reacher_hard" \
   --episodes 3000 --steps 100 --image-size 84 \
   --action-repeat 2 --seed 42 --workers 8
 ```

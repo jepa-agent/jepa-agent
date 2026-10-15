@@ -19,7 +19,7 @@ reproduces the *recorded scene* (not merely the arm/object pose):
 [ mw_obs (39) | native_success (1) | mocap_pos (3) | qpos (nq) | qvel (nv) | rand_vec (nr) ]
 ```
 
-Ranges are recorded per collection in the manifest's `state_layout`. Meta-World's 39-D
+Ranges are recorded per collection in the collector manifest's `state_layout` (each split's sidecar `source_manifest`). Meta-World's 39-D
 obs is uniform across tasks: end-effector at `obs[0:3]`, the first object at `obs[4:7]`,
 the task goal at `obs[36:39]`. The eval-relevant head (obs + the native success flag) is
 at fixed positions; everything after it is what `restore` needs:

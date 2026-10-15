@@ -112,17 +112,18 @@ def test_metaworld_restore_replay_tracks(tmp_path):
     """Restore an expert episode's first state, replay its recorded actions, and assert the
     recorded states and frames track — the reviewer's acceptance test for ``restore``."""
     pytest.importorskip("metaworld")
-    import torch
-
     from jepa_agent.data.envs.metaworld_collect import collect
     from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
 
     task = "drawer-open-v3"
-    collect(task, str(tmp_path), n_episodes=1, image_size=84, max_steps=60, seed=0)
-    states = torch.load(tmp_path / "states.pth").numpy()[0]  # (Tmax, S)
-    actions = torch.load(tmp_path / "actions.pth").numpy()[0]  # (Tmax, 4), outgoing
-    seqlen = int(torch.load(tmp_path / "seq_lengths.pth")[0])
-    rec_frames = torch.load(tmp_path / "obses" / "episode_000.pth").numpy()  # (seqlen, H, W, 3)
+    from jepa_agent.data.lerobot import LeRobotV3Reader
+
+    collect(task, str(tmp_path / "mw"), n_episodes=2, image_size=84, max_steps=60, seed=0)
+    reader = LeRobotV3Reader(tmp_path / "mw" / "train")
+    states = reader.column("observation.state").numpy()[0]  # (Tmax, S)
+    actions = reader.column("action").numpy()[0]  # (Tmax, 4), outgoing
+    seqlen = reader.valid_counts[0]
+    rec_frames = reader.frames(0, list(range(seqlen))).numpy()  # (seqlen, H, W, 3)
 
     env = MetaworldAgentEnv(task=mw.slug(task), image_size=84, max_episode_steps=200)
     try:

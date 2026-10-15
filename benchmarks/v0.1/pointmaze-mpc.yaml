@@ -13,14 +13,14 @@ overrides:
   - dataset=point_maze
   - n_evals=50
 dataset:
-  # Local DINO-WM umaze data (docs/envs/pointmaze.md); a Hub pin goes here
-  # as hf://<org>/<name>. The revision below is the one authority: set, it is
-  # appended to an hf:// path (and must agree with any revision in it).
-  data_path: ${DATASET_DIR}/point_maze
+  # DINO-WM's U-maze point_maze release (CC BY 4.0) as LeRobot v3.0 on the Hub
+  # (docs/envs/pointmaze.md). The revision below is the one authority: it is
+  # appended to the hf:// path (and must agree with any revision in it).
+  data_path: hf://agentic-learning-ai-lab/jepa-agent-point_maze
   # Recorded in each run's record.json, with the commit it resolved to at
   # submit — the default branch's, for an hf:// path with no revision pinned.
   # A local path's revision stays unverified.
-  revision: null
+  revision: e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29
 tasks:
   # task_source=file reloads this spec: the task_spec.npz an earlier run saved.
   file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz

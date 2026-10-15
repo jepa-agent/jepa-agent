@@ -45,7 +45,10 @@ has no source split, so membership is computed exactly as
 (``--split-ratio``/``--split-seed``, defaults 0.9/42) and written as ``train/``
 and ``val/`` datasets, episodes in the order the legacy split's subsets list
 them. Float frames are
-accepted only as exact 0..255 integers, or rounded with ``round_float``. ffmpeg
+accepted only as exact 0..255 integers, or rounded with ``round_float``. A
+float64 ``states.pth`` (DMC's simulator replay master) stays float64, and a
+source ``manifest.json`` (the DMC collector's conventions) is carried into the
+sidecar as ``source_manifest``. ffmpeg
 is found through ``imageio_ffmpeg.get_ffmpeg_exe()``; sources are probed with
 torchcodec, which needs FFmpeg shared libraries (4-7) installed — a system
 package, ``conda install ffmpeg``, or the project container. ``ogbench-cube``
@@ -64,7 +67,7 @@ import shutil
 import subprocess
 import tempfile
 from collections import deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,14 +79,22 @@ import pyarrow.parquet as pq
 import torch
 
 from jepa_agent.data.video_io import get_video_decoder, video_decoder_cls
+from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
 #: bumped whenever the converter's output layout changes in a reader-visible way
 CONVERTER_VERSION = "1"
 VIDEO_KEY = "observation.image"
-#: wall's per-frame layout tensors become these data-table columns
-LAYOUT_COLUMNS = {"door_locations.pth": "layout.door", "wall_locations.pth": "layout.wall"}
+#: frames kind: optional per-frame low-dim files and the data-table columns they become
+#: (wall's door and wall layout; the proprio and rewards a collection writer stores)
+EXTRA_COLUMNS = {
+    "door_locations.pth": "layout.door",
+    "wall_locations.pth": "layout.wall",
+    "proprio.pth": "observation.proprio",
+    "proprios.pth": "observation.proprio",
+    "rewards.pth": "reward",
+}
 #: the mp4 (PushT-family) source layout: low-dim files and the columns they map to
 PUSHT_LOWDIM_FILES = ("states.pth", "rel_actions.pth", "abs_actions.pth", "velocities.pth")
 #: optional per-subset files copied unchanged (mp4 kind)
@@ -112,10 +123,16 @@ DEFAULT_SPLIT_RATIO = 0.9
 DEFAULT_SPLIT_SEED = 42
 
 
-def lerobot_v3_root(data_path: str | Path) -> Path | None:
-    """The LeRobot v3.0 dataset root under ``data_path``, or None for legacy layouts."""
-    root = Path(data_path)
-    return root if (root / "meta" / "info.json").is_file() else None
+def split_root(data_path: str | Path) -> Path:
+    """A collection root, resolved (``hf://`` included): the folder holding one
+    LeRobot v3.0 dataset per split. One split folder itself is refused."""
+    root = resolve_data_path(data_path)
+    if (root / "meta" / "info.json").is_file():
+        raise ValueError(
+            f"{root} is itself one LeRobot v3.0 dataset (a single split); pass its parent "
+            f"{root.parent} (the folder holding the split datasets) instead"
+        )
+    return root
 
 
 # -- reader ------------------------------------------------------------------------
@@ -126,7 +143,14 @@ class LeRobotV3Reader:
 
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root)
-        self.info = json.loads((self.root / "meta" / "info.json").read_text())
+        info = self.root / "meta" / "info.json"
+        if not info.is_file():
+            raise FileNotFoundError(
+                f"{self.root} is not a LeRobot v3.0 dataset (no meta/info.json); convert "
+                "a legacy dataset with `python -m jepa_agent.data.lerobot convert`, or a "
+                "named-split collection with `jepa_agent.data.envs.{maniskill,ogbench}_convert`"
+            )
+        self.info = json.loads(info.read_text())
         sidecar = self.root / "meta" / "jepa_agent.json"
         self.sidecar: dict[str, Any] = json.loads(sidecar.read_text()) if sidecar.is_file() else {}
         episodes = _read_tables(self.root, "meta/episodes/*/*.parquet").sort_by(
@@ -168,9 +192,11 @@ class LeRobotV3Reader:
         return [int(self._valid[a:b].sum()) for a, b in zip(self._from, self._to, strict=True)]
 
     def column(self, name: str) -> torch.Tensor:
-        """A low-dim feature as a zero-padded ``(E, T_max, D)`` float32 tensor."""
+        """A low-dim feature as a zero-padded ``(E, T_max, D)`` tensor: float64 when
+        stored so (a simulator replay master), else float32."""
         feature = self.info["features"][name]
         dim = feature["shape"][0]
+        dtype = np.float64 if feature["dtype"] == "float64" else np.float32
         values = np.concatenate(
             [
                 np.asarray(
@@ -180,9 +206,9 @@ class LeRobotV3Reader:
                 )
                 for c in self._data.column(name).chunks
             ]
-        ).astype(np.float32, copy=False)
+        ).astype(dtype, copy=False)
         values = values.reshape(-1, dim)
-        padded = np.zeros((self.num_episodes, max(self._length, default=0), dim), dtype=np.float32)
+        padded = np.zeros((self.num_episodes, max(self._length, default=0), dim), dtype=dtype)
         for e, (a, b) in enumerate(zip(self._from, self._to, strict=True)):
             padded[e, : b - a] = values[a:b]
         return torch.from_numpy(padded)
@@ -223,7 +249,7 @@ class _EpisodeRows:
     length: int
     from_timestamp: float
     video_file: int
-    columns: dict[str, np.ndarray]  # (length, D) float32
+    columns: dict[str, np.ndarray]  # (length, D) float32, or float64 for a replay master
     valid: np.ndarray | None  # (length,) bool
     #: per-frame digests of the episode's verified frames (cube kind); the
     #: parent compares them against the joined video instead of re-decoding
@@ -308,10 +334,16 @@ class _ImageStats:
         }
 
 
+def _float_dtype(values: np.ndarray) -> type:
+    """float64 stays float64 (a simulator replay master); everything else is float32."""
+    return np.float64 if values.dtype == np.float64 else np.float32
+
+
 def _list_column(blocks: list[np.ndarray]) -> pa.Array:
     """``[(L, D), ...]`` float arrays -> one fixed-size-list parquet column."""
     dim = blocks[0].shape[-1]
-    flat = np.concatenate([np.asarray(b, dtype=np.float32).reshape(-1) for b in blocks])
+    dtype = _float_dtype(blocks[0])
+    flat = np.concatenate([np.asarray(b, dtype=dtype).reshape(-1) for b in blocks])
     return pa.FixedSizeListArray.from_arrays(pa.array(flat), dim)
 
 
@@ -319,7 +351,8 @@ def _data_column(blocks: list[np.ndarray]) -> pa.Array:
     """A data-table column; width 1 is a plain scalar, which stock LeRobot
     expects for a ``shape: [1]`` feature."""
     if blocks[0].shape[-1] == 1:
-        return pa.array(np.concatenate([np.asarray(b, np.float32).reshape(-1) for b in blocks]))
+        dtype = _float_dtype(blocks[0])
+        return pa.array(np.concatenate([np.asarray(b, dtype).reshape(-1) for b in blocks]))
     return _list_column(blocks)
 
 
@@ -459,7 +492,8 @@ def _write_dataset(  # one writer shared by both source kinds
         }
     }
     for name in names:
-        features[name] = _scalar_feature("float32", [episodes[0].columns[name].shape[-1]])
+        values = episodes[0].columns[name]
+        features[name] = _scalar_feature(np.dtype(_float_dtype(values)).name, [values.shape[-1]])
     if has_valid:
         features["valid"] = _scalar_feature("bool", [1])
     for name in ("episode_index", "frame_index", "index", "task_index"):
@@ -903,15 +937,17 @@ def convert_frames(
     stats_frame_stride: int = STATS_FRAME_STRIDE,
     split_ratio: float = DEFAULT_SPLIT_RATIO,
     split_seed: int = DEFAULT_SPLIT_SEED,
+    splits: Mapping[str, Sequence[int]] | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Convert a raw ``.pth`` dataset (point-maze / two-room layout) to LeRobot v3.0.
 
-    The source has no split, so membership is computed exactly as
-    ``split_traj_datasets`` on the full dataset for ``split_ratio`` and
-    ``split_seed``, and written as one complete ``train/`` and one complete
+    Without ``splits`` the source has no split, so membership is computed
+    exactly as ``split_traj_datasets`` on the full dataset for ``split_ratio``
+    and ``split_seed``, and written as one complete ``train/`` and one complete
     ``val/`` dataset, episodes in the order that split's subsets list them (each
-    keeps its ``source_episode``). Frames are re-encoded
+    keeps its ``source_episode``). ``splits`` names the split datasets and their
+    source episodes instead (a collection's named regimes). Frames are re-encoded
     losslessly (``libx264rgb -qp 0``) with a keyframe every ``keyframe_interval``
     frames and at every episode start; every decoded frame is verified against
     its source. Every stored source frame gets a row; rows past the recorded
@@ -922,9 +958,16 @@ def convert_frames(
     """
     src, out = Path(src), Path(out)
     _prepare_root(out, overwrite)
-    states = torch.load(src / "states.pth", weights_only=True).float().numpy()
+    states_t = torch.load(src / "states.pth", weights_only=True)
+    # a float64 state is a simulator replay master (DMC): keep it exact
+    states = (states_t if states_t.dtype == torch.float64 else states_t.float()).numpy()
     actions = torch.load(src / "actions.pth", weights_only=True).float().numpy()
     sources = [src / "states.pth", src / "actions.pth"]
+    manifest_path = src / "manifest.json"
+    source_manifest = None
+    if manifest_path.is_file():  # a collector's conventions (DMC), carried into the sidecar
+        source_manifest = json.loads(manifest_path.read_text())
+        sources.append(manifest_path)
 
     lengths_path = src / "seq_lengths.pth"
     seq: list[int] | None = None
@@ -935,9 +978,10 @@ def convert_frames(
         ]
         sources.append(lengths_path)
     layouts: dict[str, np.ndarray] = {}
-    for file, column in LAYOUT_COLUMNS.items():
+    for file, column in EXTRA_COLUMNS.items():
         if (src / file).is_file():
-            layouts[column] = torch.load(src / file, weights_only=True).float().numpy()
+            values = torch.load(src / file, weights_only=True).float().numpy()
+            layouts[column] = values[..., None] if values.ndim == 2 else values  # (E, T) rewards
             sources.append(src / file)
 
     num_episodes = len(seq) if seq is not None else states.shape[0]
@@ -981,9 +1025,15 @@ def convert_frames(
     ]
 
     # the order the legacy split's subsets list them, not ascending source index
-    split_order = dict(
-        zip(("train", "val"), _split_order(num_episodes, split_ratio, split_seed), strict=True)
-    )
+    if splits is None:
+        split_order = dict(
+            zip(("train", "val"), _split_order(num_episodes, split_ratio, split_seed), strict=True)
+        )
+    else:
+        split_order = {name: [int(e) for e in ids] for name, ids in splits.items()}
+        given = [e for ids in split_order.values() for e in ids]
+        if len(set(given)) != len(given) or not set(given) <= set(range(num_episodes)):
+            raise ValueError(f"{src}: the given splits overlap or name unknown episodes")
     summary: dict[str, Any] = {
         "kind": "frames",
         "episodes": num_episodes,
@@ -994,8 +1044,7 @@ def convert_frames(
         "pix_fmt": "rgb24",
         "splits": {},
     }
-    for split in ("train", "val"):
-        episode_indices = split_order[split]
+    for split, episode_indices in split_order.items():
         if not episode_indices:
             raise ValueError(
                 f"{src}: split {split!r} is empty (split_ratio={split_ratio} leaves it "
@@ -1028,7 +1077,7 @@ def convert_frames(
                 ("action", actions),
                 *layouts.items(),
             ):
-                block = np.zeros((lengths[e], values.shape[-1]), dtype=np.float32)
+                block = np.zeros((lengths[e], values.shape[-1]), dtype=_float_dtype(values))
                 block[:keep] = values[e, :keep]
                 columns[name] = block
             valid = np.zeros(lengths[e], dtype=bool)
@@ -1044,14 +1093,16 @@ def convert_frames(
             "round_float": round_float,
             "split": split,
             "parent": out.resolve().name,
-            "split_rule": {
-                "ratio": split_ratio,
-                "seed": split_seed,
-                "source_episodes": num_episodes,
-            },
+            "split_rule": (
+                {"ratio": split_ratio, "seed": split_seed, "source_episodes": num_episodes}
+                if splits is None
+                else {"given": list(split_order), "source_episodes": num_episodes}
+            ),
             "converter_version": CONVERTER_VERSION,
             "episodes": [{"source_episode": e} for e in episode_indices],
         }
+        if source_manifest is not None:
+            sidecar["source_manifest"] = source_manifest
         _write_dataset(
             split_out,
             episodes,
@@ -1068,7 +1119,24 @@ def convert_frames(
             "frames": sum(ep.length for ep in episodes),
         }
 
-    _write_root_files(out, ("train", "val"), sources)
+    _write_root_files(out, list(split_order), sources)
+    return summary
+
+
+def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
+    """Convert a collector's raw staging folder into ``out`` (frames kind), then
+    remove the staging folder. The conversion is written beside ``out`` and moved
+    into place only once complete, so ``out`` never holds a partial collection."""
+    staging, out = Path(staging), Path(out)
+    tmp = out.parent / f".{out.name}.converting"
+    if tmp.exists():  # left by an interrupted run
+        shutil.rmtree(tmp)
+    summary = convert_frames(staging, tmp / out.name, **kwargs)  # the parent keeps its name
+    if out.exists():
+        shutil.rmtree(out)
+    (tmp / out.name).rename(out)
+    tmp.rmdir()
+    shutil.rmtree(staging)
     return summary
 
 
@@ -1197,6 +1265,8 @@ def convert_ogbench_cube(
     preset: str = "veryslow",
     chunk_cap_bytes: int = MP4_CHUNK_CAP,
     stats_frame_stride: int = STATS_FRAME_STRIDE,
+    source: str | None = None,
+    license: str | None = None,
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Convert LeWM Cube through its collection iterator, with parallel lossless encoding.
@@ -1291,8 +1361,8 @@ def convert_ogbench_cube(
                 robot_type="ogbench_cube_single",
                 split_name=split,
                 sidecar={
-                    "source": str(src),
-                    "license": None,
+                    "source": source or str(src),
+                    "license": license,
                     "split": split,
                     "parent": out.resolve().name,
                     "converter_version": CONVERTER_VERSION,
@@ -1533,6 +1603,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             preset=args.preset,
             chunk_cap_bytes=int(args.chunk_cap_mb * 2**20),
             stats_frame_stride=args.stats_frame_stride,
+            source=args.source,
+            license=args.license,
             overwrite=args.overwrite,
         )
     else:
