@@ -173,7 +173,11 @@ class LeRobotV3Reader:
         dim = feature["shape"][0]
         values = np.concatenate(
             [
-                np.asarray(c.flatten().to_numpy(zero_copy_only=False))
+                np.asarray(
+                    (c.flatten() if pa.types.is_fixed_size_list(c.type) else c).to_numpy(
+                        zero_copy_only=False
+                    )
+                )
                 for c in self._data.column(name).chunks
             ]
         ).astype(np.float32, copy=False)
@@ -311,6 +315,14 @@ def _list_column(blocks: list[np.ndarray]) -> pa.Array:
     return pa.FixedSizeListArray.from_arrays(pa.array(flat), dim)
 
 
+def _data_column(blocks: list[np.ndarray]) -> pa.Array:
+    """A data-table column; width 1 is a plain scalar, which stock LeRobot
+    expects for a ``shape: [1]`` feature."""
+    if blocks[0].shape[-1] == 1:
+        return pa.array(np.concatenate([np.asarray(b, np.float32).reshape(-1) for b in blocks]))
+    return _list_column(blocks)
+
+
 def _episode_stat_columns(name: str, per_episode: list[np.ndarray]) -> dict[str, pa.Array]:
     """``stats/<name>/{min,max,mean,std,count}`` episodes-table columns (stock
     LeRobot's names), one entry per episode."""
@@ -379,7 +391,7 @@ def _write_dataset(  # one writer shared by both source kinds
             next_index += ep.length
             if has_valid and ep.valid is not None:
                 valid.append(ep.valid)
-        table = {name: _list_column(blocks[name]) for name in names}
+        table = {name: _data_column(blocks[name]) for name in names}
         n_rows = int(np.sum([ep.length for _, ep in file_episodes]))
         table.update(
             {
