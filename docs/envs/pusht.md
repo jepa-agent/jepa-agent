@@ -1,9 +1,10 @@
 # PushT / PushObj
 
-A circular agent pushes a block into a goal zone in a pymunk 2-D physics world.
-`pusht` and `pushobj` share the env class
-`jepa_agent.envs.pusht.PushTAgentEnv`. PushObj differs only in the dataset and
-goal segments and in the block shapes exercised at eval time.
+A circular agent pushes a block into a goal zone in a pymunk 2-D physics world,
+rendered at 512px and resized with cv2. The resize is part of the observation
+function, so never swap it. `pusht` and `pushobj` share the env class
+`jepa_agent.envs.pusht.PushTAgentEnv`, and PushObj differs only in the dataset
+and goal segments and in the block shapes exercised at eval time.
 
 | | |
 |---|---|
@@ -11,9 +12,9 @@ goal segments and in the block shapes exercised at eval time.
 | state | `[agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]` — velocities with `with_velocity=true` |
 | action | 2-D agent target position (PD-controlled), pixel space |
 | observation | `visual` uint8 HWC (`render_size`, default 224), `proprio` = agent position (+velocity) |
-| knobs (constructor kwargs) | `shape` (block: T/I/L/Z/square/small_tee), `color`, `agent_color`, `goal_color`; image corruption is `make_env(..., corruption=...)` (env-boundary wrapper) |
+| knobs (constructor kwargs) | `shape` (block: T/I/L/Z/+/square/small_tee), `color`, `agent_color`, `goal_color`; image corruption is `make_env(..., corruption=...)` (env-boundary wrapper) |
 | per-episode `reset` params | `shape`, `color`, `agent_color`, `goal_color` (override the constructor value for one episode; a knob left out reverts to it) |
-| dataset | `jepa_agent.data.envs.pusht` — mp4 episodes via torchcodec + precomputed stats |
+| dataset | `jepa_agent.data.envs.pusht` — LeRobot v3.0 collection, mp4 video via torchcodec + precomputed stats |
 | vectorization | gymnasium surface -> Sync or Async |
 
 ## Success criterion
@@ -25,13 +26,14 @@ success  iff  ‖goal[:4] − cur[:4]‖ < 20 px  AND  wrapped |goal[4] − cur[
 ```
 
 - The position term is a joint L2 over agent and block positions (4 dims).
-- The angle difference wraps around 2π. Raw values ε and 2π − ε are 2ε apart.
-- Velocities never affect success. `metrics["state_dist"]` is the L2 over the
-  full state and does include them.
+- The angle difference wraps around 2π, so raw values ε and 2π − ε are 2ε
+  apart.
+- Velocities never affect success, but `metrics["state_dist"]` is the L2 over
+  the full state and does include them.
 
-These thresholds are science constants. Planning success rates are comparable
-across runs, and with the papers, only while they stay fixed.
-`tests/envs/test_pusht.py::TestSuccessCriterion` pins them. Change the
+These thresholds are science constants, because planning success rates are
+comparable across runs and with the papers only while they stay fixed.
+`tests/envs/test_pusht.py::TestSuccessCriterion` pins them, so change the
 thresholds and the test together, with a CHANGELOG entry.
 
 ## Measures
@@ -45,40 +47,35 @@ thresholds and the test together, with a CHANGELOG entry.
   shorter-arc rotation to the goal pose.
 - `contact` is 1.0 where the agent disc lies within the agent radius plus a
   1 px slop of the block's polygons. It is read from the sim's own pymunk
-  bodies for the episode's shape. That is the shape the last reset set, else
+  bodies for the episode's shape, which is the shape the last reset set, else
   the constructor's. The task sources reset to a segment's params before
   measuring.
 
 With the `dset` task source, `min_mean_measures: {contact: 0.2}` keeps only
 segments in which the agent touches the block in at least a fifth of the
-frames. `min_start_measures: {block_distance: 20}` keeps only those whose block
-has to move.
-
-## Notes
-
-- The world is rendered at 512px and resized with cv2. The resize is part of
-  the observation function, so never swap it.
+frames, and `min_start_measures: {block_distance: 20}` keeps only those whose
+block has to move.
 
 ## Dataset segments
 
 `task_source=dset` draws a planning task from a `goal_H`-step segment of the
-dataset. The AdaJEPA project plans on pre-sampled pools of such segments
+dataset, and the AdaJEPA project plans on pre-sampled pools of such segments
 (`task_source=segments`). Two measures show whether a segment asks for
-manipulation at all (issue #19). One is the share of the segment's frames in
-which the agent touches the block. The other is how far the block moves
-between the segment's first and last state. `scripts/pusht_segment_stats.py`
-computes both over every segment of 25 env steps, one per start frame.
+manipulation at all (issue #19). They are the share of the segment's frames in
+which the agent touches the block, and how far the block moves between the
+segment's first and last state. `scripts/pusht_segment_stats.py` computes both
+over every segment of 25 env steps, one per start frame.
 
 Contact and the block's distances are the env's own `measure` (above), with one
 env per block shape. A segment's contact ratio is the share of its 26 frames,
-start through goal, in contact. Leaving the goal frame out changes only the
-windows whose one touch is at the goal frame. The no-contact share then rises
-by at most one point (the table's second no-contact row), and the mean contact
-ratio moves by at most 0.004. Block translation is the distance between the
-block's position at the start and at the goal frame. Rotation is the shorter
-arc between the two angles. Cells give the mean with the median in brackets.
-The script's JSON output (`--out`) has the 5-95% ranges, the contact share by
-frame index and from each frame index on, and the start frames of the
+start through goal, in contact. Leaving the goal frame out moves a window into
+the no-contact share only when its one touch is at the goal frame, so that
+share rises by at most one point (the table's second no-contact row). The
+mean contact ratio moves by at most 0.004. Block translation is the distance
+between the block's position at the start and at the goal frame, and rotation
+is the shorter arc between the two angles. Cells give the mean with the median in
+brackets. The script's JSON output (`--out`) has the 5-95% ranges, the contact
+share by frame index and from each frame index on, and the start frames of the
 contact-free segments quoted below.
 
 There are three collections, each with the loader's `train` and `val` split.
@@ -86,16 +83,17 @@ There are three collections, each with the loader's `train` and `val` split.
 - `pusht_noise` is the DINO-WM PushT data, T only. It holds expert
   trajectories, with random noise added to the actions in `train` and none in
   `val`.
-- `pushobj` is AdaJEPA's collection, with 4,000 episodes each of T, L, Z and +.
-  `pushtonly` has the same size, T only. Both replay the `pusht_noise` actions
-  on their shapes from the same initial states. A bias steers the agent toward
-  the block at every step, so contact is frequent but not guaranteed.
+- `pushobj` is AdaJEPA's collection, with 4,000 episodes each of T, L, Z and +,
+  and `pushtonly` has the same size with T only. Both replay the `pusht_noise`
+  actions on their shapes from the same initial states, with a bias that
+  steers the agent toward the block at every step, so contact is frequent but
+  not guaranteed.
 
 In `pushobj` train the agent touches the block in 9% of the episodes at
-frame 0, 34% at frame 10 and 73% at frame 40. It touches the block in 67% of
-all frames from frame 40 on. Its contact-free segments start at frame 16 in the
-median, against 50 for all segments. `pushtonly` train is similar, with 9%, 36%
-and 70%, 61% from frame 40 on, and contact-free segments starting at frame 35.
+frame 0, 34% at frame 10 and 73% at frame 40, and in 67% of all frames from
+frame 40 on. Its contact-free segments start at frame 16 in the median, against
+50 for all segments. `pushtonly` train is similar, with 9%, 36% and 70%, 61%
+from frame 40 on, and contact-free segments starting at frame 35.
 
 | | `pusht_noise` train | val | `pushobj` train | val | `pushtonly` train | val |
 |---|---|---|---|---|---|---|
@@ -110,22 +108,21 @@ and 70%, 61% from frame 40 on, and contact-free segments starting at frame 35.
 | block rotation, rad | 0.39 (0.20) | 0.49 (0.24) | 0.63 (0.45) | 0.62 (0.43) | 0.71 (0.51) | 0.67 (0.47) |
 
 In every collection the two splits agree. The AdaJEPA collections move the
-block about three times as far per segment as `pusht_noise`. They have contact
-in about 60% of frames and at most 3.4% of segments without any contact. In
+block about three times as far per segment as `pusht_noise`, with contact in
+about 60% of frames and at most 3.4% of segments without any contact. In
 `pusht_noise`, 11.5% (train) and 5.5% (val) of the segments never touch the
-block. Its median block translation of about 25 px is close to the 20 px
+block, and the median block translation of about 25 px is close to the 20 px
 success threshold. That threshold applies to the joint agent-plus-block
 position gap, which is never smaller than the block's own translation.
 
 AdaJEPA's planning tasks are the pools
-`pushobj/val_<shape>/meta/jepa_agent/plan_targets.pkl`. Each pool holds 1,000
-segments of 25 steps for its shape, and a run samples `n_evals` of them. Each
-pool was sampled from its shape's val episodes with seed 42
-(`random.Random(42)`, recorded in the file). The sampler draws an episode and a
-start offset uniformly and replays the segment's 25 actions in the simulator
-from its recorded start. It keeps the segment only if the agent touches the
-block at least once and the agent and block stay 50 px clear of the arena
-walls. It stops when 1,000 are kept.
+`pushobj/val_<shape>/meta/jepa_agent/plan_targets.pkl`, 1,000 segments of 25
+steps per shape, of which a run samples `n_evals`. Each pool was sampled from
+its shape's val episodes with seed 42 (`random.Random(42)`, recorded in the
+file). The sampler drew an episode and a start offset uniformly and replayed
+the segment's 25 actions in the simulator from its recorded start. It kept the
+segment only if the agent touched the block at least once and the agent and
+block stayed 50 px clear of the arena walls, until 1,000 were kept.
 
 | pool | contact ratio | no contact | no contact, goal frame left out | block translation, px | block rotation, rad |
 |---|---|---|---|---|---|
@@ -137,13 +134,13 @@ walls. It stops when 1,000 are kept.
 | `val_small_tee` | 0.59 | 0.4% | 1.0% | 115.4 (100.8) | 0.37 (0.24) |
 | `val_square` | 0.69 | 0.4% | 0.7% | 111.8 (107.2) | 0.96 (0.85) |
 
-The pools match the `pushobj` splits in contact and displacement. Rotation
+The pools match the `pushobj` splits in contact and displacement, and rotation
 varies with the shape, from about 0.4 rad for L and the small tee to about
 1 rad for I and the square. The filter counts a collision the physics engine
 reports at any of the 10 substeps of a step, while the measure reads only the
 recorded frames. So 0.1% to 0.4% of the pool tasks show no contact in any frame
 although the filter saw a touch. A touch between two recorded frames is the
-likely cause. The script does not check it.
+likely cause, but the script does not check it.
 
 ### Inputs
 
@@ -154,14 +151,14 @@ python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
 python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushtonly
 ```
 
-`pusht_noise` is DINO-WM's release ([OSF](https://osf.io/bmw48/)). `pushobj`
-and `pushtonly` are AdaJEPA's collections. `pusht_noise` and `pushobj` are
-converted to LeRobot v3.0 and published (privately for now) as
-`agentic-learning-ai-lab/jepa-agent-pusht_noise` and `jepa-agent-pushobj`. The
-pools are copied unchanged into each split's `meta/jepa_agent/`. `pushtonly` is
-not on the Hub. The numbers above come from the files below, as they were
-before the conversion. The converted states are the same rows. The script's
-JSON records the checksums of the files it reads.
+`pusht_noise` is DINO-WM's release ([OSF](https://osf.io/bmw48/)), and
+`pushobj` and `pushtonly` are AdaJEPA's collections. `pusht_noise` and
+`pushobj` are converted to LeRobot v3.0 and published (privately for now) as
+`agentic-learning-ai-lab/jepa-agent-pusht_noise` and `jepa-agent-pushobj`,
+with the pools copied unchanged into each split's `meta/jepa_agent/`.
+`pushtonly` is not on the Hub. The numbers above come from the files below as
+they were before the conversion, and the converted states are the same rows.
+The script's JSON records the checksums of the files it reads.
 
 ```text
 e539d89d18637f5d35cf429c13ba04ce9a578d208e3e8a8d93043ea60213042e  pusht_noise/train/states.pth

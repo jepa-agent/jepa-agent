@@ -8,7 +8,7 @@
 [![ci](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml)
 
 jepa-agent is a Python package of JEPA world models, planners and environments
-for embodied agents. It comes from the
+for embodied agents, from the
 [Agentic Learning AI Lab](https://agenticlearning.ai) at New York University.
 
 > **Private, unpublished research.** This repo is confidential until its first
@@ -27,7 +27,7 @@ uv run pre-commit install    # local gates: ruff, gitleaks, large-file blocker
 uv run pytest                # unit tests (slow/gpu tiers excluded by default)
 ```
 
-You need [uv](https://docs.astral.sh/uv/). It provisions Python 3.12
+You need [uv](https://docs.astral.sh/uv/), which provisions Python 3.12
 automatically.
 
 ## Layout
@@ -55,18 +55,18 @@ bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 
 `submit` pulls the image and builds the `.venv` in a short CPU job when they are
 missing or stale. `bin/ja` works without PATH changes and finds the checkout
-itself. To call it as plain `ja`, symlink it into `~/.local/bin`.
+itself, and you can symlink it into `~/.local/bin` to call it as plain `ja`.
 [docs/cluster.md](docs/cluster.md) covers setup, sweeps and troubleshooting.
 
 ## Lifecycle
 
-The repo is private now. It becomes **public at first release, with `main`'s
-full git history**, so it keeps public-repo hygiene from day 1. Gitleaks and
-pre-commit enforce it. The private `jepa-agent-ops` repo holds the release
+The repo is private now and becomes **public at first release, with `main`'s
+full git history**, so it keeps public-repo hygiene from day 1, enforced by
+gitleaks and pre-commit. The private `jepa-agent-ops` repo holds the release
 procedure and says where unpublished work lives after the release.
 
 ## Contributing
 
 Before your first PR, read [CONTRIBUTING.md](CONTRIBUTING.md) for branching,
-gates, style and tests. Read [SECURITY.md](SECURITY.md) for what must never be
+gates, style and tests, and [SECURITY.md](SECURITY.md) for what must never be
 committed.

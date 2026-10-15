@@ -5,8 +5,8 @@ for embodied agents.
 
 - [Get started](overview.md) shows how to install jepa-agent and run it on a
   cluster.
-- [Environments](envs/pointmaze.md) has one page per environment. Each gives
-  the state and action layout, the datasets and the success criterion.
+- [Environments](envs/pointmaze.md) has one page per environment, with the
+  state and action layout, the datasets and the success criterion.
 - [Concepts](design/world-model.md) explains the world model, the training
   objectives, the agent loop and the env contract.
 - [Results](projects/adajepa/reproduction.md) holds write-ups and reproduction

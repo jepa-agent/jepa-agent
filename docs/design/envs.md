@@ -1,15 +1,17 @@
 # Environment API design
 
-`jepa_agent.envs` puts every environment behind one small contract. The
-episode driver, the goal sources and the reports all use it. The goal is bound
-to the env apart from the world reset. The env judges success, and the episode
-applies it. Batched execution sits behind a matching vector contract, which has
-two implementations. Sensor corruption is applied at the env boundary.
+`jepa_agent.envs` puts every environment behind one small contract, which the
+episode driver, the goal sources and the reports all use. The episode holds the
+tasks apart from the world reset and passes them to the env, which judges
+success while the episode applies the verdict. Batched execution sits behind a
+matching vector contract, implemented by `SyncVectorAgentEnv`,
+`AsyncVectorAgentEnv` and the rope's `RopeVectorAgentEnv`. Sensor corruption is
+applied at the env boundary.
 
 ## Composition
 
 An env is a world plus a way to judge a state under a task, behind one
-contract. It remembers nothing about an episode. The episode holds the tasks,
+contract, and it remembers nothing about an episode. The episode holds the tasks,
 so `env.evaluate(states, tasks)` inside it is the only place a task and a live
 state meet. The episode is also the only thing that builds a `Feedback`, and
 the only record of what happened. Nothing is ever re-executed.
@@ -62,7 +64,7 @@ TwoRoomAgentEnv(render_size, img_size, wall_location, door_location, device)    
 ManiSkillAgentEnv(task, image_size, action_repeat, max_episode_steps)                           —
 OGBenchAgentEnv(task, image_size, action_repeat, max_episode_steps)                             —
 RopeAgentEnv(image_size, device, rope_model, settle_frames_on_reset, start_settle_frames, ...)   —
-# all six judge success against the bound goal; ManiSkill and OGBench keep their task objects
+# all six judge success against the task the episode passes in; ManiSkill and OGBench keep their task objects
 # (make_env, build_state, restore, eval, goal_from_init; OGBench also read_proprio, render)
 # RopeAgentEnv is `newton_rope` (envs/newton/rope): no per-episode params -- rope_model is a
 # construction knob, not a reset one. RopeVectorAgentEnv puts N envs in one Newton model as N worlds.
@@ -94,7 +96,7 @@ class VectorAgentEnv(ABC):
 
 SyncVectorAgentEnv(env_fns)      # in-process loop
 
-# envs/vector_async.py — the one env module that imports gymnasium
+# envs/vector_async.py — the one vector module that imports gymnasium
 AsyncVectorAgentEnv(env_fns)     # gymnasium AsyncVectorEnv; the worker shim slices its own row for each *_batched call
 ```
 
@@ -133,13 +135,14 @@ report (planning/report.py)
 
 The contract assumes four things and nothing more.
 
-- The state is a flat vector. With the episode's params, it determines the
-  frame. Every env here has one.
-- The criterion is a function of one state and one task. It judges against
-  the bound task, never against a goal the env carries in its own state, so
-  the verdict cannot disagree with the goal the agent was shown.
-- Actions are `(T, A)` arrays applied incrementally to a live sim.
-- Observations are a dict of arrays with env-defined keys.
+- **State.** The state is a flat vector that, with the episode's params,
+  determines the frame, and every env here has one.
+- **Criterion.** The criterion is a function of one state and one task. It
+  judges against the task the episode passes in, never against a goal the env
+  carries in its own state, so the verdict cannot disagree with the goal the
+  agent was shown.
+- **Actions.** Actions are `(T, A)` arrays applied incrementally to a live sim.
+- **Observations.** Observations are a dict of arrays with env-defined keys.
 
 It does not assume a goal vector in the criterion, a gymnasium surface,
 proprioception, a random task distribution, per-episode params, determinism,
@@ -147,39 +150,43 @@ or exact restore. Each of those is per-env and either opt-in or absent.
 
 ### Design rules
 
-- Envs take and return numpy arrays. Torch stays above the env boundary.
-  `Feedback.executed` is the one torch field, and the episode fills it.
-- The task is a value, not env state. `evaluate(state, task)` takes both and
-  remembers neither, so no call's meaning depends on an earlier one. A replay
-  that has no task, such as a task source replaying dataset actions, is
-  `reset` then `step` with nothing to evaluate.
-- `evaluate` never needs a sim. Lazy-sim envs (ManiSkill) do not boot for it.
-  That lets the criterion tests, and reward callbacks in dataloader workers,
-  score stored states. Each env's criterion is a science constant with a page
-  under [docs/envs/](../envs/) and a `TestSuccessCriterion` boundary suite.
-- The episode sits between the env and the agent and keeps the record. States,
-  params and goal states flow into it. `Feedback` flows out to the agent. The
-  reports read everything they say from its ledger. Nothing is re-executed, so
-  metrics and videos describe the trajectory that produced the success flags.
-- The boundary carries no rewards, dones or infos. `step` returns frames and
-  states. When a consumer needs rewards, they go on `step`'s return and on
-  `Feedback` (docs/tbd.md).
-- There are two ABCs, one per shape. `AgentEnv` is for env authors and
-  `VectorAgentEnv` for consumers. A missing method fails at instantiation.
-- Knobs are kwargs. Whatever an env can vary, such as block shape and colors,
-  maze spec and dynamics scales, or wall and door, is a constructor argument
-  listed in the env's config group. So `env.kwargs.shape=L` is a shape shift,
-  and an unknown knob is a `TypeError`. Per-episode knobs repeat as
-  keyword-only arguments of `reset` and override the constructor value for
-  that episode. A knob left out reverts to it.
-- Corruption is a sensor property, identical for every env. When `corruption`
-  is set (plan-level `corruption:` key), `make_env` installs
+- **Arrays.** Envs take and return numpy arrays, and torch stays above the env
+  boundary. `Feedback.executed` is the one torch field, and the episode fills
+  it.
+- **Tasks.** The task is a value, not env state. `evaluate(state, task)` takes
+  both and remembers neither, so no call's meaning depends on an earlier one.
+  A replay that has no task, such as a task source replaying dataset actions,
+  is `reset` then `step` with nothing to evaluate.
+- **Sim-free evaluation.** `evaluate` never needs a sim, so lazy-sim envs
+  (ManiSkill) do not boot for it. That lets the criterion tests, and reward
+  callbacks in dataloader workers, score stored states. Each env's criterion is
+  a science constant with a page under [docs/envs/](../envs/) and a
+  `TestSuccessCriterion` boundary suite.
+- **Episode record.** The episode sits between the env and the agent and keeps
+  the record. States, params and goal states flow into it, and `Feedback` flows
+  out to the agent. The reports read everything they say from its ledger.
+  Nothing is re-executed, so metrics and videos describe the trajectory that
+  produced the success flags.
+- **Rewards.** The boundary carries no rewards, dones or infos, and `step`
+  returns only frames and states.
+  [TBD #4](../tbd.md#4-no-rewards-on-feedback-envscorepy) records this
+  decision.
+- **Two ABCs.** `AgentEnv` is for env authors and `VectorAgentEnv` for
+  consumers, one ABC per shape. A missing method fails at instantiation.
+- **Knobs.** Knobs are kwargs. Whatever an env can vary, such as block shape
+  and colors, maze spec and dynamics scales, or wall and door, is a constructor
+  argument listed in the env's config group. So `env.kwargs.shape=L` is a shape
+  shift, and an unknown knob is a `TypeError`. Per-episode knobs repeat as
+  keyword-only arguments of `reset` and override the constructor value for that
+  episode, and a knob left out reverts to it.
+- **Corruption.** Corruption is a sensor property, identical for every env.
+  When `corruption` is set (plan-level `corruption:` key), `make_env` installs
   `CorruptionWrapper` around whatever env it built. Each frame is rendered and
-  corrupted once. The episode prepends its own copy of the acted-on frame.
-- Adding an env takes one wrapper with the three verbs, plus the two samplers
-  if it has a random task distribution. It also takes one `register_env`
-  entry, one criterion test pinning `evaluate` against dataset states, and one
-  page under `docs/envs/`.
+  corrupted once, and the episode prepends its own copy of the acted-on frame.
+- **New envs.** Adding an env takes one wrapper with the three verbs, plus the
+  two samplers if it has a random task distribution. It also takes one
+  `register_env` entry, one criterion test pinning `evaluate` against dataset
+  states, and one page under `docs/envs/`.
 
 ## Gymnasium integration
 
@@ -188,14 +195,16 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   `gymnasium.Env`.
 - `AsyncVectorAgentEnv` needs that composed sim. Its worker shim reads the
   sim's spaces and adapts the `AgentEnv` to the surface
-  `gymnasium.vector.AsyncVectorEnv` requires. gymnasium's `call()` broadcasts
-  identical arguments to every worker, so the shim slices the batched seeds,
-  states, params and actions down to its own row. Without the shim, every
-  worker would run env 0's episode. The Async == Sync equivalence test guards
-  this. Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill, OGBench)
+  `gymnasium.vector.AsyncVectorEnv` requires. Because gymnasium's `call()`
+  broadcasts identical arguments to every worker, the shim slices the batched
+  seeds, states, params and actions down to its own row. Without the shim every
+  worker would run env 0's episode, and the Async == Sync equivalence test
+  guards against that. Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill, OGBench)
   set `env.sync_only` and vectorize in process.
-- Mazes run on Gymnasium's `MujocoEnv` with `mujoco>=3.2`. Runtime MJCF
-  generation uses `mujoco.MjSpec`, where the dynamics knobs live.
+- Mazes run on a standalone `PointMazeEnv` that drives `mujoco>=3.2`
+  directly. It writes the maze's MJCF as an XML string at construction, with
+  the dynamics knobs applied, and loads it with
+  `mujoco.MjModel.from_xml_string`.
 
 ## Rendering
 
