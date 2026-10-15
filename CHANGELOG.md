@@ -50,6 +50,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
+- `ja model push --training-data hf://<org>/<name>@<commit>` names the Hub
+  dataset a model trained on in its card, for a run trained on a local copy;
+  that dataset's card carries the data's license and credit.
 - **LeWM support** (Maes et al., arXiv:2603.19312, #116): `model=lewm` is a
   from-scratch ViT encoder (`ViTEncoder`), `ActionEmbedder` and
   `AdaLNPredictor`, trained by online `pred_mse` plus per-frame `sigreg`;
