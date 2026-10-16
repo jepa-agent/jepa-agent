@@ -9,50 +9,6 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 No version has been released yet. If you work from an earlier checkout, the
 Changed and Removed groups list what breaks your configs, data, checkpoints or
 results.
-### Changed
-
-- **One dataset format: LeRobot v3.0** (#114). Every loader reads a collection
-  root of per-split LeRobot v3.0 datasets and nothing else; the legacy
-  per-episode `.pth`/mp4 readers, their tests and the options only they had
-  (`split_ratio`, `split_mode`, `use_preprocessed`, `use_frame_files`) are
-  removed. Convert old data with `python -m jepa_agent.data.lerobot convert`.
-  The frames kind keeps a float64 replay master (DMC) float64, carries a
-  collector's `manifest.json` into the sidecar, reads `proprio`/`reward` files
-  and writes named splits. DMC reads v3 (`scripts/collect_dmc.py` collects,
-  converts and removes its staging folder; data paths are now
-  `$DATASET_DIR/dmc_<task>`). The ManiSkill, OGBench and Meta-World loaders
-  share the collection loader, whose `train_splits`/`val_splits` name split
-  datasets (concatenated); `CollectionWriter` (mmbench2 converters) and the
-  Meta-World collector convert their staging folders the same way, and the
-  Meta-World collector's `--val_fraction` is gone (a seeded 0.9 split). The
-  Cube config reads `$DATASET_DIR/cube_single_expert`; the legacy
-  `ogbench_cube_convert` CLI is gone (the `ogbench-cube` kind converts).
-  PushObj pools move to `<split>/meta/jepa_agent/plan_targets.pkl`.
-  `scripts/pusht_segment_stats.py` and `scripts/openloop_decode_metrics.py`
-  read v3. The v0.1 suites pin the converted Hub datasets, which also points
-  the U-maze suites at DINO-WM's point maze.
-
-- The v0.1 suites load their checkpoints from the Hub (`hf://` model repos pinned
-  to a commit, sha256 of `model.safetensors`) instead of a cluster path.
-
-- Pack Cube LeRobot episodes into bounded shared video and data files, preserving
-  episode keyframes and verifying every frame after stream-copy joining. Packing
-  targets `--chunk-cap-mb` (195 MiB default, shared with the mp4 kind) below the
-  200 MiB check on joined videos, and 95 MiB below the 100 MiB check on data
-  files — a joined mp4 is slightly larger than the sum of its segments (container
-  overhead), which pushed a sum-at-the-cap file past the check. A failed Cube
-  conversion now cancels queued work and waits for running workers before the
-  temporary directory is removed, so the original error surfaces instead of a
-  `Directory not empty` cleanup error.
-
-- LeRobot mp4 conversion copies only `plan_targets.pkl` as an extra by default,
-  overridable with `--extra-files` / `extra_files`; unused source files such as
-  derived token caches are neither copied nor hashed in the manifest.
-
-- **Two-room planning from the dataset**: the released `wall_single` data stores
-  wall and door locations as `(N, T, 1)`, so each task's layout reached the env
-  as a one-element list and every two-room planning run with `task_source=dset`
-  crashed at reset. The loader now returns them as scalars.
 
 ### Added
 
@@ -192,6 +148,8 @@ results.
   `$DATASET_DIR/cube_single_expert` (#114).
 - The v0.1 suites now pin the converted Hub datasets, and the U-maze suites read
   DINO-WM's point maze (#114).
+- The v0.1 suites load their checkpoints from Hub model repos pinned to a
+  commit, instead of a cluster path.
 - ManiSkill dataset configs need an explicit `data_path`.
 - OGBench cube models now train on the arm's proprioception.
 
