@@ -97,7 +97,7 @@ submit.
 `bin/ja data fetch <name>` downloads a published collection into `$DATASET_DIR`,
 and `scripts/fetch_data.py` does the same from a checkout.
 
-`bin/ja model push <export_dir> --name <name> --license <spdx>` publishes an
+`bin/ja model push <export_dir> --name <name> --license <hub-license-id>` publishes an
 exported model, and `bin/ja model fetch <name>` fetches one.
 `docs/design/world-model.md` describes the export format.
 
