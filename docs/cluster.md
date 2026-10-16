@@ -48,9 +48,8 @@ mkdir -p ~/.local/bin && ln -s "$(pwd)/bin/ja" ~/.local/bin/ja
 ```
 
 You can also call `scripts/slurm/submit` directly. In both forms, Slurm options
-go before `--` and the command goes after it. The options that
-belong to `submit` itself are `--sweep`, `--commands FILE`, `--max-parallel N`
-and `--dry-run`.
+go before `--` and the command goes after it. [Command line](cli.md#job-submission)
+lists the options that belong to `submit` itself.
 
 ```bash
 # one job
@@ -93,6 +92,7 @@ not lists to expand.
 
 `bin/ja doctor` checks `env.sh`, the image, the venv and `$HOME` paths before you
 submit.
+[Command line](cli.md) lists the options of each `ja` subcommand.
 
 `bin/ja data fetch <name>` downloads a published collection into `$DATASET_DIR`,
 and `scripts/fetch_data.py` does the same from a checkout.
