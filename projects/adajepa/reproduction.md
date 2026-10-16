@@ -1,35 +1,42 @@
 # Reproduction: PushObj shape-shift
 
-Reproduces the AdaJEPA shape-shift experiment: train JEPA world models on the
-PushObj shapes {T, L, Z, +} with a temporal-straightening sweep, then plan on
-all seven block shapes — the four training shapes plus held-out {small_tee, I,
-square} — comparing frozen MPC against test-time-adapted (AdaJEPA) MPC with
-both GD and CEM sub-planners.
+This page explains how to reproduce the AdaJEPA shape-shift experiment. You train JEPA
+world models on the PushObj shapes {T, L, Z, +} with a temporal-straightening sweep.
+You then plan on all seven block shapes, the four training shapes plus the held-out
+{small_tee, I, square}. Each shape compares frozen MPC with test-time-adapted
+(AdaJEPA) MPC, using both the GD and the CEM sub-planner.
 
-Everything below runs from the repo root with the `pushobj` dataset available
-at `$DATASET_DIR/pushobj` (`train/`, `val/`, and per-shape
-`val_<shape>/meta/jepa_agent/plan_targets.pkl` segment files). On SLURM, `source env.sh` and
-wrap any command with `scripts/slurm/submit --`
-([docs/cluster.md](../../docs/cluster.md)).
+All runs on this page override `max_replans=30`. The config default is 20, the
+original paper setting, so these numbers use a larger replan budget than the paper.
+
+## Prerequisites
+
+Run everything from the repo root. The `pushobj` dataset must be at
+`$DATASET_DIR/pushobj`, with `train/`, `val/` and a segment file
+`val_<shape>/meta/jepa_agent/plan_targets.pkl` for each shape. On SLURM, run
+`source env.sh` and wrap any command with `bin/ja submit --`, as described in
+[docs/cluster.md](../../docs/cluster.md).
 
 ## Training
 
-Configs: [`configs/pushobj_gem.yaml`](configs/pushobj_gem.yaml) (no
-straightening, λ = 0) and
-[`configs/pushobj_gem_straighten.yaml`](configs/pushobj_gem_straighten.yaml)
-(adds the `curv` term on the global token; λ set from the CLI). Both encode
-the original run configuration exactly:
+Two configs encode the original run configuration exactly.
+[`configs/pushobj_gem.yaml`](configs/pushobj_gem.yaml) trains without straightening (λ
+= 0). [`configs/pushobj_gem_straighten.yaml`](configs/pushobj_gem_straighten.yaml) adds
+the `curv` term on the global token, and you set λ from the command line. Both share
+these settings.
 
-- encoder `SmallResNetGeM` (dim 384, `gem_p` 3.0, single global token),
-  trainable; predictor ViT (depth 6, heads 16, mlp 2048, dropout 0.1);
-  decoder VQVAE (channel 384, `n_embed` 2048, 4 res blocks)
-- broadcast fusion (`concat_dim=1`), proprio + action emb dim 10,
-  `num_hist` 3, `num_pred` 1, frameskip 5, image size 224, normalized actions
-- stop-grad targets, no VICReg; anti-collapse = stop-grad (+ curvature when
-  λ > 0)
-- batch 64, bf16, seed 0, 3 epochs, decoder optimized from epoch 3
-  (`decoder_start_epoch: 3`); Adam 1e-5 (encoder), AdamW 5e-4 (predictor,
-  tokenizers), Adam 3e-4 (decoder)
+- The encoder is `SmallResNetGeM` (dim 384, `gem_p` 3.0, single global token) and is
+  trainable. The predictor is a ViT (depth 6, heads 16, mlp 2048, dropout 0.1). The
+  decoder is a VQVAE (channel 384, `n_embed` 2048, 4 res blocks).
+- Fusion is broadcast (`concat_dim=1`), with proprio and action embedding dim 10,
+  `num_hist` 3, `num_pred` 1, frameskip 5, image size 224 and normalized actions.
+- Targets use stop-grad, with no VICReg. Stop-grad is the anti-collapse mechanism,
+  joined by curvature when λ > 0.
+- Training uses batch 64, bf16, seed 0 and 3 epochs. The decoder is optimized from
+  epoch 3 (`decoder_start_epoch: 3`). The optimizers are Adam 1e-5 for the encoder,
+  AdamW 5e-4 for the predictor and tokenizers, and Adam 3e-4 for the decoder.
+
+Train one model per λ.
 
 ```bash
 # λ = 0
@@ -39,39 +46,46 @@ python projects/adajepa/train.py --config-name=pushobj_gem_straighten \
     model.objective.losses.curv.weight=1e-2 wandb.name=pushobj_str1e-2
 ```
 
-Checkpoints land in `outputs/train/<wandb.name>/checkpoints/model_latest.pt`
-(epoch 3, one decoder epoch).
+Each run writes `checkpoints/model_latest.pt` in its run directory, after epoch 3 and
+one decoder epoch. The λ = 0 run directory is `outputs/train/pushobj_gem/<timestamp>/`.
+A straightened run's directory is `outputs/train/pushobj_gem_str<λ>/<timestamp>/`, with
+λ as Hydra prints it, for example `0.01`.
 
 ## Evaluation protocol
 
-Config: [`configs/pushobj_eval.yaml`](configs/pushobj_eval.yaml) — segments
-goal source, staged objective (`alpha=1`, `base=2`), 50 episodes per cell,
-planning videos on. The protocol comes from the packaged `agent=adajepa`
-group: per-sample replanning (`n_taken_env_steps` 5, warm-started replans)
-with test-time adaptation — Adam, 1 step per replan, lr 5e-4 (predictor last
-transformer layer) / 1e-5 (encoder last submodule = the GeM projection head),
-`recent5` replay. Planners (`planner=gd|cem`): GD (`horizon_env_steps` 25,
-lr 0.1, 100 opt steps, zero init) and CEM (`horizon_env_steps` 25, 200
-samples, top-k 30, 10 opt steps). All runs here override `max_replans=30`
-(config default is 20, the original paper setting).
+The evaluation config is [`configs/pushobj_eval.yaml`](configs/pushobj_eval.yaml). It
+takes goals from the segment files and uses the staged objective (`alpha=1`, `base=2`),
+50 episodes per cell, with planning videos on.
 
-The **frozen** arm swaps only the agent group and keeps every other setting,
-which also enables batched evaluation:
+The protocol itself comes from the packaged `agent=adajepa` group. It replans per
+sample (`n_taken_env_steps` 5, warm-started replans) with test-time adaptation. The
+adaptation runs Adam for 1 step per replan with `recent5` replay. Its learning rate is
+5e-4 on the predictor's last transformer layer and 1e-5 on the encoder's last
+submodule, which is the GeM projection head.
+
+The planner group is `planner=gd|cem`. GD uses `horizon_env_steps` 25, lr 0.1, 100
+optimization steps and zero init. CEM uses `horizon_env_steps` 25, 200 samples, top-k
+30 and 10 optimization steps.
+
+The **frozen** arm swaps only the agent group and keeps every other setting, which
+also enables batched evaluation. Leave out `agent=planner` to run the AdaJEPA arm.
 
 ```bash
 python projects/adajepa/plan.py --config-name=pushobj_eval \
     max_replans=30 seed=42 \
-    ckpt_path=outputs/train/pushobj_str1e-2/checkpoints/model_latest.pt \
+    ckpt_path=<run_dir>/checkpoints/model_latest.pt \
     segments_path=$DATASET_DIR/pushobj/val_T/meta/jepa_agent/plan_targets.pkl \
     agent=planner   # frozen arm only
 ```
 
-Seed split: **validation = seeds 42, 43** (frozen models only, used to select
-λ) and **test = seeds 100, 101, 102** (frozen + AdaJEPA, selected λ only).
-Success rates below are the `final_eval/success_rate` of each run's
+Validation uses **seeds 42 and 43**, on frozen models only, to select λ. The test
+uses **seeds 100, 101 and 102**, on frozen and AdaJEPA models with the selected λ
+only. Each success rate below is the `final_eval/success_rate` in a run's
 `logs.json`, averaged over that split's seeds.
 
-## Validation: selecting λ (frozen models, seeds 42/43, 100 episodes/cell)
+## Validation results
+
+These are frozen models at seeds 42 and 43, with 100 episodes per cell.
 
 | planner | λ | T | L | Z | + | small_tee | I | square | mean |
 |---|---|---|---|---|---|---|---|---|---|
@@ -84,12 +98,15 @@ Success rates below are the `final_eval/success_rate` of each run's
 | CEM | **1e-2** | 0.75 | 0.57 | 0.63 | 0.59 | 0.58 | 0.34 | 0.30 | **0.54** |
 | CEM | 1e-1 | 0.49 | 0.50 | 0.41 | 0.48 | 0.62 | 0.25 | 0.31 | 0.44 |
 
-**λ = 1e-2 is best for both planners** and is carried to the test set. Notes:
-λ = 1e-3 is indistinguishable from no straightening, and λ = 1e-1 *hurts*
-planning despite having the best open-loop rollout error during training —
-over-straightened latents lose planning-relevant detail.
+**λ = 1e-2 is best for both planners**, and it is carried to the test set. λ = 1e-3
+is indistinguishable from no straightening. λ = 1e-1 *hurts* planning, although it has
+the best open-loop rollout error during training, because over-straightened latents
+lose detail that planning needs.
 
-## Test: frozen vs. AdaJEPA (λ = 1e-2, seeds 100/101/102, 150 episodes/cell)
+## Test results
+
+These compare frozen and AdaJEPA models at λ = 1e-2, seeds 100, 101 and 102, with 150
+episodes per cell.
 
 | arm | T | L | Z | + | small_tee | I | square | mean |
 |---|---|---|---|---|---|---|---|---|
@@ -98,8 +115,9 @@ over-straightened latents lose planning-relevant detail.
 | CEM frozen | 0.71 | 0.59 | 0.55 | 0.65 | 0.57 | 0.38 | 0.40 | 0.55 |
 | CEM AdaJEPA | 0.85 | 0.85 | 0.78 | 0.78 | 0.69 | 0.43 | 0.51 | **0.70** |
 
-Test-time adaptation adds **+15–18 points mean** and wins essentially every
-cell, with the largest gains on the held-out shapes (square: 0.29 → 0.50 for
-GD). Training shapes score 0.78–0.85 adapted; I is the hardest shape in every
-arm. Per-seed means vary by ≤ 2 points (e.g. GD AdaJEPA: 0.697 / 0.680 /
-0.697), and per-cell spread stays within the n=50 binomial noise floor.
+Test-time adaptation adds **+15–18 points** to the mean and wins essentially every
+cell. The largest gains are on the held-out shapes, for example square with GD goes
+from 0.29 to 0.50. Adapted models score 0.78–0.85 on the training shapes, and I is the
+hardest shape in every arm. Per-seed means vary by at most 2 points, for example
+0.697 / 0.680 / 0.697 for GD AdaJEPA. The spread per cell stays within the binomial
+noise floor for n=50.

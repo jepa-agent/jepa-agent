@@ -1,17 +1,20 @@
-# Encode the starting observation once per plan
+# Single start encoding per plan
 
-**Change**: each replan encodes the episode's starting observation once and reuses
-it for every candidate, instead of copying the pixels per candidate and encoding
-all the copies. The candidates are identical at that point.
+Each replan encodes the episode's starting observation once and reuses the encoding
+for every candidate. The unchanged code in `main` copies the pixels for each
+candidate and encodes all the copies, although the candidates are identical at that
+point. The plots and tables call this arm the latent-entry rollout.
 
-**Result**: faster everywhere, success identical to `main` at every seed. **No
-success-rate downside found** — but see the +16 MB, the non-exact closed loop output, and
-GD's unanalysed numerical agreement below.
+Planning is faster in every cell, and success is identical to `main` at every seed. No
+downside in success rate was found. Three limits apply, and each is covered below.
+Peak memory rises by 16 MB, closed-loop output is not exactly equal to `main`, and the
+numerical agreement of GD was not analysed.
 
-## Results
+## Patch-encoder results
 
-Seeds 100/101/102, 50 episodes each (150 pooled per cell). `closed loop` allows up to 20
-replans with 5 env steps per executed replan; `open loop` is 1 replan, 25 steps.
+Each cell runs seeds 100, 101 and 102 with 50 episodes each, so 150 episodes are
+pooled per cell. Closed loop allows up to 20 replans with 5 env steps per executed
+replan. Open loop is 1 replan of 25 steps.
 
 | Cell | Success `main` → this | Per seed | s / episode-replan | Peak memory |
 |---|---|---|---|---|
@@ -20,27 +23,30 @@ replans with 5 env steps per executed replan; `open loop` is 1 replan, 25 steps.
 | open loop, CEM | 0.700 → 0.700 (+0.000) | 0.68/0.64/0.78, identical | 23.30 → 22.13 (**−5.0%**) | +16 MB |
 | open loop, GD | 0.533 → 0.533 (+0.000) | 0.58/0.48/0.54, identical | 2.85 → 2.77 (−2.6%) | +16 MB |
 
-- **success is identical, not merely close**: same rate in all four cells at every
-  seed, and the same per-replan `n_active` sequence
-- **CEM gains more than GD**: CEM scores 200 candidates per replan, so the removed
-  repeat-encoding is a bigger share; a GD replan is ~8x cheaper to begin with
-- **+16 MB**: most likely the cached encoding, which is held for the length of a plan;
-  the cause is not measured
+Success is identical, not merely close. All four cells have the same rate at every
+seed, and the same per-replan `n_active` sequence.
+
+CEM gains more than GD. CEM scores 200 candidates per replan, so the repeated encoding
+that the change removes is a bigger share of its work. A GD replan is about 8x cheaper
+to begin with.
+
+The extra 16 MB is most likely the cached encoding, which is held for the length of a
+plan. The cause is not measured.
 
 ![latent-entry rollout, patch encoder](assets/patch_encode_once.png)
 
-*The table above, plotted: seconds per episode-replan on a log scale, and
-mean success rate with the three individual seeds as dots. Patch encoder, `main` against
-latent-entry rollout. Memory is not plotted: this document reports it as a
-+16 MB delta rather than an absolute. The success panel is descriptive; three seeds do not
-support reading a few points as a result.*
+*The table above, plotted: seconds per episode-replan on a log scale, and mean success
+rate with the three individual seeds as dots. Patch encoder, `main` against the
+latent-entry rollout. Memory is not plotted, because this page reports it as a +16 MB
+delta and not as an absolute value. The success panel is descriptive, and three seeds
+do not support reading a few points as a result.*
 
-### How much work each cell actually does
+### Workload per cell
 
-What the unchanged baseline costs, and what this timing metric does and does not
-support, are in [measurement_protocol.md](measurement_protocol.md) -- including
-why a replan is not a fixed cost and when GD per-unit figures compare cleanly. The
-table below gives this change's workload against that baseline.
+The cost of the unchanged baseline, and what this timing metric does and does not
+support, are in [measurement_protocol.md](measurement_protocol.md). That page also
+explains why a replan is not a fixed cost and when GD per-unit figures compare
+cleanly. The table below gives this change's workload against that baseline.
 
 | Cell | episode-replans, `main` → this | total planning, `main` → this |
 | --- | --- | --- |
@@ -49,23 +55,25 @@ table below gives this change's workload against that baseline.
 | open loop, CEM | 50 → 50 | 19.4 → 18.4 min |
 | open loop, GD | 50 → 50 | 2.4 → 2.3 min |
 
-- **the totals are workload-matched**: both arms plan the same number of
-  episode-replans in every cell, so each total compares the same amount of planning
+The totals are workload-matched. Both arms plan the same number of episode-replans in
+every cell, so each total compares the same amount of planning.
 
-## The same change on the pooled encoder
+## Pooled-encoder results
 
-This section uses a second model, which encodes each frame as 1 token instead of 196. Protocol, floor, caveats and the
-definition of "baseline" in this section -- which is the unchanged pooled arm,
-not `main` -- and how to re-run: [measurement_protocol.md](measurement_protocol.md). This row compares the
-baseline against the latent-entry rollout, both at the same commit, with no flag.
-Each cell is 3 seeds on an A100, and the timings include the first, cold call.
+This section uses a second model, which encodes each frame as 1 token instead of 196.
+Here "baseline" means the unchanged pooled arm, not `main`.
+[measurement_protocol.md](measurement_protocol.md) gives the protocol, the noise
+floor, the caveats and the re-run commands. The comparison is the baseline against the
+latent-entry rollout, both at the same commit and with no flag. Each cell is 3 seeds
+on an A100, and the timings include the first, cold call.
 
 ![latent-entry rollout against baseline](assets/pooled_encode_once.png)
 
 *The table below, plotted: seconds per episode planned on a log scale, peak memory,
-and mean success rate, baseline against latent-entry rollout, for all four cells. Dots on the
-success panel are the three individual seeds: that panel is descriptive, and the
-design does not support reading a few points of difference as a result. 3 seeds, A100.*
+and mean success rate, baseline against the latent-entry rollout, for all four cells.
+Dots on the success panel are the three individual seeds. That panel is descriptive,
+and the design does not support reading a few points of difference as a result. 3
+seeds, A100.*
 
 | cell | s/episode off → on | speed | peak GB off → on | success off → on |
 | --- | --- | --- | --- | --- |
@@ -74,13 +82,18 @@ design does not support reading a few points of difference as a result. 3 seeds,
 | closed loop, GD | 0.1664 → 0.1405 | 1.18x | 0.509 → 0.508 | 0.567 → 0.567 |
 | open loop, GD | 0.1282 → 0.1252 | inside floor | 0.509 → 0.500 | 0.207 → 0.207 |
 
-- **the CEM cells gain most**: 7.16x and 6.46x faster, peak memory 1.070 → 0.500 GB
-- **open loop + GD**: 1.02x sits inside that cell's 9.95% floor; not a result
-- **placement caveat**: open loop + CEM met the 64-CPU host on 2 of 3 runs against the baseline's 0, if host placement affects timing, that imbalance may confound this cell; direction and size were not established
+The CEM cells gain the most. They run 7.16x and 6.46x faster, and peak memory falls
+from 1.070 to 0.500 GB. Open loop with GD speeds up by 1.02x, which sits inside that
+cell's 9.95% floor, so it is not a result.
 
-### Objective agreement, instrumented pass
+Open loop with CEM carries a placement caveat. It met the 64-CPU host on 2 of 3 runs,
+against 0 for the baseline. If host placement affects timing, that imbalance may
+confound this cell. Its direction and size were not established.
 
-In one seed, the recorded objective was bitwise equal in two of four cells:
+### Objective agreement
+
+In one seed of the instrumented pass, the recorded objective was bitwise equal in two
+of four cells.
 
 | cell | baseline | this arm | |
 | --- | --- | --- | --- |
@@ -89,16 +102,17 @@ In one seed, the recorded objective was bitwise equal in two of four cells:
 | closed loop, CEM | 0.13651 | 0.12354 | differs ~10% |
 | open loop, CEM | 0.39905 | 0.40043 | differs ~0.3% |
 
-- **what it adds**: the recorded scalar objective was bitwise equal in these runs. That does not establish equivalent trajectories, episode-level outcomes, or general equivalence
-- **scope**: 2 cells, 1 seed, no control — an observation about these runs, not equivalence
-- **the CEM-cell mismatch**: material, not rounding, and unexplained. Random draw order remains an untested possible cause
+Bitwise equality of the recorded scalar objective does not establish equivalent
+trajectories, equivalent episode-level outcomes or general equivalence. It covers 2
+cells and 1 seed with no control, so it is an observation about these runs. The
+mismatch in the CEM cells is material, not rounding, and it is unexplained. The order
+of random draws remains a possible cause that was not tested.
 
-### Corroboration from the instrumented pass
+### Instrumented pass
 
-A separate untimed, instrumented run measured the per-round cost. It is
-single-seed and uncontrolled, so it corroborates the table above and cannot revise it.
-These values are descriptive: do not use them to compare changes or to revise the
-controlled timing result.
+A separate untimed, instrumented run measured the cost of each optimisation round. It
+is single-seed and has no control, so it corroborates the table above and cannot revise
+it. Do not use these values to compare changes.
 
 | cell | timed grid, 3 seeds | instrumented pass, 1 seed |
 | --- | --- | --- |
@@ -107,25 +121,28 @@ controlled timing result.
 | open loop, CEM | 6.46x | 6.73x |
 | open loop, GD | 1.02x | 1.25x |
 
-## Numerical agreement (measured with CEM only)
+## Numerical agreement with CEM
 
-- **open loop**: exact
-- **closed loop**: not exact — mean final `state_dist` 86.3157 vs 87.3060, relative 1.1e-02.
-  **These two are seed 100 alone**, at full precision, which is where the trace
-  below was done; the metrics table further down gives three-seed means and so
-  carries different values
-- **cause, traced**: the encoder's output depends on how many images are encoded
-  together. Batch 7–50 match batch 200 exactly; **batch 4 does not**. Padding a
-  batch of 4 up to 200 and slicing back reproduces the old result exactly, which
-  makes batch shape the cause rather than a correlate
-- **who is affected**: only the 4 episodes that never succeed, over the last ten
-  replans, where the active set has shrunk to 4
-- **ruled out**: no batch-statistics normalisation layer is active, the model is in
-  eval mode, and the rollout is unchanged under a deliberately awkward memory layout
-- **GD**: success and `n_active` are unchanged, but its numerical agreement was not
-  separately analysed — nothing above covers it
+Numerical agreement was measured with CEM only. In open loop the output is exact. In
+closed loop it is not exact. Mean final `state_dist` is 86.3157 against 87.3060, a
+relative difference of 1.1e-02. **These two values are seed 100 alone**, at full
+precision, which is where the trace below was done. The metrics table further down
+gives three-seed means, so it carries different values.
 
-## Other metrics logged
+The trace found the cause. The encoder's output depends on how many images are
+encoded together. Batches of 7 to 50 match a batch of 200 exactly, but **a batch of 4
+does not**. Padding a batch of 4 up to 200 and slicing it back reproduces the old
+result exactly, which makes batch shape the cause and not a correlate.
+
+Only the 4 episodes that never succeed are affected, over the last ten replans, where
+the active set has shrunk to 4. Three other explanations were ruled out. No
+batch-statistics normalisation layer is active, the model is in eval mode, and the
+rollout is unchanged under a deliberately awkward memory layout.
+
+With GD, success and `n_active` are unchanged. Its numerical agreement was not
+analysed separately, and nothing in this section covers it.
+
+## Other logged metrics
 
 Three-seed means. Lower `state_dist` is better.
 
@@ -136,20 +153,22 @@ Three-seed means. Lower `state_dist` is better.
 | open loop, CEM | 42.71 → 42.71 | 116.5 → 110.7 | 0.170 → 0.170 | 13.79 → 13.71 GB |
 | open loop, GD | 47.10 → 47.10 | 1.423 → 1.386 | 13.053 → 13.053 | 46.57 → 46.57 GB |
 
-- **the optimiser's work looks unchanged at this resolution**: final planning loss
-  matches to three decimals everywhere and `state_dist` matches to two except
-  closed loop + CEM, which moves 78.68 → 78.33 — the already-failed episodes whose drift is
-  traced above. Matching a rounded table is not exactness
-- **`Peak memory` and `peak reserved` measure different things**: `Peak memory` is the
-  most GPU memory held by live tensors during planning (`torch.cuda.max_memory_allocated()`);
-  `peak reserved` is the most the allocator held, including freed memory it keeps cached
-  (`torch.cuda.max_memory_reserved()`). The +16 MB is the first. The second can fall while
-  the first rises, as in the CEM cells here (13.79 → 13.71 GB)
+The optimiser's work looks unchanged at this resolution. Final planning loss matches
+to three decimals everywhere. `state_dist` matches to two decimals except in closed
+loop with CEM, which moves from 78.68 to 78.33. Those are the already-failed episodes
+whose drift is traced above. Matching a rounded table does not show exactness.
 
-### How stable are the timings?
+Peak memory and peak reserved measure different things. Peak memory is the most GPU
+memory held by live tensors during planning, from `torch.cuda.max_memory_allocated()`.
+Peak reserved is the most the allocator held, including freed memory it keeps cached,
+from `torch.cuda.max_memory_reserved()`. The +16 MB is peak memory. Peak reserved can
+fall while peak memory rises, as in the CEM cells here, where it goes from 13.79 to
+13.71 GB.
 
-**Re-run agreement** — the same arm, loop, planner, precision and seed, run again
-as a separate job on a different node. Six such pairs exist across the grid.
+### Timing stability
+
+**Re-run agreement** compares the same arm, loop, planner, precision and seed, run
+again as a separate job on a different node. Six such pairs exist across the grid.
 
 | | |
 |---|---|
@@ -158,8 +177,9 @@ as a separate job on a different node. Six such pairs exist across the grid.
 | Why that matters | that second filter is a **selection**, so this figure is optimistic: any pair that diverged for any reason was dropped. It is the largest difference among six surviving CEM pairs, not a bound; further re-runs could exceed it |
 | Coverage | all six are CEM cells. GD re-run agreement is **not measured at all**, and GD's cross-seed spread is wider, so it may well be worse |
 
-**Cross-seed consistency** — the three seeds are three different workloads, so the
-spread below mixes workload variation with timing noise. It is not repeatability.
+**Cross-seed consistency** compares the three seeds. They are three different
+workloads, so the spread below mixes workload variation with timing noise and does not
+measure repeatability.
 
 | Cell | `main` per seed | this change per seed | CoV | delta |
 |---|---|---|---|---|
@@ -168,34 +188,36 @@ spread below mixes workload variation with timing noise. It is not repeatability
 | open loop, CEM | 23.313/23.295/23.292 | 22.116/22.193/22.093 | 0.0% / 0.2% | −5.0% |
 | open loop, GD | 2.835/2.853/2.849 | 2.788/2.763/2.764 | 0.3% / 0.5% | −2.6% |
 
-- **the gains sit well above the observed re-run differences** — the smallest,
-  2.3% for closed loop + GD, is about 26x the 0.089% largest difference seen among the six
-  CEM pairs — but that figure is a selected maximum from CEM cells and GD's own
-  re-run agreement is unmeasured. Treat the ~2% GD numbers as consistent and
-  directionally clear, not tightly bounded
+The gains sit well above the observed re-run differences. The smallest gain, 2.3% for
+closed loop with GD, is about 26x the largest difference of 0.089% seen among the six
+CEM pairs. That figure is a selected maximum from CEM cells, though, and GD's own
+re-run agreement is unmeasured. Treat the GD gains of about 2% as consistent and
+clear in direction, but not tightly bounded.
 
-- **separately**: the synchronised-clock cross-check differed from these figures
-  by up to 1.5 percentage points. Its direction was not shown to be systematic, so
-  treat it as a potential measurement error of that size sitting on top of the
-  dispersion above — it matters most for the smallest gains
+The synchronised-clock cross-check differed from these figures by up to 1.5
+percentage points. Its direction was not shown to be systematic. Treat it as a
+possible measurement error of that size on top of the dispersion above, which matters
+most for the smallest gains.
 
-## What the timing metric counts
+## Timing metric
 
-What `s / episode-replan` measures, why dividing by `n_active` does not make arms with
-different retirement patterns strictly speed-comparable, how much of the run the timer
-covers, and the unsynchronised-GPU caveat: see **What `s / episode-replan` supports**
-in [measurement_protocol.md](measurement_protocol.md). The batch-shape finding below is
-the documented case of batch size changing kernel output.
+[measurement_protocol.md](measurement_protocol.md) defines `s / episode-replan`. It
+also explains why dividing by `n_active` does not make arms with different retirement
+patterns strictly speed-comparable, how much of the run the timer covers, and why the
+timer does not synchronise the GPU. The batch-shape finding on this page is the
+documented case of batch size changing kernel output.
 
-## Reference values, and what they are not
+## Reference intervals
 
-- the ± figures come from an **unpaired** two-proportion formula (1.96 SE at n=150):
-  0.061 closed loop + CEM, 0.100 closed loop + GD, 0.104 and 0.113 open loop
-- the comparison is structurally **paired** — a seed gives both arms the same
-  episodes — but no per-episode outcomes are logged, so the within-pair covariance
-  is unknown and these values do not describe this design's sensitivity
-- they are an arithmetic yardstick, not a test and not a claim of equivalence.
-  Here it hardly matters: every delta is exactly 0.000
+The ± figures come from an **unpaired** two-proportion formula, 1.96 SE at n=150. They
+are 0.061 for closed loop with CEM, 0.100 for closed loop with GD, and 0.104 and 0.113
+for open loop.
+
+The comparison is structurally **paired**, because a seed gives both arms the same
+episodes. No per-episode outcomes are logged, though, so the within-pair covariance is
+unknown and these values do not describe this design's sensitivity. They are an
+arithmetic yardstick, not a test and not a claim of equivalence. Here that hardly
+matters, because every delta is exactly 0.000.
 
 ## Setup
 
@@ -214,10 +236,11 @@ the documented case of batch size changing kernel output.
 | PyTorch / CUDA | 2.13.0+cu130 / 13.0 |
 | Reporting | Off (`n_plot_samples=0 decode_for_viz=false save_latents=false`), or the run measures video generation |
 
-## Re-run
+## Re-run commands
 
-Run every cell at seeds 100, 101 and 102, from this checkout and from `main`, then
-pool. One seed reproduces one column only.
+Run every cell at seeds 100, 101 and 102, at each of the two commits in Setup, then
+pool the results. One seed reproduces one column only. This command runs closed loop
+with CEM at seed 100.
 
 ```bash
 uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
@@ -231,9 +254,10 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   n_plot_samples=0 decode_for_viz=false save_latents=false wandb.mode=disabled
 ```
 
-- **open loop**: `--config-name=plan_cem`, and `max_replans=1
-  agent.n_taken_env_steps=25 objective=last`
-- **GD**: `planner=gd planner.horizon_env_steps=25 planner.lr=0.1
-  planner.opt_steps=100 planner.sample_type=zero planner.action_noise=0
-  +planner.optimizer=adam +planner.use_cosine_scheduler=true`, with
-  `--config-name=plan_gd` for open loop
+For open loop, use `--config-name=plan_cem` with `max_replans=1
+agent.n_taken_env_steps=25 objective=last`.
+
+For GD, use `planner=gd planner.horizon_env_steps=25 planner.lr=0.1
+planner.opt_steps=100 planner.sample_type=zero planner.action_noise=0
++planner.optimizer=adam +planner.use_cosine_scheduler=true`, with
+`--config-name=plan_gd` for open loop.

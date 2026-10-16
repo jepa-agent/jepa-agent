@@ -1,60 +1,72 @@
-# Whole-model bf16: cast the model, not just the arithmetic
+# Whole-model bf16 planning
 
-**Change**: a third setting for the existing precision option — `planner.precision=bf16-full`
-casts the world model's parameters to bf16 and casts the planner's inputs with them. Off by
-default; training untouched. This extends the autocast option rather than replacing it.
+The setting `planner.precision=bf16-full` casts the world model's parameters to bf16
+and casts the planner's inputs with them. It is the third value of the existing
+precision option and extends autocast rather than replacing it. It is off by default,
+and training is untouched.
 
-**Result**: more time saved than autocast, and it **roughly halves peak memory where autocast
-slightly raises it**. It also recorded the lowest success with the gradient planner
-(0.733 → 0.673), which is the expected direction for reduced precision.
+It saves more time than autocast and **roughly halves peak memory where autocast
+slightly raises it**. It also recorded the lowest success with the gradient planner,
+0.733 → 0.673, which is the expected direction for reduced precision.
 
 > **Compared against the same checkout at `precision=fp32`**, so the numbers below isolate the
 > cast itself rather than any other difference on the branch.
 
-## Why casting the model saves memory where autocast does not
+## Memory saving over autocast
 
-Measured on the real checkpoint at batch 8: **fp32 0.372 GB, autocast 0.386 GB, full cast
-0.252 GB**. Autocast raises the footprint; casting the parameters reverses that.
+On the real checkpoint at batch 8, peak memory is **fp32 0.372 GB, autocast 0.386 GB,
+full cast 0.252 GB**. Autocast raises the footprint, and casting the parameters
+reverses that.
 
-The likely reason, not confirmed: autocast converts a chosen set of operations and leaves
-the rest in fp32, so converted values can be held alongside the fp32 values they came from.
-Casting the parameters can reduce storage for some of those activations instead. Confirming
-it would need allocation profiling.
+The likely reason is not confirmed. Autocast converts a chosen set of operations and
+leaves the rest in fp32, so converted values can be held alongside the fp32 values
+they came from. Casting the parameters can reduce the storage for some of those
+activations instead. Confirming this would need allocation profiling.
 
-It is a different trade rather than a better default — more of the computation runs at
-reduced precision, so more precision is lost, which is why it is a separate opt-in.
+The full cast is a different trade, not a better default. More of the computation runs
+at reduced precision, so more precision is lost. That is why it is a separate opt-in.
 
-## Caveats — read before switching it on
+## Caveats
 
-- **the planner casts its own copy.** The world model it is given is shared with reporting and
-  test-time adaptation, which feed it fp32, so the planner plans with a private bf16 copy and
-  leaves the shared model fp32. The copy is refreshed from the shared model at every plan, so
-  adaptation reaches it. Keeping the fp32 original costs about one model's size, 0.22 GB for this
-  checkpoint
-- **the memory figures below were measured with the cast applied to the shared model**, before
-  the private copy. With the copy, peak memory is higher by about that 0.22 GB
-- **the model cast alone crashes**: the observation pipeline still produces fp32, so inputs must
-  be cast too. The input cast is gated on whether the model was *actually* cast, not on the
-  precision string — gating on the string would cast inputs off-CUDA while the model stayed fp32,
-  which is the dtype-mismatch crash itself
-- **only floating tensors are cast**: the observation dictionary can carry integer indices and
-  boolean masks, and casting those corrupts them
-- **lowest observed success**, with the gradient planner: 0.733 → 0.673 (−0.060). Expected in
-  direction for reduced precision — see why below — and reported as measured
-- **closed loop only**: no plan-once cells were run for this setting
-- **untested at other scales**: one checkpoint, one environment, one card
+The planner casts its own copy of the model. The world model it is given is shared
+with reporting and test-time adaptation, which feed it fp32. The planner therefore
+plans with a private bf16 copy and leaves the shared model in fp32. The copy is
+refreshed from the shared model at every plan, so adaptation reaches it. Keeping the
+fp32 original costs about one model's size, 0.22 GB for this checkpoint.
+
+The memory figures below were measured with the cast applied to the shared model,
+before the private copy existed. With the copy, peak memory is higher by about that
+0.22 GB.
+
+Casting the model alone crashes, because the observation pipeline still produces fp32.
+The inputs must be cast too. The input cast depends on whether the model was
+*actually* cast, not on the precision string. Off CUDA the setting has no effect and
+the model stays fp32, so casting the inputs there would cause the same dtype mismatch.
+Only floating tensors are cast, because the observation dictionary can carry integer
+indices and boolean masks that a cast would corrupt.
+
+The gradient planner showed the lowest observed success, 0.733 → 0.673 (−0.060). That
+is the expected direction for reduced precision, as
+[Planner sensitivity to the cast](#planner-sensitivity-to-the-cast) explains, and it is
+reported as measured. Only closed loop was run, with no plan-once cells for this
+setting. The setting is untested at other scales, with one checkpoint, one environment
+and one card.
 
 ## Results
 
-Against **this checkout at `precision=fp32`**, seeds 100/101/102, 50 episodes each (150 pooled
-per cell). Up to 20 replans, 5 environment steps per executed replan, goal horizon 25.
+The comparison is against **this checkout at `precision=fp32`**, at seeds 100, 101 and
+102 with 50 episodes each, so 150 episodes are pooled per cell. Each episode allows up
+to 20 replans, with 5 environment steps per executed replan and a goal horizon of 25.
 
 | Cell | Success off → on | Per seed (off / on) | s / episode-replan | Peak memory |
 |---|---|---|---|---|
 | MPC, CEM | 0.920 → 0.927 (+0.007) | 0.88/0.92/0.96 → 0.88/0.94/0.96 | 23.29 → 8.35 (**−64.1%**) | 13.2 → 6.7 GB (**−49.2%**) |
 | MPC, GD | 0.733 → 0.673 (**−0.060**) | 0.70/0.72/0.78 → 0.66/0.68/0.68 | 2.87 → 0.97 (**−66.1%**) | 44.1 → 22.1 GB (**−49.9%**) |
 
-### Against autocast, the other setting of the same option
+### Comparison with autocast
+
+Autocast and the full cast are two settings of one option. Each column below is
+measured against its own fp32 baseline.
 
 | | autocast (`bf16`) | full cast (`bf16-full`) |
 |---|---|---|
@@ -67,48 +79,52 @@ per cell). Up to 20 replans, 5 environment steps per executed replan, goal horiz
 | peak memory, GD | 44.1 → 48.4 GB (**+9.8%**) | 44.1 → **22.1** GB (−49.9%) |
 | extra model in memory | no | the fp32 original, ~0.22 GB |
 
-- **The two are alternatives, not additions**: settings of one option, and autocast is skipped
-  under the full cast because the weights are already bf16
-- **The full cast is ahead on time and memory in every cell**, and behind on gradient-planner
-  success
+The two settings are alternatives, not additions. Under the full cast, autocast is
+skipped because the weights are already bf16. The full cast is ahead on time and
+memory in every cell, and behind on gradient-planner success.
 
-## Why the gradient planner pays and the search planner does not
+## Planner sensitivity to the cast
 
-Both settings cost success with GD and neither does with CEM. That follows from what each
-does with the numbers:
+Both settings cost success with GD, and neither does with CEM. The difference follows
+from how each planner uses the numbers.
 
-- **CEM only needs an ordering.** It scores 200 candidates and keeps the best 30, so a
-  rounded score changes the outcome only when the error exceeds the gap at the elite cut.
-  Swapping two near-identical candidates there barely moves the next sampling distribution
-- **GD consumes the gradient itself.** Reduced precision changes the activations the gradient
-  is formed through, so it shifts the *descent direction* rather than a comparison — at each
-  of 100 sequential updates
-- **Direction matters, not scale.** Adam normalises by its own moment estimates, so a
-  uniformly rescaled gradient costs little; a slightly rotated one does not
-- **Where the precision goes.** bf16 keeps fp32's exponent range and its relative precision is
-  roughly constant, so small gradient components are not preferentially lost. The damage comes
-  from gradients formed through already-rounded activations and weights, from cancellation
-  where two close values are differenced, and from small updates added to much larger values
-- **Why the full cast costs more.** Casting the parameters rounds more of the path the
-  gradient flows through than autocast, which leaves a chosen set of operations in fp32
-- **Not the optimiser.** The action tensor stays an fp32 leaf, so Adam's moments and the
-  update run in fp32 and only a bf16 copy enters the rollout
+CEM only needs an ordering. It scores 200 candidates and keeps the best 30, so a
+rounded score changes the outcome only when the error exceeds the gap at the elite
+cut. Swapping two nearly identical candidates there barely moves the next sampling
+distribution.
 
-Drops of this size are what a 25-step nonlinear rollout optimised for 100 steps at this
-learning rate would be expected to show.
+GD consumes the gradient itself. Reduced precision changes the activations that the
+gradient is formed through, so it shifts the *descent direction* rather than a
+comparison, at each of 100 sequential updates. The direction matters more than the
+scale. Adam normalises by its own moment estimates, so a uniformly rescaled gradient
+costs little, but a slightly rotated one does not.
+
+bf16 keeps fp32's exponent range, and its relative precision is roughly constant, so
+small gradient components are not preferentially lost. The damage comes from three
+sources. Gradients are formed through activations and weights that are already rounded.
+Cancellation occurs where two close values are differenced. Small updates are added
+to much larger values.
+
+The full cast costs more than autocast because casting the parameters rounds more of
+the path the gradient flows through. Autocast leaves a chosen set of operations in
+fp32. The optimiser is not the cause. The action tensor stays an fp32 leaf, so Adam's
+moments and the update run in fp32, and only a bf16 copy enters the rollout.
+
+Drops of this size are what a 25-step nonlinear rollout, optimised for 100 steps at
+this learning rate, would be expected to show.
 
 ## Limits
 
-- **Success differences are reported as measured, not as established costs.** 150 episodes per
-  cell is too few to separate a few-episode difference from run-to-run variation, and the
-  per-episode outcomes needed for a paired comparison are not logged
-- **Peak memory is a maximum**, not a mean
-- **More work, not less**: with the gradient planner the full cast left more episodes active
-  (540 against the control's 492), consistent with its lower success — it is not being credited
-  for planning it skipped
-- **Closed loop only**; one checkpoint, one environment, one card
+Success differences are reported as measured, not as established costs. With 150
+episodes per cell, a difference of a few episodes cannot be separated from run-to-run
+variation. The per-episode outcomes that a paired comparison needs are not logged.
 
-## When to use it
+Peak memory is a maximum, not a mean. With the gradient planner the full cast did more
+work, not less. It left more episodes active, 540 against the control's 492, which is
+consistent with its lower success, so it is not credited for planning it skipped. All
+runs are closed loop, with one checkpoint, one environment and one card.
+
+## Recommended workloads
 
 | | |
 |---|---|
@@ -136,9 +152,10 @@ learning rate would be expected to show.
 | TF32 matmul | Off, so the control is true full precision |
 | Reporting | Off (`n_plot_samples=0 decode_for_viz=false save_latents=false`) |
 
-## Re-run
+## Re-run commands
 
-Both columns come from this checkout; only the precision value changes.
+Both columns come from commit `ac74862`, and only the precision value changes. This
+command runs closed loop with CEM at seed 100 under the full cast.
 
 ```bash
 uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
@@ -154,10 +171,14 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   n_plot_samples=0 decode_for_viz=false save_latents=false wandb.mode=disabled
 ```
 
-- **for the control column**: `planner.precision=fp32`, everything else identical
-- **the three `~planner.*` deletions are required**: `plan_mpc` carries a GD-shaped planner
-  block, so `action_noise`, `sample_type` and `lr` survive the `planner=cem` group swap and reach
-  `CEMPlanner.__init__`, which rejects them
-- **GD**: `planner=gd planner.horizon_env_steps=25 planner.lr=0.1 planner.opt_steps=100
-  planner.sample_type=zero planner.action_noise=0 +planner.optimizer=adam
-  +planner.use_cosine_scheduler=true`
+For the control column, set `planner.precision=fp32` and keep everything else
+identical.
+
+The three `~planner.*` deletions are required at that commit. There `plan_mpc` carries
+a GD-shaped planner block, so `action_noise`, `sample_type` and `lr` survive the
+`planner=cem` group swap and reach the CEM planner, which rejects them. Code that
+includes the issue #78 fix does not have these keys, so leave the deletions out there.
+
+For GD, use `planner=gd planner.horizon_env_steps=25 planner.lr=0.1
+planner.opt_steps=100 planner.sample_type=zero planner.action_noise=0
++planner.optimizer=adam +planner.use_cosine_scheduler=true`.
