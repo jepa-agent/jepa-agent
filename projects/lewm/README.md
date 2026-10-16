@@ -18,7 +18,7 @@ Each part of LeWM maps to a component or config here.
 | ViT-tiny (patch 14, 224 px) from scratch, CLS token, BatchNorm projector | `ViTEncoder` (`model/encoder=vit_tiny`) |
 | action embedder over the 5 frameskip actions | `ActionEmbedder` |
 | causal AdaLN-zero predictor over 3 frames + BatchNorm output MLP | `AdaLNPredictor` (`model/predictor=adaln`) |
-| MSE to the next latent (target not detached) + 0.09 · SIGReg per frame | `pred_mse` (`target: online`) + `sigreg` (`per_frame: true`, 1024 slices), the SIGReg term from #49 |
+| MSE to the next latent (target not detached) + 0.09 · SIGReg per frame | `pred_mse` (`target: online`) + `sigreg` (`per_frame: true`, 1024 slices), the SIGReg term |
 | AdamW 5e-5, wd 1e-3, warmup-cosine, grad clip 1, batch 128, bf16, 10 epochs | `training=lewm` |
 
 ## Setup

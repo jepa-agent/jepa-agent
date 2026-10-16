@@ -110,7 +110,7 @@ lose detail that planning needs.
 
 Test-time adaptation adds 15–18 points to the mean success and wins essentially every
 cell. The table compares frozen and AdaJEPA models at λ = 1e-2, seeds 100, 101 and
-102, with 150 episodes per cell.
+102, with 50 episodes per seed and 150 per cell.
 
 | arm | T | L | Z | + | small_tee | I | square | mean |
 |---|---|---|---|---|---|---|---|---|
@@ -122,5 +122,5 @@ cell. The table compares frozen and AdaJEPA models at λ = 1e-2, seeds 100, 101 
 The largest gains are on the held-out shapes, for example square with GD goes
 from 0.29 to 0.50. Adapted models score 0.78–0.85 on the training shapes, and I is the
 hardest shape in every arm. Per-seed means vary by at most 2 points, for example
-0.697 / 0.680 / 0.697 for GD AdaJEPA. The spread per cell stays within the binomial
-noise floor for n=50.
+0.697 / 0.680 / 0.697 for GD AdaJEPA. The spread between seeds stays within the binomial
+noise for 50 episodes.

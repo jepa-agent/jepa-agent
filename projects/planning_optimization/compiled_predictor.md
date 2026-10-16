@@ -284,7 +284,7 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
 The three `~planner.*` deletions are required at those commits. There `plan_mpc`
 carries a GD-shaped planner block, so `action_noise`, `sample_type` and `lr` survive
 the `planner=cem` group swap and reach the CEM planner, which rejects them. Code
-that includes the issue #78 fix does not have these keys, so leave the deletions out
+that includes commit 96a140d does not have these keys, so leave the deletions out
 there.
 
 For open loop, use `--config-name=plan_cem` with `max_replans=1

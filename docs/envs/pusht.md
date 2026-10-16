@@ -90,7 +90,7 @@ unchanged copy of its planning pool, while `pushtonly` is not on the Hub.
 
 ### Segment measures
 
-Two measures show whether a segment asks for manipulation at all (issue #19).
+Two measures show whether a segment asks for manipulation at all.
 The first is the share of the segment's frames in which the agent touches the
 block. The second is how far the block moves between the segment's first and
 last state. `scripts/pusht_segment_stats.py` computes both over every segment

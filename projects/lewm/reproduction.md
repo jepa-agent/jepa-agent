@@ -3,8 +3,7 @@
 This page explains how to train LeWM (arXiv:2603.19312) from scratch on our data and
 plan with it. You train with `training=lewm` in our envs, then plan with our protocols
 and with LeWM's own CEM settings. The comparison model is the DINO-WM checkpoint of
-the v0.1 benchmark under the same protocols. Issue #116 records the recipe and the
-points where the paper and the reference code disagree.
+the v0.1 benchmark under the same protocols.
 
 The main results use held-out goals, so they are not directly comparable with the
 paper's PushT number. LeWM's own evaluation samples goals from its training file.

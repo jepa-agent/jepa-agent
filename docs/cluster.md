@@ -115,7 +115,7 @@ can instead export at the end of training with `training.export_weights`.
 ## Benchmarks
 
 A benchmark suite runs one planning evaluation over several seeds so that two
-checkpoints can be compared on exactly the same tasks (issue #76). A suite spec,
+checkpoints can be compared on exactly the same tasks. A suite spec,
 such as `benchmarks/v0.1/pointmaze-cem.yaml`, pins the planning entry point and
 config, the dataset revision, the task file, the checkpoint and the eval seeds.
 Each run then records enough to tell later what it ran on.

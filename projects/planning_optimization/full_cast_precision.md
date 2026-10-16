@@ -177,7 +177,7 @@ identical.
 The three `~planner.*` deletions are required at that commit. There `plan_mpc` carries
 a GD-shaped planner block, so `action_noise`, `sample_type` and `lr` survive the
 `planner=cem` group swap and reach the CEM planner, which rejects them. Code that
-includes the issue #78 fix does not have these keys, so leave the deletions out there.
+includes commit 96a140d does not have these keys, so leave the deletions out there.
 
 For GD, use `planner=gd planner.horizon_env_steps=25 planner.lr=0.1
 planner.opt_steps=100 planner.sample_type=zero planner.action_noise=0

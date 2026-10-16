@@ -114,7 +114,7 @@ because the reward and value heads carry the goal.
 ### OGBench point mazes
 
 On the five OGBench point mazes, the defaults reach 0.95 success at the final
-checkpoint, against 0.59 for the #33 configuration with the target-ensemble fix.
+checkpoint, against 0.59 for the original port's configuration with the target-ensemble fix.
 They were chosen on
 the five OGBench point mazes (maze, arena,
 bottleneck, circle, spiral) at frameskip 1. Those defaults are the `[-1, 1]` action
@@ -130,13 +130,13 @@ is the maze criterion. Each number is a mean over the 10 (maze, seed) cells. The
 give the final checkpoint, the mean over the epoch-30/40/50 checkpoints, and the epoch-10
 checkpoint.
 
-The first row is the configuration from PR #33, the first TD-MPC2 port. Every row
+The first row is the configuration of the first TD-MPC2 port (merge commit a620d500a). Every row
 includes the target-ensemble fix, and the overrides reproduce each row on the current
 defaults.
 
 | configuration | overrides | final | epochs 30-50 | epoch 10 |
 |---|---|---|---|---|
-| #33 with the target-ensemble fix (γ 0.99, actions in ±3, `conv`) | `model.action_bound=3.0 model.action_scale=1.0 training.discount=0.99 tdmpc2/encoder@model.encoder=conv` | 0.59 | 0.65 | 0.25 |
+| Original port with the target-ensemble fix (γ 0.99, actions in ±3, `conv`) | `model.action_bound=3.0 model.action_scale=1.0 training.discount=0.99 tdmpc2/encoder@model.encoder=conv` | 0.59 | 0.65 | 0.25 |
 | discount heuristic alone | `model.action_bound=3.0 model.action_scale=1.0 tdmpc2/encoder@model.encoder=conv` | 0.75 | 0.70 | 0.20 |
 | `[-1, 1]` action range alone | `training.discount=0.99 tdmpc2/encoder@model.encoder=conv` | 0.84 | 0.67 | 0.20 |
 | both | `tdmpc2/encoder@model.encoder=conv` | 0.88 | 0.83 | 0.34 |
@@ -165,7 +165,7 @@ python projects/tdmpc2/plan.py env=ogbench_point_<maze> dataset=ogbench_point_<m
 
 ### PushT
 
-On PushT the defaults learn faster than the #33 configuration, but every row caps
+On PushT the defaults learn faster than the original port's configuration, but every row caps
 at 0.3 to 0.45 success. The same defaults run on the config's
 default task, the DINO-WM `pusht_noise` dataset.
 Training uses frameskip 5, 5 epochs at batch 256, sparse reward and training seeds 0
@@ -177,12 +177,12 @@ as the mean over the two seeds.
 
 | configuration | ep 1 | ep 2 | ep 3 | ep 4 | ep 5 |
 |---|---|---|---|---|---|
-| #33 as submitted (its head, no target-ensemble fix) | 0.00 | 0.03 | 0.20 | 0.28 | 0.25 |
-| #33's configuration with the target-ensemble fix | 0.05 | 0.11 | 0.13 | 0.21 | 0.29 |
+| Original port as merged (commit a620d500a, no target-ensemble fix) | 0.00 | 0.03 | 0.20 | 0.28 | 0.25 |
+| Original port's configuration with the target-ensemble fix | 0.05 | 0.11 | 0.13 | 0.21 | 0.29 |
 | **the defaults** | **0.27** | **0.36** | **0.40** | **0.36** | **0.32** |
 
 The defaults learn faster and are stable across seeds. They reach 0.30 or more from
-epoch 2 in both seeds, while each #33 row has one seed near zero through epoch 2 or 3.
+epoch 2 in both seeds, while each original-port row has one seed near zero through epoch 2 or 3.
 The target-ensemble fix alone changes nothing measurable. With 50 goals, a cell is
 noisy to about ±0.07.
 
@@ -191,8 +191,8 @@ Every row caps at 0.3 to 0.45, and a dense reward does not lift that. With
 agent ends much closer to the goal on its failures. The ceiling is therefore the
 precision of the block pose in the latent, not the sparse objective.
 
-The #33 rows use `tdmpc2/encoder@model.encoder=conv model.action_bound=3.0
-model.action_scale=1.0 training.discount=0.99` on this code, with the #33 head as is.
+The original-port rows use `tdmpc2/encoder@model.encoder=conv model.action_bound=3.0
+model.action_scale=1.0 training.discount=0.99` on the current code. The "as merged" row runs commit a620d500a unchanged.
 PushT needs no overrides beyond `dataset.data_path=<pusht_noise>` and
 `training.seed=<seed>`.
 
