@@ -133,8 +133,8 @@ most of its goals come from training trajectories. This config uses held-out
 `val/` trajectories only.
 
 Main has no `min_goal_displacement` or `episode_balanced` config keys: empty
-measure filters include stationary pairs, and `dset` draws episodes uniformly
-with replacement (not a guaranteed balanced allocation). The branch's
+measure filters include stationary pairs, and `dset` draws distinct episodes
+uniformly without replacement (not a guaranteed balanced allocation). The branch's
 `ogbench_replay` task source, external validation-file list/hashes, and
 `save_task_success` switch are not ported. This evaluates the converted expert
 hold-out, not PR #63's separate validation corpus.

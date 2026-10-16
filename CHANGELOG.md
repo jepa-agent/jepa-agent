@@ -115,6 +115,13 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Fixed
 
+- **`dset` and `random_action` draw trajectories without replacement** (#128):
+  each task is a distinct trajectory, where uniform draws could plan the same
+  one twice. `n_evals` above the number of usable trajectories now raises
+  instead of repeating them; `random_state`, which borrows the sampled
+  trajectories' params, needs as many too. Seeded draws differ from earlier
+  runs, so `dset`-based results are not reproduced draw for draw.
+
 - **Planning a model without a proprio encoder** (#116): the planning
   objectives raised `KeyError: 'proprio'`, since `encoder.split` omits the key
   when proprio is ablated; they now treat a missing key as no proprio term.
