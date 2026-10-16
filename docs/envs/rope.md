@@ -8,8 +8,9 @@ and one frame comes back per push.
 The simulator is built on first use, so you can construct the env and score
 stored states in a dataloader worker without Newton or a GPU, but stepping and
 rendering need CUDA. Rollouts are not bitwise reproducible, so compare results
-across seeds rather than single runs. States from one rope model do not
-transfer to another, so collect and replay a dataset under one `rope_model`.
+across seeds rather than single runs. States from a chain model do not
+transfer to the cable model, so collect and replay a dataset under one
+`rope_model`.
 
 ## Interface
 

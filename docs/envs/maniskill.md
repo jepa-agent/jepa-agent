@@ -3,7 +3,7 @@
 The ManiSkill env covers eight Panda-arm tabletop manipulation tasks from
 [ManiSkill3](https://github.com/haosulab/ManiSkill), the ones mmbench2
 collected, behind the env class `jepa_agent.envs.maniskill.ManiSkillAgentEnv`.
-Its controllers, frames and success tests match the mmbench2 collections, so
+Its controllers, action cadence and camera match the mmbench2 collections, so
 a model trained on that data plans under the conditions it was trained on.
 
 The simulator is built on first use. You can therefore build the env and
@@ -20,7 +20,7 @@ workers, but stepping and rendering need a GPU node with Vulkan.
 | observation | `visual` uint8 HWC from the task's human render camera at `image_size` (default 224²), with goal markers visible; `proprio` = `zeros(1)` placeholder, because mmbench2 carries no proprioception and models ablate it |
 | constructor knobs | `task`, `image_size`, `action_repeat`, `max_episode_steps` |
 | per-episode `reset` params | none |
-| dataset | the mmbench2 `-full` collections (280 episodes × 26 frames), converted into one LeRobot v3.0 dataset per regime |
+| dataset | the mmbench2 `-full` collections (280 episodes × 26 frames), converted into one LeRobot v3.0 dataset per regime. Actions are outgoing: the action in row `t` produces the state in row `t + 1` |
 | vectorization | no gymnasium vector surface, so `SyncVectorAgentEnv` only |
 
 ## Simulation
@@ -59,15 +59,17 @@ comparable only between runs that use the same constants.
 
 ### Differences from ManiSkill
 
-Three criteria differ from ManiSkill's own `evaluate()`, because the state
-vector lacks a quantity that upstream reads.
+Three criteria are computed differently from ManiSkill's own `evaluate()`,
+because the state vector lacks a quantity that upstream reads. Only the
+StackCube change alters the verdict.
 
 - **PokeCube** reads the center of the goal region through the cube-to-goal
   offset in the state, because the region itself is not observed. The result
   is identical to upstream.
 - **PullCubeTool** measures from the robot base, which is not observed, so the
   env uses the fixed base position (−0.615, 0) of the ManiSkill table scene.
-- **StackCube** upstream also requires cube A to be static and released.
+- **StackCube** upstream also requires cube A to be static (linear velocity
+  below 1e-2 and angular velocity below 0.5) and released.
   Neither the cube velocity nor the grasp is in the state, so the arm-static
   test stands in for both.
 
