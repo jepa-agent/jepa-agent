@@ -18,10 +18,10 @@ shared preprocessor resizes them to the model input size. These environments
 use `SyncVectorAgentEnv` only, because the render contexts of DM Control are
 not fork-safe.
 
-## Simulation
+## Task targets
 
-The goal is a recorded future observation, so no task shows a separate
-target of its own. Reacher's independently sampled red target is hidden, and
+No task shows a separate target of its own, because the goal is a recorded
+future observation. Reacher's independently sampled red target is hidden, and
 its target-relative observation is left out. Cartpole has no separate target
 at all. Ball-in-cup's
 target is fixed inside the moving cup, so it is part of the scene rather than

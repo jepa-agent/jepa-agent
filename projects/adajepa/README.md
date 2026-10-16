@@ -48,9 +48,12 @@ uv run python projects/adajepa/plan.py --config-name=pushobj_eval agent=planner 
 uv run python projects/adajepa/plan.py ... corruption=blur env.kwargs.shape=L
 ```
 
-Three config groups set the evaluation. The agent group (`agent=adajepa|planner`)
-carries the replan cadence and the test-time adaptation block, `agent.adapt.*`. The
-planner group (`planner=gd|cem`) and the objective group (`objective=last|all|staged`)
-choose the planning strategy, and adaptation works with either planner.
+Three config groups set the evaluation.
+
+- The agent group (`agent=adajepa|planner`) carries the replan cadence and the
+  test-time adaptation block, `agent.adapt.*`.
+- The planner group (`planner=gd|cem`) and the objective group
+  (`objective=last|all|staged`) choose the planning strategy. Adaptation works
+  with either planner.
 
 The AdaJEPA protocol adapts each sample separately, so it runs on an in-process vector env, while batched runs use subprocess workers. The entry point picks the env type for you.

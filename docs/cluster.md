@@ -1,6 +1,7 @@
 # Running on a cluster
 
-This page explains how to run jepa-agent jobs on a Slurm cluster. Each job runs
+This page is for anyone who runs jepa-agent jobs on a Slurm cluster. It covers
+setup, job submission, benchmarks, storage and troubleshooting. Each job runs
 the checkout's `.venv` inside the lab's container image, and you submit it with
 one command, `ja submit`. You never build the venv or pull the image yourself,
 because `submit` prepares either one in a short CPU job before yours starts
@@ -90,16 +91,16 @@ not lists to expand.
 
 ## Setup checks, data and models
 
-`bin/ja doctor` checks `env.sh`, the image, the venv and `$HOME` paths before you
-submit.
-[Command line](cli.md) lists the options of each `ja` subcommand.
+Other `ja` subcommands check your setup and move data and models.
+[Command line](cli.md) lists the options of each one.
 
-`bin/ja data fetch <name>` downloads a published collection into `$DATASET_DIR`,
-and `scripts/fetch_data.py` does the same from a checkout.
-
-`bin/ja model push <export_dir> --name <name> --license <hub-license-id>` publishes an
-exported model, and `bin/ja model fetch <name>` fetches one.
-`docs/design/world-model.md` describes the export format.
+- `bin/ja doctor` checks `env.sh`, the image, the venv and `$HOME` paths before
+  you submit.
+- `bin/ja data fetch <name>` downloads a published collection into
+  `$DATASET_DIR`, and `scripts/fetch_data.py` does the same from a checkout.
+- `bin/ja model push <export_dir> --name <name> --license <hub-license-id>`
+  publishes an exported model, and `bin/ja model fetch <name>` fetches one.
+  `docs/design/world-model.md` describes the export format.
 
 `bin/ja model export <checkpoint> <out_dir>` rebuilds the model, which is
 compute, so on a cluster it runs in a job:
@@ -149,6 +150,10 @@ the input digests, `uv.lock`, the container image, the commit and the start and
 end times. A field that cannot be determined is recorded as unavailable, never
 guessed.
 
+`BENCH_DIR` defaults to `/scratch/$USER/jepa-bench` in the template. Like the
+other storage paths, it must not be under `$HOME`, and it is bound into the
+container wherever the runs land.
+
 ### Result tables
 
 `ja bench table <manifest>` prints the mean ± sample SD of each metric over the
@@ -161,15 +166,14 @@ The table then adds deltas and regression flags.
 
 ### Spread over seeds
 
-A suite evaluates one pinned task set, so its eval seeds don't resample tasks.
-GD and MPC start from zeros with no action noise, so their spread over seeds
-comes only from GPU nondeterminism and is often exactly 0. CEM samples its
-candidates, so its spread is the planner's own. Two checkpoints compared on the
-same suite therefore differ by the model, not by which tasks were drawn.
+A suite's spread over seeds measures the planner, not task sampling, because a
+suite evaluates one pinned task set and its eval seeds don't resample tasks.
+Two checkpoints compared on the same suite therefore differ by the model, not
+by which tasks were drawn.
 
-`BENCH_DIR` defaults to `/scratch/$USER/jepa-bench` in the template. Like the
-other storage paths, it must not be under `$HOME`, and it is bound into the
-container wherever the runs land.
+- GD and MPC start from zeros with no action noise, so their spread over seeds
+  comes only from GPU nondeterminism and is often exactly 0.
+- CEM samples its candidates, so its spread is the planner's own.
 
 ## Job preparation
 

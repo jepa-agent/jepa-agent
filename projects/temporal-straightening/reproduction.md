@@ -9,7 +9,7 @@ planning protocols. The environments are wall (`tworoom`), umaze (`point_maze`),
 
 Two limits apply to the results. The ResNet row's four-environment results are not reported on this page, and only its PushT checks appear. Both arms of the global-feature row sit well above the paper's global rows,
 because a causal-masking fix in this port lifts them, as described under
-[the dino_global results](#dinov2-patch-proj-1384-dino_global).
+[the dino_global results](#dinov2-global-encoder-dino_global).
 
 ## Prerequisites
 
@@ -61,10 +61,11 @@ mean ± std over eval-data seeds. Spatial rows use seeds {100, 101, 102}. The
 dino_global λ sweep uses validation seeds {42, 43} to select λ per env by comparing
 frozen arms. It then tests the baseline and the selected λ on {100, 101, 102}.
 
-## DINOv2 (patch) + proj, 14×14×8 (`dino_channel`): reproduced
+## DINOv2 patch encoder (`dino_channel`)
 
-Success rate (%), mean ± std over seeds {100, 101, 102}, with the paper's value in
-parentheses.
+This row, DINOv2 (patch) + proj at 14×14×8, reproduces. Every cell lands within or
+above the paper's seed noise. The table gives success rate (%), mean ± std over seeds
+{100, 101, 102}, with the paper's value in parentheses.
 
 | env | arm | GD open | MPC |
 |---|---|---|---|
@@ -77,22 +78,25 @@ parentheses.
 | pusht | ✗ | 70.0 ± 4.9 (70.0 ± 1.6) | 80.7 ± 1.9 (78.7 ± 0.9) |
 | pusht | ✓ λ=1e-1 | 77.3 ± 2.5 (77.3 ± 6.2) | 88.7 ± 4.7 (85.3 ± 5.0) |
 
-Every cell lands within or above the paper's seed noise. The straightening effect
-reproduces in full on wall, umaze and pusht. It reaches +54 points on umaze open-loop
+The straightening effect reproduces in full on wall, umaze and pusht. It reaches +54 points on umaze open-loop
 GD, and MPC is exactly 100% on wall and umaze.
 
 Medium is near saturation for both arms, with MPC at 98.7 and 99.3. Our baseline's
 open-loop GD reaches 87.3, above the paper's 72.0, so the paper's medium GD gain is not
 visible here. The straightened arm itself matches the paper, at 85.3 against 82.7.
 
-## ResNet (scratch), 14×14×8 (`resnet_spatial`): held
+## ResNet encoder (`resnet_spatial`)
 
-Runs with the paper's encoder config (`dim=8`, mlp/128 aggregation head) are complete
-on all four envs. Their results are held for review and are not reported here. The PushT checks below include this encoder.
+This row's four-environment results, ResNet (scratch) at 14×14×8, are held for
+review. Runs with the paper's encoder config (`dim=8`, mlp/128 aggregation head) are complete
+on all four envs, and their results are not reported here. The PushT checks below
+include this encoder.
 
-## DINOv2 (patch) + proj, 1×384 (`dino_global`)
+## DINOv2 global encoder (`dino_global`)
 
-This row sweeps λ over {0, 1e-1, 1e-2, 1e-3} per env, at projector lr 1e-6 with
+In this row, DINOv2 (patch) + proj at 1×384, straightening improves planning success
+in every env, as the paper concludes, and both arms sit well above the paper's global
+rows. The row sweeps λ over {0, 1e-1, 1e-2, 1e-3} per env, at projector lr 1e-6 with
 `mode=cos`. Validation on seeds {42, 43} picks λ per env by the mean of GD and MPC
 success, comparing frozen arms. The baseline and the selected λ then run the test
 seeds.
@@ -122,16 +126,15 @@ pusht, going by its λ markers. Only medium's selection coincides with the paper
 | pusht | ✗ | 18.0 ± 7.1 (2.0 ± 1.6) | 38.0 ± 6.5 (11.3 ± 3.4) |
 | pusht | ✓ λ=1e-3 | 26.7 ± 5.0 (2.0 ± 1.6) | 42.0 ± 5.9 (8.7 ± 1.9) |
 
-The paper's conclusion holds, since straightening improves planning success in every
-env. MPC rises from 70.7 to 94.0 on wall, 82.0 to 98.7 on umaze, 83.3 to 98.0 on medium
-and 38.0 to 42.0 on pusht. Medium GD also rises, from 62.7 to 78.7. Both arms also sit well
-above the paper's global rows. The predictor here is sized for the encoder's one token
-per frame, which keeps its causal mask from leaking future targets, and that fix lifts
-both arms. The CHANGELOG describes it.
+MPC rises from 70.7 to 94.0 on wall, 82.0 to 98.7 on umaze, 83.3 to 98.0 on medium
+and 38.0 to 42.0 on pusht. Medium GD also rises, from 62.7 to 78.7. The predictor here is sized for the
+encoder's one token per frame, which keeps its causal mask from leaking future
+targets, and that fix lifts both arms above the paper's global rows. The CHANGELOG describes it.
 
 ## PushT checks across code bases
 
-The PushT rows were validated again after the world-model refactor, which gave the
+The PushT rows hold across code bases. They were validated again after the
+world-model refactor, which gave the
 encoder, predictor and heads one contract each, made the objective a weighted sum and
 introduced checkpoint format v2. The checks ran on 2026-09-10 on the
 `refactor/world-model` branch. Every run below is PushT with 2 epochs, batch 32,
@@ -140,17 +143,18 @@ open-loop and `objective=staged` for MPC. Success (%) is over seeds {100, 101, 1
 
 ### Earlier checkpoints under the new code
 
-Six format-v1 checkpoints stand behind the recorded rows: dino_channel base and
-straightened, resnet_spatial base and straightened, and dino_global base and λ=1e-3.
-They were loaded through the v1 upgrade and planned with the refactored code. Their
-recorded per-seed open-loop GD success rates reproduce exactly in 18 of 18
-comparisons. MPC reproduces exactly in 7 of 18, and the rest are within one or two
-episodes of 50. The recorded dino_global rows were evaluated with `alpha=0` and
+Under the refactored code, the earlier checkpoints reproduce their recorded per-seed
+open-loop GD success rates exactly in 18 of 18 comparisons. MPC reproduces exactly in
+7 of 18, and the rest are within one or two episodes of 50. Six format-v1 checkpoints
+stand behind the recorded rows: dino_channel base and straightened, resnet_spatial
+base and straightened, and dino_global base and λ=1e-3. They were loaded through the
+v1 upgrade and planned with the refactored code. The recorded dino_global rows were evaluated with `alpha=0` and
 `objective=all`, and the parity check used the same settings.
 
 ### Retrained arms
 
-The earlier recorded run is in brackets and the paper in parentheses.
+This table gives the retrained arms' PushT success, with the earlier recorded run in
+brackets and the paper in parentheses.
 
 | arm | GD open | MPC |
 |---|---|---|
@@ -173,7 +177,8 @@ arms. Validation on seeds {42, 43} gives GD / MPC of 26 / 63 for the base, 34 / 
 
 ### Comparison with the upstream code
 
-The original code base re-ran the same PushT cells, as recorded in its
+Every spatial cell of the three code bases lies within one seed-std of the others, and
+straightening improves MPC in every row of every code base. The original code base re-ran the same PushT cells, as recorded in its
 [UPDATES.md](https://github.com/agentic-learning-ai-lab/temporal-straightening/blob/main/UPDATES.md).
 It used the same protocol, with `alpha=1` open-loop, `staged` MPC and seeds
 100/101/102. Its dino_global λ is selected by MPC validation on seeds 42/43, and ours
@@ -191,9 +196,7 @@ is selected the same way. Each cell gives GD open / MPC.
 † The recorded `main` checkpoint, re-evaluated under this protocol. Its recorded test
 rows used `alpha=0`, as described above.
 
-Every spatial cell of the three code bases lies within one seed-std of the others, and
-straightening improves MPC in every row of every code base. The one systematic offset
-is the global-projector row. There both jepa-agent code bases sit about 10 points above
+The one systematic offset is the global-projector row. There both jepa-agent code bases sit about 10 points above
 the upstream re-run on open-loop GD, 35 against 25, with MPC within noise. The two
 repos differ in the DINO input resize and the projector path, and this validation did
 not isolate either.
@@ -305,7 +308,9 @@ both a wrapped joint error below 0.2 radians and a fingertip error below 0.05 me
 
 ### Results
 
-The frozen receipts described above reported these success rates.
+MPC reaches 99.3% on 25-step goals and 90.0% on 50-step goals, against 96.0% and
+80.0% for open-loop GD. The frozen receipts described above reported these success
+rates.
 
 | goal distance | planner | seed 100 | seed 101 | seed 102 | mean |
 |---|---|---:|---:|---:|---:|

@@ -1,5 +1,10 @@
 # Agent design
 
+This page explains how an agent plans, acts and adapts during an evaluation
+episode, for anyone who runs or changes a planning evaluation.
+[envs.md](envs.md) covers the environment side, and
+[world-model.md](world-model.md) covers the model the planner uses.
+
 An agent chooses actions toward a goal and can learn from what those actions
 did. In jepa-agent the usual agent plans with a world model. It imagines action
 sequences in latent space, executes the first few actions of the best one in
@@ -7,10 +12,6 @@ the simulator, and plans again from the new frame. That is receding-horizon
 model-predictive control (MPC). Test-time adaptation adds one more step to
 each replan, in which the agent updates its world model from the transition it
 just saw.
-
-This page explains how that loop is organized, how you run and change it, and
-why it works the way it does. [envs.md](envs.md) covers the environment side,
-and [world-model.md](world-model.md) covers the model the planner uses.
 
 ## Episode loop
 
@@ -51,11 +52,15 @@ uv run python projects/adajepa/plan.py --config-name=pushobj_eval agent=planner 
     ckpt_path=... segments_path=...
 ```
 
-Three config groups choose what runs. `agent=planner|adajepa` picks a frozen
-planner or one with test-time adaptation. `planner=gd|cem|mppi` picks the
-optimizer, and `objective=last|all|staged` picks what the planner scores
-against the goal. MPPI plans only with a TD-MPC2 model, and test-time
-adaptation needs a JEPA world model with its training objective.
+Three config groups choose what runs.
+
+- `agent=planner|adajepa` picks a frozen planner or one with test-time
+  adaptation.
+- `planner=gd|cem|mppi` picks the optimizer.
+- `objective=last|all|staged` picks what the planner scores against the goal.
+
+MPPI plans only with a TD-MPC2 model, and test-time adaptation needs a JEPA
+world model with its training objective.
 
 ### Plan settings
 
@@ -93,9 +98,9 @@ flags.
 
 ## Success timing
 
-A replan executes a block of several env steps. By default success is judged
-on the state at the end of each block. This is the protocol DINO-WM uses, so
-results stay comparable with the papers. Under it, a trajectory that crosses
+By default, success is judged on the state at the end of each replan block,
+which spans several env steps. This is the protocol DINO-WM uses, so results
+stay comparable with the papers. Under it, a trajectory that crosses
 the goal in the middle of a block and leaves it again does not count.
 
 Set `success_check: every_env_step` to count the first env step that reaches
@@ -149,7 +154,7 @@ between them in one place.
 
 ## Planner agent
 
-`PlannerAgent` in `jepa_agent/agents/planning_agent.py` is the agent behind
+One agent class, `PlannerAgent` in `jepa_agent/agents/planning_agent.py`, runs
 both `agent=planner` and `agent=adajepa`. At each replan it plans toward the
 goal and returns the first actions of the plan. With `reuse_actions: true`,
 the default, each replan starts from the unexecuted tail of the previous plan.
@@ -168,8 +173,8 @@ executed in the env.
 The GD and CEM planners propose actions without bounds by default, which
 matches the reference implementations. MPPI always clamps to the model's
 action bound. To bound them, set `raw_action_low` and
-`raw_action_high` to vectors of length `env_action_dim` in **raw env-action
-units**, with low strictly below high in every dimension. The bounds apply to
+`raw_action_high` to vectors of length `env_action_dim` in raw env-action
+units, with low strictly below high in every dimension. The bounds apply to
 GD, CEM and MPPI proposals alike. The dataset's own action range is never
 applied implicitly.
 [TBD #2](../tbd.md#2-planners-default-to-unbounded-actions-planningplannersgdpy-cempy)

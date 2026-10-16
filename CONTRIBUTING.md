@@ -5,6 +5,8 @@ tests, dependencies and the docs site.
 
 ## Setup
 
+Install the environment and the pre-commit hooks once per clone.
+
 ```bash
 uv sync
 uv run pre-commit install
@@ -16,7 +18,7 @@ uv run pre-commit install
 off `main` and name the branch `feat/<topic>`, `fix/<topic>`, or `proj/<name>`
 for a paper project.
 
-**The repository merges with merge commits only.** Squash and rebase merges are
+The repository merges with merge commits only. Squash and rebase merges are
 disabled at the repository level. History is never rewritten, because commit
 hashes are permanent once public. Keep a long-lived branch current with
 `git merge main`, never with a rebase, and never force-push a shared branch.
@@ -98,7 +100,7 @@ yourself, and keep `--files` last on the command line. To check an existing PR,
 run `uv run python scripts/check_pr_message.py --pr N` with an authenticated
 `gh`.
 
-The checker is a local helper and **not a CI gate**. It checks the message's
+The checker is a local helper and not a CI gate. It checks the message's
 shape, such as its sections, checklist and length, but not its prose. A missing
 issue link, 41–60 non-blank lines, and a missing Results section when the PR
 touches `projects/` or a YAML config are warnings. Every other finding is an
@@ -161,7 +163,7 @@ the public production build.
 
 ## Experiments
 
-**Don't edit code after launching a job.** A job runs the code as it is when the
+Don't edit code after launching a job. A job runs the code as it is when the
 job starts, not as it was when you queued it.
 
 W&B settings come from the `wandb.*` keys in the hydra config, and the entity is

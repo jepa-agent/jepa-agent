@@ -10,6 +10,8 @@
 jepa-agent is a Python package of JEPA world models, planners and environments
 for embodied agents, from the
 [Agentic Learning AI Lab](https://agenticlearning.ai) at New York University.
+This README is for lab members setting it up: install, cluster jobs, the
+repository layout and how to contribute.
 
 > **Private, unpublished research.** This repo is confidential until its first
 > public release, under the lab policy that research stays confidential until
@@ -62,7 +64,7 @@ changes, and you can symlink it into `~/.local/bin` to call it as plain `ja`.
 ## Release status
 
 The repo stays private until its first release, when it goes public with
-`main`'s **full git history**. Every commit therefore follows public-repo
+`main`'s full git history. Every commit therefore follows public-repo
 hygiene from the start, and gitleaks and pre-commit enforce it. The private
 `jepa-agent-ops` repo holds the release procedure and says where unpublished
 work lives after the release.

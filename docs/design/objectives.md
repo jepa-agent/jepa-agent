@@ -20,6 +20,8 @@ usual way to watch a quantity without optimizing it.
 
 ## Shipped terms
 
+The package ships these loss terms.
+
 | name | what it scores |
 |---|---|
 | `pred_mse` | one-step prediction error in latent space |
@@ -143,12 +145,13 @@ unless you mean to change the method.
 The `var` and `covar` math is copied from the original codebase, which lets
 parity tests pin it.
 
-## Training schedule
+## Heads and the training schedule
 
-Each model defines its own heads. Building the model fails if a loss term
-names a head the model does not have. It also fails if a trainable head is not
-used by any loss term, because that head would never get a gradient. Mark a
-head kept only for inference with `trainable: false`.
+Building the model checks its heads against the loss terms. Each model defines
+its own heads, and building fails if a loss term names a head the model does
+not have. It also fails if a trainable head is not used by any loss term,
+because that head would never get a gradient. Mark a head kept only for
+inference with `trainable: false`.
 
 `training.decoder_start_epoch` delays reconstruction. Before that epoch the
 trainer switches off every term that reads the decoder, so the step neither
@@ -160,6 +163,8 @@ module, so the recipe that adds a head also adds its group. The trainer
 reports a missing group at startup.
 
 ## Adding a term
+
+A new term takes four steps.
 
 1. Subclass `Loss` in a module under `models/objectives/`. Compute the term
    from the tensors the model passes in, and return an unweighted scalar.

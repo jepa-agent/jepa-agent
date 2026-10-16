@@ -33,10 +33,12 @@ uv run python projects/temporal-straightening/train.py env=point_maze dataset=po
 uv run python projects/temporal-straightening/train.py --config-name=straighten
 ```
 
-Each encoder variant uses the curvature mode the paper gives it. Global-feature
-encoders take curvature per token, the paper's `cos` mode. Patch encoders take it on
-an MLP pooling head, the paper's `aggcos` mode. The `curv_pooled` recipe registers
-that head and names it in the curvature term in one place.
+Each encoder variant uses the curvature mode the paper gives it.
+
+- Global-feature encoders take curvature per token, the paper's `cos` mode.
+- Patch encoders take it on an MLP pooling head, the paper's `aggcos` mode. The
+  `curv_pooled` recipe registers that head and names it in the curvature term in
+  one place.
 
 ```bash
 # global-feature encoders use per-token curvature (legacy mode=cos)

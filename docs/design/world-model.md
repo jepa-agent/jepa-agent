@@ -3,7 +3,8 @@
 A JEPA world model learns to predict what happens next in a learned latent
 space instead of in pixels. jepa-agent builds every world model from a few
 parts that you choose in the config, so trying a new encoder, predictor or
-loss means changing one config option and not the training code.
+loss means changing one config option and not the training code. This page is
+for anyone who trains, loads, exports or publishes a world model.
 
 ## Model parts
 
@@ -78,6 +79,14 @@ choices. By default the decoder learns on detached latents, so reconstruction
 improves the decoder without changing what the encoder learns. A head you only
 want at inference is marked `trainable: false`. Each trainable head must be
 read by some loss term, or the model refuses to build.
+
+### Decoder fitting
+
+You can fit a decoder after training on any checkpoint with
+`training/train_decoder.py` (root config `train_decoder`). It freezes the model
+and trains a decoder head on the encoder's latents. It can also train on the
+model's own predictions, but that is off by default, because a decoder trained
+on predictions hides prediction error.
 
 ## Objective
 
@@ -176,15 +185,7 @@ adapts the visual backbone. [agents.md](agents.md) describes acting and
 adaptation, and [envs.md](envs.md) describes the environments. The model code
 never imports a concrete env.
 
-### Decoder fitting
-
-You can fit a decoder after training on any checkpoint with
-`training/train_decoder.py` (root config `train_decoder`). It freezes the model
-and trains a decoder head on the encoder's latents. It can also train on the
-model's own predictions, but that is off by default, because a decoder trained
-on predictions hides prediction error.
-
-## wandb logging
+## W&B logging
 
 Logging is set by the `wandb.*` config keys `entity`, `project` and `mode`, and
 project names live only in config. The default `mode: disabled` logs nothing
@@ -197,7 +198,9 @@ same wandb run.
 
 ## Reproducibility notes
 
-- Call `seed_everything` **before** you build a dataset. The dataset shuffles
+Two details silently change results.
+
+- Call `seed_everything` before you build a dataset. The dataset shuffles
   its training windows with the global numpy RNG when it is built, and goal
   sampling uses the global `random` module. Building them in a different order
   silently changes the training curriculum and the evaluation set.

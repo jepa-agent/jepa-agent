@@ -113,7 +113,10 @@ because the reward and value heads carry the goal.
 
 ### OGBench point mazes
 
-The defaults above were chosen on the five OGBench point mazes (maze, arena,
+On the five OGBench point mazes, the defaults reach 0.95 success at the final
+checkpoint, against 0.59 for the #33 configuration with the target-ensemble fix.
+They were chosen on
+the five OGBench point mazes (maze, arena,
 bottleneck, circle, spiral) at frameskip 1. Those defaults are the `[-1, 1]` action
 range, the discount heuristic, the `conv512` encoder and the target ensemble in eval
 mode. Each model trains for 50 epochs at batch 256, with checkpoints every 10 epochs,
@@ -162,7 +165,9 @@ python projects/tdmpc2/plan.py env=ogbench_point_<maze> dataset=ogbench_point_<m
 
 ### PushT
 
-The same defaults run on the config's default task, the DINO-WM `pusht_noise` dataset.
+On PushT the defaults learn faster than the #33 configuration, but every row caps
+at 0.3 to 0.45 success. The same defaults run on the config's
+default task, the DINO-WM `pusht_noise` dataset.
 Training uses frameskip 5, 5 epochs at batch 256, sparse reward and training seeds 0
 and 1. Evaluation uses `plan.py` at its PushT defaults. These are 50 goals taken 25 env
 steps ahead in validation trajectories, 20 replans of 5 env steps and evaluation seed

@@ -79,12 +79,13 @@ ja data checksum <dir>
 ja data push <dir> --name NAME --license ID [--public] [--repo ID] [--message MSG]
 ```
 
-`fetch` downloads each collection into `<dest>/<name>` and checks its files
-against the checksums before it replaces an older copy. `verify` checks a local
-collection against its checksums. `checksum` writes `checksums.sha256` for a
-local collection. `push` writes the checksums, adds a short dataset card if
-the directory has none and uploads the directory. Files in the Hub repo that
-are no longer in the directory are deleted.
+- `fetch` downloads each collection into `<dest>/<name>` and checks its files
+  against the checksums before it replaces an older copy.
+- `verify` checks a local collection against its checksums.
+- `checksum` writes `checksums.sha256` for a local collection.
+- `push` writes the checksums, adds a short dataset card if the directory has
+  none and uploads the directory. Files in the Hub repo that are no longer in
+  the directory are deleted.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -208,11 +209,13 @@ it as a job.
 ja data convert {mp4,frames,ogbench-cube} --src SRC --out OUT [options]
 ```
 
-The kind names the source layout. `mp4` takes PushT-style episode videos and
-copies them without re-encoding. `frames` takes raw `.pth` frame tensors, as in
-point maze and two-room, and encodes them losslessly. `ogbench-cube` takes
-LeWM's OGBench cube HDF5 file. Every kind checks each decoded frame against its
-source.
+The kind names the source layout, and every kind checks each decoded frame
+against its source.
+
+- `mp4` takes PushT-style episode videos and copies them without re-encoding.
+- `frames` takes raw `.pth` frame tensors, as in point maze and two-room, and
+  encodes them losslessly.
+- `ogbench-cube` takes LeWM's OGBench cube HDF5 file.
 
 | Option | Kinds | Meaning | Default |
 | --- | --- | --- | --- |
@@ -245,8 +248,8 @@ needs.
 
 ## Model export
 
-`python -m jepa_agent.models.export` is the export command that `ja model
-export` runs. Call it directly inside a Slurm job.
+Inside a Slurm job, call the export module directly. It is the command that
+`ja model export` runs.
 
 ```text
 python -m jepa_agent.models.export <checkpoint> <out_dir>

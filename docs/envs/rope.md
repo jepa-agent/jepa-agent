@@ -289,9 +289,7 @@ times the intended contact speed, and that setting went non-finite on 2 of 3
 identical runs. A lower speed alone does not fix this, because the tool must
 also be back on its commanded target before it crosses the gate.
 
-## Notes
-
-### Reproducibility
+## Reproducibility
 
 - Rollouts are not bitwise reproducible. Identical actions from an identical
   restore differ by about 2-3 mm after one push and 0.1-0.4 m after three,
@@ -308,7 +306,7 @@ also be back on its commanded target before it crosses the gate.
 - With CUDA graph capture on, `substeps` must be even, because the captured
   graph swaps the state buffer at every substep.
 
-### Bend stiffness and creep
+## Bend stiffness and creep
 
 - `chain_bend_stiffness` covers its whole useful range in under two orders of
   magnitude, and the two chain solvers disagree on it. MuJoCo needs about 3x

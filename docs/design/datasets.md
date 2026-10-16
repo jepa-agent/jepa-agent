@@ -2,7 +2,8 @@
 
 jepa-agent trains on recorded trajectories, and every collection uses the same
 on-disk format, LeRobot v3.0, which is the dataset format of the LeRobot robot
-learning ecosystem. A collection holds one complete dataset per split.
+learning ecosystem. A collection holds one complete dataset per split. This
+page is for anyone who loads, converts or publishes a dataset.
 
 ## Collection layout
 
@@ -83,6 +84,8 @@ and uploads to a private repo unless you pass `--public`. A collection without
 a license does not publish.
 
 ## Licenses
+
+The source datasets carry these licenses.
 
 | Source | License |
 |---|---|

@@ -28,12 +28,15 @@ result = env.evaluate(states[-1], goal)
 print(obs["visual"].shape, states.shape, result.success, sorted(result.metrics))
 ```
 
-`reset` restores the world to a given state and returns the first
-observation. `step` takes a sequence of actions and returns one observation and
-one state per action. `evaluate` judges a single state against a goal and
-returns a success flag plus a few metrics. Observations are a dict of arrays,
-such as `visual` frames and `proprio` vectors, and everything crossing the
-boundary is a numpy array.
+- `reset` restores the world to a given state and returns the first
+  observation.
+- `step` takes a sequence of actions and returns one observation and one state
+  per action.
+- `evaluate` judges a single state against a goal and returns a success flag
+  plus a few metrics.
+
+Observations are a dict of arrays, such as `visual` frames and `proprio`
+vectors, and everything crossing the boundary is a numpy array.
 
 ## Knobs and shifted evaluation
 
@@ -61,6 +64,8 @@ and every consumer then sees the same corrupted frames. The options are
 rendered and corrupted once.
 
 ## Design reasons
+
+Four choices shape the interface.
 
 ### Task kept outside the env
 

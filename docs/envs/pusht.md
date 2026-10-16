@@ -109,7 +109,9 @@ shows, and the mean contact ratio moves by at most 0.004.
 
 ### Segment statistics
 
-Cells give the mean, with the median in brackets. The script's JSON output
+The AdaJEPA collections ask for more manipulation than `pusht_noise`. They move
+the block about three times as far per segment and have contact in about 60%
+of frames. Cells give the mean, with the median in brackets. The script's JSON output
 (`--out`) also has the 5-95% ranges, the contact share by frame index and from
 each frame index on, and the start frames of the contact-free segments quoted
 below.
@@ -126,9 +128,8 @@ below.
 | block translation, px | 40.2 (25.4) | 35.0 (24.1) | 120.4 (113.8) | 118.8 (113.1) | 112.3 (105.2) | 113.0 (103.5) |
 | block rotation, rad | 0.39 (0.20) | 0.49 (0.24) | 0.63 (0.45) | 0.62 (0.43) | 0.71 (0.51) | 0.67 (0.47) |
 
-The two splits agree in every collection. The AdaJEPA collections move the
-block about three times as far per segment as `pusht_noise`. They have contact
-in about 60% of frames, and at most 3.4% of their segments have no contact.
+The two splits agree in every collection. In the AdaJEPA collections, at most
+3.4% of segments have no contact.
 In `pusht_noise`, 11.5% of the train segments and 5.5% of the val segments
 never touch the block. Its median block translation of about 25 px is close to
 the 20 px success threshold. That threshold applies to the joint
