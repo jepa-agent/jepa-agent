@@ -1,36 +1,44 @@
 # ManiSkill3 tabletop (the eight mmbench2 Panda tasks)
 
-Panda-arm tabletop manipulation from [ManiSkill3](https://github.com/haosulab/ManiSkill)
-behind `jepa_agent.envs.maniskill.ManiSkillAgentEnv`. The SAPIEN sim is
-constructed lazily on first use, so the wrapper can be built (and its pure
-`evaluate` called, e.g. by TD-MPC2's sparse reward inside dataloader
-workers) on nodes without Vulkan; stepping and rendering need a
-Vulkan-capable GPU node.
+The ManiSkill env covers eight Panda-arm tabletop manipulation tasks from
+[ManiSkill3](https://github.com/haosulab/ManiSkill), the ones mmbench2
+collected, behind the env class `jepa_agent.envs.maniskill.ManiSkillAgentEnv`.
+Its controllers, frames and success tests match the mmbench2 collections, so
+a model trained on that data plans under the conditions it was trained on.
+
+The simulator is built on first use. You can therefore build the env and
+score stored states on a node without Vulkan, for example inside dataloader
+workers, but stepping and rendering need a GPU node with Vulkan.
+
+## Interface
 
 | | |
 |---|---|
 | registry names | `maniskill_pickcube`, `maniskill_pokecube`, `maniskill_pushcube`, `maniskill_pickbanana`, `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach`, `maniskill_stackcube` |
-| state | the task's ManiSkill state obs: `qpos(9) + qvel(9) + _get_obs_extra` in insertion order — pick 42, poke 54, push 35, pick-banana 45, pull 35, pull-tool 39, reach 31, stack 48 dims (layouts in `envs/maniskill/state.py`; each equals the collection's last live state column) |
-| action | `pd_ee_delta_pos` (4d: Δxyz + gripper) for pick-cube and reach; `pd_ee_delta_pose` (7d: Δxyz + Δrotation + gripper) for the other six — the controllers mmbench2 collected with (`MANISKILL_TASKS` / `tasks.json`), pinned by the expert split's exactly-zero padding past the real width. Each wrapper step applies the action for `action_repeat=2` control steps, the collection's cadence (26 frames = 50-step budget / 2); verified by exact (bitwise qpos) replay of dataset episodes |
-| observation | `visual` uint8 HWC from the task's **human render camera** at `image_size` (default 224²) — bitwise-identical to the mmbench2 frames, goal markers visible; `proprio` = zeros(1) placeholder (mmbench2 carries no proprio; models ablate it) |
-| knobs (constructor kwargs) | `task`, `image_size`, `action_repeat`, `max_episode_steps` |
+| state | the task's ManiSkill state observation: arm qpos (9) and qvel (9), then the task's object and goal entries. Dims: pick 42, poke 54, push 35, pick-banana 45, pull 35, pull-tool 39, reach 31, stack 48 |
+| action | `pd_ee_delta_pos` (4-D: Δxyz + gripper) for pick-cube and reach; `pd_ee_delta_pose` (7-D: Δxyz + Δrotation + gripper) for the other six |
+| observation | `visual` uint8 HWC from the task's human render camera at `image_size` (default 224²), with goal markers visible; `proprio` = `zeros(1)` placeholder, because mmbench2 carries no proprioception and models ablate it |
+| constructor knobs | `task`, `image_size`, `action_repeat`, `max_episode_steps` |
 | per-episode `reset` params | none |
-| dataset | `jepa_agent.data.envs.maniskill` — the mmbench2 `-full` collections (280 eps × 26 frames) converted by `data.envs.maniskill_convert` into one LeRobot v3.0 dataset per regime; actions *outgoing*, padding sliced to the real widths on load |
-| vectorization | no gymnasium vector surface -> `SyncVectorAgentEnv` only (`env.sync_only`) |
+| dataset | the mmbench2 `-full` collections (280 episodes × 26 frames), converted into one LeRobot v3.0 dataset per regime |
+| vectorization | no gymnasium vector surface, so `SyncVectorAgentEnv` only |
 
-State restore (`reset`): reset the sim with the seed, then overwrite robot
-qpos/qvel (via `agent.reset`, which also resets the delta controller's
-targets), object/goal poses from the state vector, zeroing object velocities.
-Object velocities are not observed, so mid-episode states replay with objects
-momentarily at rest.
+## Simulation
 
-## Success criteria
+Each env step applies its action for `action_repeat=2` control steps, which is
+the cadence of the collections: an episode's 26 frames span the task's
+50-step budget. Dataset actions reproduce the recorded arm pose at repeat 2
+and drift by about 0.1 rad at repeat 1.
 
-Transcribed from each task's `evaluate()` in ManiSkill 3.0.1; computable from
-the state vector alone (`is_static` reads the 7 arm-joint velocities,
-excluding the 2 gripper fingers). Thresholds are science constants
-(`envs/maniskill/state.py`); planning success rates are only comparable
-against runs using the same constants.
+Restoring a state sets the arm pose and velocity and the object and goal
+poses. Object velocities are not part of the state, so a mid-episode state
+replays with the objects momentarily at rest.
+
+## Success criterion
+
+Each criterion is transcribed from the task's `evaluate()` in ManiSkill 3.0.1
+and is computed from the state vector alone. The arm counts as static when
+its 7 joint velocities are at most 0.2, with the 2 gripper fingers left out.
 
 ```
 pick:        ‖obj_to_goal_pos‖ ≤ 0.025 m            AND  max|qvel[:7]| ≤ 0.2
@@ -43,20 +51,29 @@ reach:       ‖tcp_to_goal_pos‖ ≤ 0.025 m            (mmbench2 Reach-v1)
 stack:       ‖(A−B)_xy‖ ≤ ‖(0.02, 0.02)‖ + 0.005    AND  |(A−B)_z − 0.04| ≤ 0.005  AND  max|qvel[:7]| ≤ 0.2
 ```
 
-`metrics["state_dist"]` is the euclidean distance between the movable
-object's position in the current vs. goal state.
+`metrics["state_dist"]` is the Euclidean distance between the movable
+object's position in the current state and in the goal state.
 
-Deviations from ManiSkill's own `evaluate()`:
+The thresholds are science constants, because planning success rates are
+comparable only between runs that use the same constants.
 
-- PokeCube reads the goal-region center through the state's `cube_to_goal_pos`
-  (the region itself is not observed) — an exact identity, not an approximation.
-- PullCubeTool measures from the robot base, which is not observed; the wrapper
-  uses the scene constant `PANDA_BASE_XY = (−0.615, 0)`.
-- StackCube upstream also requires cube A static (`lin 1e-2 / ang 0.5`) and
-  released; neither cube velocity nor the grasp flag is in the state, so the
-  arm-static test stands in for both.
+### Differences from ManiSkill
 
-Task provenance: PickSingleYCB-v1 runs with mmbench2's `all_model_ids =
-["011_banana"]` (YCB assets: `python -m mani_skill.utils.download_asset ycb`) and
-ManiSkill's default `panda_wristcam`; `Reach-v1` is mmbench2's own task, vendored
-in `envs/maniskill/tasks.py` (MIT).
+Three criteria differ from ManiSkill's own `evaluate()`, because the state
+vector lacks a quantity that upstream reads.
+
+- **PokeCube** reads the center of the goal region through the cube-to-goal
+  offset in the state, because the region itself is not observed. The result
+  is identical to upstream.
+- **PullCubeTool** measures from the robot base, which is not observed, so the
+  env uses the fixed base position (−0.615, 0) of the ManiSkill table scene.
+- **StackCube** upstream also requires cube A to be static and released.
+  Neither the cube velocity nor the grasp is in the state, so the arm-static
+  test stands in for both.
+
+## Provenance
+
+PickSingleYCB-v1 runs with mmbench2's banana model (`011_banana`) and
+ManiSkill's default `panda_wristcam`, and it needs the YCB assets from
+`python -m mani_skill.utils.download_asset ycb`. `Reach-v1` is mmbench2's own
+task, vendored under the MIT license.
