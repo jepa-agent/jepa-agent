@@ -15,57 +15,15 @@ runs Python from the checkout's `.venv`. On a cluster the first `ja submit`
 builds that venv. On your own machine you build it with `uv sync`, and model
 export and dataset conversion also need `uv sync --extra train`.
 
-<div class="grid cards" markdown>
-
--   **[`ja submit`](#job-submission)**
-
-    ---
-
-    Run a command, a sweep or a commands file as a Slurm job.
-
-    `ja submit --gres=gpu:1 -- python train.py`
-
--   **[`ja data`](#hub-datasets)**
-
-    ---
-
-    Fetch, verify or publish datasets on the Hugging Face Hub.
-
-    `ja data fetch <name>`
-
--   **[`ja model`](#hub-models)**
-
-    ---
-
-    Export a checkpoint, publish it to the Hub, or fetch a published model.
-
-    `ja model fetch <name>`
-
--   **[`ja bench`](#benchmarks)**
-
-    ---
-
-    Run a planning benchmark suite and build its results table.
-
-    `ja bench run <suite.yaml>`
-
--   **[`ja doctor`](#setup-checks)**
-
-    ---
-
-    Check the checkout, venv, container image and cluster setup.
-
-    `ja doctor`
-
--   **[Dataset conversion](#dataset-conversion)**
-
-    ---
-
-    Convert a legacy dataset to LeRobot v3.
-
-    `python -m jepa_agent.data.lerobot convert …`
-
-</div>
+| Command | What it does |
+|---|---|
+| [`ja submit`](#job-submission) | Runs a command, a sweep or a commands file as a Slurm job |
+| [`ja data`](#hub-datasets) | Fetches, verifies or publishes datasets on the Hugging Face Hub |
+| [`ja model`](#hub-models) | Exports a checkpoint, publishes it, or fetches a published model |
+| [`ja bench`](#benchmarks) | Runs a planning benchmark suite and builds its results table |
+| [`ja doctor`](#setup-checks) | Checks the checkout, venv, container image and cluster setup |
+| [`lerobot convert`](#dataset-conversion) | Converts a legacy dataset to LeRobot v3 |
+| [`models.export`](#model-export) | Exports a checkpoint's weights |
 
 ## Job submission
 
