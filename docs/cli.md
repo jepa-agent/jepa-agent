@@ -15,15 +15,15 @@ runs Python from the checkout's `.venv`. On a cluster the first `ja submit`
 builds that venv. On your own machine you build it with `uv sync`, and model
 export and dataset conversion also need `uv sync --extra train`.
 
-| Command | What it does |
-|---|---|
-| [`ja submit`](#job-submission) | Runs a command, a sweep or a commands file as a Slurm job |
-| [`ja data`](#hub-datasets) | Fetches, verifies or publishes datasets on the Hugging Face Hub |
-| [`ja model`](#hub-models) | Exports a checkpoint, publishes it, or fetches a published model |
-| [`ja bench`](#benchmarks) | Runs a planning benchmark suite and builds its results table |
-| [`ja doctor`](#setup-checks) | Checks the checkout, venv, container image and cluster setup |
-| [`ja data convert`](#dataset-conversion) | Converts a dataset in an older layout to LeRobot v3 |
-| [`ja model export`](#model-export) | Exports a checkpoint's weights for publishing |
+| Command | What it does | Typical use |
+|---|---|---|
+| [`ja submit`](#job-submission) | Runs a command, a sweep or a commands file as a Slurm job | `ja submit --gres=gpu:1 -- python train.py` |
+| [`ja data`](#hub-datasets) | Fetches, verifies or publishes datasets on the Hugging Face Hub | `ja data fetch <name>` |
+| [`ja data convert`](#dataset-conversion) | Converts a dataset in an older layout to LeRobot v3 | `ja data convert frames --src <dir> --out <dir>` |
+| [`ja model`](#hub-models) | Publishes an exported model, or fetches a published one | `ja model fetch <name>` |
+| [`ja model export`](#model-export) | Exports a checkpoint's weights for publishing | `ja model export <checkpoint> <out_dir>` |
+| [`ja bench`](#benchmarks) | Runs a planning benchmark suite and builds its results table | `ja bench run benchmarks/v0.1/pointmaze-cem.yaml` |
+| [`ja doctor`](#setup-checks) | Checks the checkout, venv, container image and cluster setup | `ja doctor` |
 
 ## Job submission
 
