@@ -103,10 +103,10 @@ def test_from_dset_without_filters_never_asks_the_env(env):
     assert targets.state_0.shape == (N_EVALS, ph.STATE_DIM)
 
 
-# Each trajectory is drawn once, and only a few percent of the dummy segments
-# pass a filter (most start within SUCCESS_DIST of their goal, already a
-# success), so the filter tests need far more than the default four.
-FILTER_TRAJS = 256
+# Each segment is drawn once, and only a few percent of the dummy segments pass
+# a filter (most start within SUCCESS_DIST of their goal, already a success), so
+# the filter tests need more trajectories than the default four.
+FILTER_TRAJS = 64
 
 
 def test_from_dset_min_start_measure_asks_the_env(env):
@@ -128,7 +128,7 @@ def test_from_dset_min_start_measure_asks_the_env(env):
     for member in env.envs:
         member.evaluate = lambda state, task: ph.EvalResult(success=True, metrics={})
     random.seed(0)
-    with pytest.raises(ValueError, match="passes the filters"):
+    with pytest.raises(ValueError, match="passing the filters"):
         prepare_task_spec("dset", make_ctx(env, min_start_measures={"goal_distance": 1e-6}))
     for member in env.envs:
         del member.evaluate
@@ -187,33 +187,34 @@ def test_measure_is_opt_in(env):
 
 
 def test_from_dset_draws_are_pinned(env):
-    """``random.seed(0)`` gives these draws (recorded when draws went without
-    replacement), not merely the same draws twice. Each task is a distinct
-    trajectory; the draw with replacement gave shape_3 twice."""
+    """``random.seed(0)`` gives these draws (recorded when segments were drawn
+    without replacement), not merely the same draws twice. The three segments
+    are distinct; two come from trajectory shape_2 at different offsets."""
     random.seed(0)
     targets = prepare_task_spec("dset", make_ctx(env))
     np.testing.assert_allclose(
         targets.state_0,
-        [[0.635451, 0.349148], [0.722356, 1.079239], [-0.082108, 0.296001]],
+        [[0.153457, 0.241708], [0.163975, 0.139172], [0.159532, 0.389557]],
         atol=1e-6,
     )
     np.testing.assert_allclose(
         state_g(targets),
-        [[0.858045, 0.810074], [0.569948, 0.923806], [-0.355332, 0.335732]],
+        [[0.179486, -0.033409], [0.090787, -0.040626], [-0.103819, 0.507501]],
         atol=1e-6,
     )
     assert targets.params == [
-        {"shape": "shape_3", "wall_location": 33},
-        {"shape": "shape_1", "wall_location": 31},
+        {"shape": "shape_2", "wall_location": 32},
+        {"shape": "shape_2", "wall_location": 32},
         {"shape": "shape_0", "wall_location": 30},
     ]
 
 
-def test_from_dset_needs_as_many_trajectories_as_tasks(env):
-    """Without replacement, more tasks than trajectories fails instead of repeating one."""
+def test_from_dset_needs_as_many_segments_as_tasks(env):
+    """Without replacement, more tasks than segments fails instead of repeating one."""
     random.seed(0)
-    with pytest.raises(ValueError, match="dataset's 2 ran out"):
-        prepare_task_spec("dset", make_ctx(env, dset=ph.DummyDset(n_traj=2)))
+    one_trajectory = ph.DummyDset(n_traj=1, traj_len=GOAL_H + 2)  # two segments
+    with pytest.raises(ValueError, match="dataset's 2 segments ran out"):
+        prepare_task_spec("dset", make_ctx(env, dset=one_trajectory))
 
 
 def test_from_random_action_differs_from_dset(env):
@@ -398,7 +399,7 @@ def test_tworoom_loader_params_save(tmp_path):
     from jepa_agent.data.envs.tworoom import TwoRoomDataset
     from jepa_agent.data.lerobot import convert_frames
 
-    n_traj, traj_len = 2 * N_EVALS, GOAL_H + 2  # the train half holds one per task
+    n_traj, traj_len = 4, GOAL_H + 2
     g = torch.Generator().manual_seed(0)
     src = tmp_path / "src"
     (src / "obses").mkdir(parents=True)
