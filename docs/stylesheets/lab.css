@@ -48,7 +48,7 @@ body[data-md-color-scheme][data-md-color-primary] {
   --lab-header-h: 6rem; /* 120px, the lab site's header */
   --md-text-font: "Iowan Old Style", "Apple Garamond", Baskerville, "Source Serif 4";
   --md-code-font: "Space Mono";
-  --lab-content-max: 720px;
+  --lab-content-max: 1200px;
 }
 
 /* Material enlarges everything above 1600px (html 137.5% / 150%); the lab
@@ -357,6 +357,14 @@ img.lab-logo--dark { display: none !important; }
 }
 .md-content {
   max-width: var(--lab-content-max);
+}
+/* The column grows with the window; running text keeps a readable measure,
+   while code, tables and diagrams use the full width. */
+.md-typeset > p,
+.md-typeset > ul,
+.md-typeset > ol,
+.md-typeset > blockquote {
+  max-width: 40rem;
 }
 /* The panel shows from 960px; below that the nav is the slide-in menu. */
 @media screen and (min-width: 60em) {
