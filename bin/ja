@@ -26,7 +26,7 @@ ja — jepa-agent's one entry point; it finds the checkout, so it runs from anyw
 usage: ja <subcommand> [arguments]
 
   submit [args...]   submit a Slurm job, sweep or commands file (scripts/slurm/submit)
-  data [args...]     fetch, verify or publish Hub collections (jepa_agent.hub)
+  data [args...]     fetch, verify or publish Hub collections; convert to LeRobot v3
   model [args...]    export, publish or fetch trained models on the Hub
   bench [args...]    run planning benchmark suites, build their tables (jepa_agent.bench)
   doctor             check the checkout, venv, image and cluster setup
@@ -52,17 +52,32 @@ ja_python() {
   exec "$root/.venv/bin/python" -m "$1" "${@:2}"
 }
 
-ja_data() { ja_python jepa_agent.hub "$@"; }
+# Compute (export, convert) belongs in a job on a cluster: refuse on a login
+# node and print the submit command. Inside a job, or off-cluster, it runs.
+on_login_node() { command -v sbatch >/dev/null 2>&1 && [[ -z ${SLURM_JOB_ID:-} ]]; }
+submit_hint() {
+  local quoted=() arg
+  for arg in "${@:2}"; do quoted+=("$(printf '%q' "$arg")"); done
+  printf '  bin/ja submit -- python -m %s %s' "$1" "${quoted[*]-}"
+}
+
+ja_data() {
+  if [[ ${1:-} = "convert" ]]; then
+    on_login_node && die "data convert decodes and re-encodes every frame — that is compute,
+not login-node work. Submit it instead:
+$(submit_hint jepa_agent.data.lerobot "$@")"
+    ja_python jepa_agent.data.lerobot "$@"
+  fi
+  ja_python jepa_agent.hub "$@"
+}
 ja_model() {
   # Export loads the checkpoint and rebuilds the model — compute, which on a
   # cluster belongs in a job; push and fetch are transfers and run anywhere.
   # Inside a job (or off-cluster, where there is no login node) export runs.
-  if [[ ${1:-} = "export" ]] && command -v sbatch >/dev/null 2>&1 && [[ -z ${SLURM_JOB_ID:-} ]]; then
-    local quoted=() arg
-    for arg in "${@:2}"; do quoted+=("$(printf '%q' "$arg")"); done
+  if [[ ${1:-} = "export" ]] && on_login_node; then
     die "model export loads the checkpoint and rebuilds the model — that is compute,
 not login-node work. Submit it instead:
-  bin/ja submit -- python -m jepa_agent.models.export ${quoted[*]}
+$(submit_hint jepa_agent.models.export "${@:2}")
 (a new run can export at the end of training with training.export_weights)"
   fi
   # export goes through the export CLI; push and fetch through the Hub one.
@@ -85,7 +100,7 @@ bad() { say fail "$1"; _failed=1; }
 note() { say note "$1"; }
 
 # True when the absolute path $1 resolves under $HOME: on a cluster nothing of
-# ours may live there (docs/cluster.md, "Nothing on $HOME").
+# ours may live there (docs/cluster.md, "Storage outside $HOME").
 under_home() {
   local resolved home
   [[ $1 = /* ]] || return 1

@@ -28,10 +28,8 @@ tasks:
   file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz
   sha256: "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
 checkpoint:
-  path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/model.pt
-  # A Hub model goes here as hf://<org>/<name>; its sha256 names the
-  # model.safetensors of the export the repo holds, pinned to its commit.
-  sha256: "a19be023c99e90857edb8f0215e769c2c12071d4cd85494f853effde69a583c8"
+  path: hf://agentic-learning-ai-lab/jepa-agent-pointmaze-umaze-dino_channel-base@ac1e314fbd472f7fc4848a71a45949c35992d530
+  sha256: "ecd3c61f64d86c6d642a23531d983108c2768c61208a831968aca7e9cc907762"
 eval_seeds: [100, 101, 102]
 # Slurm options for the array; defaults to one GPU and four hours when omitted.
 # Quote times: unquoted 4:00:00 is a YAML sexagesimal integer (14400).

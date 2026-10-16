@@ -48,4 +48,4 @@ build the venv or pull the image by hand on the cluster; `submit` does both
 - W&B settings are config-driven (`wandb.*` keys); never hardcode project names.
 - On the cluster, nothing goes under `$HOME`: put checkouts, venvs and job output on
   `/scratch/$USER`; `env.sh` points every cache and the container's home there
-  (`docs/cluster.md`, "Nothing on $HOME").
+  (`docs/cluster.md`, "Storage outside $HOME").

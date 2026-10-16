@@ -1,73 +1,93 @@
 # Contributing
 
+This page covers how changes reach `main`: setup, branches, pull requests, style,
+tests, dependencies and the docs site.
+
 ## Setup
+
+Install the environment and the pre-commit hooks once per clone.
 
 ```bash
 uv sync
 uv run pre-commit install
 ```
 
-## Branching and merging
+## Branches and merges
 
-- `main` is protected: all changes land via PR with green CI.
-- Branch off `main`: `feat/<topic>`, `fix/<topic>`, or `proj/<name>` for paper projects.
-- **Merge commits only — squash and rebase merges are disabled at the repo level.**
-  History is never rewritten: commit hashes are permanent once public.
-- Keep long-lived branches fresh with `git merge main`, never rebase.
-- Never force-push a shared branch.
+`main` is protected, and every change lands through a PR with green CI. Branch
+off `main` and name the branch `feat/<topic>`, `fix/<topic>`, or `proj/<name>`
+for a paper project.
+
+The repository merges with merge commits only. Squash and rebase merges are
+disabled at the repository level. History is never rewritten, because commit
+hashes are permanent once public. Keep a long-lived branch current with
+`git merge main`, never with a rebase, and never force-push a shared branch.
 
 ## Pull requests
 
-- All six required CI checks must pass: `lint`, `types`, `test`, `test-extras`,
-  `lock`, `gitleaks`; the `wheel` job also runs on every PR (it builds the wheel
-  and proves it from a clean install via `scripts/ci/wheel_smoke.py`) but is not
-  yet in the required list.
-- Every PR needs an approving review from a code owner (`.github/CODEOWNERS`),
-  who are auto-requested. Your own approval doesn't count, even as a code owner.
-- Update `CHANGELOG.md` under `[Unreleased]` for user-visible changes.
-  Entries from other PRs often land first. GitHub then shows a conflict, but
-  `git merge origin/main` resolves `CHANGELOG.md` by itself (it is
-  `merge=union` in `.gitattributes`), so merge `main` locally and push. Check
-  the result for a duplicated `###` heading or a missing blank line.
-  Git reads the attribute from the branch you merge into, so a branch cut
-  before it landed conflicts once; adding `CHANGELOG.md merge=union` to
-  `.git/info/attributes` covers every branch in that clone.
+A PR needs all six required CI checks to pass: `lint`, `types`, `test`,
+`test-extras`, `lock` and `gitleaks`. The `wheel` job also runs on every PR but
+is not in the required list. It builds the wheel and tests it from a clean
+install with `scripts/ci/wheel_smoke.py`.
 
-### The PR message
+Every PR needs an approving review from a code owner listed in
+`.github/CODEOWNERS`, and code owners are requested automatically. Your own
+approval doesn't count, even if you are a code owner.
 
-The message is the record of the change for someone who did not watch it
-happen. It describes the diff as it is now, not how it got there; when the
-diff changes, edit the message. Review discussion stays in comments.
+### Changelog entries
 
-- **Title**: one line, at most 72 characters, saying what changes. No
-  sentence-ending period (a dot inside a version is fine), no issue number,
-  no "WIP".
-- **Summary**: two or three sentences on the problem and the outcome, then one
-  bullet per change naming the file or component and what it does now, then
-  `Closes #N` or `Part of #N` when there is an issue.
-- **Decisions** (optional): decisions a reviewer may weigh differently,
-  one bullet each with the reason.
-- **Results** (when the PR adds or changes an experiment, a config or a reported
-  number): what ran (config, seeds, hardware, wall time), the numbers in a table
-  against the baseline they are compared with, links to the runs and artifacts,
-  and the command that reproduces them. Not run yet: say so and what is pending.
-- **Test plan**: what ran beyond CI, where, and the result. Commands in code
-  formatting, cluster jobs by ID. If CI covers everything, say so.
-- **Checklist**: the template's four top-level `- [x]` boxes, ticked; a box may carry a note.
-- Other sections go between Summary and Test plan. No review history, no changelog copy, no title repeated as a
-  heading, no people or dates ("the launchers now require", not who asked or
-  when). Delete the template's comments; the checker rejects any HTML comment.
-  Under about 40 non-blank lines; the checker warns past 40 and refuses more
-  than 60.
+Add an entry to `CHANGELOG.md` under `[Unreleased]` for each user-visible change.
+Entries from other PRs often land first, and GitHub then shows a conflict.
+`CHANGELOG.md` is `merge=union` in `.gitattributes`, so `git merge origin/main`
+resolves the file by itself. Merge `main` locally and push, then check the
+result for a duplicated `###` heading or a missing blank line.
 
-Draft the body in a file and check it before opening or updating the PR:
+Git reads the attribute from the branch you merge into, so a branch cut before
+the attribute landed conflicts once. Adding `CHANGELOG.md merge=union` to
+`.git/info/attributes` covers every branch in that clone.
+
+### PR message
+
+The PR message records the change for a reader who did not watch it happen. It
+describes the diff as it is now, not how it got there, so edit the message when
+the diff changes. Review discussion stays in the PR comments.
+
+- **Title**: one line of at most 72 characters that says what changes. It has no
+  sentence-ending period, no issue number and no "WIP", though a dot inside a
+  version is fine.
+- **Summary**: two or three sentences on the problem and the outcome. Then one
+  bullet per change that names the file or component and what it does now, and
+  `Closes #N` or `Part of #N` at the end when there is an issue.
+- **Decisions** (optional): one bullet per decision that a reviewer may weigh
+  differently, with the reason.
+- **Results**: required when the PR adds or changes an experiment, a config or a
+  reported number. Give what ran (config, seeds, hardware, wall time), the
+  numbers in a table against their baseline, links to the runs and artifacts,
+  and the command that reproduces them. If nothing has run yet, say so and say
+  what is pending.
+- **Test plan**: what ran beyond CI, where it ran, and the result. Put commands
+  in code formatting and give cluster jobs by ID, or say that CI covers
+  everything.
+- **Checklist**: the template's four top-level `- [x]` boxes, ticked, where each
+  box may carry a note.
+
+Other sections go between Summary and Test plan. Leave out review history,
+changelog copy, the title repeated as a heading, and people or dates, so write
+"the launchers now require" rather than who asked or when. Delete the template's
+comments, because the checker rejects any HTML comment. Keep the body under
+about 40 non-blank lines, since the checker warns past 40 and refuses more
+than 60.
+
+### PR message checker
+
+Draft the body in a file and check it before you open or update the PR:
 
 ```bash
 uv run python scripts/check_pr_message.py --title "describe the change" --body-file body.md
 ```
 
-Optionally, include changed files to enable the Results warning. In Bash 4.4 or
-newer, preserve each path using NUL delimiters and a quoted array:
+To enable the Results warning, also pass the changed files with `--files`. In
+Bash 4.4 or newer, NUL delimiters and a quoted array keep each path intact:
 
 ```bash
 mapfile -d '' -t changed_files < <(git diff --name-only -z origin/main...HEAD)
@@ -75,29 +95,28 @@ uv run python scripts/check_pr_message.py --title "describe the change" --body-f
     --files "${changed_files[@]}"
 ```
 
-The diff command lists committed changes; include any uncommitted paths in
-`--files` when checking earlier. Put `--files` last: every following argument is
-a literal filename, even `--help` or `--`. Quote any paths you add manually.
-To check an existing PR from this checkout, use `uv run python scripts/check_pr_message.py --pr N`
-(requires authenticated `gh`). Checking a local draft needs only Python's
-standard library, with no GitHub access or training dependencies.
+The diff command lists committed changes only, so add any uncommitted paths
+yourself, and keep `--files` last on the command line. To check an existing PR,
+run `uv run python scripts/check_pr_message.py --pr N` with an authenticated
+`gh`.
 
-This is a local helper, **not a CI gate**. It checks title, sections, order,
-nonempty content, checklist boxes, leftover comments, and length, not prose
-quality. Missing issue links, 41–60 non-blank lines, and a missing Results
-section when a changed path is under `projects/` or is a YAML file under
-`configs/` are warnings; other findings are errors. Warnings exit successfully.
-Without `--files`, the Results warning is skipped. The path heuristic includes
-`.yaml` and `.yml`; reported numbers elsewhere are the author's responsibility.
-Fenced examples count as content, never headings, checklist boxes, or comments.
+The checker is a local helper and not a CI gate. It checks the message's
+shape, such as its sections, checklist and length, but not its prose. A missing
+issue link, 41–60 non-blank lines, and a missing Results section when the PR
+touches `projects/` or a YAML config are warnings. Every other finding is an
+error.
 
-## Style
+## Code style
 
-- `ruff` is the single source of truth for lint + formatting (line length 100).
-  `uv run ruff check --fix . && uv run ruff format .` before pushing.
-- Type hints are encouraged, not required; `uv run mypy` must pass (lenient config).
-- Imports are always absolute (`from jepa_agent...`). Code must work from an
-  installed wheel — no repo-root-relative paths, no `sys.path` hacks.
+`ruff` is the single source of truth for lint and formatting, with a line length
+of 100, so run `uv run ruff check --fix . && uv run ruff format .` before you
+push.
+
+Type hints are encouraged but not required, and `uv run mypy` must pass under
+its lenient config.
+
+Imports are always absolute (`from jepa_agent...`), and code must work from an
+installed wheel, so it uses no repo-root-relative paths and no `sys.path` hacks.
 
 ## Tests
 
@@ -108,46 +127,50 @@ Fenced examples count as content, never headings, checklist boxes, or comments.
 | slow | `@pytest.mark.slow` | nightly workflow on main; manual | `uv run pytest -m slow` |
 | gpu | `@pytest.mark.gpu` | cluster only, never CI | `uv run pytest -m gpu` |
 
-Every ported or new component lands with tests in the appropriate tier.
-The nightly workflow ([.github/workflows/nightly.yml](.github/workflows/nightly.yml))
-runs the slow tier and the wheel smoke on main daily, with the same extras as
-`test-extras`.
+Every new or ported component lands with tests in the right tier. The nightly
+workflow, [.github/workflows/nightly.yml](.github/workflows/nightly.yml), runs
+the slow tier and the wheel smoke test on `main` every day, with the same
+extras as `test-extras`.
 
 ## Dependencies
 
-- Runtime deps go into the optional extra that owns them (see the planned-extras
-  comment in `pyproject.toml`); dev-only tools go in the `dev` dependency group.
-- Regenerate the lockfile after any dependency change: `uv lock`. The `lock` CI
-  check fails the PR otherwise.
+A runtime dependency goes into the optional extra that owns it in
+`pyproject.toml`, and a dev-only tool goes into the `dev` dependency group. After any
+dependency change, regenerate the lockfile with `uv lock`, or the `lock` CI check
+fails the PR.
 
 ## Docs site
 
-The site is built from `docs/` with MkDocs (`mkdocs.yml`). Pages outside `docs/`
-(the root README, CHANGELOG, CONTRIBUTING, SECURITY, and the project write-ups)
-are added at build time by `scripts/docs/hooks.py`, which also points links to
-files outside the site at GitHub. Preview locally:
+MkDocs builds the site from `docs/` with the settings in `mkdocs.yml`, and
+`scripts/docs/hooks.py` adds the pages that live outside `docs/` at build time.
+These are the root README, CHANGELOG, CONTRIBUTING and SECURITY files and the
+project write-ups. The hook also points links to files outside the site at
+GitHub. To preview the site locally, run:
 
 ```bash
 uv run --only-group docs mkdocs serve
 ```
 
-Cloudflare Pages builds it with:
+Cloudflare Pages builds the site with these settings:
 
 - Build command: `bash scripts/docs/build.sh`
 - Output directory: `dist`
 - Production branch: `main`
 
-Set `JEPA_AGENT_SITE_STAGING=false` only for the public production build;
-staging (the default) adds `noindex` and a `robots.txt` that blocks crawlers.
+The build is a staging build by default, which adds `noindex` and a
+`robots.txt` that blocks crawlers. Set `JEPA_AGENT_SITE_STAGING=false` only for
+the public production build.
 
 ## Experiments
 
-- **Don't edit code after launching a job** (lab wiki rule) — jobs run launch-time
-  code, not queue-time code. The phase-4 launcher will snapshot code per run.
-- W&B: entity `nyu-mengye-group`, always config-driven (`wandb.*` keys in the hydra
-  config) — never hardcode project names in code.
+Don't edit code after launching a job. A job runs the code as it is when the
+job starts, not as it was when you queued it.
+
+W&B settings come from the `wandb.*` keys in the hydra config, and the entity is
+`nyu-mengye-group`, so never hardcode project names in code.
 
 ## Confidentiality
 
-Research is confidential until published. See SECURITY.md for the never-commit list —
-remember that `main`'s history becomes public at first release.
+Research is confidential until it is published, and `main`'s history becomes
+public at the first release, so read the never-commit list in SECURITY.md before you
+commit.
