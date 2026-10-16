@@ -1,20 +1,23 @@
 # Environment API design
 
-`jepa_agent.envs` puts every environment behind one small contract, which the
-episode driver, the goal sources and the reports all use. The episode holds the
-tasks apart from the world reset and passes them to the env, which judges
-success while the episode applies the verdict. Batched execution sits behind a
-matching vector contract, implemented by `SyncVectorAgentEnv`,
-`AsyncVectorAgentEnv` and the rope's `RopeVectorAgentEnv`. Sensor corruption is
-applied at the env boundary.
+Every environment in `jepa_agent.envs` sits behind one small contract, which
+the episode driver, the goal sources and the reports all use. The env owns the
+world and judges success, and the episode owns the task and the record of what
+happened. Batched execution uses a matching vector contract, and sensor
+corruption is applied at the env boundary.
 
 ## Composition
 
-An env is a world plus a way to judge a state under a task, behind one
-contract, and it remembers nothing about an episode. The episode holds the tasks,
-so `env.evaluate(states, tasks)` inside it is the only place a task and a live
-state meet. The episode is also the only thing that builds a `Feedback`, and
-the only record of what happened. Nothing is ever re-executed.
+An env is a world plus a way to judge a state under a task. It remembers
+nothing about an episode. Resetting the world and choosing the task are
+separate steps, and the episode holds the tasks for its whole run. Inside the
+episode, `env.evaluate(states, tasks)` is the only place where a task and a
+live state meet.
+
+The episode is also the only thing that builds a `Feedback`, and the only
+record of what happened. Nothing is ever re-executed. The vector contract has
+three implementations, `SyncVectorAgentEnv`, `AsyncVectorAgentEnv` and the
+rope's `RopeVectorAgentEnv`.
 
 ```
  dataset[i] ─► (obs, act, state, params)     task source ─► TaskSpec(state_0, params, state_g, goal)
@@ -140,7 +143,9 @@ The contract assumes four things and nothing more.
 - **Criterion.** The criterion is a function of one state and one task. It
   judges against the task the episode passes in, never against a goal the env
   carries in its own state, so the verdict cannot disagree with the goal the
-  agent was shown.
+  agent was shown. Meta-World is the one exception. Its verdict is
+  Meta-World's own success flag, carried in the current state, and the goal
+  state feeds only diagnostic metrics.
 - **Actions.** Actions are `(T, A)` arrays applied incrementally to a live sim.
 - **Observations.** Observations are a dict of arrays with env-defined keys.
 
@@ -148,7 +153,7 @@ It does not assume a goal vector in the criterion, a gymnasium surface,
 proprioception, a random task distribution, per-episode params, determinism,
 or exact restore. Each of those is per-env and either opt-in or absent.
 
-### Design rules
+### Data flow rules
 
 - **Arrays.** Envs take and return numpy arrays, and torch stays above the env
   boundary. `Feedback.executed` is the one torch field, and the episode fills
@@ -171,14 +176,17 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   returns only frames and states.
   [TBD #4](../tbd.md#4-no-rewards-on-feedback-envscorepy) records this
   decision.
+
+### Extension rules
+
 - **Two ABCs.** `AgentEnv` is for env authors and `VectorAgentEnv` for
   consumers, one ABC per shape. A missing method fails at instantiation.
 - **Knobs.** Knobs are kwargs. Whatever an env can vary, such as block shape
   and colors, maze spec and dynamics scales, or wall and door, is a constructor
-  argument listed in the env's config group. So `env.kwargs.shape=L` is a shape
-  shift, and an unknown knob is a `TypeError`. Per-episode knobs repeat as
-  keyword-only arguments of `reset` and override the constructor value for that
-  episode, and a knob left out reverts to it.
+  argument that the env's config group sets under `env.kwargs`. So
+  `env.kwargs.shape=L` is a shape shift, and an unknown knob is a `TypeError`.
+  Per-episode knobs repeat as keyword-only arguments of `reset` and override
+  the constructor value for that episode, and a knob left out reverts to it.
 - **Corruption.** Corruption is a sensor property, identical for every env.
   When `corruption` is set (plan-level `corruption:` key), `make_env` installs
   `CorruptionWrapper` around whatever env it built. Each frame is rendered and
@@ -199,8 +207,9 @@ or exact restore. Each of those is per-env and either opt-in or absent.
   broadcasts identical arguments to every worker, the shim slices the batched
   seeds, states, params and actions down to its own row. Without the shim every
   worker would run env 0's episode, and the Async == Sync equivalence test
-  guards against that. Envs without a gymnasium surface (mazes, TwoRoom, ManiSkill, OGBench)
-  set `env.sync_only` and vectorize in process.
+  guards against that.
+- Only PushT and PushObj have a gymnasium surface. Every other env sets
+  `env.sync_only` and vectorizes in process.
 - Mazes run on a standalone `PointMazeEnv` that drives `mujoco>=3.2`
   directly. It writes the maze's MJCF as an XML string at construction, with
   the dynamics knobs applied, and loads it with

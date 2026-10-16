@@ -17,7 +17,9 @@ for embodied agents, from the
 
 ## Quickstart
 
-On a laptop or workstation:
+You need [uv](https://docs.astral.sh/uv/), which provisions Python 3.12
+automatically. To set up a laptop or workstation, clone the repo, sync the
+environment and run the unit tests.
 
 ```bash
 git clone git@github.com:agentic-learning-ai-lab/jepa-agent.git
@@ -27,10 +29,25 @@ uv run pre-commit install    # local gates: ruff, gitleaks, large-file blocker
 uv run pytest                # unit tests (slow/gpu tiers excluded by default)
 ```
 
-You need [uv](https://docs.astral.sh/uv/), which provisions Python 3.12
-automatically.
+## Cluster jobs
 
-## Layout
+On a cluster, clone the repo under `/scratch/$USER`. Create `env.sh` once with
+your account, partitions, image and dataset directories, then submit jobs with
+`bin/ja submit`.
+
+```bash
+cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once
+$EDITOR env.sh     # account, GPU and CPU partitions, image and dataset directories
+source env.sh
+bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
+```
+
+`submit` pulls the image and builds the `.venv` in a short CPU job when either
+is missing or stale. `bin/ja` finds the checkout itself and works without PATH
+changes, and you can symlink it into `~/.local/bin` to call it as plain `ja`.
+[docs/cluster.md](docs/cluster.md) covers setup, sweeps and troubleshooting.
+
+## Repository layout
 
 | Path | Purpose |
 | --- | --- |
@@ -42,28 +59,13 @@ automatically.
 | `scripts/` | Committed operational scripts and cluster launchers |
 | `docs/` | The documentation site: guides, environments, design notes, roadmap |
 
-## Running on a cluster
+## Release status
 
-Clone under `/scratch/$USER`, then:
-
-```bash
-cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once
-$EDITOR env.sh     # account, GPU and CPU partitions, image and dataset directories
-source env.sh
-bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
-```
-
-`submit` pulls the image and builds the `.venv` in a short CPU job when they are
-missing or stale. `bin/ja` works without PATH changes and finds the checkout
-itself, and you can symlink it into `~/.local/bin` to call it as plain `ja`.
-[docs/cluster.md](docs/cluster.md) covers setup, sweeps and troubleshooting.
-
-## Lifecycle
-
-The repo is private now and becomes **public at first release, with `main`'s
-full git history**, so it keeps public-repo hygiene from day 1, enforced by
-gitleaks and pre-commit. The private `jepa-agent-ops` repo holds the release
-procedure and says where unpublished work lives after the release.
+The repo stays private until its first release, when it goes public with
+`main`'s **full git history**. Every commit therefore follows public-repo
+hygiene from the start, and gitleaks and pre-commit enforce it. The private
+`jepa-agent-ops` repo holds the release procedure and says where unpublished
+work lives after the release.
 
 ## Contributing
 

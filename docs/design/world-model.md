@@ -1,14 +1,14 @@
 # World-model architecture
 
-How `jepa_agent` composes JEPA world models, and where to plug in new research
-ideas. The guiding rule: **techniques are swappable components selected by
-config.** Every extension point below is "implement one contract + add one
-yaml".
+A world model in `jepa_agent` is built from **swappable components selected by
+config**. This page describes how the components fit together and where a new
+research idea plugs in. Each extension point needs one implementation of a
+contract and one yaml file.
 
 ## Composition
 
-A `JEPAWorldModel` (`jepa_agent/models/jepa_wm.py`) is three core components,
-any number of named heads, and an objective:
+A `JEPAWorldModel` (`jepa_agent/models/jepa_wm.py`) has three core components,
+any number of named heads and an objective.
 
 ```
  obs {visual, proprio} ──► encoder  (VisualProprioEncoder)  ──► z (b, t, p, d)
@@ -21,11 +21,16 @@ any number of named heads, and an objective:
       objective(LossContext) = Σ weight_i · term_i   ──► loss, logs
 ```
 
+Shapes are `(batch, time, tokens, width)` throughout. Some design axes are
+deliberately left open, such as carried predictor state, compressed context
+and hook-based logging. [../tbd.md](../tbd.md) records them.
+
+### Contracts
+
 The contracts live in `jepa_agent/models/base.py` and
-`jepa_agent/models/objectives/base.py`; shapes are `(batch, time, tokens,
-width)` throughout. Design axes deliberately left open (predictor carried
-state, compressed context, hook-based logging) are recorded in
-[../tbd.md](../tbd.md).
+`jepa_agent/models/objectives/base.py`. The blocks below list them, the
+concrete components that implement them, and the model and objective that
+compose them.
 
 ```python
 # models/base.py
@@ -141,211 +146,292 @@ class Objective(nn.Module):                            # the weighted sum, nothi
         return logs
 ```
 
-The terms (`pred_mse`, `recon_mse`, `var`, `covar`, `curv`, `sigreg`), what
-each field means, and how to add one are in [objectives.md](objectives.md).
+[objectives.md](objectives.md) lists the loss terms (`pred_mse`, `recon_mse`,
+`var`, `covar`, `curv`, `sigreg`), defines each field and shows how to add a
+term.
+
+### Model factory
 
 `build_jepa_wm(cfg, action_dim, proprio_dim)` (`jepa_agent/models/build.py`)
-derives every dependent quantity (predictor token count and width, tokenizer
-input channels, decoder width) from the config and the raw data dims alone, so
-the same factory serves training, planning, and checkpoint loading.
+derives every dependent quantity from the config and the raw data dims alone.
+These are the predictor's token count and width, the tokenizer input channels
+and the decoder width. The same factory therefore serves training, planning and
+checkpoint loading.
 
-Submodule attribute names (`encoder`, `action_encoder`, `predictor`, `heads`,
-`objective`) are a stable contract: checkpoint components map onto them
+The submodule attribute names `encoder`, `action_encoder`, `predictor`, `heads`
+and `objective` are a stable contract. Checkpoint components map onto them
 directly, and test-time adaptation reaches parameters through them.
 
-## One `Encoder` contract, one fusion knob
+## Encoders and fusion
 
-Visual backbones, the action/proprio vector encoders, and the fused
-observation encoder all satisfy `Encoder`. Vector encoders emit one token per
-frame, so fusion is plain tensor algebra.
+Visual backbones, the action and proprio vector encoders and the fused
+observation encoder all implement `Encoder`. A vector encoder emits one token
+per frame, so fusion is plain tensor algebra.
 
 `VisualProprioEncoder` owns the visual backbone and the optional proprio
-encoder and fuses them per `Fusion`:
+encoder, and fuses them according to `Fusion`.
 
-- `BROADCAST` (legacy `concat_dim=1`): proprio is repeated
-  `num_proprio_repeat` times, copied onto every visual token, and concatenated
-  on the embedding axis — tokens widen.
-- `TOKEN` (legacy `concat_dim=0`): proprio becomes one extra token per frame.
+- `BROADCAST` (legacy `concat_dim=1`) repeats proprio `num_proprio_repeat`
+  times, copies it onto every visual token and concatenates it on the
+  embedding axis, so the tokens get wider.
+- `TOKEN` (legacy `concat_dim=0`) adds proprio as one extra token per frame.
 
-`ViTPredictor` fuses the action embedding the same way, in front of the
-transformer, and returns only the observation part of every token. The single
-`model.fusion` key feeds both, so the latent layout stays one config knob and
-`z` itself never carries actions. `encoder.split(z)` returns the per-modality
-views (`Modality.VISUAL`, `Modality.PROPRIO`); the `PROPRIO` key is absent
-when proprio is ablated (`model/proprio_encoder=none`), and every consumer
-degrades gracefully.
+`ViTPredictor` fuses the action embedding the same way in front of the
+transformer, and returns only the observation part of every token. One config
+key, `model.fusion`, sets both, so the latent layout is a single knob and `z`
+never carries actions.
 
-*Add a new fusion* (cross-attention, FiLM, ...): a new `Encoder` subclass for
-the observation side, a new `Predictor` for the action side.
+`encoder.split(z)` returns the per-modality views `Modality.VISUAL` and
+`Modality.PROPRIO`. When proprio is ablated (`model/proprio_encoder=none`), the
+`PROPRIO` key is absent and every consumer still works.
 
-## Heads: named readouts
+To add a new kind of fusion, such as cross-attention or FiLM, write a new
+`Encoder` subclass for the observation side and a new `Predictor` for the
+action side.
 
-Anything read off the latent beyond prediction is a `Head`: it receives
-`encoder.split(z)` and returns one tensor. Heads are optional, composed by
-name into `model.heads` (`model/head@model.heads.<name>=<option>`),
-checkpointed as one `heads` component, and callable at inference through
-`wm.head(name, z)` (`wm.decode(z)` is sugar for the `decoder` head).
+## Heads
 
-- `decoder` — pixels for reconstruction training and rollout visualization.
-- `agg` — a pooled global feature (`MLPPoolHead` is the straightening paper's
-  `agg_type=mlp` head; `AvgPoolHead`/`FlattenPoolHead` the other two), usable
-  by a loss term or by a planner cost.
+A `Head` reads something other than the next latent off the latent. It
+receives `encoder.split(z)` and returns one tensor. Heads are optional, and you
+add them by name to `model.heads` with `model/head@model.heads.<name>=<option>`.
+They are saved as one `heads` checkpoint component. At inference you call one
+with `wm.head(name, z)`, and `wm.decode(z)` is shorthand for the `decoder`
+head.
 
-Which heads exist is per model; a loss term that names a missing head fails at
-construction, and so does a trainable head that no term reads (its parameters
-would never receive a gradient, and DDP's reducer would raise on them). A head
-kept for inference only says `trainable: false`.
+- `decoder` returns pixels, for reconstruction training and rollout
+  visualization.
+- `agg` returns a pooled global feature that a loss term or a planner cost can
+  use. `MLPPoolHead` is the straightening paper's `agg_type=mlp` head, and
+  `AvgPoolHead` and `FlattenPoolHead` are the other two options.
 
-`trainable` on a head only says whether the head's own parameters train.
-Whether the loss through that head also trains the encoder and predictor is
-the `detach` flag of the loss term. The two are independent: the default
-reconstruction trains the decoder on detached latents, and a frozen head with
+Each model defines its own heads. Building the model fails if a loss term
+names a head the model does not have. It also fails if a trainable head is not
+used by any loss term, because that head would never get a gradient and
+distributed training would stop with an error. A head kept for inference only
+sets `trainable: false`.
+
+A head's `trainable` flag says only whether the head's own parameters train.
+The loss term's `detach` flag decides whether the loss through that head also
+trains the encoder and predictor. The two flags are independent. The default
+reconstruction trains the decoder on detached latents, while a frozen head with
 an attached term trains the representation through it.
 
-## The objective: a weighted sum
+## Objective
 
 `Objective` (`jepa_agent/models/objectives/base.py`) runs every configured
-`Loss` term on the `LossContext` that `forward` fills and sums
-`weight · value`; weight 0 logs a term without training on it. Every term
-uses the same five fields (`head`, `source`, `modality`, `target`, `detach`)
-and owns its gradient decisions: `pred_mse` cuts the target side with
-`target: stop-grad`, a head-scoring term cuts its input with `detach`. Terms
-compose N-of-a-group from config and ablate with a CLI delete. The full
-contract, the per-term table, the parity-critical defaults (`pred_recon_mse`
-stays at weight 0; the decoder decodes detached latents), and the trainer's
-`decoder_start_epoch` gate are in [objectives.md](objectives.md).
+`Loss` term on the `LossContext` that `forward` fills, and sums
+`weight · value`. A term with weight 0 is logged but not trained on. You
+compose terms from config and ablate one by deleting it on the command line.
 
-## Checkpoints (format v2)
+Every term uses the same five fields: `head`, `source`, `modality`, `target`
+and `detach`. Each term owns its gradient decisions. For example, `pred_mse`
+cuts the target side with `target: stop-grad`, and a term that scores a head
+cuts its input with `detach`.
 
-`jepa_agent/models/checkpoint.py` — `torch.load(weights_only=True)`-safe payloads:
-per-component `state_dicts` (`encoder`, `action_encoder`, `predictor`, `heads`,
-`objective`), the resolved `model` config node as YAML, `action_dim`/`proprio_dim`,
-optional per-optimizer states, and free-form `meta`. `load_jepa_wm(path)`
-rebuilds via `build_jepa_wm` from the stored config and loads every component
-with `strict=True`. Format v1 checkpoints (pre-refactor) upgrade on load:
-weights are shape-identical, so the loader remaps `encoder.*` →
-`encoder.visual.*`, `proprio_encoder.*` → `encoder.proprio.*`, `decoder.*` →
-`heads.decoder.*`, the old encoder pooling head → `heads.agg.*`, and rewrites
-the config (`conditioning` → `fusion`, `target`/`regularizers` → `objective`).
+[objectives.md](objectives.md) has the full contract, the table of terms and
+the trainer's `decoder_start_epoch` gate. It also lists the defaults that
+paper parity depends on, which keep `pred_recon_mse` at weight 0 and have the
+decoder decode detached latents.
+
+## Checkpoints
+
+`jepa_agent/models/checkpoint.py` writes checkpoints in format v2. They are
+safe to read with `torch.load(weights_only=True)`. A checkpoint holds one
+`state_dict` per component (`encoder`, `action_encoder`, `predictor`, `heads`
+and `objective`), the resolved `model` config node as YAML, `action_dim` and
+`proprio_dim`, optional per-optimizer states and free-form `meta`.
+
+`load_jepa_wm(path)` rebuilds the model with `build_jepa_wm` from the stored
+config and loads every component with `strict=True`.
+
+Format v1 checkpoints upgrade on load. Their weights have the same shapes, so
+the loader only renames keys and rewrites the config.
+
+| v1 | v2 |
+|---|---|
+| `encoder.*` | `encoder.visual.*` |
+| `proprio_encoder.*` | `encoder.proprio.*` |
+| `decoder.*` | `heads.decoder.*` |
+| the old encoder pooling head | `heads.agg.*` |
+| config `conditioning` | `fusion` |
+| config `target` / `regularizers` | `objective` |
 
 ## Exported weights
 
-`export_weights(checkpoint, out_dir)` (`jepa_agent/models/export.py`, also
-`python -m jepa_agent.models.export <checkpoint> <out_dir>`) writes a
-shareable copy of a finished run's model: `model.safetensors` — the state dict
-of the model the checkpoint rebuilds, exactly what `load_jepa_wm` builds
-(legacy leftovers the load drops, such as a projector's unused norm stack, are
-not exported), tensors only, no optimizer or resume state — and
-`config.json`, holding the `model` config node, `action_dim`/`proprio_dim`,
-and provenance (the checkpoint's sha256, its env, epoch, frameskip, and the git
-commit and dataset it recorded) plus a `sha256` map of the export's own files.
-Export is deterministic: the same checkpoint gives identical bytes, and the
-trainer's end-of-run export
-(`training.export_weights`, written to `export/` next to
-`checkpoints/model_latest.pt`, only at the end of a successful run — the final
-state is checkpointed first when the save cadence did not reach it) and the
-CLI produce the same files. `load_jepa_wm` accepts an export directory like a
-checkpoint file and builds the same model, checking it against that `sha256`
-map when `config.json` records one (an export from before the map existed
-loads without one) and validating the model node before anything is built:
-the map covers the weights, not the config — which the repo's writer can
-change — and what the config names is instantiated, so every `_target_`
-must be a class inside the `jepa_agent` package and no string a hydra
-interpolation or resolver. That is the same check (`hub.check_model_config`)
-the push applies, so what is published is what loads; a `.pt` checkpoint, a
-file only our trainer writes, loads without it. An export is not resumable.
+An export is a shareable copy of a finished run's model.
+`export_weights(checkpoint, out_dir)` (`jepa_agent/models/export.py`) writes
+it, and so does `python -m jepa_agent.models.export <checkpoint> <out_dir>`.
 
-Publishing is explicit, never automatic after training: `ja model export
-<checkpoint> <out_dir>`, then `ja model push <out_dir> --name <name>
---license <spdx>`. Export is compute — it loads the checkpoint and rebuilds
-the model — so on a cluster it runs in a job (`bin/ja submit --
-python -m jepa_agent.models.export <checkpoint> <out_dir>`, the command
-`ja model export` names when it refuses on a login node); the trainer's
-`training.export_weights` covers new runs. Push copies the export into a
-staging directory only that push owns, verifies that copy, and uploads
-exactly three files from it — `model.safetensors`, the `config.json`
-rebuilt from an allowlist of validated fields, and a card generated from
-those — to the model repo `agentic-learning-ai-lab/jepa-agent-<name>` (the
-name follows `<env>-<encoder>-<arm>`), so neither a re-export running while
-the push runs nor a second push of the same export can put files from two
-exports in one repo; and nothing uploaded names a local filesystem path:
-every published field is a validated token (a dataset that was local is
-published as its last path component alone), a value that is not one — a
-path, wherever it lives, or Markdown structure the card would quote —
-refuses the push, and a scan for path-looking words backs it up before
-anything is sent. `ja model fetch <name>[@<rev>]` downloads one back,
-verified against that `sha256` map. The license is required and must be one
-of the Hub's license ids (`mit`, `cc-by-4.0`), the push is private
-by default, and a DINO encoder's card credits DINOv2 (Apache-2.0, Meta); a
-`ja bench table --format json` output passed with `--results` is quoted in
-the card only after its checkpoint identity matches the export's digests. A
-published model loads by reference — `load_jepa_wm("hf://<org>/<name>@<rev>")`
-resolves the model repo's snapshot, verified like a fetch — and a bench
-spec's `checkpoint.path` may be one: pinned to its immutable commit at
-submit like a dataset, the spec's sha256 naming `model.safetensors`, with
-the run's manifest and record carrying the repo and commit.
+### Export files
+
+An export directory holds two files.
+
+- `model.safetensors` is the state dict of the model the checkpoint rebuilds,
+  which is exactly what `load_jepa_wm` builds. It holds tensors only, with no
+  optimizer or resume state. Leftovers that the load drops, such as a
+  projector's unused norm stack, are not exported.
+- `config.json` holds the `model` config node, `action_dim` and `proprio_dim`,
+  the provenance and a `sha256` map of the export's own files. The provenance
+  is the checkpoint's sha256, its env, epoch and frameskip, and the git commit
+  and dataset the checkpoint recorded.
+
+Export is deterministic, so the same checkpoint always gives identical bytes.
+The trainer's end-of-run export (`training.export_weights`) and the CLI produce
+the same files. The trainer writes its export to `export/` next to
+`checkpoints/model_latest.pt`, and only at the end of a successful run. If the
+save cadence did not reach the final state, the trainer checkpoints it first.
+
+An export cannot be used to resume training.
+
+### Export loading
+
+`load_jepa_wm` accepts an export directory in place of a checkpoint file and
+builds the same model. If `config.json` records a `sha256` map, the loader
+checks the files against it. An export that has no map loads without the
+check.
+
+The loader also validates the model node before it builds anything. The
+`sha256` map covers the weights but not the config, and the loader
+instantiates whatever the config names. Every `_target_` must therefore be a
+class inside the `jepa_agent` package, and no string may be a hydra
+interpolation or resolver. Push runs the same check (`hub.check_model_config`),
+so a published model is one that loads. A `.pt` checkpoint loads without this
+check, because only the jepa-agent trainer writes that file.
+
+## Model publishing
+
+Publishing is a separate step and never runs automatically after training.
+You export the checkpoint and then push the export.
+
+```bash
+ja model export <checkpoint> <out_dir>
+ja model push <out_dir> --name <name> --license <spdx>
+```
+
+Export is compute, because it loads the checkpoint and rebuilds the model. On a
+cluster, run it in a job with
+`bin/ja submit -- python -m jepa_agent.models.export <checkpoint> <out_dir>`.
+`ja model export` prints this command when it refuses to run on a login node.
+For new runs, the trainer's `training.export_weights` already writes the
+export.
+
+### Push
+
+Push uploads to the model repo `agentic-learning-ai-lab/jepa-agent-<name>`,
+where the name follows `<env>-<encoder>-<arm>`. It copies the export into a
+staging directory that only this push uses and verifies the copy. It then
+uploads exactly three files from that copy, which are `model.safetensors`, a
+`config.json` rebuilt from an allowlist of validated fields, and a model card
+generated from those fields.
+
+Because of the private staging copy, a re-export running during the push or a
+second push of the same export cannot mix files from two exports in one repo.
+
+Nothing uploaded names a local filesystem path. Every published field is a
+validated token, and a local dataset is published as its last path component
+alone. Any other value refuses the push, including a path anywhere in the
+config and Markdown structure that the card would quote. A scan for words that
+look like paths runs as a second check before anything is sent.
+
+### Licenses and cards
+
+The license is required and must be one of the Hub's license ids, such as
+`mit` or `cc-by-4.0`. The push is private by default. The card of a model with
+a DINO encoder credits DINOv2 (Apache-2.0, Meta).
+
+You can pass a `ja bench table --format json` output with `--results`. The
+card quotes it only if its checkpoint identity matches the export's digests.
+
+### Published models
+
+`ja model fetch <name>[@<rev>]` downloads a published model and verifies it
+against its `sha256` map. A published model also loads by reference.
+`load_jepa_wm("hf://<org>/<name>@<rev>")` resolves the model repo's snapshot
+and verifies it the same way as a fetch.
+
+A bench spec's `checkpoint.path` may be such a reference. At submit it is
+pinned to its immutable commit, as a dataset is, and the spec's sha256 names
+`model.safetensors`. The run's manifest and record carry the repo and commit.
 
 ## Consumers
 
-The consumer surface is `WorldModel` in `models/base.py`: the composition of
-`encoder`, `action_encoder`, `predictor`, and `heads`, with `encode`, `predict`,
-`rollout`, `head` / `decode` implemented once for every family (`JEPAWorldModel`
-adds the objective and `forward`, `TDMPC2` its value heads and update). `load_model` returns a
-`WorldModel`, and the evaluator, the planning session, and the open-loop eval
-type against it.
+The consumer surface is `WorldModel` in `models/base.py`. It composes
+`encoder`, `action_encoder`, `predictor` and `heads`, and implements `encode`,
+`predict`, `rollout` and `head`/`decode` once for every model family.
+`JEPAWorldModel` adds the objective and `forward`, and `TDMPC2` adds its value
+heads and update. `load_model` returns a `WorldModel`, and the evaluator, the
+planning session and the open-loop eval are typed against it.
 
-A decoder can be fitted after the fact on any `WorldModel` checkpoint:
-`training/train_decoder.py` (root config `train_decoder`) freezes the model,
-attaches a `model/head` recipe under `heads.decoder` (stored `trainable: false`,
-so no objective term has to read it), and fits it by `ReconMSE` on the encoder
-latents — optionally also on the model's own rollout predictions, off by
-default because a decoder trained on predictions hides prediction error.
+### Consumer contracts
 
-### Two consumer contracts, and what `heads` may hold
+`WorldModel` is the contract for planners that score rollouts with an external
+objective, such as GD and CEM. They use `encode`, `predict`, `rollout`, `head`
+and `encoder.split`.
 
-`WorldModel` is the contract for planners that score rollouts with an
-external objective (GD, CEM): `encode` / `predict` / `rollout` / `head` and
-`encoder.split`. MPPI needs more from its model — a reward prediction, a Q
-estimate, a policy prior, and the action bound — and that is a **second**
-consumer contract. While TD-MPC2 is the only family that satisfies it, it
-lives as the `_MODEL_SURFACE` name tuple in `planning/planners/mppi.py`,
-checked structurally at construction. When a second value-based family
-arrives, it becomes a `Protocol` (or mixin) next to `WorldModel` in
-`models/base.py`, and `objective_fn` — which MPPI accepts and ignores — leaves
-`BasePlanner` for the planners that use it (tracked on the roadmap, Phase 2).
+MPPI needs more from its model, namely a reward prediction, a Q estimate, a
+policy prior and the action bound. That is a **second** consumer contract.
+TD-MPC2 is the only family that satisfies it, so the contract is the
+`_MODEL_SURFACE` tuple of names in `planning/planners/mppi.py`, checked at
+construction. MPPI accepts `objective_fn` and ignores it. The
+[roadmap](../roadmap.md) tracks what changes when a second value-based family
+arrives.
+
+### TD-MPC2 value heads
 
 TD-MPC2's reward, Q-ensemble and policy heads are **not** in `heads`, by
-design. `heads` are inference readouts: functions of `encoder.split(z)`
-alone, saved as one checkpoint component, and fittable after the fact by the
-decoder probe. The value heads take the action and the goal latent, the Q
-ensemble carries an EMA target copy, and they are training state of the
-TD objective — so they are the family's own attributes, where the probe can
-never reach them and `head(name, z)` keeps its signature.
+design. Members of `heads` are inference readouts. Each is a function of
+`encoder.split(z)` alone, saved in the one `heads` checkpoint component and
+fittable after training by the decoder probe.
 
-Planners and agents consume the model only through `encode` / `predict` /
-`rollout` / `head` and `encoder.split`. Test-time adaptation selects its
-parameter subsets adaptation-side (`select_params` modes in
-`agents/adajepa.py`), applied to the visual backbone `encoder.visual`;
-components carry no TTA knowledge. Acting and adaptation are designed in
-[agents.md](agents.md). Everything env-side is covered in [envs.md](envs.md);
-nothing in models/planning/training imports a concrete env.
+The value heads are different. They take the action and the goal latent, the Q
+ensemble keeps an EMA target copy, and all of them are training state of the
+TD objective. They are therefore attributes of the TD-MPC2 model itself. The
+decoder probe cannot reach them, and `head(name, z)` keeps its signature.
 
-## wandb conventions
+### Planners and agents
 
-All logging is config-driven through `wandb.*` keys (`entity`, `project`,
-`mode`) and `jepa_agent.logging.init_wandb`; project names live only in
-config. The default `mode: disabled` returns a no-op logger without importing
-wandb, so tests and CI run offline. Training logs per-epoch means of the
-objective's `logs` (one metric per term, named after the term) plus open-loop
-rollout errors; planning logs per-replan success rates (`mpc/success_rate`,
-written as each replan finishes) and `adajepa/pred_loss`. Resume reuses the run id stored in checkpoint meta.
+Agents and the GD and CEM planners use the model only through `encode`,
+`predict`, `rollout`, `head` and `encoder.split`. MPPI also uses the second
+contract above. Test-time adaptation chooses which parameters to
+adapt on the agent side, with the `select_params` modes in `agents/adajepa.py`.
+It applies them to the visual backbone `encoder.visual`, so the model
+components carry no adaptation logic.
+
+[agents.md](agents.md) describes acting and adaptation, and
+[envs.md](envs.md) describes the environment side. Nothing in the models,
+planning or training code imports a concrete env.
+
+### Decoder fitting
+
+You can fit a decoder after training on any `WorldModel` checkpoint with
+`training/train_decoder.py` (root config `train_decoder`). It freezes the model
+and attaches a `model/head` recipe under `heads.decoder`. The head is stored
+with `trainable: false`, so no objective term has to read it. The script fits
+it by `ReconMSE` on the encoder latents.
+
+The script can also fit on the model's own rollout predictions. That option is
+off by default, because a decoder trained on predictions hides prediction
+error.
+
+## wandb logging
+
+All logging goes through `jepa_agent.logging.init_wandb` and the `wandb.*`
+config keys `entity`, `project` and `mode`. Project names live only in config.
+The default `mode: disabled` returns a no-op logger without importing wandb, so
+tests and CI run offline.
+
+Training logs the per-epoch means of the objective's `logs`, with one metric
+per term named after the term, plus open-loop rollout errors. Planning logs the
+per-replan success rates (`mpc/success_rate`, written as each replan finishes)
+and `adajepa/pred_loss`. A resumed run reuses the run id stored in the
+checkpoint's meta.
 
 ## Reproducibility notes
 
-- `seed_everything` must run **before** dataset construction:
+- Call `seed_everything` **before** you construct a dataset.
   `TrajSlicerDataset` permutes its windows with the global numpy RNG at
-  construction (hence `DataLoader(shuffle=False)`), and goal sampling uses the
-  global `random` module in a fixed call order. Reordering these calls silently
-  changes training curricula and evaluation sets.
-- `cv2` resize/blur are part of PushT's observation function — never swap them
-  for PIL/scikit-image equivalents.
+  construction, which is why the loaders use `DataLoader(shuffle=False)`. Goal
+  sampling uses the global `random` module in a fixed call order. Reordering
+  these calls silently changes the training curricula and the evaluation sets.
+- `cv2` resize and blur are part of PushT's observation function. Never swap
+  them for PIL or scikit-image equivalents.

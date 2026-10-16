@@ -101,7 +101,7 @@ unported.]
       the decoder probe for any `WorldModel`
       [`projects/tdmpc2/README.md`; the MPPI model surface becomes a Protocol
       next to `WorldModel`, and `objective_fn` leaves `BasePlanner`, when a
-      second value-based family arrives — see "Two consumer contracts" in
+      second value-based family arrives — see "Consumer contracts" in
       [docs/design/world-model.md](design/world-model.md)]
 - [x] LeWM support (#116): `model=lewm` / `training=lewm` — a from-scratch ViT
       encoder, the AdaLN-zero predictor and per-frame SIGReg, trained on our
