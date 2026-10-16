@@ -17,7 +17,7 @@ tasks:
   file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/tworoom/task_spec.npz
   sha256: "c60e2b6b8562d6125f7d67bf5c1686c7dc7c4d8d6698bef7ff215ca6982e3f9f"
 checkpoint:
-  path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/tworoom/model.pt
-  sha256: "e83812c8796ee44a7c3f160b084916103bfa3977600ef95b087006cf62d9cb17"
+  path: hf://agentic-learning-ai-lab/jepa-agent-tworoom-dino_channel-base@44d60eccfbee028ed804edb4c99645dde1f4198f
+  sha256: "48fe7a979c158439c068bc63a4b20dd326829f4a327ef1ecc48c12f77a624870"
 eval_seeds: [100, 101, 102]
 sbatch: [--gres=gpu:1, "-t", "8:00:00"]

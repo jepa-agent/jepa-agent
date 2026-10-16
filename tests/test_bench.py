@@ -158,13 +158,15 @@ def test_the_example_spec_loads(monkeypatch):
     assert spec.revision == "e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29"
     assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/task_spec.npz"
     assert spec.task_sha256 == "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
-    assert spec.ckpt_path == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/model.pt"
-    assert spec.ckpt_sha256 == "a19be023c99e90857edb8f0215e769c2c12071d4cd85494f853effde69a583c8"
+    assert spec.ckpt_path == (
+        "hf://agentic-learning-ai-lab/jepa-agent-pointmaze-umaze-dino_channel-base"
+        "@ac1e314fbd472f7fc4848a71a45949c35992d530"
+    )
+    assert spec.ckpt_sha256 == "ecd3c61f64d86c6d642a23531d983108c2768c61208a831968aca7e9cc907762"
     assert spec.eval_seeds == [100, 101, 102]
     assert spec.sbatch == ["--gres=gpu:1", "--time=4:00:00"]
     assert spec.expanded_from == {
         "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz",
-        "checkpoint.path": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/model.pt",
     }
 
 
