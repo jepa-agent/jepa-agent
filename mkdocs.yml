@@ -107,6 +107,7 @@ nav:
   - Get started:
     - Overview: overview.md
     - Run on a cluster: cluster.md
+    - Command line: cli.md
   - Environments:
     - PointMaze: envs/pointmaze.md
     - TwoRoom: envs/tworoom.md
