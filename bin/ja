@@ -85,7 +85,7 @@ bad() { say fail "$1"; _failed=1; }
 note() { say note "$1"; }
 
 # True when the absolute path $1 resolves under $HOME: on a cluster nothing of
-# ours may live there (docs/cluster.md, "Nothing on $HOME").
+# ours may live there (docs/cluster.md, "Storage outside $HOME").
 under_home() {
   local resolved home
   [[ $1 = /* ]] || return 1

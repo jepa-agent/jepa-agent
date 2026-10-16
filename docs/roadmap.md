@@ -163,7 +163,7 @@ unported.]
       pinned; clean snapshots for runs and weekly scheduling are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
-      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")
+      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "Container image")
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 
