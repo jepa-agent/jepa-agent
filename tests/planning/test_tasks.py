@@ -103,11 +103,18 @@ def test_from_dset_without_filters_never_asks_the_env(env):
     assert targets.state_0.shape == (N_EVALS, ph.STATE_DIM)
 
 
+# Each trajectory is drawn once, and only a few percent of the dummy segments
+# pass a filter (most start within SUCCESS_DIST of their goal, already a
+# success), so the filter tests need far more than the default four.
+FILTER_TRAJS = 256
+
+
 def test_from_dset_min_start_measure_asks_the_env(env):
-    dists = _segment_distances(ph.DummyDset(), GOAL_H)
+    dset = ph.DummyDset(n_traj=FILTER_TRAJS)
+    dists = _segment_distances(dset, GOAL_H)
     threshold = float(np.median(dists[dists >= ph.SUCCESS_DIST]))
     random.seed(0)
-    ctx = make_ctx(env, min_start_measures={"goal_distance": threshold})
+    ctx = make_ctx(env, dset=dset, min_start_measures={"goal_distance": threshold})
     targets = prepare_task_spec("dset", ctx)
     distance = env.measure(targets.state_0, state_g(targets))["goal_distance"]
     assert np.all(distance >= threshold - 1e-6)
@@ -138,10 +145,11 @@ def test_from_dset_min_start_measure_asks_the_env(env):
 
 
 def test_from_dset_min_mean_measure_averages_over_the_segment(env):
-    dists = _segment_distances(ph.DummyDset(), GOAL_H)
+    dset = ph.DummyDset(n_traj=FILTER_TRAJS)
+    dists = _segment_distances(dset, GOAL_H)
     threshold = float(np.percentile(dists, 25))  # a bar many but not all segments clear
     random.seed(0)
-    ctx = make_ctx(env, min_mean_measures={"goal_distance": threshold})
+    ctx = make_ctx(env, dset=dset, min_mean_measures={"goal_distance": threshold})
     targets = prepare_task_spec("dset", ctx)
     # the dummy env is a point mass: the segment's frames are the start plus the
     # cumulative actions, and its goal is the last of them
@@ -179,26 +187,33 @@ def test_measure_is_opt_in(env):
 
 
 def test_from_dset_draws_are_pinned(env):
-    """Without filters, ``random.seed(0)`` gives the draws main gave before the
-    filters existed (values recorded from main at 0266a79), not merely the same
-    draws twice."""
+    """``random.seed(0)`` gives these draws (recorded when draws went without
+    replacement), not merely the same draws twice. Each task is a distinct
+    trajectory; the draw with replacement gave shape_3 twice."""
     random.seed(0)
     targets = prepare_task_spec("dset", make_ctx(env))
     np.testing.assert_allclose(
         targets.state_0,
-        [[0.627815, 0.302807], [-0.005077, 0.24237], [0.627815, 0.302807]],
+        [[0.635451, 0.349148], [0.722356, 1.079239], [-0.082108, 0.296001]],
         atol=1e-6,
     )
     np.testing.assert_allclose(
         state_g(targets),
-        [[0.684004, 0.633603], [-0.164262, 0.468188], [0.684004, 0.633603]],
+        [[0.858045, 0.810074], [0.569948, 0.923806], [-0.355332, 0.335732]],
         atol=1e-6,
     )
     assert targets.params == [
         {"shape": "shape_3", "wall_location": 33},
+        {"shape": "shape_1", "wall_location": 31},
         {"shape": "shape_0", "wall_location": 30},
-        {"shape": "shape_3", "wall_location": 33},
     ]
+
+
+def test_from_dset_needs_as_many_trajectories_as_tasks(env):
+    """Without replacement, more tasks than trajectories fails instead of repeating one."""
+    random.seed(0)
+    with pytest.raises(ValueError, match="dataset's 2 ran out"):
+        prepare_task_spec("dset", make_ctx(env, dset=ph.DummyDset(n_traj=2)))
 
 
 def test_from_random_action_differs_from_dset(env):
@@ -383,7 +398,7 @@ def test_tworoom_loader_params_save(tmp_path):
     from jepa_agent.data.envs.tworoom import TwoRoomDataset
     from jepa_agent.data.lerobot import convert_frames
 
-    n_traj, traj_len = 4, GOAL_H + 2
+    n_traj, traj_len = 2 * N_EVALS, GOAL_H + 2  # the train half holds one per task
     g = torch.Generator().manual_seed(0)
     src = tmp_path / "src"
     (src / "obses").mkdir(parents=True)

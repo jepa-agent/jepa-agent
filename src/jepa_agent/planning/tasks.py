@@ -199,9 +199,9 @@ class TaskContext:
     #: (``{"goal_distance": 0.5}``), and every named measure's mean over the
     #: segment's frames at least its value (``{"contact": 0.2}``). With any filter
     #: set, a start the env already calls successful is rejected too. Both empty:
-    #: unfiltered, the historical draw sequence. ``random_action`` keeps the
-    #: filtered segments and their starts but replays random actions, so its
-    #: goals are not the recorded ones the filters judged.
+    #: unfiltered. ``random_action`` keeps the filtered segments and their starts
+    #: but replays random actions, so its goals are not the recorded ones the
+    #: filters judged.
     min_start_measures: Mapping[str, float] = field(default_factory=dict)
     min_mean_measures: Mapping[str, float] = field(default_factory=dict)
 
@@ -249,7 +249,8 @@ def _sample_traj_segment_from_dset(
 ) -> tuple[list[dict], list[np.ndarray], list[torch.Tensor], list[dict]]:
     """Sample ``n_evals`` segments of ``traj_len`` frames via the global RNG.
 
-    Without filters the draw sequence is the historical one. With
+    Trajectories are drawn without replacement, so the tasks are distinct
+    trajectories and ``n_evals`` may not exceed the dataset. With
     ``min_start_measures`` or ``min_mean_measures`` set, each candidate is judged
     against its own last frame as the goal (:func:`_passes_filters`); draws
     happen in rounds, one per still unfilled task, each task getting at most
@@ -264,13 +265,22 @@ def _sample_traj_segment_from_dset(
         raise ValueError("No trajectory in the dataset is long enough.")
     filtered = bool(ctx.min_start_measures or ctx.min_mean_measures)
 
+    # Without replacement: one seeded permutation of the trajectory ids, each id
+    # drawn at most once, so every task is a distinct trajectory.
+    order = iter(random.sample(range(len(dset)), len(dset)))
+
     def draw() -> tuple[dict, torch.Tensor, torch.Tensor, dict, int]:
-        while True:
-            traj_id = random.randint(0, len(dset) - 1)
+        for traj_id in order:
             obs, act, state, traj_params = dset[traj_id]
             max_offset = obs["visual"].shape[0] - traj_len
-            if max_offset >= 0:  # else: trajectory too short, draw again
+            if max_offset >= 0:  # else: trajectory too short, take the next
                 return obs, act, state, traj_params, random.randint(0, max_offset)
+        raise ValueError(
+            f"{ctx.n_evals} tasks need as many distinct trajectories of at least {traj_len} "
+            f"frames whose segment passes the filters (min_start_measures="
+            f"{dict(ctx.min_start_measures)}, min_mean_measures={dict(ctx.min_mean_measures)}); "
+            f"the dataset's {len(dset)} ran out: ask for fewer tasks or relax them"
+        )
 
     segments: list[tuple | None] = [None] * ctx.n_evals
     pending = list(range(ctx.n_evals))
