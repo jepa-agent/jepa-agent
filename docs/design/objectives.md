@@ -1,114 +1,35 @@
 # Objectives
 
-A `JEPAWorldModel` trains on one `Objective`, the weighted sum of its `Loss`
-terms. Every term describes what it scores with the same five fields, and each
-term decides for itself which side of its comparison carries a gradient. This
-page explains those fields, lists the shipped terms and their configs, and
-shows how to add a term. [world-model.md](world-model.md) explains how the
-model's components compose.
+A world model trains on one objective, a weighted sum of loss terms that you
+choose in config. Prediction in latent space is the core term. Others add
+reconstruction, regularizers against collapse, or temporal straightening.
+Because every term is a separate config entry, you can reproduce a paper's
+objective, change a weight or ablate a term without touching code.
+[world-model.md](world-model.md) explains how the model's components fit
+together.
 
 ## Weighted sum
 
-The model's `forward` fills a `LossContext`, and the objective runs every
-enabled term on it.
+Each training step encodes a window of frames, predicts the next latents and
+hands everything to the objective. The objective runs every term, multiplies
+each value by its weight and adds them up. It logs each term under its own
+name next to the total, so W&B shows every term separately.
 
-```
- forward(obs, act) ──► LossContext(obs, act, z, z_pred, z_tgt, heads, split)
-                                          │
-        objective(ctx) = Σ weight_i · term_i(ctx)   ──► {term_name: value, ..., "loss": total}
-```
+A term with weight 0 is computed and logged but does not train, which is the
+usual way to watch a quantity without optimizing it.
 
-`Objective` (`jepa_agent/models/objectives/base.py`) sums `weight · value` over
-the enabled terms and returns each term's value next to the total. A term with
-weight 0 is logged but does not train. W&B metrics are named after the terms.
+## Shipped terms
 
-```python
-# models/objectives/base.py
-class TargetMode(StrEnum):   SG = "stop-grad"; ONLINE = "online"; EMA = "ema"   # ema: not implemented yet
-class LatentSource(StrEnum): Z = "z"; Z_PRED = "z_pred"
+| name | what it scores |
+|---|---|
+| `pred_mse` | one-step prediction error in latent space |
+| `recon_mse` | a decoder's reconstruction of the observed frames |
+| `pred_recon_mse` | the decoded predictions against the frames they predict |
+| `var`, `covar` | VICReg's variance and covariance terms on the latents |
+| `curv` | temporal straightening, `1 - cos` between successive latent steps |
+| `sigreg` | LeJEPA's sketched test that the latents look like an isotropic Gaussian |
 
-@dataclass
-class LossContext:
-    obs: dict[Modality, Tensor]; act: Tensor
-    z: Tensor          # (b, T, p, d)         encoder latents for the whole window
-    z_pred: Tensor     # (b, num_hist, p, d)  predictions num_pred frames ahead of each history frame
-    z_tgt: Tensor      # (b, num_hist, p, d)  the frames they target, z[:, num_pred:], attached
-    heads: Mapping[str, Head]
-    split: Callable[[Tensor], dict[Modality, Tensor]]   # encoder.split
-    z_split / z_pred_split / z_tgt_split                # cached_property, computed on first use
-
-class Loss(nn.Module, ABC):
-    params: ClassVar[tuple[str, ...]] = ()  # the term's own hyperparameters, declared by name
-    head: str | None = None                 # the head this term scores; None = scores the latent directly
-    source: LatentSource = LatentSource.Z   # the latent scored: z | z_pred
-    modality: Modality | None = None        # the observation stream scored; None = the fused latent
-    target: TargetMode | None = None        # how the target side is built and whether it is cut
-    detach: bool = False                    # cut the source from the graph: the term then trains only its head
-    def __init__(self, *, weight: float = 1.0)          # weight 0 logs the term without training on it
-    enabled: bool                                       # trainer switch; a disabled term is neither computed nor logged
-    @abstractmethod
-    def forward(self, ctx: LossContext) -> Tensor       # unweighted scalar
-
-class Objective(nn.Module):                             # the weighted sum, nothing else
-    def __init__(self, *, losses: Mapping[str, Loss])
-    def forward(self, ctx) -> dict[str, Tensor]
-```
-
-## Fields
-
-A term scores a **source** latent against a **target**, possibly through a
-**head**. The five fields on `Loss` are the only names for these concepts, and
-no term introduces another word for the same thing. A term's constructor
-exposes only the fields it can honor. A field with a single legal value is set
-in the class body rather than offered as a knob.
-
-`modality` must name a stream that the encoder produces, one of the views in
-`encoder.modalities` that `split` returns. Building a term fails if it names
-any other stream, as it does for a term that names a missing head.
-
-A term may also take hyperparameters of its own math, such as `sigreg`'s slice
-count. It takes them as plain keyword arguments with its reference defaults
-and declares their names in `params` on `Loss`. Every declared name must be a
-real constructor argument, and no name may rename a concept that a shared
-field already covers.
-
-### Gradient knobs
-
-Each gradient knob is named after the side of the comparison it cuts.
-
-- **`target`** builds the target side. `stop-grad` cuts it, while the source
-  side stays attached, so the term still trains the predictor and, through the
-  history frames, the encoder. `online` keeps both sides attached and needs
-  an anti-collapse term, such as `var`/`covar` or `sigreg`. `ema` names a separate slow encoder
-  rather than a cut, so `target` is an enum and not a flag. The `ema` mode is
-  not implemented, and constructing `PredMSE` with it raises an error.
-- **`detach`** cuts the source, the latent a head reads. With `true` only the
-  head trains and the representation is untouched. With `false` the head's
-  loss also reaches the encoder, and the predictor too when `source: z_pred`.
-
-Each term has exactly one live knob, because the other side has nothing to
-cut. `pred_mse` has no head and its source must train the predictor, while
-`recon_mse` scores pixels, which carry no graph.
-
-`detach` on a term and `trainable` on a head are separate settings.
-`trainable` says whether the head's own parameters train, and `detach` says
-whether the loss through the head also reaches the encoder. The default
-reconstruction trains the decoder on detached latents, and a frozen head with
-an attached term trains the representation through it.
-
-### Fields per term
-
-The first table gives each term's fields and the ones its constructor exposes.
-The second gives what each term trains under the shipped defaults
-(`model/objective=jepa`).
-
-| term | head | source | modality | target | detach | constructor exposes |
-|---|---|---|---|---|---|---|
-| `pred_mse` | none | `z_pred`, fixed | fused, or one stream | `stop-grad` / `online` | false, fixed | `target`, `modality` |
-| `recon_mse`, `pred_recon_mse` | `decoder` | `z` / `z_pred` | `visual` | none: pixels | true / false | `head`, `source`, `modality`, `detach` |
-| `var`, `covar` | none | `z` | fused | none | false | nothing |
-| `curv` | `agg` or none | `z` | `visual` | none | false | `head` |
-| `sigreg` | none | `z` | fused | none | false | its six `params` |
+What each term trains under the default objective:
 
 | term | scores | trains |
 |---|---|---|
@@ -119,44 +40,25 @@ The second gives what each term trains under the shipped defaults
 | `curv` | `heads[agg](z)` or `z[visual]` per token | encoder, plus the `agg` head |
 | `sigreg` | `z` against the isotropic Gaussian | encoder |
 
-## Terms
-
-- `PredMSE(target=stop-grad|online, modality=None)`
-  (`objectives/prediction.py`) is the 1-step latent MSE. It shares
-  `prediction_mse` with AdaJEPA test-time adaptation, so both optimize the
-  identical quantity. The shipped config sets `stop-grad` to prevent collapse.
-  The class default is `online`, the regime prone to collapse, which a config
-  selects with `model.objective.losses.pred_mse.target=online`. `modality`
-  scores one stream of the split views, typically at weight 0 for monitoring.
-- `ReconMSE(head="decoder", source=z|z_pred, modality=visual, detach=True)`
-  (`objectives/reconstruction.py`) is the pixel MSE of a decoder head against
-  the observed frames. `source=z_pred` scores the decoded predictions against
-  the frames they predict. The shipped `pred_recon_mse` keeps that variant at
-  weight 0 to match the original implementation, so do not "fix" it by giving
-  it weight.
-- `Var`, `Covar` (`objectives/vicreg.py`) are the two VICReg terms on the
-  fused latent over all frames. Their math is verbatim from the original
-  codebase, so parity tests can pin it. There is no invariance term, because
-  prediction plays that role.
-- `Curv(head=None|agg)` (`objectives/curvature.py`) is temporal
-  straightening, `1 - cos` between successive latent differences. Without a
-  head it is taken per visual token, and with a pooling head it is taken on
-  the pooled global feature, the paper's `aggcos`. Construction checks that
-  the head name matches a registered head.
-- `SigReg(num_slices=256, num_points=17, t_max=3.0, slice_seed=0, width_scaled=False, per_frame=False)`
-  (`objectives/sigreg.py`) is LeJEPA's sketched isotropic-Gaussian
-  regularizer. It is the Epps--Pulley statistic of the latents' projections
-  onto random unit directions, which enforces zero mean and unit variance
-  along every slice, so the term needs no separate mean or variance term.
-  Directions are redrawn on every training forward from a checkpointed step
-  counter. Under a process group the statistic is reduced across ranks before
-  squaring, so every rank scores the whole batch. `per_frame=True` scores each
-  time step as its own population and averages over frames, as in LeWM.
+`pred_mse` is the same quantity that AdaJEPA's test-time adaptation minimizes,
+so training and adaptation optimize one loss. VICReg needs no invariance term
+here, because prediction plays that role. `sigreg` alone enforces zero mean and
+unit variance along random directions, so it needs no separate variance term.
+With `per_frame: true` it treats each time step as its own population, as LeWM
+does.
 
 ## Configs
 
-The `model/objective` group picks a whole objective. The `model/loss` group
-holds single terms to compose into one. The default objective is `jepa`.
+The `model/objective` group picks a whole objective, and the `model/loss` group
+holds single terms that you add to one. Three objectives ship.
+
+- `jepa` is the default. It combines prediction with a detached
+  reconstruction.
+- `latent` keeps `pred_mse` only. Pair it with
+  `model/head@model.heads.decoder=none`, since nothing reads a decoder.
+- `lewm` is LeWM's objective, online prediction plus a per-frame `sigreg`.
+
+The default objective looks like this.
 
 ```yaml
 # model/objective/jepa.yaml (the default): prediction + detached reconstruction
@@ -181,75 +83,92 @@ losses:
     weight: 0.0
 ```
 
-- `model/objective=latent` keeps `pred_mse` only. Pair it with
-  `model/head@model.heads.decoder=none`.
-- Terms compose N-of-a-group, as in
-  `+model/loss@model.objective.losses.var=var` and
-  `+model/loss@model.objective.losses.curv=curv`. To ablate a term, delete it
-  on the command line with `'~model.objective.losses.var'`.
-- `+model/loss=curv_pooled` is the one-file recipe for pooled curvature. It
-  registers the `agg` head and names it in the `curv` term, so the head name
-  is written once.
+### Overrides
 
-## Training
+Append overrides like these to a training command to add a term from the
+`model/loss` group, ablate a term by deleting it, or change a weight.
 
-### Head checks
+```text
++model/loss@model.objective.losses.var=var
+'~model.objective.losses.var'
+model.objective.losses.recon_mse.weight=0.5
+```
 
-Each model defines its own heads. Building the objective fails if a loss term
+Pooled curvature, the straightening paper's `aggcos`, needs a pooling head as
+well as the term. `+model/loss=curv_pooled` adds the `agg` head, its optimizer
+group and the link from `curv` to it in one file. Compose it on top of a
+config that already has the `curv` term.
+
+## Gradient flow
+
+Each term compares a latent the model produced against a target, and where
+the gradient is cut decides what the term trains. Two settings control it.
+
+### Prediction targets
+
+`target` on `pred_mse` decides whether the target side carries a gradient.
+With `stop-grad` the targets are frozen copies of the encoder's latents, while
+the predictor still trains and the encoder trains through the history frames.
+With `online` both sides train, which can collapse the latents to a constant
+unless another term prevents it, such as `var` and `covar` or `sigreg`.
+
+The shipped `jepa` and `latent` objectives use `stop-grad`, and `lewm` uses
+`online` with `sigreg`. If you build `pred_mse` without a `target`, it
+defaults to `online`. An `ema` target with a slow-moving encoder copy is not
+implemented.
+
+### Head inputs
+
+`detach` on a term that reads a head decides whether its loss reaches the
+representation. With `detach: true` only the head learns, while with `false` the
+loss also trains the encoder, and the predictor too when the term decodes
+predictions.
+
+This is separate from `trainable` on the head, which says only whether the
+head's own weights train. The default reconstruction trains the decoder on
+detached latents, so pixels never shape the representation. A frozen head with
+an attached term does the opposite and trains the representation through a
+fixed readout.
+
+## Reproduction defaults
+
+Two defaults matter for matching the published numbers. Leave them as they are
+unless you mean to change the method.
+
+- `pred_recon_mse` stays at weight 0, as in the original implementation. Giving
+  it weight changes the objective.
+- `recon_mse` decodes detached latents, so reconstruction trains only the
+  decoder.
+
+The `var` and `covar` math is copied from the original codebase, which lets
+parity tests pin it.
+
+## Training schedule
+
+Each model defines its own heads. Building the model fails if a loss term
 names a head the model does not have. It also fails if a trainable head is not
-used by any loss term, because that head would never get a gradient and
-distributed training would stop with an error. Mark a head that is kept only
-for inference with `trainable: false`.
+used by any loss term, because that head would never get a gradient. Mark a
+head kept only for inference with `trainable: false`.
 
-### Decoder schedule
+`training.decoder_start_epoch` delays reconstruction. Before that epoch the
+trainer switches off every term that reads the decoder, so the step neither
+decodes nor scores pixels. The default is 1, which runs those terms from the
+start.
 
-Before `training.decoder_start_epoch`, the trainer disables every term whose
-`head` is `decoder` by setting `enabled = False`. The step then neither
-decodes nor scores reconstructions, and the total loss leaves those terms out.
-From that epoch on the terms run whether or not the head is trainable, so a
-frozen decoder still scores and an attached term still trains the
-representation through it.
-
-This schedule leaves parameters without a gradient, so DDP runs with
-`find_unused_parameters` when `decoder_start_epoch` is later than 1. Otherwise
-DDP requires every parameter with `requires_grad` to receive a gradient on
-every step. A module that builds a layer its `forward` never uses fails at the
-second iteration, and `tests/models/test_ddp_readiness.py` checks every
-shipped recipe for this.
-
-### Optimizer groups
-
-Terms are `nn.Module`s and are checkpointed with the objective. Optimizer
-groups are config under `training.optimizers`, each with world-model attribute
-paths, a `torch.optim` class and an lr. A head gets a group like any other
-module, so the recipe that adds a head also adds its group.
-`+model/loss=curv_pooled`, for example, registers `agg` and its optimizer in
-one file. No shipped term owns parameters. A term that did would need a group
-too, and the trainer's coverage check reports a missing group at startup.
+A head gets an optimizer group under `training.optimizers`, like any other
+module, so the recipe that adds a head also adds its group. The trainer
+reports a missing group at startup.
 
 ## Adding a term
 
-1. Subclass `Loss` in the family's module under `models/objectives/`, or in a
-   new module, and read tensors from the `LossContext` only.
-2. Use the declared fields for the concepts they name. Set fixed sides in the
-   class body (`source = LatentSource.Z_PRED`) and expose the live ones as
-   keyword-only constructor arguments. A new concept gets a new field on
-   `Loss` with its one-line meaning, not a private name on one term.
-   Hyperparameters of the term's own math become keyword arguments declared
-   in `params`.
-3. Set `self.head` when the term reads a head, so that construction can check
-   it and the trainer can schedule it.
-4. Export the term from `models/objectives/__init__.py`. Add a
-   `model/loss/<name>.yaml` with one comment per knob, and pin the math in
-   `tests/models/test_objective_terms.py`.
-
-The same test file checks the contract for every `Loss` subclass in the
-package.
-
-- Each subclass takes only `weight`, the declared fields and its own `params`
-  as named arguments, and a `**kwargs` catch-all is refused.
-- Every declared name is a real constructor argument that shadows no shared
-  field.
-- The declarations equal a reviewed allowlist, `TERM_PARAMS`, so a renamed
-  shared concept cannot authorize itself.
-- Each field holds the declared type on every shipped term.
+1. Subclass `Loss` in a module under `models/objectives/`. Compute the term
+   from the tensors the model passes in, and return an unweighted scalar.
+2. Describe what the term scores with the shared fields `head`, `source`,
+   `modality`, `target` and `detach`. Pass the term's own hyperparameters,
+   such as `sigreg`'s slice count, as keyword arguments and declare them in
+   `params`.
+3. Export the class from `models/objectives/__init__.py` and add a
+   `model/loss/<name>.yaml` with a comment on each setting.
+4. Pin the math in `tests/models/test_objective_terms.py`. The same file
+   checks every term against the shared contract, including a reviewed list
+   of allowed hyperparameter names.

@@ -1,108 +1,88 @@
 # Dataset layout
 
-Every trajectory collection in jepa-agent is stored as LeRobot v3.0 datasets,
-one complete dataset per split, and the loaders read only this layout. The
-older per-episode `.pth` and mp4 layouts survive as converter inputs and as the
-staging folders that the collectors write before they convert.
+jepa-agent trains on recorded trajectories, and every collection uses the same
+on-disk format, LeRobot v3.0, which is the dataset format of the LeRobot robot
+learning ecosystem. A collection holds one complete dataset per split.
 
 ## Collection layout
 
-A collection root holds one v3.0 dataset per split, each in its own subfolder.
-Adopters must not mix train and val, so every split is a full dataset with its
-own `meta/`, `data/` and `videos/`. The subfolders are `<out>/train/`,
-`<out>/val/` and any other subset, such as `val_T_blur` or an mmbench2 regime.
+A collection is a folder with one subfolder per split.
 
-Beside the split folders sit only a small `manifest.json` and a `README.md`.
-The manifest lists the split names and the sha256 of every source file read
-and every output file written. Train on `train` and report on `val`.
+```text
+pusht_noise/
+  train/           a full LeRobot v3.0 dataset
+  val/             a full LeRobot v3.0 dataset
+  manifest.json    split names and the sha256 of every file
+  README.md
+```
 
-Each split dataset has a sidecar that records its split name, the name of the
-parent dataset and the split rule. Its `info.json` has
-`{"<its name>": "0:N"}` as `splits`, which is true for that dataset alone.
+Each split is a self-contained dataset, so a tool that loads one split cannot
+mix train and val by accident. Some collections have extra subsets, such as
+PushObj's held-out shapes (`val_T_blur`, `val_L`, …). Train on `train` and
+report on `val`.
 
-## Reader and loaders
+## Dataset configs
 
-`jepa_agent/data/lerobot.py` holds `LeRobotV3Reader`, a reader for local v3.0
-datasets. It returns padded per-episode tensors, episode lengths and sidecar
-fields, and decodes frames by position through one cached decoder per video
-file.
+A dataset config points at the collection root with `data_path`. The shipped
+configs read from `$DATASET_DIR`, as in `dataset=pusht`, which reads
+`$DATASET_DIR/pusht_noise`. The loader reads the split folders as they are and
+never re-splits them. `n_rollout` keeps the first n episodes of each split,
+which is useful for quick runs.
 
-The loaders take the collection root and read its split folders. They are
-`pusht`, `point_maze`, `tworoom`, `dmc`, and the collection loader behind
-`maniskill`, `ogbench` and `metaworld`. The loaders never re-split, and
-`n_rollout` keeps the first n episodes of each split. The collection loader
-concatenates the folders named in `train_splits` and `val_splits`.
-
-With `normalize_action`, the train and val sides share one set of statistics,
-computed over their valid rows together. A dataset constructed directly on one
-split folder normalizes with that split's own statistics. PushT is the
-exception and normalizes with the fixed module constants `ACTION_MEAN` and
-`ACTION_STD` instead.
-
-## Converter
-
-`python -m jepa_agent.data.lerobot convert mp4|frames|ogbench-cube` converts a
-source collection. Each kind reads a different source layout.
-
-- **mp4** stream-copies PushT-family episode mp4s, snaps their timestamps to
-  the frame grid and verifies every decoded frame.
-- **frames** re-encodes raw `.pth` layouts losslessly with `libx264rgb -qp 0`.
-  It handles point maze, two-room and DMC, and the staging folders of the
-  collection writer with their proprio and reward columns and named splits.
-  DMC's float64 replay-master states stay float64, and its collector manifest
-  goes into the sidecar as `source_manifest`.
-- **ogbench-cube** reads LeWM's cube HDF5 file in parallel workers.
-
-All kinds decode through torchcodec, which needs the FFmpeg shared libraries
-(versions 4-7) on the system. You can install them with an ffmpeg package or
-`conda install ffmpeg`, or use the project container.
-
-A frames-kind source with no split of its own gets one computed exactly as
-`split_traj_datasets` computes it on the full dataset. The ratio and seed are
-`--split-ratio` and `--split-seed`, with defaults 0.9 and 42, and episodes keep
-that split's order.
-
-## Collectors
-
-The collectors write v3 datasets. `scripts/collect_dmc.py`,
-`data/envs/metaworld_collect.py` and the mmbench2 converters stage raw episodes
-beside the output. They convert the staging folder with the frames kind and
-then remove it.
+With `normalize_action`, actions are normalized with statistics shared by the
+train and val sides. PushT is the exception and normalizes with fixed
+statistics stored in its loader.
 
 ## Hugging Face Hub
 
-Each published collection is one dataset repo, `jepa-agent-<name>`, under the
-lab organization. The Hub provides file storage, versioning and access control.
-Unreleased collections live in private repos, and the loader treats public and
-private repos the same way.
+Published collections live on the Hugging Face Hub, one dataset repo per
+collection, named `agentic-learning-ai-lab/jepa-agent-<name>`. Unreleased
+collections are in private repos and load the same way.
 
-### Hub paths
+To download a collection into `$DATASET_DIR/<name>` and verify every file,
+run this command.
 
-`data_path` accepts `hf://<org>/<collection>@<revision>`. `jepa_agent/hub.py`
-resolves it with `huggingface_hub.snapshot_download` into the standard cache,
-and the loader then reads it like a local directory. Configs pin a revision,
-and a tag used as a revision can move. The trainer therefore resolves the root
-once and records that snapshot's commit in every checkpoint, so a run names its
-data exactly.
+```bash
+bin/ja data fetch <name>
+```
 
-### Hub CLI
+You can also skip the download step and set `data_path` to
+`hf://<org>/<collection>@<revision>`. The loader downloads that revision into
+the Hugging Face cache and reads it like a local folder. A tag can later move
+to another commit, so the JEPA trainer records the exact commit in its checkpoints
+and a run names the data it trained on.
 
-The CLI is `python -m jepa_agent.hub`, which `scripts/fetch_data.py` wraps.
+## Collection conversion and publishing
 
-- `fetch <name>` downloads a collection into `$DATASET_DIR/<name>` and
-  verifies it.
-- `push <dir> --name <name> --license <spdx>` uploads a collection with its
-  checksum file and a card.
+To convert your own trajectories, use the converter in
+`jepa_agent.data.lerobot`.
 
-`checksums.sha256` has one `sha256sum` line per file. Its paths are relative
-POSIX paths inside the collection. The writer and the verifier both refuse a
-file that leaves the collection through a symlink. Push generates a minimal
-card that names the collection and shows how to load or fetch it.
+```bash
+python -m jepa_agent.data.lerobot convert mp4|frames|ogbench-cube --src <dir> --out <dir>
+```
 
-### Licenses
+- `mp4` takes PushT-style episode videos and copies them without re-encoding.
+- `frames` takes raw `.pth` frame tensors, as in point maze, two-room and DMC,
+  and encodes them losslessly.
+- `ogbench-cube` takes LeWM's OGBench cube file.
 
-Push requires a license, so a collection without one does not publish. The
-sources are licensed as follows.
+A `frames` source with no split of its own is split 90/10 with seed 42
+(`--split-ratio`, `--split-seed`). The converter needs the FFmpeg shared
+libraries (versions 4-7). Install them with your system's ffmpeg package or
+`conda install ffmpeg`, or run inside the project container. The collectors,
+such as `scripts/collect_dmc.py`, write LeRobot datasets directly.
+
+To publish a collection, run this command.
+
+```bash
+python -m jepa_agent.hub push <dir> --name <name> --license <spdx>
+```
+
+Push writes a checksum file and a short dataset card,
+and uploads to a private repo unless you pass `--public`. A collection without
+a license does not publish.
+
+## Licenses
 
 | Source | License |
 |---|---|
