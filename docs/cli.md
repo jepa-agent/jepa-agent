@@ -22,8 +22,8 @@ export and dataset conversion also need `uv sync --extra train`.
 | [`ja model`](#hub-models) | Exports a checkpoint, publishes it, or fetches a published model |
 | [`ja bench`](#benchmarks) | Runs a planning benchmark suite and builds its results table |
 | [`ja doctor`](#setup-checks) | Checks the checkout, venv, container image and cluster setup |
-| [`lerobot convert`](#dataset-conversion) | Converts a legacy dataset to LeRobot v3 |
-| [`models.export`](#model-export) | Exports a checkpoint's weights |
+| [`ja data convert`](#dataset-conversion) | Converts a dataset in an older layout to LeRobot v3 |
+| [`ja model export`](#model-export) | Exports a checkpoint's weights for publishing |
 
 ## Job submission
 
@@ -194,12 +194,14 @@ ok      .venv/bin/python present (the stamp is written by cluster prep jobs)
 
 ## Dataset conversion
 
-The converter turns a dataset in an older layout into the LeRobot v3.0 layout
-that the loaders read. It is not part of `ja`. Run it from a venv with the
-`train` extra, plus `data-lewm` for the cube source.
+`ja data convert` turns a dataset in an older layout into the LeRobot v3.0
+layout that the loaders read. It needs a venv with the `train` extra, plus
+`data-lewm` for the cube source. Conversion decodes and re-encodes frames, so
+on a cluster login node it refuses and prints the `ja submit` command that runs
+it as a job.
 
 ```text
-python -m jepa_agent.data.lerobot convert {mp4,frames,ogbench-cube} --src SRC --out OUT [options]
+ja data convert {mp4,frames,ogbench-cube} --src SRC --out OUT [options]
 ```
 
 The kind names the source layout. `mp4` takes PushT-style episode videos and
@@ -228,7 +230,7 @@ source.
 | `--workers N` | `ogbench-cube` | Parallel encoding workers. | 1 |
 
 ```bash
-uv run python -m jepa_agent.data.lerobot convert ogbench-cube \
+ja data convert ogbench-cube \
   --src /data/cube_single_expert.h5 --out /data/cube-v3 --workers 8
 ```
 

@@ -54,11 +54,11 @@ and a run names the data it trained on.
 
 ## Collection conversion and publishing
 
-To convert your own trajectories, use the converter in
-`jepa_agent.data.lerobot`.
+To convert your own trajectories, use `ja data convert`
+([Command line](../cli.md#dataset-conversion) lists its options).
 
 ```bash
-python -m jepa_agent.data.lerobot convert mp4|frames|ogbench-cube --src <dir> --out <dir>
+ja data convert mp4|frames|ogbench-cube --src <dir> --out <dir>
 ```
 
 - `mp4` takes PushT-style episode videos and copies them without re-encoding.

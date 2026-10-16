@@ -118,7 +118,7 @@ raw collection, which would take about 300 GB.
 
 ```bash
 uv sync --extra train --extra data-lewm
-uv run python -m jepa_agent.data.lerobot convert ogbench-cube \
+bin/ja data convert ogbench-cube \
   --src /data/cube_single_expert.h5 --out /data/cube-v3 --workers 8
 ```
 

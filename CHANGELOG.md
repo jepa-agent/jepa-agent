@@ -44,8 +44,8 @@ results.
 #### Data
 
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
-  `python -m jepa_agent.data.lerobot convert` converts older collections
-  (#114).
+  `ja data convert` converts older collections (#114). On a cluster login
+  node it prints the `ja submit` command to run it as a job instead.
 - Every dataset config's `data_path` now accepts `hf://<org>/<name>@<revision>`,
   and the run logs the commit it resolved to.
 - `ja data fetch <name>` downloads a published collection into `$DATASET_DIR`
@@ -140,7 +140,7 @@ results.
 #### Data
 
 - Loaders read only LeRobot v3.0 collections, so you must convert old data with
-  `python -m jepa_agent.data.lerobot convert` (#114).
+  `ja data convert` (#114).
 - Loaders now use the splits stored in the dataset instead of re-splitting it,
   and ManiSkill and OGBench configs name theirs in `train_splits` and
   `val_splits` (#114).
