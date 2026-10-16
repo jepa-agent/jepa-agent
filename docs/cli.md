@@ -17,12 +17,16 @@ export and dataset conversion also need `uv sync --extra train`.
 
 | Command | What it does | Typical use |
 |---|---|---|
-| [`ja submit`](#job-submission) | Runs a command, a sweep or a commands file as a Slurm job | `ja submit --gres=gpu:1 -- python train.py` |
-| [`ja data`](#hub-datasets) | Fetches, verifies or publishes datasets on the Hugging Face Hub | `ja data fetch <name>` |
+| [`ja submit`](#job-submission) | Runs a command, a sweep or a commands file as a Slurm job | `ja submit --gres=gpu:1 -- python projects/adajepa/train.py` |
+| [`ja data fetch`](#hub-datasets) | Downloads a published dataset into `$DATASET_DIR` and verifies it | `ja data fetch <name>` |
+| [`ja data verify`](#hub-datasets) | Checks a local dataset against its checksums | `ja data verify <dir>` |
+| [`ja data push`](#hub-datasets) | Publishes a local dataset to the Hub, privately by default | `ja data push <dir> --name <name> --license CC-BY-4.0` |
 | [`ja data convert`](#dataset-conversion) | Converts a dataset in an older layout to LeRobot v3 | `ja data convert frames --src <dir> --out <dir>` |
-| [`ja model`](#hub-models) | Publishes an exported model, or fetches a published one | `ja model fetch <name>` |
 | [`ja model export`](#model-export) | Exports a checkpoint's weights for publishing | `ja model export <checkpoint> <out_dir>` |
-| [`ja bench`](#benchmarks) | Runs a planning benchmark suite and builds its results table | `ja bench run benchmarks/v0.1/pointmaze-cem.yaml` |
+| [`ja model push`](#hub-models) | Publishes an exported model to the Hub, privately by default | `ja model push <out_dir> --name <name> --license MIT` |
+| [`ja model fetch`](#hub-models) | Downloads a published model and verifies it | `ja model fetch <name>` |
+| [`ja bench run`](#benchmarks) | Runs a planning benchmark suite over its seeds | `ja bench run benchmarks/v0.1/pointmaze-cem.yaml` |
+| [`ja bench table`](#benchmarks) | Builds the results table of a finished run | `ja bench table <manifest>` |
 | [`ja doctor`](#setup-checks) | Checks the checkout, venv, container image and cluster setup | `ja doctor` |
 
 ## Job submission
