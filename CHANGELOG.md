@@ -269,9 +269,9 @@ results.
 
 - Planning a model without a proprio encoder no longer raises
   `KeyError: 'proprio'` (#116).
-- `dset` and `random_action` tasks are now distinct trajectories, drawn without
-  replacement (#128). An `n_evals` above the usable trajectories raises, also
-  for `random_state`, and seeded draws differ from earlier runs.
+- `dset` and `random_action` tasks are now distinct segments, drawn without
+  replacement (#128). An `n_evals` above the usable segments raises, and seeded
+  draws differ from earlier runs.
 - `plan_mpc planner=cem` no longer fails with `TypeError` or silently uses GD's
   100 optimization steps.
 - The temporal-straightening MPC protocol now optimizes `objective=all`, as

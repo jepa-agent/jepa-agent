@@ -161,8 +161,8 @@ at every env step at the native 4 cm tolerance. CEM uses 300 samples, top 30,
 30 iterations and a horizon of 25 env steps, and the run uses seed 42 with 50
 evaluations.
 
-`dset` draws episodes without replacement, so each of the 50 tasks comes
-from a different episode.
+`dset` draws segments without replacement, so no two of the 50 tasks share
+a segment, though one episode can give several.
 
 LeWM draws its evaluation start and goal pairs from its whole training file,
 `cube_single_expert`, of which it trains on 90%, so most of its goals come
