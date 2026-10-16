@@ -29,6 +29,9 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
   read v3. The v0.1 suites pin the converted Hub datasets, which also points
   the U-maze suites at DINO-WM's point maze.
 
+- The v0.1 suites load their checkpoints from the Hub (`hf://` model repos pinned
+  to a commit, sha256 of `model.safetensors`) instead of a cluster path.
+
 - Pack Cube LeRobot episodes into bounded shared video and data files, preserving
   episode keyframes and verifying every frame after stream-copy joining. Packing
   targets `--chunk-cap-mb` (195 MiB default, shared with the mp4 kind) below the

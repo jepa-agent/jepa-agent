@@ -20,7 +20,7 @@ tasks:
   file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pusht/task_spec.npz
   sha256: "8cae6dc01264cf61bde3f04526f042561750d8fdbcad2d1feb941715923eebde"
 checkpoint:
-  path: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pusht/model.pt
-  sha256: "49e182333ba448ac845959f53968a71bd4cb938e16828f2117e2dd6b7760cd07"
+  path: hf://agentic-learning-ai-lab/jepa-agent-pusht-dino_channel-base@8c2731c714f2ad481ac5843c4d3cb0b0d7f53de8
+  sha256: "8a3864c3c0e2f9d56c7df0832be332d45ddfe1cd24831746a288c560e1c09eda"
 eval_seeds: [100, 101, 102]
 sbatch: [--gres=gpu:1, "-t", "4:00:00"]
