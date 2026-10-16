@@ -101,8 +101,8 @@ before the current layout load and upgrade automatically.
 from jepa_agent.models.checkpoint import load_model
 
 wm, ckpt = load_model("path/to/model_latest.pt")
-z = wm.rollout(obs_0, actions)   # seed latents, then one prediction per later action
-frames = wm.decode(z)            # pixels, if the model has a decoder head
+z = wm.rollout(obs_0, actions)  # seed latents, then one prediction per later action
+frames = wm.decode(z)  # pixels, if the model has a decoder head
 ```
 
 `load_model` takes a checkpoint file, an export directory or a published model
