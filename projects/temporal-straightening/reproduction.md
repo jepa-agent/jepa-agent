@@ -1,23 +1,28 @@
 # Reproduction: planning success across encoders
 
-Reproduces the temporal-straightening paper's Table 1 (the GD planner,
-open-loop and MPC) with this port: train baseline and curvature-straightened
-world models per encoder row, then evaluate both planning protocols.
-Environments: wall (`tworoom`), umaze (`point_maze`), medium
-(`point_maze_medium`), and `pusht`. Paper numbers below are quoted from the
-arXiv Table 1.
+This page explains how to reproduce Table 1 of the temporal-straightening paper with
+this port. Table 1 reports the GD planner, open-loop and under MPC. For each encoder row
+you train a baseline and a curvature-straightened world model, then evaluate both
+planning protocols. The environments are wall (`tworoom`), umaze (`point_maze`), medium
+(`point_maze_medium`) and `pusht`. Paper numbers below are quoted from the arXiv Table
+1.
 
-Everything runs from the repo root with `$DATASET_DIR` holding the DINO-WM
-datasets (`wall_single/`, `point_maze/`, `point_maze_medium/`, `pusht_noise/`).
-Medium must be the 4,000-trajectory release with uint8 frames — an older
-2,000-trajectory float64 copy is also in circulation and is not the paper's
-training set.
+Two limits apply to the results. The ResNet row's four-environment results are not reported on this page, and only its PushT checks appear. Both arms of the global-feature row sit well above the paper's global rows,
+because a causal-masking fix in this port lifts them, as described under
+[the dino_global results](#dinov2-global-encoder-dino_global).
+
+## Prerequisites
+
+Run everything from the repo root. `$DATASET_DIR` must hold the DINO-WM datasets
+`wall_single/`, `point_maze/`, `point_maze_medium/` and `pusht_noise/`. Medium must be
+the 4,000-trajectory release with uint8 frames. An older 2,000-trajectory float64 copy
+is also in circulation, and it is not the paper's training set.
 
 ## Training
 
-One run per (env, encoder, arm), 1 GPU, paper Table 3 settings — batch 32,
-seed 0, bf16, `num_hist` 3, frameskip 5, 20 epochs (pusht: 2, matching the
-original run configs):
+Train one run per (env, encoder, arm) on 1 GPU, with the paper's Table 3 settings.
+These are batch 32, seed 0, bf16, `num_hist` 3, frameskip 5 and 20 epochs. PushT trains
+for 2 epochs, matching the original run configs.
 
 ```bash
 # spatial rows: DINOv2(patch)+proj = dino_channel, ResNet(scratch) = resnet_spatial
@@ -35,45 +40,121 @@ python projects/temporal-straightening/train.py --config-name=straighten \
     model.objective.losses.curv.weight=1e-2 training.encoder_lr=1e-6
 ```
 
-Checkpoints: `<run_dir>/checkpoints/model_latest.pt` (final epoch, matching
-the upstream `model_epoch: latest` eval convention).
+Each run writes `<run_dir>/checkpoints/model_latest.pt` after its final epoch. This
+matches the upstream eval convention, `model_epoch: latest`.
 
 ## Evaluation protocol
 
-The project plan configs, unmodified: `plan_gd` (open-loop, objective
-`last`) and `plan_mpc` (20 replans × 5 env steps, objective `all`); both use
-Adam + cosine, lr 0.1, zero init, 100 steps; horizon and goal_H 25 env steps;
-`task_source=dset`, 50 episodes. PushT overrides per the paper repo:
-`objective.alpha=1` open-loop and `objective=staged` for MPC.
+The evaluation uses the project's plan configs unmodified. `plan_gd` is open-loop with
+the `last` objective. `plan_mpc` runs 20 replans × 5 env steps with the `all` objective.
+Both use Adam with a cosine schedule, lr 0.1, zero init and 100 steps. The horizon and
+`goal_H` are 25 env steps, with `task_source=dset` and 50 episodes. PushT follows the
+paper repo and overrides `objective.alpha=1` open-loop and `objective=staged` for MPC.
 
 ```bash
 python projects/temporal-straightening/plan.py --config-name=plan_mpc \
     env=tworoom dataset=tworoom seed=100 ckpt_path=<run>/checkpoints/model_latest.pt
 ```
 
-Success rates are `final_eval/success_rate` from each run's `logs.json`,
-mean ± std over eval-data seeds. Spatial rows: seeds {100, 101, 102}. The
-dino_global λ sweep uses validation seeds {42, 43} to select λ per env
-(frozen-arm comparison), then tests the baseline and the selected λ on
-{100, 101, 102}.
+Each success rate is the `final_eval/success_rate` in a run's `logs.json`, reported as
+mean ± std over eval-data seeds. Spatial rows use seeds {100, 101, 102}. The
+dino_global λ sweep uses validation seeds {42, 43} to select λ per env by comparing
+frozen arms. It then tests the baseline and the selected λ on {100, 101, 102}.
 
-## Refactor validation on PushT (2026-09-10, `refactor/world-model`)
+## DINOv2 patch encoder (`dino_channel`)
 
-The world-model refactor (one `Encoder`/`Predictor`/`Head` contract each, the
-weighted-sum `Objective`, checkpoint format v2) was validated on the PushT rows
-in two ways. Everything below is PushT, 2 epochs, batch 32, frameskip 5, seed 0,
-the planning protocol above (`objective.alpha=1` open-loop, `objective=staged`
-MPC), success % over seeds {100, 101, 102}.
+This row, DINOv2 (patch) + proj at 14×14×8, reproduces. Every cell lands within or
+above the paper's seed noise. The table gives success rate (%), mean ± std over seeds
+{100, 101, 102}, with the paper's value in parentheses.
 
-**Old checkpoints under the new code.** The six format-v1 checkpoints behind
-the recorded rows (dino_channel base/str, resnet_spatial base/str, dino_global
-base/λ=1e-3), loaded through the v1 upgrade and planned with the refactored
-code, reproduce their recorded per-seed open-loop GD success rates exactly in
-18 of 18 comparisons, and MPC exactly in 7 of 18 with the rest within one or
-two episodes of 50. (The recorded dino_global rows were evaluated with
-`alpha=0` / `objective=all`; the parity check used the same settings.)
+| env | arm | GD open | MPC |
+|---|---|---|---|
+| wall | ✗ | 82.7 ± 8.4 (80.0 ± 7.1) | 92.7 ± 3.4 (90.7 ± 3.8) |
+| wall | ✓ λ=1e-1 | 96.0 ± 3.3 (90.7 ± 0.9) | 100.0 ± 0.0 (100.0 ± 0.0) |
+| umaze | ✗ | 42.0 ± 3.3 (44.0 ± 7.1) | 77.3 ± 7.7 (81.3 ± 6.8) |
+| umaze | ✓ λ=1e-1 | 96.7 ± 1.9 (94.0 ± 1.6) | 100.0 ± 0.0 (100.0 ± 0.0) |
+| medium | ✗ | 87.3 ± 2.5 (72.0 ± 4.3) | 98.7 ± 0.9 (96.7 ± 0.9) |
+| medium | ✓ λ=1e-1 | 85.3 ± 2.5 (82.7 ± 3.8) | 99.3 ± 0.9 (98.7 ± 0.9) |
+| pusht | ✗ | 70.0 ± 4.9 (70.0 ± 1.6) | 80.7 ± 1.9 (78.7 ± 0.9) |
+| pusht | ✓ λ=1e-1 | 77.3 ± 2.5 (77.3 ± 6.2) | 88.7 ± 4.7 (85.3 ± 5.0) |
 
-**Retrained arms.** Recorded earlier run in brackets, paper in parentheses.
+The straightening effect reproduces in full on wall, umaze and pusht. It reaches +54 points on umaze open-loop
+GD, and MPC is exactly 100% on wall and umaze.
+
+Medium is near saturation for both arms, with MPC at 98.7 and 99.3. Our baseline's
+open-loop GD reaches 87.3, above the paper's 72.0, so the paper's medium GD gain is not
+visible here. The straightened arm itself matches the paper, at 85.3 against 82.7.
+
+## ResNet encoder (`resnet_spatial`)
+
+This row's four-environment results, ResNet (scratch) at 14×14×8, are held for
+review. Runs with the paper's encoder config (`dim=8`, mlp/128 aggregation head) are complete
+on all four envs, and their results are not reported here. The PushT checks below
+include this encoder.
+
+## DINOv2 global encoder (`dino_global`)
+
+In this row, DINOv2 (patch) + proj at 1×384, straightening improves planning success
+in every env, as the paper concludes, and both arms sit well above the paper's global
+rows. The row sweeps λ over {0, 1e-1, 1e-2, 1e-3} per env, at projector lr 1e-6 with
+`mode=cos`. Validation on seeds {42, 43} picks λ per env by the mean of GD and MPC
+success, comparing frozen arms. The baseline and the selected λ then run the test
+seeds.
+
+The validation table gives success (%) as the mean over seeds 42 and 43, as GD / MPC.
+The selected λ is in bold.
+
+| env | base | λ=1e-1 | λ=1e-2 | λ=1e-3 |
+|---|---|---|---|---|
+| wall | 68 / 73 | **86 / 96** | 75 / 81 | 65 / 73 |
+| umaze | 49 / 77 | 54 / 95 | **57 / 99** | 63 / 89 |
+| medium | 64 / 86 | 79 / 97 | **81 / 98** | 65 / 90 |
+| pusht | 29 / 71 | 33 / 57 | 33 / 56 | **38 / 60** |
+
+The test table uses seeds {100, 101, 102}, with the paper's value in parentheses. The
+paper's global rows report λ=1e-3 on wall, λ=1e-2 on medium and λ=1e-1 on umaze and
+pusht, going by its λ markers. Only medium's selection coincides with the paper's.
+
+| env | arm | GD open | MPC |
+|---|---|---|---|
+| wall | ✗ | 64.0 ± 3.3 (28.7 ± 0.9) | 70.7 ± 4.1 (76.0 ± 4.9) |
+| wall | ✓ λ=1e-1 | 87.3 ± 4.1 (32.0 ± 7.1) | 94.0 ± 2.8 (77.3 ± 0.9) |
+| umaze | ✗ | 54.7 ± 0.9 (34.7 ± 1.9) | 82.0 ± 2.8 (79.3 ± 2.5) |
+| umaze | ✓ λ=1e-2 | 46.0 ± 5.7 (38.7 ± 3.4) | 98.7 ± 0.9 (96.0 ± 0.0) |
+| medium | ✗ | 62.7 ± 0.9 (18.0 ± 1.6) | 83.3 ± 5.0 (46.0 ± 3.3) |
+| medium | ✓ λ=1e-2 | 78.7 ± 2.5 (22.7 ± 5.7) | 98.0 ± 1.6 (78.0 ± 2.8) |
+| pusht | ✗ | 18.0 ± 7.1 (2.0 ± 1.6) | 38.0 ± 6.5 (11.3 ± 3.4) |
+| pusht | ✓ λ=1e-3 | 26.7 ± 5.0 (2.0 ± 1.6) | 42.0 ± 5.9 (8.7 ± 1.9) |
+
+MPC rises from 70.7 to 94.0 on wall, 82.0 to 98.7 on umaze, 83.3 to 98.0 on medium
+and 38.0 to 42.0 on pusht. Medium GD also rises, from 62.7 to 78.7. The predictor here is sized for the
+encoder's one token per frame, which keeps its causal mask from leaking future
+targets, and that fix lifts both arms above the paper's global rows. The CHANGELOG describes it.
+
+## PushT checks across code bases
+
+The PushT rows hold across code bases. They were validated again after the
+world-model refactor, which gave the
+encoder, predictor and heads one contract each, made the objective a weighted sum and
+introduced checkpoint format v2. The checks ran on 2026-09-10 on the
+`refactor/world-model` branch. Every run below is PushT with 2 epochs, batch 32,
+frameskip 5 and seed 0. Planning follows the protocol above, with `objective.alpha=1`
+open-loop and `objective=staged` for MPC. Success (%) is over seeds {100, 101, 102}.
+
+### Earlier checkpoints under the new code
+
+Under the refactored code, the earlier checkpoints reproduce their recorded per-seed
+open-loop GD success rates exactly in 18 of 18 comparisons. MPC reproduces exactly in
+7 of 18, and the rest are within one or two episodes of 50. Six format-v1 checkpoints
+stand behind the recorded rows: dino_channel base and straightened, resnet_spatial
+base and straightened, and dino_global base and λ=1e-3. They were loaded through the
+v1 upgrade and planned with the refactored code. The recorded dino_global rows were evaluated with `alpha=0` and
+`objective=all`, and the parity check used the same settings.
+
+### Retrained arms
+
+This table gives the retrained arms' PushT success, with the earlier recorded run in
+brackets and the paper in parentheses.
 
 | arm | GD open | MPC |
 |---|---|---|
@@ -88,16 +169,20 @@ two episodes of 50. (The recorded dino_global rows were evaluated with
 | DINO-WM dino_channel (proj lr 1e-5, no curv) | 64.0 ± 4.9 | 87.3 ± 3.4 |
 | DINO-WM dino_global (proj lr 1e-5, no curv) | 48.7 ± 7.7 | 76.7 ± 5.2 |
 
-The dino_global rows have no bracketed value because the recorded test evals
-used `alpha=0` / `objective=all`; under this table's protocol the recorded
-checkpoints give 34.7 / 65.3 (base) and 41.3 / 58.0 (λ=1e-3), consistent with
-the retrained arms. Validation on seeds {42, 43} (GD / MPC): base 26 / 63,
-λ=1e-1 34 / 58, λ=1e-2 31 / 59, λ=1e-3 28 / 53.
+The dino_global rows have no bracketed value, because their recorded test evals used
+`alpha=0` and `objective=all`. Under this table's protocol the recorded checkpoints
+give 34.7 / 65.3 for the base and 41.3 / 58.0 for λ=1e-3, consistent with the retrained
+arms. Validation on seeds {42, 43} gives GD / MPC of 26 / 63 for the base, 34 / 58 for
+λ=1e-1, 31 / 59 for λ=1e-2 and 28 / 53 for λ=1e-3.
 
-**Against the upstream repo.** The same PushT cells as re-run by the original
-code base ([UPDATES.md](https://github.com/agentic-learning-ai-lab/temporal-straightening/blob/main/UPDATES.md),
-same protocol: `alpha=1` open-loop, `staged` MPC, seeds 100/101/102; its
-dino_global λ is selected by MPC validation on seeds 42/43, ours likewise):
+### Comparison with the upstream code
+
+Every spatial cell of the three code bases lies within one seed-std of the others, and
+straightening improves MPC in every row of every code base. The original code base re-ran the same PushT cells, as recorded in its
+[UPDATES.md](https://github.com/agentic-learning-ai-lab/temporal-straightening/blob/main/UPDATES.md).
+It used the same protocol, with `alpha=1` open-loop, `staged` MPC and seeds
+100/101/102. Its dino_global λ is selected by MPC validation on seeds 42/43, and ours
+is selected the same way. Each cell gives GD open / MPC.
 
 | encoder | arm | upstream code | jepa-agent `main` | refactor branch | paper |
 |---|---|---|---|---|---|
@@ -108,117 +193,60 @@ dino_global λ is selected by MPC validation on seeds 42/43, ours likewise):
 | DINOv2+proj 1×384 | ✗ | 24.7 ± 6.8 / 52.7 ± 3.4 | 34.7 / 65.3 † | 35.3 ± 2.5 / 58.0 ± 7.5 | 2.0 / 11.3 |
 | DINOv2+proj 1×384 | ✓ λ=1e-2 | 25.3 ± 3.8 / 58.7 ± 1.9 | — | 42.7 ± 3.8 / 66.7 ± 2.5 | 2.0 / 8.7 |
 
-† the recorded `main` checkpoint re-evaluated under this protocol (its recorded
-test rows used `alpha=0`; see above). Every spatial cell of the three code bases
-lies within one seed-std of the others, and straightening improves MPC in every
-row of every code base. The one systematic offset is the global-projector row,
-where both jepa-agent code bases sit about 10 points above the upstream re-run
-on open-loop GD (35 vs 25) with MPC within noise; the two repos differ in the
-DINO input resize and the projector path, which this validation did not isolate.
+† The recorded `main` checkpoint, re-evaluated under this protocol. Its recorded test
+rows used `alpha=0`, as described above.
 
-Training losses of the retrained arms match the earlier runs' logged epoch
-losses within a few percent for 7 of 8 configs. The exception is the
-dino_channel baseline, whose earlier run's decoder had collapsed to a constant
-output (reconstruction MSE 0.027, the pixel variance; identical images for
-different latents) while the retrained one reconstructs (0.001). The prediction
-term is equal (0.0035 vs 0.0038) and the per-term losses of the earlier
-checkpoint are identical under both code bases. The collapse is a fragility of
-the dino_channel decoder path (the transposed-conv inverse of the 8-channel
-projector feeding the VQVAE decoder), not of either code base: it occurred in
-three of the four dino_channel runs across both (earlier base and straightened,
-retrained straightened), while the retrained baseline and a control run from
-the earlier run's exact initial weights did not collapse. The decoder never
-enters planning.
+The one systematic offset is the global-projector row. There both jepa-agent code bases sit about 10 points above
+the upstream re-run on open-loop GD, 35 against 25, with MPC within noise. The two
+repos differ in the DINO input resize and the projector path, and this validation did
+not isolate either.
 
-## DINOv2 (patch) + proj, 14×14×8 (`dino_channel`): reproduced
+### Training losses and decoder collapse
 
-Success rate (%), mean ± std over seeds {100, 101, 102}; paper in brackets.
+The retrained arms' training losses match the earlier runs' logged epoch losses within
+a few percent for 7 of 8 configs. The exception is the dino_channel baseline. The
+earlier run's decoder had collapsed to a constant output, with reconstruction MSE 0.027
+(the pixel variance) and identical images for different latents. The retrained one
+reconstructs, at 0.001. The prediction term is about equal, 0.0035 against 0.0038, and
+the earlier checkpoint's per-term losses are identical under both code bases.
 
-| env | arm | GD open | MPC |
-|---|---|---|---|
-| wall | ✗ | 82.7 ± 8.4 (80.0 ± 7.1) | 92.7 ± 3.4 (90.7 ± 3.8) |
-| wall | ✓ λ=1e-1 | 96.0 ± 3.3 (90.7 ± 0.9) | 100.0 ± 0.0 (100.0 ± 0.0) |
-| umaze | ✗ | 42.0 ± 3.3 (44.0 ± 7.1) | 77.3 ± 7.7 (81.3 ± 6.8) |
-| umaze | ✓ λ=1e-1 | 96.7 ± 1.9 (94.0 ± 1.6) | 100.0 ± 0.0 (100.0 ± 0.0) |
-| medium | ✗ | 87.3 ± 2.5 (72.0 ± 4.3) | 98.7 ± 0.9 (96.7 ± 0.9) |
-| medium | ✓ λ=1e-1 | 85.3 ± 2.5 (82.7 ± 3.8) | 99.3 ± 0.9 (98.7 ± 0.9) |
-| pusht | ✗ | 70.0 ± 4.9 (70.0 ± 1.6) | 80.7 ± 1.9 (78.7 ± 0.9) |
-| pusht | ✓ λ=1e-1 | 77.3 ± 2.5 (77.3 ± 6.2) | 88.7 ± 4.7 (85.3 ± 5.0) |
-
-Every cell lands within (or above) the paper's seed noise; the straightening
-effect reproduces in full on wall, umaze, and pusht — up to +54 points on
-umaze GD open-loop and exact 100% MPC on wall and umaze. Medium is
-near-saturated for both arms (MPC 98.7 / 99.3) and our baseline's open-loop
-GD (87.3) sits above the paper's 72.0, so the paper's medium GD gain is not
-visible here; the straightened arm itself matches (85.3 vs 82.7).
-
-## ResNet (scratch), 14×14×8 (`resnet_spatial`): held
-
-Runs with the paper-run encoder config (`dim=8`, mlp/128 agg head) on all four
-envs are complete; results held pending review.
-
-## DINOv2 (patch) + proj, 1×384 (`dino_global`)
-
-λ sweep {0, 1e-1, 1e-2, 1e-3} per env at projector lr 1e-6, `mode=cos`.
-Validation on seeds {42, 43} picks λ per env by GD+MPC mean success (frozen
-arms); the baseline and the selected λ then run the test seeds.
-
-Validation (success %, mean over seeds 42/43, GD / MPC; selected λ in bold):
-
-| env | base | λ=1e-1 | λ=1e-2 | λ=1e-3 |
-|---|---|---|---|---|
-| wall | 68 / 73 | **86 / 96** | 75 / 81 | 65 / 73 |
-| umaze | 49 / 77 | 54 / 95 | **57 / 99** | 63 / 89 |
-| medium | 64 / 86 | 79 / 97 | **81 / 98** | 65 / 90 |
-| pusht | 29 / 71 | 33 / 57 | 33 / 56 | **38 / 60** |
-
-Test (seeds {100, 101, 102}; paper in brackets — note the paper's global rows
-report λ=1e-3 on wall, λ=1e-2 on medium, and λ=1e-1 on umaze/pusht, per its
-λ markers — medium's selection coincides with the paper's):
-
-| env | arm | GD open | MPC |
-|---|---|---|---|
-| wall | ✗ | 64.0 ± 3.3 (28.7 ± 0.9) | 70.7 ± 4.1 (76.0 ± 4.9) |
-| wall | ✓ λ=1e-1 | 87.3 ± 4.1 (32.0 ± 7.1) | 94.0 ± 2.8 (77.3 ± 0.9) |
-| umaze | ✗ | 54.7 ± 0.9 (34.7 ± 1.9) | 82.0 ± 2.8 (79.3 ± 2.5) |
-| umaze | ✓ λ=1e-2 | 46.0 ± 5.7 (38.7 ± 3.4) | 98.7 ± 0.9 (96.0 ± 0.0) |
-| medium | ✗ | 62.7 ± 0.9 (18.0 ± 1.6) | 83.3 ± 5.0 (46.0 ± 3.3) |
-| medium | ✓ λ=1e-2 | 78.7 ± 2.5 (22.7 ± 5.7) | 98.0 ± 1.6 (78.0 ± 2.8) |
-| pusht | ✗ | 18.0 ± 7.1 (2.0 ± 1.6) | 38.0 ± 6.5 (11.3 ± 3.4) |
-| pusht | ✓ λ=1e-3 | 26.7 ± 5.0 (2.0 ± 1.6) | 42.0 ± 5.9 (8.7 ± 1.9) |
-
-The paper's conclusion holds: straightening improves planning success in
-every env — wall MPC 70.7 → 94.0, umaze MPC 82.0 → 98.7, medium MPC 83.3 → 98.0 (GD 62.7 → 78.7), pusht MPC 38.0 → 42.0. On top of that, fixing the causal-masking error (one-token predictor sizing, see CHANGELOG) lifts both arms well above the paper's global rows.
+The collapse is a fragility of the dino_channel decoder path, not of either code base.
+That path is the transposed-conv inverse of the 8-channel projector, feeding the VQVAE
+decoder. The collapse occurred in three of the four dino_channel runs across both code
+bases, namely the earlier base and straightened runs and the retrained straightened
+run. The retrained baseline did not collapse, and neither did a control run from the
+earlier run's exact initial weights. The decoder never enters planning.
 
 ## DM Control Reacher baseline
 
-This is a new `reacher/hard` result, not a checkpoint released by DINO-WM. We
-trained the DINO-WM-style baseline in this repository: frozen DINOv2-S/14 patch
-features, a trainable 8-channel projector, and the ViT dynamics predictor. It
-uses no curvature loss, including AggCos.
+This is a new `reacher/hard` result, not a checkpoint released by DINO-WM. The model is
+the DINO-WM-style baseline trained in this repository. It uses frozen DINOv2-S/14 patch
+features, a trainable 8-channel projector and the ViT dynamics predictor, with no
+curvature loss of any kind, AggCos included.
 
-The environment hides DM Control's red target. A goal is the state reached by
-replaying a held-out dataset segment 25 or 50 environment steps long. The
-matched config gives the model current and goal images plus the usual 4-D joint
-proprioception; it never exposes the suite's native `to_target` observation.
-The float64 simulator state restores the episode exactly and scores success;
-the model-facing proprioception is float32. One environment step repeats an
-action for two native DM Control steps.
+The reported numbers come from a frozen pipeline at source commit `d34905f`. Its 84 x
+84 dataset was collected before the float64 replay fix (`472db06`), so its simulator
+states are float32 and exact mid-trajectory replay is not guaranteed. The checkpoint
+and evaluation receipts validate the values for that pipeline. The current float64
+collection pipeline has not been rerun for this result. The loader keeps a
+compatibility path, with a warning, so that the old dataset can still be audited.
 
-The table below is a frozen historical result from source commit `d34905f`.
-Its 84 x 84 dataset was collected before the float64 replay-master fix in
-`472db06`, so its simulator states are float32 and exact mid-trajectory replay
-is not guaranteed. The checkpoint and evaluation receipts validate the values
-for that frozen pipeline, but the current float64 collection pipeline has not
-been rerun. The loader retains a warned compatibility path so that dataset can
-still be audited.
+### Task
 
-The 84 x 84 source resolution is an intentional part of this experiment's
-identity. The shared preprocessor upsamples those frames to DINOv2's 224 x 224
-input. Changing the DMC renderer to 224 would be a new experiment and would
-invalidate direct comparison with these reported numbers.
+The environment hides DM Control's red target. A goal is the state reached by replaying
+a held-out dataset segment that is 25 or 50 environment steps long. The model sees
+current and goal images plus the usual 4-D joint proprioception, and never the suite's
+native `to_target` observation. The float64 simulator state restores the episode
+exactly and scores success, while the proprioception the model sees is float32. One
+environment step repeats an action for two native DM Control steps.
 
-Install the required packages:
+The 84 x 84 source resolution is part of this experiment's identity. The shared
+preprocessor upsamples the frames to DINOv2's 224 x 224 input. Rendering DMC at 224
+would be a new experiment, and its numbers would not be directly comparable with these.
+
+### Steps
+
+Install the required packages and set the paths.
 
 ```bash
 uv sync --frozen --extra envs-dmc --extra train --extra eval
@@ -227,9 +255,9 @@ export DATASET_DIR=/path/to/data
 export RUN_DIR=/path/to/dmc-reacher-run
 ```
 
-Collect a current exact-replay dataset for the same recipe: 3,000 random-action
-episodes, 100 frames per episode, 84 x 84 pixels, and seed 42. The output path
-must not exist yet.
+Collect a current exact-replay dataset with the same recipe: 3,000 random-action
+episodes, 100 frames per episode, 84 x 84 pixels and seed 42. The output path must not
+exist yet.
 
 ```bash
 uv run python scripts/collect_dmc.py \
@@ -239,8 +267,8 @@ uv run python scripts/collect_dmc.py \
   --action-repeat 2 --seed 42 --workers 8
 ```
 
-Train for 20 epochs. The reported checkpoint used eight GPUs and a global
-batch size of 32.
+Train for 20 epochs. The reported checkpoint used eight GPUs and a global batch size of
+32.
 
 ```bash
 uv run accelerate launch --multi_gpu --num_processes 8 --mixed_precision bf16 \
@@ -250,8 +278,8 @@ uv run accelerate launch --multi_gpu --num_processes 8 --mixed_precision bf16 \
 export CKPT="$RUN_DIR/checkpoints/model_20.pt"
 ```
 
-Run both planners for 25- and 50-step goals. Each run evaluates 50 held-out
-goals. GD executes one open-loop plan; MPC replans after every five steps.
+Run both planners for 25-step and 50-step goals. Each run evaluates 50 held-out goals.
+GD executes one open-loop plan, and MPC replans after every five steps.
 
 ```bash
 for horizon in 25 50; do
@@ -275,9 +303,14 @@ for horizon in 25 50; do
 done
 ```
 
-Each planner writes `final_eval/success_rate` to its run's `logs.json`. Success
-requires both a wrapped joint error below 0.2 radians and a fingertip error
-below 0.05 metres. The frozen receipts described above reported:
+Each planner writes `final_eval/success_rate` to its run's `logs.json`. Success needs
+both a wrapped joint error below 0.2 radians and a fingertip error below 0.05 metres.
+
+### Results
+
+MPC reaches 99.3% on 25-step goals and 90.0% on 50-step goals, against 96.0% and
+80.0% for open-loop GD. The frozen receipts described above reported these success
+rates.
 
 | goal distance | planner | seed 100 | seed 101 | seed 102 | mean |
 |---|---|---:|---:|---:|---:|
@@ -286,9 +319,9 @@ below 0.05 metres. The frozen receipts described above reported:
 | 50 steps | GD | 82% | 78% | 80% | 80.0% |
 | 50 steps | MPC | 82% | 96% | 92% | 90.0% |
 
-Doubling the goal distance lowers GD success by 16 points and MPC success by
-9.3 points. At 50 steps, replanning is 10 points better than the open-loop
-planner. Each mean covers three seeds and 150 goals.
+Doubling the goal distance lowers GD success by 16 points and MPC success by 9.3
+points. At 50 steps, replanning is 10 points better than the open-loop planner. Each
+mean covers three seeds and 150 goals.
 
-The Cartpole and Ball-in-Cup configs use the same model and data path, but they
-have only been smoke-tested. No benchmark results are reported for them yet.
+The Cartpole and Ball-in-Cup configs use the same model and data path. They have only
+been smoke-tested and have no reported results.

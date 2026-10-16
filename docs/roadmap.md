@@ -101,7 +101,7 @@ unported.]
       the decoder probe for any `WorldModel`
       [`projects/tdmpc2/README.md`; the MPPI model surface becomes a Protocol
       next to `WorldModel`, and `objective_fn` leaves `BasePlanner`, when a
-      second value-based family arrives — see "Two consumer contracts" in
+      second value-based family arrives — see "Consumer contracts" in
       [docs/design/world-model.md](design/world-model.md)]
 - [x] LeWM support (#116): `model=lewm` / `training=lewm` — a from-scratch ViT
       encoder, the AdaLN-zero predictor and per-frame SIGReg, trained on our
@@ -163,7 +163,7 @@ unported.]
       pinned; clean snapshots for runs and weekly scheduling are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
-      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")
+      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "Container image")
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 
