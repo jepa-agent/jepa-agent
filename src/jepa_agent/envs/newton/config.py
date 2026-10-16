@@ -164,8 +164,9 @@ class NewtonSceneConfig:
     mujoco_ls_iterations: int = 50
     ik_iterations: int = 24
     use_cuda_graph: bool = True
-    """Capture one frame's IK + substep loop into a CUDA graph. Roughly halves
-    wall time; falls back to eager launches on CPU or if capture fails."""
+    """Capture one frame's IK + substep loop into a CUDA graph, about 12-16x faster
+    per frame than eager launches for every rope model (docs/envs/rope.md, "Cost per
+    frame"). Falls back to eager launches on CPU or if capture fails."""
 
     # -- cameras ------------------------------------------------------------
     image_size: int = 224
