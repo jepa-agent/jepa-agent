@@ -3,8 +3,9 @@
 A level is a band of geodesic start-to-goal distance (the shortest path around
 the walls, in maze cells) over the env's own random start and goal
 distribution. ``sample`` draws tasks seed by seed from that distribution, keeps
-the ones inside the band, checks each start and goal against the training
-data, times a scripted controller to each goal and writes a ``task_spec.npz``
+the ones inside the band whose start and goal both lie at least
+``--min-train-dist`` from every training-data state, times a scripted
+controller to each goal and writes a ``task_spec.npz``
 that ``task_source=file`` loads, plus per-seed 50-task files and a
 ``tasks.json`` with one row per task. ``examples`` renders a few tasks per
 level with the geodesic drawn on the env's own frame, and ``stats`` prints the
@@ -137,14 +138,19 @@ def sample(args: argparse.Namespace) -> None:
         lo, hi, seed = float(lo_s), float(hi_s), int(seed_s)
         seed_base = seed
         t0 = time.time()
-        rows, starts, goals, draws = [], [], [], 0
+        rows, starts, goals, draws, rejected = [], [], [], 0, 0
         while len(rows) < args.n:
             s = env.sample_random_start_state(seed)
             g = env.sample_random_goal_state(seed, s)
             draws += 1
             m = env.measure(s, g)
             gd = float(m["goal_distance"])
-            if lo <= gd < hi:
+            if (
+                lo <= gd < hi
+                and min(tree_full.query(s)[0], tree_full.query(g)[0]) < args.min_train_dist
+            ):
+                rejected += 1
+            elif lo <= gd < hi:
                 path = geodesic_path(env, s, g)
                 rows.append(
                     {
@@ -193,6 +199,8 @@ def sample(args: argparse.Namespace) -> None:
         spec.save(out / "task_spec.npz")
         for k, eval_seed in enumerate(EVAL_SEEDS):
             sl = slice(50 * k, 50 * (k + 1))
+            if len(state_0[sl]) < 50:
+                break  # per-seed files are full 50-task draws; a smaller --n has none
             for goal_h in (GOAL_H,) if level == "easy" else (GOAL_H, 2 * GOAL_H):
                 TaskSpec(
                     env_name=args.env,
@@ -213,6 +221,8 @@ def sample(args: argparse.Namespace) -> None:
             "seed_base": seed_base,
             "last_seed": seed - 1,
             "draws": draws,
+            "min_train_dist": args.min_train_dist,
+            "rejected_near_training_data": rejected,
             "goal_H": GOAL_H,
             "sampler": "PointMazeAgentEnv.sample_random_start_state / sample_random_goal_state",
             "training_data": f"hf://agentic-learning-ai-lab/{dset} train+val ({len(train)} states)",
@@ -328,6 +338,13 @@ def main(argv=None) -> None:
     p.add_argument("--out", type=Path, required=True, help="tasks root (one folder per env)")
     p.add_argument("--dsets", type=Path, required=True, help="folder of LeRobot datasets")
     p.add_argument("--n", type=int, default=500, help="tasks per level (default 500)")
+    p.add_argument(
+        "--min-train-dist",
+        type=float,
+        default=0.02,
+        help="reject a draw whose start or goal lies within this distance (position and "
+        "velocity, maze units) of a training-data state; default 0.02",
+    )
     p.set_defaults(func=sample)
     p = sub.add_parser("examples", help="render a few tasks per level")
     p.add_argument("tasks", type=Path)

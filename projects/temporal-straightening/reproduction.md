@@ -155,12 +155,13 @@ the `gH50` files. MPC keeps its 20 replans of 5 steps on every level.
 python projects/temporal-straightening/plan.py --config-name=plan_gd \
     env=point_maze dataset=point_maze ckpt_path=<checkpoint> \
     task_source=file n_evals=50 seed=100 \
-    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval/point_maze/hard/seeds/task_spec_gH50_s100.npz \
+    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@00df228d8d2a92b7fc85c8cdcd29de77cba6158a/point_maze/hard/seeds/task_spec_gH50_s100.npz \
     goal_H=50 planner.horizon_env_steps=50 agent.n_taken_env_steps=50
 ```
 
 Drop the three horizon overrides and use a `gH25` file for the easy level or for MPC
-(`--config-name=plan_mpc`).
+(`--config-name=plan_mpc`). The `@<revision>` pins the task set; the results below
+are on that commit of the dataset repo.
 
 The checkpoints are the upstream Table 1 runs converted with
 `scripts/convert_upstream_checkpoint.py`: `dino_channel` (DINOv2 patch tokens, channel

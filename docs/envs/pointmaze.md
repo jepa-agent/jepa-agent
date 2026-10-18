@@ -89,7 +89,8 @@ protocol asks too little of a planner. The sets live on the Hub as
 env and level with a 500-task `task_spec.npz`, per-seed 50-task files under
 `seeds/` and a `tasks.json` that lists every task's seed, distances, bends and
 scripted steps. `task_source=file` loads any of them, by local path or as
-`hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval/<env>/<level>/<file>`,
+`hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@<revision>/<env>/<level>/<file>`
+(the published sets are revision `00df228d8d2a`),
 and `scripts/pointmaze_leveled_tasks.py` regenerates them. The evaluation
 protocol and results are on the temporal-straightening reproduction page.
 
@@ -124,8 +125,9 @@ Bends count the corners of the shortest path. Scripted steps are the env
 steps a controller that drives at the velocity cap along that path needs to
 reach the goal, so they are close to a lower bound on the episode length. A
 U-maze hard task is tip to tip: both ends sit in the outer halves of the two
-arms. Each level holds 500 tasks, and no start or goal lies within 0.025 maze
-units of a training-data state in position and velocity.
+arms. Each level holds 500 tasks. The generator rejects a draw whose start or
+goal lies within 0.02 maze units, in position and velocity, of a state of the
+training data; in the published sets the nearest such state is 0.025 away.
 
 The frames below are the env's own 224 px observations. Green is the start,
 red the goal (shown here only; the goal frame the planner sees has no marker),
