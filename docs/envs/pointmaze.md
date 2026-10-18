@@ -85,8 +85,13 @@ The leveled tasks are fixed start and goal sets for the U-maze and Medium
 mazes, grouped by how far the goal is along the maze. They replace the
 dataset-segment protocol as the headline point-maze evaluation, because that
 protocol asks too little of a planner. The sets live on the Hub as
-`agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, and
-`scripts/pointmaze_leveled_tasks.py` regenerates them.
+`agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, one folder per
+env and level with a 500-task `task_spec.npz`, per-seed 50-task files under
+`seeds/` and a `tasks.json` that lists every task's seed, distances, bends and
+scripted steps. `task_source=file` loads any of them, by local path or as
+`hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval/<env>/<level>/<file>`,
+and `scripts/pointmaze_leveled_tasks.py` regenerates them. The evaluation
+protocol and results are on the temporal-straightening reproduction page.
 
 ### The dataset-segment protocol
 
@@ -94,11 +99,10 @@ DINO-WM's protocol (`task_source=dset`, `goal_H=25`) takes a start and a goal
 from one dataset trajectory, 25 env steps apart. The data is random-action
 exploration, so 25 steps rarely move the point far. The median start-to-goal
 distance is 1.3 cells on Medium and 1.7 on U-maze, and 16% of the Medium tasks
-start inside the success radius. The Medium number is higher than the U-maze
-number because the tasks are shorter, not because the maze is easier. Under
-MPC, the straightening reproduction's DINO channel baseline scores 93% on the
-U-maze tasks and 97% on Medium, and its straightened arm 100% and 99%, so the
-protocol cannot tell the two apart.
+start inside the success radius. A Medium score is higher than a U-maze score
+under this protocol because the tasks are shorter, not because the maze is
+easier, and a planner that reaches a goal one cell away is not tested on
+corners at all.
 
 ### Levels
 
@@ -157,53 +161,3 @@ the level by distance.
 | 5.1 cells, 1 bend | 5.8 cells, 2 bends | 6.7 cells, 3 bends |
 |---|---|---|
 | ![Medium long, 5.1 cells](../assets/pointmaze/point_maze_medium_long_0.png){ width=200 } | ![Medium long, 5.8 cells](../assets/pointmaze/point_maze_medium_long_1.png){ width=200 } | ![Medium long, 6.7 cells](../assets/pointmaze/point_maze_medium_long_2.png){ width=200 } |
-
-### Protocol
-
-A result is the mean over three test draws of 50 tasks, the per-seed files
-`seeds/task_spec_gH<H>_s<seed>.npz` for seeds 100, 101 and 102. Seeds 42 and
-43 are validation draws for choosing hyperparameters such as the
-straightening weight. The goal the planner sees is the env's frame at the goal
-state, and success is the env's rule, the point within half a cell of the goal.
-Open-loop planning on the easy level keeps the 25-step horizon of the
-dataset-segment protocol. On the hard and long levels it plans and executes 50
-steps, because a scripted controller already needs 22 to 30 steps there; use
-the `gH50` files for those runs. MPC keeps its 20 replans of 5 steps on every
-level.
-
-To run one cell, pass the task file to the planning entry point:
-
-```bash
-python projects/temporal-straightening/plan.py --config-name=plan_gd \
-    env=point_maze dataset=point_maze ckpt_path=<checkpoint> \
-    task_source=file n_evals=50 seed=100 \
-    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval/point_maze/hard/seeds/task_spec_gH50_s100.npz \
-    goal_H=50 planner.horizon_env_steps=50 agent.n_taken_env_steps=50
-```
-
-Drop the three horizon overrides and use a `gH25` file for the easy level or
-for MPC (`--config-name=plan_mpc`). A file path works in place of the Hub
-path. `tasks.json` next to each `task_spec.npz` lists every task's seed,
-geodesic and straight-line distance, bends and scripted steps.
-
-### Reference results
-
-MPC success (%) of the temporal-straightening reproduction's Table 1
-checkpoints, mean over the three test draws, baseline / straightened. The
-straightening weight of the global encoders is chosen on the validation draws
-(DINO global 0.1 on both mazes, ResNet global 0.1 on U-maze and 0.001 on
-Medium); the spatial encoders use the paper's 0.1.
-
-| encoder | U-maze easy | U-maze hard | Medium easy | Medium hard | Medium long |
-|---|---|---|---|---|---|
-| DINO channel (14×14×8) | 59 / 96 | 34 / 85 | 57 / 70 | 30 / 40 | 7 / 16 |
-| DINO global (1×384) | 33 / 90 | 11 / 97 | 34 / 70 | 17 / 45 | 9 / 15 |
-| ResNet spatial (14×14×8) | 39 / 100 | 20 / 99 | 35 / 91 | 17 / 73 | 8 / 56 |
-| ResNet global (1×384) | 39 / 69 | 31 / 19 | 45 / 52 | 19 / 27 | 9 / 13 |
-
-The same DINO channel pair scores 93 / 100 on U-maze and 97 / 99 on Medium
-under the dataset-segment protocol. Open-loop planning is lower everywhere.
-For DINO channel it is 25 / 54 on U-maze easy, 8 / 30 on U-maze hard, 28 / 26
-on Medium easy and 12 / 5 on Medium hard. The standard deviation over the
-three draws is about 5 points, so differences under 10 points within a column
-are noise.

@@ -131,6 +131,111 @@ and 38.0 to 42.0 on pusht. Medium GD also rises, from 62.7 to 78.7. The predicto
 encoder's one token per frame, which keeps its causal mask from leaking future
 targets, and that fix lifts both arms above the paper's global rows. The CHANGELOG describes it.
 
+## Leveled point-maze tasks
+
+The dataset-segment tasks saturate on the point mazes, so this section scores the
+Table 1 checkpoints on the leveled tasks instead. The [PointMaze page](../../docs/envs/pointmaze.md)
+describes the levels, their statistics and the task files. A level is a band of
+geodesic start-to-goal distance over the env's random start and goal distribution.
+Easy is 2 to 3.5 cells and hard 3.5 to 5, or 3.5 and up on the U-maze, where it means
+tip to tip. Medium has a long level at 5 cells and up.
+
+### Protocol
+
+A result is the mean over three test draws of 50 tasks, the per-seed files
+`seeds/task_spec_gH<H>_s<seed>.npz` for seeds 100, 101 and 102, with the standard
+deviation over the draws. The goal the planner sees is the env's frame at the goal
+state, and success is the env's rule, the point within half a cell of the goal. The
+planners are the `plan_gd` and `plan_mpc` configs of this project. Open-loop GD keeps
+its 25-step horizon on the easy level and plans and executes 50 steps on the hard and
+long levels, where a scripted controller already needs 22 to 30 steps; those runs use
+the `gH50` files. MPC keeps its 20 replans of 5 steps on every level.
+
+```bash
+python projects/temporal-straightening/plan.py --config-name=plan_gd \
+    env=point_maze dataset=point_maze ckpt_path=<checkpoint> \
+    task_source=file n_evals=50 seed=100 \
+    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval/point_maze/hard/seeds/task_spec_gH50_s100.npz \
+    goal_H=50 planner.horizon_env_steps=50 agent.n_taken_env_steps=50
+```
+
+Drop the three horizon overrides and use a `gH25` file for the easy level or for MPC
+(`--config-name=plan_mpc`).
+
+The checkpoints are the upstream Table 1 runs converted with
+`scripts/convert_upstream_checkpoint.py`: `dino_channel` (DINOv2 patch tokens, channel
+projector, 14×14×8), `dino_global` (global projector, 1×384), `resnet_spatial` (scratch
+ResNet, 14×14×8) and the scratch global ResNet (1×384). Under the dataset-segment
+protocol each converted checkpoint lands within a task or two of the upstream README's
+number, for example 56% against 56.0 for the U-maze `dino_channel` baseline and 88%
+against 86.0 for its straightened arm.
+
+### Straightening weight
+
+The spatial encoders have one straightened arm each, pooled curvature at λ=0.1. The
+global encoders were swept over λ in {0.1, 0.01, 0.001}, and the λ per encoder and
+maze is chosen on the validation draws, seeds 42 and 43 (`seeds/task_spec_gH<H>_s42`
+and `_s43`), by the mean of open-loop and MPC success over the easy and hard levels.
+Open-loop validation alone picks on the U-maze but not on Medium, where every arm is
+within a task of the baseline, so MPC validation decides there.
+
+| encoder | maze | λ=0.1 | λ=0.01 | λ=0.001 | chosen |
+|---|---|---|---|---|---|
+| DINO global | U-maze | 56.5 | 54.0 | 19.5 | 0.1 |
+| DINO global | Medium | 31.5 | 21.3 | 16.5 | 0.1 |
+| ResNet global | U-maze | 27.3 | 23.5 | 18.5 | 0.1 |
+| ResNet global | Medium | 10.5 | 21.0 | 23.0 | 0.001 |
+
+The upstream selection on the dataset-segment tasks chose 0.01 for DINO global on the
+U-maze and 0.01 for ResNet global on Medium; the two choices are near ties on the
+U-maze and differ by five points on Medium.
+
+### Results
+
+Success rate (%), mean ± std over the three test draws, baseline / straightened.
+
+**U-maze**
+
+| encoder | level | GD base | GD straightened | MPC base | MPC straightened |
+|---|---|---|---|---|---|
+| DINO channel | easy | 24.7 ± 4.7 | 54.0 ± 2.8 | 59.3 ± 1.9 | 96.0 ± 4.3 |
+| DINO channel | hard | 8.0 ± 4.3 | 30.0 ± 5.9 | 34.0 ± 4.3 | 84.7 ± 2.5 |
+| DINO global | easy | 10.0 ± 1.6 | 29.3 ± 5.2 | 33.3 ± 6.2 | 90.0 ± 4.9 |
+| DINO global | hard | 10.0 ± 4.3 | 12.7 ± 2.5 | 10.7 ± 5.2 | 96.7 ± 2.5 |
+| ResNet spatial | easy | 4.7 ± 0.9 | 44.0 ± 7.5 | 38.7 ± 5.0 | 100.0 ± 0.0 |
+| ResNet spatial | hard | 6.0 ± 2.8 | 24.0 ± 5.7 | 20.0 ± 4.3 | 99.3 ± 0.9 |
+| ResNet global | easy | 13.3 ± 2.5 | 34.7 ± 2.5 | 39.3 ± 0.9 | 69.3 ± 9.0 |
+| ResNet global | hard | 4.7 ± 0.9 | 14.0 ± 2.8 | 31.3 ± 4.1 | 18.7 ± 4.1 |
+
+**Medium**
+
+| encoder | level | GD base | GD straightened | MPC base | MPC straightened |
+|---|---|---|---|---|---|
+| DINO channel | easy | 28.0 ± 5.9 | 26.0 ± 1.6 | 57.3 ± 9.3 | 70.0 ± 2.8 |
+| DINO channel | hard | 12.0 ± 4.3 | 5.3 ± 1.9 | 30.0 ± 4.3 | 40.0 ± 7.5 |
+| DINO channel | long | 3.3 ± 1.9 | 0.7 ± 0.9 | 7.3 ± 0.9 | 16.0 ± 2.8 |
+| DINO global | easy | 4.0 ± 1.6 | 6.7 ± 5.7 | 34.0 ± 5.9 | 70.0 ± 6.5 |
+| DINO global | hard | 2.0 ± 1.6 | 4.0 ± 3.3 | 17.3 ± 5.2 | 45.3 ± 16.1 |
+| DINO global | long | 0.0 ± 0.0 | 1.3 ± 1.9 | 9.3 ± 1.9 | 15.3 ± 3.4 |
+| ResNet spatial | easy | 16.0 ± 3.3 | 36.0 ± 7.5 | 34.7 ± 8.2 | 91.3 ± 0.9 |
+| ResNet spatial | hard | 4.0 ± 2.8 | 10.0 ± 1.6 | 16.7 ± 4.7 | 73.3 ± 7.7 |
+| ResNet spatial | long | 0.7 ± 0.9 | 5.3 ± 0.9 | 8.0 ± 1.6 | 56.0 ± 4.9 |
+| ResNet global | easy | 19.3 ± 4.1 | 22.7 ± 5.0 | 45.3 ± 3.4 | 52.0 ± 3.3 |
+| ResNet global | hard | 6.0 ± 2.8 | 6.7 ± 3.4 | 18.7 ± 4.1 | 27.3 ± 6.6 |
+| ResNet global | long | 2.0 ± 2.8 | 4.7 ± 1.9 | 8.7 ± 5.2 | 13.3 ± 5.7 |
+
+The leveled tasks separate the arms where the dataset-segment tasks did not. Under
+that protocol the U-maze MPC comparison is 93 against 100 for DINO channel and 76
+against 98 for DINO global; on the hard level it is 34 against 85 and 11 against 97.
+
+Straightening is a large MPC gain for every spatial encoder and for DINO global, and
+a small one for ResNet global, whose U-maze hard MPC score falls. The straightened
+spatial ResNet is the strongest Medium model and the only arm above half on the long
+level. Open-loop planning on Medium stays below 30% for every arm, and the
+straightening gain seen on the U-maze does not appear there. Three draws of 50 give
+a standard deviation of about 5 points, so differences under 10 points within a
+column are noise.
+
 ## PushT checks across code bases
 
 The PushT rows hold across code bases. They were validated again after the
