@@ -21,6 +21,7 @@ from jepa_agent.hub import (
     dataset_provenance,
     pin_data_path,
     resolve_data_path,
+    resolve_hub_file,
     verify_checksums,
     write_checksums,
 )
@@ -61,6 +62,27 @@ def test_hub_path_resolves_through_snapshot_download(tmp_path, monkeypatch):
     monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
     assert resolve_data_path("hf://org/coll@v2") == tmp_path / "snap"
     assert calls == [("org/coll", "dataset", "v2")]
+
+
+def test_hub_file_resolves_inside_a_dataset_snapshot(tmp_path, monkeypatch):
+    import huggingface_hub
+
+    snapshot = tmp_path / "snap"
+    (snapshot / "point_maze" / "easy").mkdir(parents=True)
+    (snapshot / "point_maze" / "easy" / "task_spec.npz").write_bytes(b"x")
+    calls = []
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision):
+        calls.append((repo_id, repo_type, revision))
+        return str(snapshot)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    got = resolve_hub_file("hf://org/tasks@v1/point_maze/easy/task_spec.npz")
+    assert got == snapshot / "point_maze" / "easy" / "task_spec.npz"
+    assert calls == [("org/tasks", "dataset", "v1")]
+    assert resolve_hub_file(tmp_path / "local.npz") == tmp_path / "local.npz"
+    with pytest.raises(ValueError, match="<file>"):
+        resolve_hub_file("hf://org/tasks")
 
 
 def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):

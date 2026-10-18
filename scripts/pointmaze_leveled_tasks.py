@@ -1,0 +1,345 @@
+"""Sample, render and summarise the point-maze leveled evaluation tasks.
+
+A level is a band of geodesic start-to-goal distance (the shortest path around
+the walls, in maze cells) over the env's own random start and goal
+distribution. ``sample`` draws tasks seed by seed from that distribution, keeps
+the ones inside the band, checks each start and goal against the training
+data, times a scripted controller to each goal and writes a ``task_spec.npz``
+that ``task_source=file`` loads, plus per-seed 50-task files and a
+``tasks.json`` with one row per task. ``examples`` renders a few tasks per
+level with the geodesic drawn on the env's own frame, and ``stats`` prints the
+table in ``docs/envs/pointmaze.md``.
+
+    python scripts/pointmaze_leveled_tasks.py sample point_maze_medium \\
+        --out tasks --dsets data easy=2:3.5:3000000 hard=3.5:5:4000000 long=5:inf:2000000
+    python scripts/pointmaze_leveled_tasks.py examples tasks docs/assets/pointmaze
+    python scripts/pointmaze_leveled_tasks.py stats tasks
+
+``--dsets`` holds the LeRobot tables of the training data (one folder per
+dataset, as the Hub lays them out); the overlap check reads
+``<split>/data/chunk-000/file-000.parquet``. Rendering needs a GL backend
+(``MUJOCO_GL=egl`` on a GPU node).
+"""
+
+# Copyright (c) 2026 Agentic Learning AI Lab, New York University (MIT; see LICENSE).
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import heapq
+import json
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+MAZES = {
+    "point_maze": ("u_maze", "jepa-agent-point_maze"),
+    "point_maze_medium": ("medium", "jepa-agent-point_maze_medium"),
+}
+EVAL_SEEDS = (100, 101, 102, 42, 43)
+"""Test seeds 100-102 take rows 0-149 of a level; validation seeds 42-43 rows 150-249."""
+GOAL_H = 25
+LEVEL_ORDER = ("easy", "hard", "long")
+
+
+# -- geodesic path and a scripted controller ------------------------------------
+
+
+def geodesic_path(env, a, b):
+    """The corners of the shortest route from a to b, from the env's corner graph."""
+    a, b = np.asarray(a[:2], float), np.asarray(b[:2], float)
+    if env._visible(a, b):
+        return [a, b]
+    corners, _ = env._corner_graph
+    nodes = [a, *corners, b]
+    n = len(nodes)
+    dist = [np.inf] * n
+    prev = [-1] * n
+    dist[0] = 0.0
+    queue = [(0.0, 0)]
+    while queue:
+        d, i = heapq.heappop(queue)
+        if d > dist[i]:
+            continue
+        if i == n - 1:
+            break
+        for j in range(n):
+            if j == i or not env._visible(nodes[i], nodes[j]):
+                continue
+            nd = d + float(np.linalg.norm(nodes[i] - nodes[j]))
+            if nd < dist[j]:
+                dist[j], prev[j] = nd, i
+                heapq.heappush(queue, (nd, j))
+    seq, i = [], n - 1
+    while i != -1:
+        seq.append(nodes[i])
+        i = prev[i]
+    return seq[::-1]
+
+
+def steps_to_goal(raw, path, start, goal, success_dist, max_steps=400):
+    """Env steps a scripted controller needs: full speed toward the next corner,
+    braking into the goal. None when it does not reach the goal in max_steps."""
+    raw.set_init_state(start)
+    raw.reset()
+    waypoints = [np.asarray(p) for p in path[1:]]
+    k = 0
+    for t in range(1, max_steps + 1):
+        pos, vel = raw.data.qpos[:2].copy(), raw.data.qvel[:2].copy()
+        while k < len(waypoints) - 1 and np.linalg.norm(waypoints[k] - pos) < 0.15:
+            k += 1
+        d = waypoints[k] - pos
+        dn = np.linalg.norm(d)
+        v_des = 5.0 * d / max(dn, 1e-9)
+        if k == len(waypoints) - 1 and dn < 0.6:
+            v_des = d / 0.1
+        raw.step(np.clip(v_des - vel, -1, 1))
+        if np.linalg.norm(raw.data.qpos[:2] - goal[:2]) < success_dist:
+            return t
+    return None
+
+
+# -- sample -----------------------------------------------------------------------
+
+
+def load_states(dsets: Path, dset: str) -> np.ndarray:
+    import pyarrow.parquet as pq
+
+    tables = [
+        pq.read_table(dsets / dset / split / "data/chunk-000/file-000.parquet")
+        for split in ("train", "val")
+    ]
+    return np.concatenate(
+        [np.stack(t.column("observation.state").to_numpy(zero_copy_only=False)) for t in tables]
+    )
+
+
+def sample(args: argparse.Namespace) -> None:
+    from scipy.spatial import cKDTree
+
+    from jepa_agent.agents.base import ObsGoal
+    from jepa_agent.envs.pointmaze.env import MAZE_SPECS, PointMazeEnv
+    from jepa_agent.envs.pointmaze.wrapper import SUCCESS_DIST, PointMazeAgentEnv
+    from jepa_agent.planning.tasks import TaskSpec
+
+    maze, dset = MAZES[args.env]
+    env = PointMazeAgentEnv(maze=maze)
+    render_env = PointMazeAgentEnv(maze=maze)
+    raw = PointMazeEnv(maze_spec=MAZE_SPECS[maze])
+    train = load_states(args.dsets, dset)
+    tree_xy, tree_full = cKDTree(train[:, :2]), cKDTree(train)
+    for level_arg in args.levels:
+        level, band = level_arg.split("=")
+        lo_s, hi_s, seed_s = band.split(":")
+        lo, hi, seed = float(lo_s), float(hi_s), int(seed_s)
+        seed_base = seed
+        t0 = time.time()
+        rows, starts, goals, draws = [], [], [], 0
+        while len(rows) < args.n:
+            s = env.sample_random_start_state(seed)
+            g = env.sample_random_goal_state(seed, s)
+            draws += 1
+            m = env.measure(s, g)
+            gd = float(m["goal_distance"])
+            if lo <= gd < hi:
+                path = geodesic_path(env, s, g)
+                rows.append(
+                    {
+                        "seed": seed,
+                        "geodesic": round(gd, 3),
+                        "straight": round(float(m["straight_distance"]), 3),
+                        "bends": len(path) - 2,
+                        "scripted_steps": steps_to_goal(raw, path, s, g, SUCCESS_DIST),
+                    }
+                )
+                starts.append(s)
+                goals.append(g)
+            seed += 1
+        state_0, state_g = np.array(starts), np.array(goals)
+        d_xy0, _ = tree_xy.query(state_0[:, :2])
+        d_xyg, _ = tree_xy.query(state_g[:, :2])
+        d_f0, _ = tree_full.query(state_0)
+        d_fg, _ = tree_full.query(state_g)
+        for row, a, b, c, d in zip(rows, d_xy0, d_xyg, d_f0, d_fg, strict=True):
+            row.update(
+                nn_xy_start=round(float(a), 4),
+                nn_xy_goal=round(float(b), 4),
+                nn_state_start=round(float(c), 4),
+                nn_state_goal=round(float(d), 4),
+            )
+        # goal frames as the benchmark shows them: the env's reset at the goal state
+        frames, proprios = [], []
+        for g in state_g:
+            obs, _ = render_env.reset(0, g)
+            frames.append(obs["visual"])
+            proprios.append(obs["proprio"])
+        goal = ObsGoal(
+            {"visual": np.stack(frames)[:, None], "proprio": np.stack(proprios)[:, None]}
+        )
+        out = args.out / args.env / level
+        (out / "seeds").mkdir(parents=True, exist_ok=True)
+        spec = TaskSpec(
+            env_name=args.env,
+            state_0=state_0,
+            state_g=state_g,
+            params=[{}] * args.n,
+            goal=goal,
+            goal_H=GOAL_H,
+            gt_actions=None,
+        )
+        spec.save(out / "task_spec.npz")
+        for k, eval_seed in enumerate(EVAL_SEEDS):
+            sl = slice(50 * k, 50 * (k + 1))
+            for goal_h in (GOAL_H,) if level == "easy" else (GOAL_H, 2 * GOAL_H):
+                TaskSpec(
+                    env_name=args.env,
+                    state_0=state_0[sl],
+                    state_g=state_g[sl],
+                    params=[{}] * 50,
+                    goal=ObsGoal({key: val[sl] for key, val in goal.obs.items()}),
+                    goal_H=goal_h,
+                    gt_actions=None,
+                ).save(out / "seeds" / f"task_spec_gH{goal_h}_s{eval_seed}.npz")
+        sha = hashlib.sha256((out / "task_spec.npz").read_bytes()).hexdigest()
+        meta = {
+            "env_name": args.env,
+            "maze": maze,
+            "level": level,
+            "geodesic_range": [lo, None if np.isinf(hi) else hi],
+            "n": args.n,
+            "seed_base": seed_base,
+            "last_seed": seed - 1,
+            "draws": draws,
+            "goal_H": GOAL_H,
+            "sampler": "PointMazeAgentEnv.sample_random_start_state / sample_random_goal_state",
+            "training_data": f"hf://agentic-learning-ai-lab/{dset} train+val ({len(train)} states)",
+            "sha256": sha,
+            "tasks": rows,
+        }
+        (out / "tasks.json").write_text(json.dumps(meta, indent=1))
+        steps = np.array([r["scripted_steps"] or np.nan for r in rows])
+        print(
+            f"{args.env}/{level} [{lo}, {hi}): {args.n} of {draws} draws; geodesic median "
+            f"{np.median([r['geodesic'] for r in rows]):.2f}; scripted steps median "
+            f"{np.nanmedian(steps):.0f}; {time.time() - t0:.0f}s",
+            flush=True,
+        )
+
+
+# -- examples ---------------------------------------------------------------------
+
+
+def _pixel_map(env, maze: str):
+    """Fit qpos -> pixel from the particle's rendered position at three free cells."""
+    probes = {
+        "u_maze": [(0.8, 0.8), (2.8, 2.8), (0.8, 2.8)],
+        "medium": [(0.8, 0.8), (2.8, 2.8), (5.8, 4.8), (0.8, 5.8)],
+    }[maze]
+    pts, pix = [], []
+    for q in probes:
+        obs, _ = env.reset(0, np.array([*q, 0.0, 0.0]))
+        im = obs["visual"].astype(int)
+        mask = (im[..., 1] > im[..., 0] + 40) & (im[..., 1] > im[..., 2] + 40)
+        ys, xs = np.nonzero(mask)
+        pts.append(q)
+        pix.append((xs.mean(), ys.mean()))
+    pts, pix = np.array(pts), np.array(pix)
+    ax, bx = np.polyfit(pts[:, 0], pix[:, 0], 1)
+    ay, by = np.polyfit(pts[:, 1], pix[:, 1], 1)
+    return lambda q: (ax * q[0] + bx, ay * q[1] + by)
+
+
+def examples(args: argparse.Namespace) -> None:
+    from PIL import Image, ImageDraw
+
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+    from jepa_agent.planning.tasks import TaskSpec
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    for env_name, (maze, _) in MAZES.items():
+        env = PointMazeAgentEnv(maze=maze)
+        marked = PointMazeAgentEnv(maze=maze, with_target=True)
+        to_px = _pixel_map(env, maze)
+        for level in LEVEL_ORDER:
+            d = args.tasks / env_name / level
+            if not d.exists():
+                continue
+            meta = json.loads((d / "tasks.json").read_text())
+            spec = TaskSpec.load(d / "task_spec.npz", env_name)
+            order = np.argsort([t["geodesic"] for t in meta["tasks"]])
+            picks = [
+                order[int(q * (len(order) - 1))] for q in np.linspace(0.1, 0.9, args.per_level)
+            ]
+            for k, i in enumerate(picks):
+                start, goal = spec.state_0[i], spec.state_g[i]
+                obs, _ = marked.reset(0, np.concatenate([start[:4], goal[:2]]))
+                im = Image.fromarray(obs["visual"]).resize((448, 448), Image.NEAREST)
+                draw = ImageDraw.Draw(im)
+                pts = [tuple(2 * np.array(to_px(p))) for p in geodesic_path(env, start, goal)]
+                draw.line(pts, fill=(255, 235, 59), width=4)
+                for p in pts[1:-1]:
+                    draw.ellipse([p[0] - 4, p[1] - 4, p[0] + 4, p[1] + 4], fill=(255, 235, 59))
+                name = f"{env_name}_{level}_{k}.png"
+                im.save(args.out / name, optimize=True)
+                row = meta["tasks"][i]
+                print(
+                    f"{name}: geodesic {row['geodesic']:.2f} straight {row['straight']:.2f} "
+                    f"bends {row['bends']} seed {row['seed']}"
+                )
+
+
+# -- stats ------------------------------------------------------------------------
+
+
+def stats(args: argparse.Namespace) -> None:
+    print(
+        "| maze | level | geodesic (cells) | share of random pairs | median geodesic "
+        "| mean bends | scripted steps (median) |"
+    )
+    print("|---|---|---|---|---|---|---|")
+    for env_name in MAZES:
+        for level in LEVEL_ORDER:
+            f = args.tasks / env_name / level / "tasks.json"
+            if not f.exists():
+                continue
+            meta = json.loads(f.read_text())
+            rows = meta["tasks"]
+            lo, hi = meta["geodesic_range"]
+            band = f"{lo:g} to {hi:g}" if hi else f"{lo:g} and up"
+            geodesic = np.median([r["geodesic"] for r in rows])
+            bends = np.mean([r["bends"] for r in rows])
+            steps = np.nanmedian([r["scripted_steps"] or np.nan for r in rows])
+            share = 100 * meta["n"] / meta["draws"]
+            print(
+                f"| {env_name} | {level} | {band} | {share:.0f}% | {geodesic:.1f} "
+                f"| {bends:.1f} | {steps:.0f} |"
+            )
+
+
+def main(argv=None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("sample", help="draw the levels of one env")
+    p.add_argument("env", choices=sorted(MAZES))
+    p.add_argument("levels", nargs="+", help="<level>=<lo>:<hi>:<seed base>; hi may be inf")
+    p.add_argument("--out", type=Path, required=True, help="tasks root (one folder per env)")
+    p.add_argument("--dsets", type=Path, required=True, help="folder of LeRobot datasets")
+    p.add_argument("--n", type=int, default=500, help="tasks per level (default 500)")
+    p.set_defaults(func=sample)
+    p = sub.add_parser("examples", help="render a few tasks per level")
+    p.add_argument("tasks", type=Path)
+    p.add_argument("out", type=Path)
+    p.add_argument("--per-level", type=int, default=3)
+    p.set_defaults(func=examples)
+    p = sub.add_parser("stats", help="print the per-level table")
+    p.add_argument("tasks", type=Path)
+    p.set_defaults(func=stats)
+    args = parser.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

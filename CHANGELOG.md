@@ -12,6 +12,18 @@ results.
 
 ### Added
 
+- PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
+  hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
+  `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
+  generator `scripts/pointmaze_leveled_tasks.py` (#113).
+- `task_source=file` reads a task file from a dataset repo with
+  `task_spec_path=hf://<org>/<name>[@<revision>]/<file>` (`resolve_hub_file`).
+- `scripts/convert_upstream_checkpoint.py` turns a run of the upstream
+  temporal-straightening code into a jepa-agent checkpoint, for the four
+  encoders of its Table 1.
+
+### Added
+
 #### Environments
 
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and

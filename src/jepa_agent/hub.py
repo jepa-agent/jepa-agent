@@ -106,6 +106,19 @@ def resolve_data_path(path: str | Path) -> Path:
     return _download_snapshot(HubRef.parse(str(path)), "dataset")
 
 
+def resolve_hub_file(path: str | Path) -> Path:
+    """A local file for ``path``: itself, or ``hf://<org>/<name>[@<revision>]/<file>``,
+    a file inside a dataset repo, from the repo's snapshot."""
+    text = str(path)
+    if not is_hub_path(text):
+        return Path(path)
+    body = text[len(HF_PREFIX) :]
+    parts = body.split("/", 2)
+    if len(parts) < 3 or not parts[2]:
+        raise ValueError(f"expected hf://<org>/<name>[@<revision>]/<file>, got {path!r}")
+    return resolve_data_path(HF_PREFIX + parts[0] + "/" + parts[1]) / parts[2]
+
+
 def resolve_model_path(path: str | Path) -> Path:
     """A local directory for ``path``: itself, or the model snapshot it names.
     The same ``hf://`` syntax as :func:`resolve_data_path`; the caller picks

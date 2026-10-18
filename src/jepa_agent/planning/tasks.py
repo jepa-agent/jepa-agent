@@ -33,6 +33,7 @@ from jepa_agent.agents.base import Goal, ObsGoal, TextGoal
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.traj_dataset import TrajDataset
 from jepa_agent.envs.vector import VectorAgentEnv
+from jepa_agent.hub import resolve_hub_file
 
 _GOAL_PREFIX = "goal."  # npz keys of an ObsGoal's arrays
 
@@ -403,10 +404,11 @@ def from_random_state(ctx: TaskContext) -> TaskSpec:
 
 
 def from_file(ctx: TaskContext) -> TaskSpec:
-    """Reload the spec an earlier run saved with :meth:`TaskSpec.save`."""
+    """Reload the spec an earlier run saved with :meth:`TaskSpec.save`: a local
+    path, or ``hf://<org>/<name>[@<revision>]/<file>`` for a file in a dataset repo."""
     if ctx.task_spec_path is None:
         raise ValueError("task_source='file' requires task_spec_path")
-    return TaskSpec.load(ctx.task_spec_path, ctx.env_name)
+    return TaskSpec.load(resolve_hub_file(ctx.task_spec_path), ctx.env_name)
 
 
 def _apply_color_overrides(params: list[dict[str, Any]], overrides: Mapping[str, Any]) -> None:
