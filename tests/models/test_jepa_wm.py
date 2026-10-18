@@ -203,8 +203,7 @@ def test_predict_rejects_token_count_mismatch():
 
 
 def test_predict_takes_a_compiled_predictor():
-    """A torch.compile wrapper raises on bool(), so ``predict`` must test it against None.
-    The eager backend builds the real wrapper without a compiler toolchain."""
+    """A compiled predictor can be passed to ``predict``."""
     wm = make_world_model().eval()
     z = torch.randn(B, T_HIST, PATCHES, EMB + D_PROPRIO)
     act = torch.randn(B, T_HIST, 2)

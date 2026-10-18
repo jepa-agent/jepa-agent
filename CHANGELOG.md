@@ -267,8 +267,7 @@ results.
 
 #### Planning
 
-- `planner.compile: true` runs again: handing the compiled predictor to a rollout raised
-  `TypeError` (`WorldModel.predict` tested its truth value).
+- `planner.compile: true` works with compiled predictors again.
 - Planning a model without a proprio encoder no longer raises
   `KeyError: 'proprio'` (#116).
 - `plan_mpc planner=cem` no longer fails with `TypeError` or silently uses GD's
