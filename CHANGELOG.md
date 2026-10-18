@@ -193,9 +193,6 @@ results.
 - The JEPA model config is now `model=jepa_wm`, and Python code loads a
   checkpoint with `load_jepa_wm` or `load_model`.
 - In code, `encode(obs)` no longer takes actions and `rollout` returns latents.
-- Predictor attention now uses a fused kernel, so training with attention
-  dropout follows a different random sequence, while planning results and
-  checkpoints are unchanged.
 - Hydra run directories now include the Slurm job id.
 
 #### Cluster and tooling
@@ -264,6 +261,9 @@ results.
 - A frozen decoder now keeps its loss terms.
 - Open-loop evaluation during training no longer loops forever when every
   trajectory is too short.
+- Stop-gradient models trained in bf16 no longer collapse to a near-constant
+  latent: predictor attention is back to the explicit computation instead of
+  the fused kernel. Check bf16 models trained since 2026-10-02 (#135).
 
 #### Planning
 

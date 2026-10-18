@@ -14,7 +14,6 @@ checks the input tiles it exactly.
 from typing import cast
 
 import torch
-import torch.nn.functional as F
 from einops import rearrange, repeat
 from torch import nn
 
@@ -62,10 +61,8 @@ class Attention(nn.Module):
         self.scale = dim_head**-0.5
 
         self.norm = nn.LayerNorm(dim)
-        # Attention dropout is applied inside the fused kernel, so it is a
-        # probability here rather than an nn.Dropout module. The output
-        # projection below keeps its own nn.Dropout.
-        self.attn_dropout_p = dropout
+        self.attend = nn.Softmax(dim=-1)
+        self.dropout = nn.Dropout(dropout)
         self.to_qkv = nn.Linear(dim, inner_dim * 3, bias=False)
         self.to_out = (
             nn.Sequential(nn.Linear(inner_dim, dim), nn.Dropout(dropout))
@@ -86,18 +83,12 @@ class Attention(nn.Module):
         qkv = self.to_qkv(x).chunk(3, dim=-1)
         q, k, v = (rearrange(t, "b n (h d) -> b h n d", h=self.heads) for t in qkv)
 
-        # One fused kernel in place of matmul -> mask -> softmax -> dropout ->
-        # matmul. The mask is bool, so it filters rather than being added. scale
-        # is stated rather than defaulted. Attention dropout now runs inside the
-        # kernel, on a different RNG stream than the nn.Dropout it replaces.
-        out = F.scaled_dot_product_attention(
-            q,
-            k,
-            v,
-            attn_mask=mask,
-            dropout_p=self.attn_dropout_p if self.training else 0.0,
-            scale=self.scale,
-        )
+        # Explicit attention rather than the fused SDPA kernel: under bf16 the
+        # fused kernel collapses stop-gradient training (#135).
+        dots = torch.matmul(q, k.transpose(-1, -2)) * self.scale
+        dots = dots.masked_fill(~mask, float("-inf"))
+        attn = self.dropout(self.attend(dots))
+        out = torch.matmul(attn, v)
         out = rearrange(out, "b h n d -> b n (h d)")
         return self.to_out(out)
 
