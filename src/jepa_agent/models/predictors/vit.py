@@ -14,6 +14,7 @@ checks the input tiles it exactly.
 from typing import cast
 
 import torch
+import torch.nn.functional as F
 from einops import rearrange, repeat
 from torch import nn
 
@@ -83,12 +84,17 @@ class Attention(nn.Module):
         qkv = self.to_qkv(x).chunk(3, dim=-1)
         q, k, v = (rearrange(t, "b n (h d) -> b h n d", h=self.heads) for t in qkv)
 
-        # Explicit attention rather than the fused SDPA kernel: under bf16 the
-        # fused kernel collapses stop-gradient training (#135).
-        dots = torch.matmul(q, k.transpose(-1, -2)) * self.scale
-        dots = dots.masked_fill(~mask, float("-inf"))
-        attn = self.dropout(self.attend(dots))
-        out = torch.matmul(attn, v)
+        if self.training:
+            # Explicit attention while training: the fused kernel under bf16
+            # collapses stop-gradient training (#135).
+            dots = torch.matmul(q, k.transpose(-1, -2)) * self.scale
+            dots = dots.masked_fill(~mask, float("-inf"))
+            attn = self.dropout(self.attend(dots))
+            out = torch.matmul(attn, v)
+        else:
+            # The fused kernel for evaluation and planning, where it is faster
+            # and uses less memory. The mask is bool, so it filters.
+            out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=self.scale)
         out = rearrange(out, "b h n d -> b n (h d)")
         return self.to_out(out)
 
