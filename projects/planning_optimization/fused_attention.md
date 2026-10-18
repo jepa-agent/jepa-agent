@@ -6,7 +6,7 @@ hand-written steps that compute the scores, apply the mask, normalise and weight
 values. The maths is the same, and only the execution changes. Training keeps the
 hand-written steps, because the fused kernel under bf16 collapses stop-gradient
 training (issue #135).
-Every measurement on this page is from planning.
+Every performance measurement on this page is from planning.
 
 On the patch encoder, planning takes about a third less time and roughly half to
 two-thirds less memory in every cell. Pooled success is unchanged in three of four
