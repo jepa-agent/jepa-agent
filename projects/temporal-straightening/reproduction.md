@@ -157,7 +157,7 @@ steps on every level.
 python projects/temporal-straightening/plan.py --config-name=plan_gd \
     env=point_maze dataset=point_maze ckpt_path=<checkpoint> \
     task_source=file n_evals=50 seed=100 \
-    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@ae51451eea6c78aba3552bdc36da8337df856869/point_maze/hard/seeds/task_spec_s100.npz \
+    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@cba2a704b953b068bf74f241571d46cea205eee8/point_maze/hard/seeds/task_spec_s100.npz \
     goal_H=50 planner.horizon_env_steps=50 agent.n_taken_env_steps=50
 ```
 
@@ -185,9 +185,9 @@ within a task of the baseline, so MPC validation decides there.
 | encoder | maze | λ=0.1 | λ=0.01 | λ=0.001 | chosen |
 |---|---|---|---|---|---|
 | DINO global | U-maze | 56.5 | 54.0 | 19.5 | 0.1 |
-| DINO global | Medium | 31.5 | 21.3 | 16.5 | 0.1 |
+| DINO global | Medium | 30.0 | 21.3 | 14.5 | 0.1 |
 | ResNet global | U-maze | 27.3 | 23.5 | 18.5 | 0.1 |
-| ResNet global | Medium | 10.5 | 21.0 | 23.0 | 0.001 |
+| ResNet global | Medium | 10.5 | 22.3 | 22.8 | 0.001 |
 
 The upstream selection on the dataset-segment tasks chose 0.01 for DINO global on the
 U-maze and 0.01 for ResNet global on Medium; the two choices are near ties on the
@@ -214,18 +214,18 @@ Success rate (%), mean ± std over the three test draws, baseline / straightened
 
 | encoder | level | GD base | GD straightened | MPC base | MPC straightened |
 |---|---|---|---|---|---|
-| DINO channel | easy | 28.0 ± 5.9 | 26.0 ± 1.6 | 57.3 ± 9.3 | 70.0 ± 2.8 |
-| DINO channel | hard | 12.0 ± 4.3 | 5.3 ± 1.9 | 30.0 ± 4.3 | 40.0 ± 7.5 |
-| DINO channel | long | 3.3 ± 1.9 | 0.7 ± 0.9 | 7.3 ± 0.9 | 16.0 ± 2.8 |
-| DINO global | easy | 4.0 ± 1.6 | 6.7 ± 5.7 | 34.0 ± 5.9 | 70.0 ± 6.5 |
-| DINO global | hard | 2.0 ± 1.6 | 4.0 ± 3.3 | 17.3 ± 5.2 | 45.3 ± 16.1 |
-| DINO global | long | 0.0 ± 0.0 | 1.3 ± 1.9 | 9.3 ± 1.9 | 15.3 ± 3.4 |
-| ResNet spatial | easy | 16.0 ± 3.3 | 36.0 ± 7.5 | 34.7 ± 8.2 | 91.3 ± 0.9 |
-| ResNet spatial | hard | 4.0 ± 2.8 | 10.0 ± 1.6 | 16.7 ± 4.7 | 73.3 ± 7.7 |
-| ResNet spatial | long | 0.7 ± 0.9 | 5.3 ± 0.9 | 8.0 ± 1.6 | 56.0 ± 4.9 |
-| ResNet global | easy | 19.3 ± 4.1 | 22.7 ± 5.0 | 45.3 ± 3.4 | 52.0 ± 3.3 |
-| ResNet global | hard | 6.0 ± 2.8 | 6.7 ± 3.4 | 18.7 ± 4.1 | 27.3 ± 6.6 |
-| ResNet global | long | 2.0 ± 2.8 | 4.7 ± 1.9 | 8.7 ± 5.2 | 13.3 ± 5.7 |
+| DINO channel | easy | 31.3 ± 4.1 | 22.7 ± 0.9 | 58.7 ± 6.2 | 66.7 ± 2.5 |
+| DINO channel | hard | 6.7 ± 5.7 | 9.3 ± 6.6 | 28.7 ± 6.2 | 42.7 ± 4.1 |
+| DINO channel | long | 3.3 ± 3.4 | 0.7 ± 0.9 | 4.7 ± 2.5 | 14.7 ± 3.8 |
+| DINO global | easy | 6.0 ± 3.3 | 4.7 ± 0.9 | 36.0 ± 4.3 | 70.0 ± 5.9 |
+| DINO global | hard | 2.7 ± 0.9 | 3.3 ± 1.9 | 16.0 ± 4.3 | 46.7 ± 2.5 |
+| DINO global | long | 2.0 ± 1.6 | 1.3 ± 0.9 | 8.0 ± 2.8 | 18.7 ± 5.0 |
+| ResNet spatial | easy | 10.7 ± 5.2 | 34.7 ± 4.1 | 35.3 ± 0.9 | 89.3 ± 3.4 |
+| ResNet spatial | hard | 5.3 ± 4.1 | 11.3 ± 5.7 | 18.0 ± 4.3 | 72.7 ± 3.4 |
+| ResNet spatial | long | 4.0 ± 1.6 | 11.3 ± 1.9 | 6.0 ± 2.8 | 55.3 ± 4.1 |
+| ResNet global | easy | 18.7 ± 3.4 | 24.7 ± 4.1 | 42.7 ± 2.5 | 54.7 ± 2.5 |
+| ResNet global | hard | 4.7 ± 2.5 | 6.7 ± 2.5 | 21.3 ± 7.7 | 30.0 ± 1.6 |
+| ResNet global | long | 4.0 ± 0.0 | 3.3 ± 1.9 | 10.0 ± 4.9 | 6.7 ± 0.9 |
 
 The leveled tasks separate the arms where the dataset-segment tasks did not. Under
 that protocol, as run by the upstream code on these same checkpoints (the Table 1
@@ -237,9 +237,9 @@ give 77 against 100 and 82 against 99. On the hard level the comparison is 34 ag
 Straightening is a large MPC gain for every spatial encoder and for DINO global, and
 a small one for ResNet global, whose U-maze hard MPC score falls. The straightened
 spatial ResNet is the strongest Medium model and the only arm above half on the long
-level. Open-loop planning on Medium stays below 40% for every arm; straightening
-lifts it for the spatial ResNet on the easy level (16 to 36) and not for the DINO
-arms. The standard deviation over the three draws runs from 1 to 16 points across
+level. Open-loop planning on Medium stays below 35% for every arm; straightening
+lifts it for the spatial ResNet on the easy level (11 to 35) and not for the DINO
+arms. The standard deviation over the three draws runs from 0 to 9 points across
 the cells, and both arms are scored on the same tasks, so compare arms paired by
 draw rather than by the pooled spread.
 

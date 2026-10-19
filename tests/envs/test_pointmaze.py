@@ -1,6 +1,8 @@
 import numpy as np
 import pytest
 
+from jepa_agent.envs.pointmaze.wrapper import QPOS_CELL_OFFSET
+
 pytest.importorskip("mujoco")
 
 from jepa_agent.envs import AgentEnv
@@ -207,12 +209,21 @@ def test_start_and_goal_samplers_medium_use_cells():
     env = PointMazeAgentEnv(maze="medium")
     init = env.sample_random_start_state(seed=3)
     goal = env.sample_random_goal_state(3, init)
-    # positions are cell centers +- 0.25
+    # positions are cell centres (index - QPOS_CELL_OFFSET) +- 0.25
     for state in (init, goal):
-        cell = np.round(state[:2])
-        assert np.all(np.abs(state[:2] - cell) <= 0.25 + 1e-9)
+        cell = np.round(state[:2] + QPOS_CELL_OFFSET)
+        assert np.all(np.abs(state[:2] + QPOS_CELL_OFFSET - cell) <= 0.25 + 1e-9)
         assert tuple(cell) in {tuple(map(float, c)) for c in env.env.empty_and_goal_locations}
-    assert tuple(np.round(goal[:2])) != tuple(np.round(init[:2]))  # the goal is another cell
+    # the goal is another cell
+    assert tuple(np.round(goal[:2] + QPOS_CELL_OFFSET)) != tuple(
+        np.round(init[:2] + QPOS_CELL_OFFSET)
+    )
+    # draws cover the whole cell, not one quarter of it
+    offsets = np.array(
+        [env.sample_random_start_state(seed=k)[:2] + QPOS_CELL_OFFSET for k in range(200)]
+    )
+    offsets -= np.round(offsets)
+    assert offsets.min() < -0.2 and offsets.max() > 0.2
 
 
 class TestSuccessCriterion:

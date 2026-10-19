@@ -96,7 +96,7 @@ set, since a run over it would score the validation rows too. `tasks.json`
 lists every task's seed, distances, bends and scripted steps.
 `task_source=file` loads any file, by local path or as
 `hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@<revision>/<env>/<level>/<file>`
-(the published sets are revision `ae51451eea6c78aba3552bdc36da8337df856869`),
+(the published sets are revision `cba2a704b953b068bf74f241571d46cea205eee8`),
 and `scripts/pointmaze_leveled_tasks.py` regenerates them. The evaluation
 protocol and results are on the temporal-straightening reproduction page.
 
@@ -123,9 +123,9 @@ maze. The U-maze has no long level: its longest path, tip to tip, is 4.6 cells.
 |---|---|---|---|---|---|---|---|
 | U-maze | easy | 2 to 3.5 | 33% | 2.5 | 1.2 | 96% | 15 |
 | U-maze | hard | 3.5 and up | 5% | 3.8 | 1.9 | 99% | 22 |
-| Medium | easy | 2 to 3.5 | 29% | 2.8 | 1.0 | 96% | 15 |
-| Medium | hard | 3.5 to 5 | 30% | 4.2 | 1.7 | 95% | 23 |
-| Medium | long | 5 and up | 24% | 5.8 | 2.4 | 95% | 30 |
+| Medium | easy | 2 to 3.5 | 30% | 2.8 | 1.1 | 97% | 15 |
+| Medium | hard | 3.5 to 5 | 30% | 4.3 | 1.7 | 95% | 23 |
+| Medium | long | 5 and up | 23% | 5.7 | 2.4 | 95% | 30 |
 
 Bends count the corners of the shortest path. Scripted steps are the env
 steps a heuristic controller needs to reach the goal, driving at the velocity
@@ -157,18 +157,18 @@ the level by distance.
 
 **Medium easy**
 
-| 2.2 cells, 1 bend | 2.8 cells, 1 bend | 3.4 cells, 1 bend |
+| 2.2 cells, 1 bend | 2.8 cells, 1 bend | 3.4 cells, 2 bends |
 |---|---|---|
-| ![Medium easy, 2.2 cells](../assets/pointmaze/point_maze_medium_easy_0.png){ width=200 } | ![Medium easy, 2.8 cells](../assets/pointmaze/point_maze_medium_easy_1.png){ width=200 } | ![Medium easy, 3.4 cells](../assets/pointmaze/point_maze_medium_easy_2.png){ width=200 } |
+| ![Medium easy, 2.2 cells, 1 bend](../assets/pointmaze/point_maze_medium_easy_0.png){ width=200 } | ![Medium easy, 2.8 cells, 1 bend](../assets/pointmaze/point_maze_medium_easy_1.png){ width=200 } | ![Medium easy, 3.4 cells, 2 bends](../assets/pointmaze/point_maze_medium_easy_2.png){ width=200 } |
 
 **Medium hard**
 
-| 3.6 cells, 2 bends | 4.2 cells, 3 bends | 4.8 cells, 2 bends |
+| 3.6 cells, 2 bends | 4.3 cells, 1 bend | 4.8 cells, 2 bends |
 |---|---|---|
-| ![Medium hard, 3.6 cells](../assets/pointmaze/point_maze_medium_hard_0.png){ width=200 } | ![Medium hard, 4.2 cells](../assets/pointmaze/point_maze_medium_hard_1.png){ width=200 } | ![Medium hard, 4.8 cells](../assets/pointmaze/point_maze_medium_hard_2.png){ width=200 } |
+| ![Medium hard, 3.6 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_0.png){ width=200 } | ![Medium hard, 4.3 cells, 1 bend](../assets/pointmaze/point_maze_medium_hard_1.png){ width=200 } | ![Medium hard, 4.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_2.png){ width=200 } |
 
 **Medium long**
 
-| 5.1 cells, 1 bend | 5.8 cells, 2 bends | 6.7 cells, 3 bends |
+| 5.1 cells, 3 bends | 5.7 cells, 3 bends | 6.7 cells, 2 bends |
 |---|---|---|
-| ![Medium long, 5.1 cells](../assets/pointmaze/point_maze_medium_long_0.png){ width=200 } | ![Medium long, 5.8 cells](../assets/pointmaze/point_maze_medium_long_1.png){ width=200 } | ![Medium long, 6.7 cells](../assets/pointmaze/point_maze_medium_long_2.png){ width=200 } |
+| ![Medium long, 5.1 cells, 3 bends](../assets/pointmaze/point_maze_medium_long_0.png){ width=200 } | ![Medium long, 5.7 cells, 3 bends](../assets/pointmaze/point_maze_medium_long_1.png){ width=200 } | ![Medium long, 6.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_2.png){ width=200 } |

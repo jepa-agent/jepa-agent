@@ -81,12 +81,16 @@ class PointMazeAgentEnv(AgentEnv):
         return np.array(loc)
 
     def _cell_state(self, rs: np.random.RandomState, cell: np.ndarray) -> np.ndarray:
-        qpos = cell + rs.uniform(low=-0.25, high=0.25, size=2)
+        # The cell's centre in particle coordinates is the index minus
+        # QPOS_CELL_OFFSET; jittering around the bare index put every draw in
+        # the +x/+y quarter of its cell.
+        qpos = cell - QPOS_CELL_OFFSET + rs.uniform(low=-0.25, high=0.25, size=2)
         return np.concatenate([qpos, self._random_velocity(rs)], axis=0)
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """U-maze: a uniform position in the corridor; other mazes: a random empty
-        cell with +-0.25 jitter. Velocities uniform over the state ranges."""
+        cell, jittered +-0.25 around its centre. Velocities uniform over the state
+        ranges."""
         rs = np.random.RandomState(seed)
         if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
             return self._umaze_state(rs)
@@ -102,7 +106,9 @@ class PointMazeAgentEnv(AgentEnv):
             self._umaze_state(rs)  # the start's draw
             return self._umaze_state(rs)
         start_cell = self._cell(rs, exclude=None)  # the start's cell draw
-        goal_cell = self._cell(rs, exclude=tuple(map(float, np.round(start_state[:2]))))
+        goal_cell = self._cell(
+            rs, exclude=tuple(map(float, np.round(start_state[:2] + QPOS_CELL_OFFSET)))
+        )
         self._cell_state(rs, start_cell)  # the start's jitter + velocity draws
         return self._cell_state(rs, goal_cell)
 

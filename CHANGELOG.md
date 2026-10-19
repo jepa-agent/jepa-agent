@@ -246,6 +246,9 @@ results.
 
 ### Fixed
 
+- `PointMazeAgentEnv` random tasks on the Medium and other cell-sampled mazes
+  now jitter around the cell's centre; they were offset by 0.2 cells toward
+  +x/+y, so every start and goal sat in one quarter of its cell.
 #### Data and environments
 
 - Two-room planning with `task_source=dset` no longer crashes at reset on the
