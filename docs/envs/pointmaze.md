@@ -21,7 +21,7 @@ gives the camera settings that avoid this loss.
 | state | `[x, y, vel_x, vel_y]` (qpos ‖ qvel) |
 | action | 2-D motor torque in [−1, 1] |
 | observation | `visual` uint8 HWC at `render_size` (default 224); `proprio` = state. Rendering needs a GL backend, `MUJOCO_GL=osmesa` on a headless host |
-| constructor knobs | `maze`: a preset (u_maze, medium and large, each with an `_eval` variant, plus small and open) or a raw maze-spec string; `density_scale` and `damping_scale`, applied when the MJCF is built; `with_target` (default false) appends the target position to the state; `render_size`; `reward_type`, `reset_target` |
+| constructor knobs | `maze`: a preset (u_maze, medium and large, each with an `_eval` variant, plus small and open) or a raw maze-spec string; `density_scale` and `damping_scale`, applied when the MJCF is built; `with_target` (default false) appends the target position to the state; `task_velocity` (`random`, the default, or `zero`) sets whether random start and goal states carry a velocity; `render_size`; `reward_type`, `reset_target` |
 | per-episode `reset` params | none |
 | dataset | LeRobot v3.0 collection (tables and video) with variable-length episodes |
 | vectorization | no gymnasium surface, so `SyncVectorAgentEnv` only |
@@ -96,7 +96,7 @@ set, since a run over it would score the validation rows too. `tasks.json`
 lists every task's seed, distances, bends and scripted steps.
 `task_source=file` loads any file, by local path or as
 `hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@<revision>/<env>/<level>/<file>`
-(the published sets are revision `cba2a704b953b068bf74f241571d46cea205eee8`),
+(the published sets are revision `7ec6f3f763df76538455d138a2572e06c6874870`),
 and `scripts/pointmaze_leveled_tasks.py` regenerates them. The evaluation
 protocol and results are on the temporal-straightening reproduction page.
 
@@ -115,17 +115,18 @@ corners at all.
 
 A level is a band of geodesic distance, the shortest path around the walls in
 maze cells, over the env's own random start and goal distribution (the
-`random_state` sampler). The bands are the same for both mazes, because a
+`random_state` sampler). A position is uniform over the free space, 0.1 maze
+units from the walls, and start and goal are at rest. The bands are the same for both mazes, because a
 planner's reach is set by cells and corners rather than by the size of the
 maze. The U-maze has no long level: its longest path, tip to tip, is 4.6 cells.
 
 | maze | level | geodesic (cells) | share of random pairs | median geodesic | mean bends | controller reached | scripted steps (median) |
 |---|---|---|---|---|---|---|---|
-| U-maze | easy | 2 to 3.5 | 33% | 2.5 | 1.2 | 96% | 15 |
-| U-maze | hard | 3.5 and up | 5% | 3.8 | 1.9 | 99% | 22 |
-| Medium | easy | 2 to 3.5 | 30% | 2.8 | 1.1 | 97% | 15 |
-| Medium | hard | 3.5 to 5 | 30% | 4.3 | 1.7 | 95% | 23 |
-| Medium | long | 5 and up | 23% | 5.7 | 2.4 | 95% | 30 |
+| U-maze | easy | 2 to 3.5 | 39% | 2.6 | 1.1 | 99% | 13 |
+| U-maze | hard | 3.5 and up | 7% | 3.8 | 1.9 | 100% | 21 |
+| Medium | easy | 2 to 3.5 | 27% | 2.8 | 1.0 | 98% | 14 |
+| Medium | hard | 3.5 to 5 | 30% | 4.3 | 1.7 | 96% | 21 |
+| Medium | long | 5 and up | 21% | 5.7 | 2.3 | 96% | 29 |
 
 Bends count the corners of the shortest path. Scripted steps are the env
 steps a heuristic controller needs to reach the goal, driving at the velocity
@@ -136,7 +137,7 @@ the two arms.
 
 Each level holds 500 tasks. The generator rejects a draw whose start or goal
 lies within 0.02 maze units, in position and velocity, of a state of the
-training data; in the published sets the nearest such state is 0.025 away.
+training data; in the published sets the nearest such state is 0.020 away.
 
 The frames below are the env's own 224 px observations. Green is the start,
 red the goal (shown here only; the goal frame the planner sees has no marker),
@@ -145,30 +146,30 @@ the level by distance.
 
 **U-maze easy**
 
-| 2.1 cells, 1 bend | 2.5 cells, in view | 3.3 cells, 2 bends |
+| 2.1 cells, in view | 2.6 cells, 1 bend | 3.2 cells, 2 bends |
 |---|---|---|
-| ![U-maze easy, 2.1 cells](../assets/pointmaze/point_maze_easy_0.png){ width=200 } | ![U-maze easy, 2.5 cells](../assets/pointmaze/point_maze_easy_1.png){ width=200 } | ![U-maze easy, 3.3 cells](../assets/pointmaze/point_maze_easy_2.png){ width=200 } |
+| ![U-maze easy, 2.1 cells, in view](../assets/pointmaze/point_maze_easy_0.png){ width=200 } | ![U-maze easy, 2.6 cells, 1 bend](../assets/pointmaze/point_maze_easy_1.png){ width=200 } | ![U-maze easy, 3.2 cells, 2 bends](../assets/pointmaze/point_maze_easy_2.png){ width=200 } |
 
 **U-maze hard**
 
-| 3.6 cells, 1 bend | 3.8 cells, 2 bends | 4.3 cells, 2 bends |
+| 3.6 cells, 2 bends | 3.8 cells, 2 bends | 4.4 cells, 2 bends |
 |---|---|---|
-| ![U-maze hard, 3.6 cells](../assets/pointmaze/point_maze_hard_0.png){ width=200 } | ![U-maze hard, 3.8 cells](../assets/pointmaze/point_maze_hard_1.png){ width=200 } | ![U-maze hard, 4.3 cells](../assets/pointmaze/point_maze_hard_2.png){ width=200 } |
+| ![U-maze hard, 3.6 cells, 2 bends](../assets/pointmaze/point_maze_hard_0.png){ width=200 } | ![U-maze hard, 3.8 cells, 2 bends](../assets/pointmaze/point_maze_hard_1.png){ width=200 } | ![U-maze hard, 4.4 cells, 2 bends](../assets/pointmaze/point_maze_hard_2.png){ width=200 } |
 
 **Medium easy**
 
-| 2.2 cells, 1 bend | 2.8 cells, 1 bend | 3.4 cells, 2 bends |
+| 2.2 cells, in view | 2.8 cells, 2 bends | 3.4 cells, 1 bend |
 |---|---|---|
-| ![Medium easy, 2.2 cells, 1 bend](../assets/pointmaze/point_maze_medium_easy_0.png){ width=200 } | ![Medium easy, 2.8 cells, 1 bend](../assets/pointmaze/point_maze_medium_easy_1.png){ width=200 } | ![Medium easy, 3.4 cells, 2 bends](../assets/pointmaze/point_maze_medium_easy_2.png){ width=200 } |
+| ![Medium easy, 2.2 cells, in view](../assets/pointmaze/point_maze_medium_easy_0.png){ width=200 } | ![Medium easy, 2.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_easy_1.png){ width=200 } | ![Medium easy, 3.4 cells, 1 bend](../assets/pointmaze/point_maze_medium_easy_2.png){ width=200 } |
 
 **Medium hard**
 
-| 3.6 cells, 2 bends | 4.3 cells, 1 bend | 4.8 cells, 2 bends |
+| 3.7 cells, 2 bends | 4.3 cells, 3 bends | 4.9 cells, 1 bend |
 |---|---|---|
-| ![Medium hard, 3.6 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_0.png){ width=200 } | ![Medium hard, 4.3 cells, 1 bend](../assets/pointmaze/point_maze_medium_hard_1.png){ width=200 } | ![Medium hard, 4.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_2.png){ width=200 } |
+| ![Medium hard, 3.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_0.png){ width=200 } | ![Medium hard, 4.3 cells, 3 bends](../assets/pointmaze/point_maze_medium_hard_1.png){ width=200 } | ![Medium hard, 4.9 cells, 1 bend](../assets/pointmaze/point_maze_medium_hard_2.png){ width=200 } |
 
 **Medium long**
 
-| 5.1 cells, 3 bends | 5.7 cells, 3 bends | 6.7 cells, 2 bends |
+| 5.1 cells, 1 bend | 5.7 cells, 2 bends | 6.8 cells, 2 bends |
 |---|---|---|
-| ![Medium long, 5.1 cells, 3 bends](../assets/pointmaze/point_maze_medium_long_0.png){ width=200 } | ![Medium long, 5.7 cells, 3 bends](../assets/pointmaze/point_maze_medium_long_1.png){ width=200 } | ![Medium long, 6.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_2.png){ width=200 } |
+| ![Medium long, 5.1 cells, 1 bend](../assets/pointmaze/point_maze_medium_long_0.png){ width=200 } | ![Medium long, 5.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_1.png){ width=200 } | ![Medium long, 6.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_2.png){ width=200 } |

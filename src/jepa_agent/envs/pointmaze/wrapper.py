@@ -2,8 +2,10 @@
 
 ``maze`` is a preset name or a raw maze-spec string (the layout knob);
 ``density_scale`` and ``damping_scale`` scale geom density and joint damping at
-MJCF build time (the dynamics knobs). No gymnasium surface ->
-``SyncVectorAgentEnv`` only.
+MJCF build time (the dynamics knobs); ``task_velocity`` sets whether random
+start and goal states carry a random velocity (``random``, the DINO-WM
+convention) or none (``zero``). No gymnasium surface -> ``SyncVectorAgentEnv``
+only.
 """
 
 from functools import cached_property
@@ -15,13 +17,13 @@ from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict, stack_obs_dicts
 from jepa_agent.envs.pointmaze.env import (
     MAZE_SPECS,
     STATE_RANGES,
-    U_MAZE,
-    U_MAZE_EVAL,
     WALL,
     PointMazeEnv,
 )
 
 SUCCESS_DIST = 0.5
+TASK_WALL_MARGIN = 0.1
+"""Random tasks keep the particle (radius 0.1) at least this far from every wall face."""
 # The MJCF puts the particle body at (1.2, 1.2) and wall cubes at index + 1, so
 # the particle's qpos for maze cell (i, j) is centred at (i - 0.2, j - 0.2).
 QPOS_CELL_OFFSET = 0.2
@@ -37,7 +39,11 @@ class PointMazeAgentEnv(AgentEnv):
         render_size: int = 224,
         density_scale: float = 1.0,
         damping_scale: float = 1.0,
+        task_velocity: str = "random",
     ) -> None:
+        if task_velocity not in ("random", "zero"):
+            raise ValueError(f"task_velocity must be 'random' or 'zero', got {task_velocity!r}")
+        self.task_velocity = task_velocity
         maze_spec = MAZE_SPECS.get(maze, maze)  # preset name or a raw spec string
         self.env = PointMazeEnv(
             maze_spec=maze_spec,
@@ -51,66 +57,49 @@ class PointMazeAgentEnv(AgentEnv):
         self.action_dim = self.env.action_dim
 
     # -- random task distribution -------------------------------------------------
-    # Both samplers walk the same RandomState(seed) stream the legacy pair sampler
-    # used (start draws first, then goal draws), so (sample_random_start_state(seed),
-    # sample_random_goal_state(seed, that start)) is the legacy (init, goal) pair.
+    # One sampler for every maze: a position uniform over the free space at least
+    # TASK_WALL_MARGIN from every wall face (the particle's radius), so a start
+    # never begins inside a wall and a goal is never unreachable. Starts and
+    # goals are independent draws from RandomState(seed), the start first.
 
-    def _umaze_state(self, rs: np.random.RandomState) -> np.ndarray:
-        valid = False
-        x = y = 0.0
-        while not valid:
-            x = rs.uniform(0.5, 3.1)
-            y = rs.uniform(0.5, 3.1)
-            valid = ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
-                (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
-            )
-        return np.array([x, y, *self._random_velocity(rs)])
+    def _free_state(self, rs: np.random.RandomState) -> np.ndarray:
+        free, walls = self._free_boxes, self._wall_boxes
+        low, high = free[:, :2].min(axis=0), free[:, 2:].max(axis=0)
+        while True:
+            xy = rs.uniform(low, high)
+            if not self._in_free_space(xy):
+                continue
+            dx = np.maximum(np.maximum(walls[:, 0] - xy[0], xy[0] - walls[:, 2]), 0.0)
+            dy = np.maximum(np.maximum(walls[:, 1] - xy[1], xy[1] - walls[:, 3]), 0.0)
+            if np.min(np.hypot(dx, dy)) >= TASK_WALL_MARGIN:
+                break
+        return np.concatenate([xy, self._velocity(rs)], axis=0)
 
-    @staticmethod
-    def _random_velocity(rs: np.random.RandomState) -> list[float]:
-        return [
-            rs.uniform(low=STATE_RANGES[2][0], high=STATE_RANGES[2][1]),
-            rs.uniform(low=STATE_RANGES[3][0], high=STATE_RANGES[3][1]),
-        ]
-
-    def _cell(self, rs: np.random.RandomState, exclude: tuple[float, ...] | None) -> np.ndarray:
-        locations = self.env.empty_and_goal_locations
-        loc = locations[rs.randint(len(locations))]
-        if exclude is not None and tuple(map(float, loc)) == exclude:
-            loc = locations[rs.randint(len(locations))]
-        return np.array(loc)
-
-    def _cell_state(self, rs: np.random.RandomState, cell: np.ndarray) -> np.ndarray:
-        # The cell's centre in particle coordinates is the index minus
-        # QPOS_CELL_OFFSET; jittering around the bare index put every draw in
-        # the +x/+y quarter of its cell.
-        qpos = cell - QPOS_CELL_OFFSET + rs.uniform(low=-0.25, high=0.25, size=2)
-        return np.concatenate([qpos, self._random_velocity(rs)], axis=0)
+    def _velocity(self, rs: np.random.RandomState) -> np.ndarray:
+        if self.task_velocity == "zero":
+            return np.zeros(2)
+        return np.array(
+            [
+                rs.uniform(low=STATE_RANGES[2][0], high=STATE_RANGES[2][1]),
+                rs.uniform(low=STATE_RANGES[3][0], high=STATE_RANGES[3][1]),
+            ]
+        )
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
-        """U-maze: a uniform position in the corridor; other mazes: a random empty
-        cell, jittered +-0.25 around its centre. Velocities uniform over the state
-        ranges."""
-        rs = np.random.RandomState(seed)
-        if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
-            return self._umaze_state(rs)
-        start_cell = self._cell(rs, exclude=None)
-        self._cell(rs, exclude=tuple(map(float, start_cell)))  # the goal's cell draw
-        return self._cell_state(rs, start_cell)
+        """A position uniform over the maze's free space, ``TASK_WALL_MARGIN`` from
+        the walls; velocity per ``task_velocity`` (uniform over the state ranges, or
+        zero)."""
+        return self._free_state(np.random.RandomState(seed))
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
-        """U-maze: an independent corridor position; other mazes: a random empty
-        cell other than the start's."""
+        """An independent draw from the same distribution, redrawn until it is at
+        least ``SUCCESS_DIST`` from the start so the task is not solved at reset."""
         rs = np.random.RandomState(seed)
-        if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
-            self._umaze_state(rs)  # the start's draw
-            return self._umaze_state(rs)
-        start_cell = self._cell(rs, exclude=None)  # the start's cell draw
-        goal_cell = self._cell(
-            rs, exclude=tuple(map(float, np.round(start_state[:2] + QPOS_CELL_OFFSET)))
-        )
-        self._cell_state(rs, start_cell)  # the start's jitter + velocity draws
-        return self._cell_state(rs, goal_cell)
+        self._free_state(rs)  # the start's draw
+        while True:
+            goal = self._free_state(rs)
+            if np.linalg.norm(goal[:2] - np.asarray(start_state)[:2]) >= SUCCESS_DIST:
+                return goal
 
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.env.prepare_for_render()

@@ -1,9 +1,11 @@
 """Sample, render and summarise the point-maze leveled evaluation tasks.
 
-A level is a band of geodesic start-to-goal distance (the shortest path around
-the walls, in maze cells) over the env's own random start and goal
-distribution. ``sample`` draws tasks seed by seed from that distribution, keeps
-the ones inside the band whose start and goal both lie at least
+A level is a band of geodesic start-to-goal distance (the shortest path
+around the walls, in maze cells) over the env's own random start and goal
+distribution: uniform over the free space, 0.1 maze units from the walls, at
+rest unless ``--task-velocity random``. ``sample`` draws tasks seed by seed
+from that distribution, keeps the ones inside the band whose start and goal
+both lie at least
 ``--min-train-dist`` from every training-data state, times a scripted
 controller to each goal and writes a ``task_spec.npz``
 that ``task_source=file`` loads, plus per-seed 50-task files and a
@@ -135,7 +137,7 @@ def sample(args: argparse.Namespace) -> None:
     from jepa_agent.planning.tasks import TaskSpec
 
     maze, dset = MAZES[args.env]
-    env = PointMazeAgentEnv(maze=maze)
+    env = PointMazeAgentEnv(maze=maze, task_velocity=args.task_velocity)
     render_env = PointMazeAgentEnv(maze=maze)
     raw = PointMazeEnv(maze_spec=MAZE_SPECS[maze])
     train = load_states(args.dsets, args.env)
@@ -238,6 +240,7 @@ def sample(args: argparse.Namespace) -> None:
             "rejected_near_training_data": rejected,
             "goal_H": GOAL_H,
             "sampler": "PointMazeAgentEnv.sample_random_start_state / sample_random_goal_state",
+            "task_velocity": args.task_velocity,
             "training_data": f"hf://agentic-learning-ai-lab/{dset} train+val ({len(train)} states)",
             "sha256": sha,
             "tasks": rows,
@@ -354,6 +357,12 @@ def main(argv=None) -> None:
     p.add_argument("--out", type=Path, required=True, help="tasks root (one folder per env)")
     p.add_argument("--dsets", type=Path, required=True, help="folder of LeRobot datasets")
     p.add_argument("--n", type=int, default=500, help="tasks per level (default 500)")
+    p.add_argument(
+        "--task-velocity",
+        choices=["zero", "random"],
+        default="zero",
+        help="start and goal velocities: at rest (default) or uniform over the state ranges",
+    )
     p.add_argument(
         "--max-draws",
         type=int,

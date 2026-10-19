@@ -149,7 +149,7 @@ state, and success is the env's rule, the point within half a cell of the goal.
 
 The planners are the `plan_gd` and `plan_mpc` configs of this project. Open-loop GD keeps
 its 25-step horizon on the easy level and plans and executes 50 steps on the hard and
-long levels, where a scripted controller already needs 22 to 30 steps; the run's
+long levels, where a scripted controller already needs 21 to 29 steps; the run's
 `goal_H` sets the horizon, so the same file serves both. MPC keeps its 20 replans of 5
 steps on every level.
 
@@ -157,7 +157,7 @@ steps on every level.
 python projects/temporal-straightening/plan.py --config-name=plan_gd \
     env=point_maze dataset=point_maze ckpt_path=<checkpoint> \
     task_source=file n_evals=50 seed=100 \
-    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@cba2a704b953b068bf74f241571d46cea205eee8/point_maze/hard/seeds/task_spec_s100.npz \
+    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@7ec6f3f763df76538455d138a2572e06c6874870/point_maze/hard/seeds/task_spec_s100.npz \
     goal_H=50 planner.horizon_env_steps=50 agent.n_taken_env_steps=50
 ```
 

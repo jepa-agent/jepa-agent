@@ -246,9 +246,12 @@ results.
 
 ### Fixed
 
-- `PointMazeAgentEnv` random tasks on the Medium and other cell-sampled mazes
-  now jitter around the cell's centre; they were offset by 0.2 cells toward
-  +x/+y, so every start and goal sat in one quarter of its cell.
+- `PointMazeAgentEnv` random start and goal states are now uniform over the
+  maze's free space, 0.1 maze units from every wall, on every maze; the Medium
+  draws were offset by 0.2 cells toward +x/+y, so every start and goal sat in
+  one quarter of its cell, and the U-maze draws covered only the middle of
+  each corridor. A goal is redrawn until it is at least the success radius
+  from the start. `task_velocity: zero` gives tasks at rest.
 #### Data and environments
 
 - Two-room planning with `task_source=dset` no longer crashes at reset on the
