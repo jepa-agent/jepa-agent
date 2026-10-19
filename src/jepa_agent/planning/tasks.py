@@ -76,7 +76,8 @@ class TaskSpec:
     target."""
 
     goal_H: int
-    """Env-step horizon; sources loading pre-sampled tasks override the config value."""
+    """Env-step horizon. ``segments`` sets it to the segment length; ``file`` takes
+    the run's config value, so one task file serves every horizon."""
 
     gt_actions: torch.Tensor | None
     """(B, t, frameskip * action_dim) normalized actions that reach the goal,
@@ -108,7 +109,7 @@ class TaskSpec:
         return len(self.state_0)
 
     def save(self, path: str | Path) -> None:
-        """Write an ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""
+        """Write a compressed ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""
         meta = {"env_name": self.env_name, "goal_H": self.goal_H, "params": self.params}
         arrays: dict[str, Any] = {
             "meta": json.dumps(meta),  # params are plain values (see __post_init__)
@@ -124,7 +125,7 @@ class TaskSpec:
             raise TypeError(f"TaskSpec.save() has no format for {type(self.goal).__name__}")
         if self.gt_actions is not None:
             arrays["gt_actions"] = self.gt_actions.detach().cpu().numpy()
-        np.savez(path, **arrays)
+        np.savez_compressed(path, **arrays)
 
     @classmethod
     def load(cls, path: str | Path, env_name: str) -> "TaskSpec":
@@ -405,10 +406,13 @@ def from_random_state(ctx: TaskContext) -> TaskSpec:
 
 def from_file(ctx: TaskContext) -> TaskSpec:
     """Reload the spec an earlier run saved with :meth:`TaskSpec.save`: a local
-    path, or ``hf://<org>/<name>[@<revision>]/<file>`` for a file in a dataset repo."""
+    path, or ``hf://<org>/<name>[@<revision>]/<file>`` for a file in a dataset
+    repo. The run's ``goal_H`` replaces the file's, so the same tasks can be
+    planned at any horizon."""
     if ctx.task_spec_path is None:
         raise ValueError("task_source='file' requires task_spec_path")
-    return TaskSpec.load(resolve_hub_file(ctx.task_spec_path), ctx.env_name)
+    spec = TaskSpec.load(resolve_hub_file(ctx.task_spec_path), ctx.env_name)
+    return replace(spec, goal_H=ctx.goal_H)
 
 
 def _apply_color_overrides(params: list[dict[str, Any]], overrides: Mapping[str, Any]) -> None:

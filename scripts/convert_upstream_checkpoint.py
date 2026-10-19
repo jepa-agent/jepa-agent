@@ -19,7 +19,9 @@ usage:
 ``<template config.json>`` is the exported config of a jepa-agent checkpoint of
 the same environment (for example the Hub ``dino_channel-base`` export); it
 supplies the predictor, decoder and embedding nodes that every upstream run
-shares.
+shares; the script checks them against the run's ``hydra.yaml`` and refuses on
+a mismatch. The unpickler maps unknown classes to stubs but still runs the
+pickle protocol, so convert only runs you trust.
 """
 
 # Copyright (c) 2026 Agentic Learning AI Lab, New York University (MIT; see LICENSE).
@@ -209,26 +211,62 @@ def main():
     )
     if not ok:
         sys.exit(1)
+    # the shared nodes come from the template; they must agree with the run's own config
+    mismatches = []
+    for key, mine, theirs in (
+        ("predictor.depth", cfg["predictor"]["depth"], hy["predictor"]["depth"]),
+        ("predictor.heads", cfg["predictor"]["heads"], hy["predictor"]["heads"]),
+        ("predictor.mlp_dim", cfg["predictor"]["mlp_dim"], hy["predictor"]["mlp_dim"]),
+        ("predictor.dropout", cfg["predictor"]["dropout"], hy["predictor"]["dropout"]),
+        ("predictor.num_hist", cfg["predictor"]["num_hist"], hy["num_hist"]),
+        ("predictor.num_pred", cfg["predictor"]["num_pred"], hy["num_pred"]),
+        ("action_emb_dim", cfg["action_emb_dim"], hy["action_emb_dim"]),
+        ("proprio_emb_dim", cfg["proprio_emb_dim"], hy["proprio_emb_dim"]),
+        ("image_size", cfg["image_size"], hy["img_size"]),
+        ("decoder.channel", cfg["heads"]["decoder"]["channel"], hy["decoder"]["channel"]),
+        (
+            "decoder.n_res_block",
+            cfg["heads"]["decoder"]["n_res_block"],
+            hy["decoder"]["n_res_block"],
+        ),
+        (
+            "decoder.n_res_channel",
+            cfg["heads"]["decoder"]["n_res_channel"],
+            hy["decoder"]["n_res_channel"],
+        ),
+    ):
+        if mine != theirs:
+            mismatches.append(f"{key}: template {mine!r}, run {theirs!r}")
+    if mismatches:
+        raise ValueError(
+            "template config disagrees with the run's hydra.yaml: " + "; ".join(mismatches)
+        )
+    epoch = values.get("epoch")
+    meta = {
+        "frameskip": int(hy["frameskip"]),
+        "source": name,
+        "converted_from": str(Path(folder).resolve()),
+        "dropped_keys": dropped,
+    }
+    if epoch is not None:
+        meta["epoch"] = int(epoch)
     save_checkpoint(
         out,
         model,
         config=OmegaConf.create(cfg),
         action_dim=action_dim,
         proprio_dim=proprio_dim,
-        meta={
-            "epoch": int(values.get("epoch", 20)),
-            "frameskip": 5,
-            "source": name,
-            "converted_from": "upstream temporal-straightening .pth (ts_repro/table1_ckpts)",
-            "dropped_keys": dropped,
-        },
+        meta=meta,
     )
     m2, _ = load_jepa_wm(out)
     same = all(
         torch.equal(a, b)
         for (_, a), (_, b) in zip(model.state_dict().items(), m2.state_dict().items(), strict=True)
     )
-    print(f"  saved {out} reload_identical={same}")
+    if not same:
+        raise RuntimeError(f"{out} does not reload to the converted weights")
+    print(f"  saved {out} (epoch {epoch}, frameskip {meta['frameskip']})")
 
 
-main()
+if __name__ == "__main__":
+    main()

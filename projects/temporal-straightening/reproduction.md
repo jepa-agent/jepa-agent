@@ -143,23 +143,25 @@ tip to tip. Medium has a long level at 5 cells and up.
 ### Protocol
 
 A result is the mean over three test draws of 50 tasks, the per-seed files
-`seeds/task_spec_gH<H>_s<seed>.npz` for seeds 100, 101 and 102, with the standard
+`seeds/task_spec_s<seed>.npz` for seeds 100, 101 and 102, with the standard
 deviation over the draws. The goal the planner sees is the env's frame at the goal
-state, and success is the env's rule, the point within half a cell of the goal. The
-planners are the `plan_gd` and `plan_mpc` configs of this project. Open-loop GD keeps
+state, and success is the env's rule, the point within half a cell of the goal.
+
+The planners are the `plan_gd` and `plan_mpc` configs of this project. Open-loop GD keeps
 its 25-step horizon on the easy level and plans and executes 50 steps on the hard and
-long levels, where a scripted controller already needs 22 to 30 steps; those runs use
-the `gH50` files. MPC keeps its 20 replans of 5 steps on every level.
+long levels, where a scripted controller already needs 22 to 30 steps; the run's
+`goal_H` sets the horizon, so the same file serves both. MPC keeps its 20 replans of 5
+steps on every level.
 
 ```bash
 python projects/temporal-straightening/plan.py --config-name=plan_gd \
     env=point_maze dataset=point_maze ckpt_path=<checkpoint> \
     task_source=file n_evals=50 seed=100 \
-    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@00df228d8d2a92b7fc85c8cdcd29de77cba6158a/point_maze/hard/seeds/task_spec_gH50_s100.npz \
+    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@ae51451eea6c78aba3552bdc36da8337df856869/point_maze/hard/seeds/task_spec_s100.npz \
     goal_H=50 planner.horizon_env_steps=50 agent.n_taken_env_steps=50
 ```
 
-Drop the three horizon overrides and use a `gH25` file for the easy level or for MPC
+Drop the three horizon overrides for the easy level or for MPC
 (`--config-name=plan_mpc`). The `@<revision>` pins the task set; the results below
 are on that commit of the dataset repo.
 
@@ -175,8 +177,8 @@ against 86.0 for its straightened arm.
 
 The spatial encoders have one straightened arm each, pooled curvature at λ=0.1. The
 global encoders were swept over λ in {0.1, 0.01, 0.001}, and the λ per encoder and
-maze is chosen on the validation draws, seeds 42 and 43 (`seeds/task_spec_gH<H>_s42`
-and `_s43`), by the mean of open-loop and MPC success over the easy and hard levels.
+maze is chosen on the validation draws, seeds 42 and 43 (`seeds/task_spec_s42` and `_s43`), by the mean
+of open-loop and MPC success over the easy and hard levels.
 Open-loop validation alone picks on the U-maze but not on Medium, where every arm is
 within a task of the baseline, so MPC validation decides there.
 
@@ -226,16 +228,20 @@ Success rate (%), mean ± std over the three test draws, baseline / straightened
 | ResNet global | long | 2.0 ± 2.8 | 4.7 ± 1.9 | 8.7 ± 5.2 | 13.3 ± 5.7 |
 
 The leveled tasks separate the arms where the dataset-segment tasks did not. Under
-that protocol the U-maze MPC comparison is 93 against 100 for DINO channel and 76
-against 98 for DINO global; on the hard level it is 34 against 85 and 11 against 97.
+that protocol, as run by the upstream code on these same checkpoints (the Table 1
+README), the U-maze MPC comparison is 93 against 100 for DINO channel and 76 against
+98 for DINO global. This port's own runs of its retrained arms, in the tables above,
+give 77 against 100 and 82 against 99. On the hard level the comparison is 34 against
+85 and 11 against 97.
 
 Straightening is a large MPC gain for every spatial encoder and for DINO global, and
 a small one for ResNet global, whose U-maze hard MPC score falls. The straightened
 spatial ResNet is the strongest Medium model and the only arm above half on the long
-level. Open-loop planning on Medium stays below 30% for every arm, and the
-straightening gain seen on the U-maze does not appear there. Three draws of 50 give
-a standard deviation of about 5 points, so differences under 10 points within a
-column are noise.
+level. Open-loop planning on Medium stays below 40% for every arm; straightening
+lifts it for the spatial ResNet on the easy level (16 to 36) and not for the DINO
+arms. The standard deviation over the three draws runs from 1 to 16 points across
+the cells, and both arms are scored on the same tasks, so compare arms paired by
+draw rather than by the pooled spread.
 
 ## PushT checks across code bases
 

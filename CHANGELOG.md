@@ -22,8 +22,6 @@ results.
   temporal-straightening code into a jepa-agent checkpoint, for the four
   encoders of its Table 1.
 
-### Added
-
 #### Environments
 
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and
@@ -149,6 +147,10 @@ results.
 
 ### Changed
 
+- `task_source=file` now plans at the run's `goal_H` instead of the task file's,
+  so one task file serves every horizon.
+- `TaskSpec.save` writes a compressed `.npz` (goal frames shrink about 40×);
+  `np.load` reads the old files unchanged.
 #### Data
 
 - Loaders read only LeRobot v3.0 collections, so you must convert old data with

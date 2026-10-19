@@ -12,13 +12,13 @@ level with the geodesic drawn on the env's own frame, and ``stats`` prints the
 table in ``docs/envs/pointmaze.md``.
 
     python scripts/pointmaze_leveled_tasks.py sample point_maze_medium \\
-        --out tasks --dsets data easy=2:3.5:3000000 hard=3.5:5:4000000 long=5:inf:2000000
+        --out tasks --dsets $DATASET_DIR easy=2:3.5:3000000 hard=3.5:5:4000000 long=5:inf:2000000
     python scripts/pointmaze_leveled_tasks.py examples tasks docs/assets/pointmaze
     python scripts/pointmaze_leveled_tasks.py stats tasks
 
-``--dsets`` holds the LeRobot tables of the training data (one folder per
-dataset, as the Hub lays them out); the overlap check reads
-``<split>/data/chunk-000/file-000.parquet``. Rendering needs a GL backend
+``--dsets`` is the datasets root (``$DATASET_DIR``, one folder per env as
+``ja data fetch`` lays them out); the overlap check reads every table under
+``<env>/<split>/data/``. Rendering needs a GL backend
 (``MUJOCO_GL=egl`` on a GPU node).
 """
 
@@ -40,9 +40,12 @@ MAZES = {
     "point_maze": ("u_maze", "jepa-agent-point_maze"),
     "point_maze_medium": ("medium", "jepa-agent-point_maze_medium"),
 }
+"""env name -> (maze preset, Hub dataset name). The training data is read from
+``<--dsets>/<env name>``, the layout ``ja data fetch`` and the dataset configs use."""
 EVAL_SEEDS = (100, 101, 102, 42, 43)
 """Test seeds 100-102 take rows 0-149 of a level; validation seeds 42-43 rows 150-249."""
 GOAL_H = 25
+"""Written into every file; a run's ``goal_H`` replaces it (``task_source=file``)."""
 LEVEL_ORDER = ("easy", "hard", "long")
 
 
@@ -106,13 +109,18 @@ def steps_to_goal(raw, path, start, goal, success_dist, max_steps=400):
 # -- sample -----------------------------------------------------------------------
 
 
-def load_states(dsets: Path, dset: str) -> np.ndarray:
+def load_states(dsets: Path, env_name: str) -> np.ndarray:
+    """Every recorded state of the train and val splits under ``<dsets>/<env_name>``."""
     import pyarrow.parquet as pq
 
-    tables = [
-        pq.read_table(dsets / dset / split / "data/chunk-000/file-000.parquet")
+    files = [
+        f
         for split in ("train", "val")
+        for f in sorted((dsets / env_name / split).glob("data/*/*.parquet"))
     ]
+    if not files:
+        raise FileNotFoundError(f"no LeRobot tables under {dsets / env_name}/{{train,val}}/data")
+    tables = [pq.read_table(f) for f in files]
     return np.concatenate(
         [np.stack(t.column("observation.state").to_numpy(zero_copy_only=False)) for t in tables]
     )
@@ -130,7 +138,7 @@ def sample(args: argparse.Namespace) -> None:
     env = PointMazeAgentEnv(maze=maze)
     render_env = PointMazeAgentEnv(maze=maze)
     raw = PointMazeEnv(maze_spec=MAZE_SPECS[maze])
-    train = load_states(args.dsets, dset)
+    train = load_states(args.dsets, args.env)
     tree_xy, tree_full = cKDTree(train[:, :2]), cKDTree(train)
     for level_arg in args.levels:
         level, band = level_arg.split("=")
@@ -140,6 +148,12 @@ def sample(args: argparse.Namespace) -> None:
         t0 = time.time()
         rows, starts, goals, draws, rejected = [], [], [], 0, 0
         while len(rows) < args.n:
+            if draws >= args.max_draws:
+                raise ValueError(
+                    f"{level}: {len(rows)} of {args.n} tasks after {draws} draws "
+                    f"({rejected} in band but near the training data); widen the band "
+                    "or raise --max-draws"
+                )
             s = env.sample_random_start_state(seed)
             g = env.sample_random_goal_state(seed, s)
             draws += 1
@@ -201,16 +215,15 @@ def sample(args: argparse.Namespace) -> None:
             sl = slice(50 * k, 50 * (k + 1))
             if len(state_0[sl]) < 50:
                 break  # per-seed files are full 50-task draws; a smaller --n has none
-            for goal_h in (GOAL_H,) if level == "easy" else (GOAL_H, 2 * GOAL_H):
-                TaskSpec(
-                    env_name=args.env,
-                    state_0=state_0[sl],
-                    state_g=state_g[sl],
-                    params=[{}] * 50,
-                    goal=ObsGoal({key: val[sl] for key, val in goal.obs.items()}),
-                    goal_H=goal_h,
-                    gt_actions=None,
-                ).save(out / "seeds" / f"task_spec_gH{goal_h}_s{eval_seed}.npz")
+            TaskSpec(
+                env_name=args.env,
+                state_0=state_0[sl],
+                state_g=state_g[sl],
+                params=[{}] * 50,
+                goal=ObsGoal({key: val[sl] for key, val in goal.obs.items()}),
+                goal_H=GOAL_H,
+                gt_actions=None,
+            ).save(out / "seeds" / f"task_spec_s{eval_seed}.npz")
         sha = hashlib.sha256((out / "task_spec.npz").read_bytes()).hexdigest()
         meta = {
             "env_name": args.env,
@@ -232,9 +245,11 @@ def sample(args: argparse.Namespace) -> None:
         (out / "tasks.json").write_text(json.dumps(meta, indent=1))
         steps = np.array([r["scripted_steps"] or np.nan for r in rows])
         print(
-            f"{args.env}/{level} [{lo}, {hi}): {args.n} of {draws} draws; geodesic median "
-            f"{np.median([r['geodesic'] for r in rows]):.2f}; scripted steps median "
-            f"{np.nanmedian(steps):.0f}; {time.time() - t0:.0f}s",
+            f"{args.env}/{level} [{lo}, {hi}): {args.n} of {draws} draws, {rejected} in band "
+            f"but near the training data; geodesic median "
+            f"{np.median([r['geodesic'] for r in rows]):.2f}; controller reached "
+            f"{np.mean(~np.isnan(steps)):.0%}, steps median {np.nanmedian(steps):.0f}; "
+            f"{time.time() - t0:.0f}s",
             flush=True,
         )
 
@@ -307,9 +322,9 @@ def examples(args: argparse.Namespace) -> None:
 def stats(args: argparse.Namespace) -> None:
     print(
         "| maze | level | geodesic (cells) | share of random pairs | median geodesic "
-        "| mean bends | scripted steps (median) |"
+        "| mean bends | controller reached | scripted steps (median) |"
     )
-    print("|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|")
     for env_name in MAZES:
         for level in LEVEL_ORDER:
             f = args.tasks / env_name / level / "tasks.json"
@@ -321,11 +336,12 @@ def stats(args: argparse.Namespace) -> None:
             band = f"{lo:g} to {hi:g}" if hi else f"{lo:g} and up"
             geodesic = np.median([r["geodesic"] for r in rows])
             bends = np.mean([r["bends"] for r in rows])
-            steps = np.nanmedian([r["scripted_steps"] or np.nan for r in rows])
-            share = 100 * meta["n"] / meta["draws"]
+            steps = np.array([r["scripted_steps"] or np.nan for r in rows])
+            in_band = meta["n"] + meta.get("rejected_near_training_data", 0)
+            share = 100 * in_band / meta["draws"]
             print(
                 f"| {env_name} | {level} | {band} | {share:.0f}% | {geodesic:.1f} "
-                f"| {bends:.1f} | {steps:.0f} |"
+                f"| {bends:.1f} | {np.mean(~np.isnan(steps)):.0%} | {np.nanmedian(steps):.0f} |"
             )
 
 
@@ -338,6 +354,12 @@ def main(argv=None) -> None:
     p.add_argument("--out", type=Path, required=True, help="tasks root (one folder per env)")
     p.add_argument("--dsets", type=Path, required=True, help="folder of LeRobot datasets")
     p.add_argument("--n", type=int, default=500, help="tasks per level (default 500)")
+    p.add_argument(
+        "--max-draws",
+        type=int,
+        default=200_000,
+        help="give up on a level after this many draws (default 200000)",
+    )
     p.add_argument(
         "--min-train-dist",
         type=float,

@@ -246,6 +246,17 @@ def test_from_file_round_trip(env, tmp_path):
     assert loaded.params == targets.params
 
 
+def test_from_file_takes_the_runs_goal_h(env, tmp_path):
+    """One task file serves every horizon: the run's goal_H replaces the file's."""
+    random.seed(0)
+    targets = prepare_task_spec("dset", make_ctx(env))
+    path = tmp_path / "task_spec.npz"
+    targets.save(path)
+    loaded = prepare_task_spec("file", make_ctx(env, task_spec_path=str(path), goal_H=GOAL_H + 5))
+    assert loaded.goal_H == GOAL_H + 5
+    assert np.array_equal(loaded.state_0, targets.state_0)
+
+
 def test_from_random_state_ignores_the_segment_filters(env):
     """The filters belong to dset and random_action. random_state's two-frame
     segment only lends its params, so even an impossible floor changes nothing

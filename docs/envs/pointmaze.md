@@ -86,11 +86,17 @@ mazes, grouped by how far the goal is along the maze. They replace the
 dataset-segment protocol as the headline point-maze evaluation, because that
 protocol asks too little of a planner. The sets live on the Hub as
 `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, one folder per
-env and level with a 500-task `task_spec.npz`, per-seed 50-task files under
-`seeds/` and a `tasks.json` that lists every task's seed, distances, bends and
-scripted steps. `task_source=file` loads any of them, by local path or as
+env and level.
+
+The evaluation files are `seeds/task_spec_s<seed>.npz`, 50 tasks
+each: seeds 100, 101 and 102 are the test draws and 42 and 43 the validation
+draws for choosing hyperparameters. `task_spec.npz` holds all 500 sampled tasks,
+the five draws first; it is the pool the draws come from, not an evaluation
+set, since a run over it would score the validation rows too. `tasks.json`
+lists every task's seed, distances, bends and scripted steps.
+`task_source=file` loads any file, by local path or as
 `hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@<revision>/<env>/<level>/<file>`
-(the published sets are revision `00df228d8d2a`),
+(the published sets are revision `ae51451eea6c78aba3552bdc36da8337df856869`),
 and `scripts/pointmaze_leveled_tasks.py` regenerates them. The evaluation
 protocol and results are on the temporal-straightening reproduction page.
 
@@ -113,20 +119,23 @@ maze cells, over the env's own random start and goal distribution (the
 planner's reach is set by cells and corners rather than by the size of the
 maze. The U-maze has no long level: its longest path, tip to tip, is 4.6 cells.
 
-| maze | level | geodesic (cells) | share of random pairs | median geodesic | mean bends | scripted steps (median) |
-|---|---|---|---|---|---|---|
-| U-maze | easy | 2 to 3.5 | 33% | 2.5 | 1.2 | 15 |
-| U-maze | hard | 3.5 and up | 5% | 3.8 | 1.9 | 22 |
-| Medium | easy | 2 to 3.5 | 29% | 2.8 | 1.0 | 15 |
-| Medium | hard | 3.5 to 5 | 30% | 4.2 | 1.7 | 23 |
-| Medium | long | 5 and up | 24% | 5.8 | 2.4 | 30 |
+| maze | level | geodesic (cells) | share of random pairs | median geodesic | mean bends | controller reached | scripted steps (median) |
+|---|---|---|---|---|---|---|---|
+| U-maze | easy | 2 to 3.5 | 33% | 2.5 | 1.2 | 96% | 15 |
+| U-maze | hard | 3.5 and up | 5% | 3.8 | 1.9 | 99% | 22 |
+| Medium | easy | 2 to 3.5 | 29% | 2.8 | 1.0 | 96% | 15 |
+| Medium | hard | 3.5 to 5 | 30% | 4.2 | 1.7 | 95% | 23 |
+| Medium | long | 5 and up | 24% | 5.8 | 2.4 | 95% | 30 |
 
 Bends count the corners of the shortest path. Scripted steps are the env
-steps a controller that drives at the velocity cap along that path needs to
-reach the goal, so they are close to a lower bound on the episode length. A
-U-maze hard task is tip to tip: both ends sit in the outer halves of the two
-arms. Each level holds 500 tasks. The generator rejects a draw whose start or
-goal lies within 0.02 maze units, in position and velocity, of a state of the
+steps a heuristic controller needs to reach the goal, driving at the velocity
+cap along that path and braking into the goal. The column before it is the
+share of tasks the controller reached within 400 steps, and the median is over
+those. A U-maze hard task is tip to tip: both ends sit in the outer halves of
+the two arms.
+
+Each level holds 500 tasks. The generator rejects a draw whose start or goal
+lies within 0.02 maze units, in position and velocity, of a state of the
 training data; in the published sets the nearest such state is 0.025 away.
 
 The frames below are the env's own 224 px observations. Green is the start,

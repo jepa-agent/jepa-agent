@@ -64,25 +64,24 @@ def test_hub_path_resolves_through_snapshot_download(tmp_path, monkeypatch):
     assert calls == [("org/coll", "dataset", "v2")]
 
 
-def test_hub_file_resolves_inside_a_dataset_snapshot(tmp_path, monkeypatch):
+def test_hub_file_downloads_one_file_of_a_dataset_repo(tmp_path, monkeypatch):
     import huggingface_hub
 
-    snapshot = tmp_path / "snap"
-    (snapshot / "point_maze" / "easy").mkdir(parents=True)
-    (snapshot / "point_maze" / "easy" / "task_spec.npz").write_bytes(b"x")
     calls = []
 
-    def fake_snapshot_download(repo_id, *, repo_type, revision):
-        calls.append((repo_id, repo_type, revision))
-        return str(snapshot)
+    def fake_hf_hub_download(repo_id, *, filename, repo_type, revision):
+        calls.append((repo_id, filename, repo_type, revision))
+        return str(tmp_path / filename)
 
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_hf_hub_download)
     got = resolve_hub_file("hf://org/tasks@v1/point_maze/easy/task_spec.npz")
-    assert got == snapshot / "point_maze" / "easy" / "task_spec.npz"
-    assert calls == [("org/tasks", "dataset", "v1")]
+    assert got == tmp_path / "point_maze/easy/task_spec.npz"
+    assert calls == [("org/tasks", "point_maze/easy/task_spec.npz", "dataset", "v1")]
     assert resolve_hub_file(tmp_path / "local.npz") == tmp_path / "local.npz"
     with pytest.raises(ValueError, match="<file>"):
         resolve_hub_file("hf://org/tasks")
+    with pytest.raises(ValueError, match="relative path"):
+        resolve_hub_file("hf://org/tasks/../../etc/passwd")
 
 
 def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):
