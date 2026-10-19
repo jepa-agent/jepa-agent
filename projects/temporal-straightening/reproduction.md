@@ -184,10 +184,10 @@ within a task of the baseline, so MPC validation decides there.
 
 | encoder | maze | λ=0.1 | λ=0.01 | λ=0.001 | chosen |
 |---|---|---|---|---|---|
-| DINO global | U-maze | 56.5 | 54.0 | 19.5 | 0.1 |
-| DINO global | Medium | 30.0 | 21.3 | 14.5 | 0.1 |
-| ResNet global | U-maze | 27.3 | 23.5 | 18.5 | 0.1 |
-| ResNet global | Medium | 10.5 | 22.3 | 22.8 | 0.001 |
+| DINO global | U-maze | 56.0 | 53.8 | 18.5 | 0.1 |
+| DINO global | Medium | 31.3 | 26.3 | 17.5 | 0.1 |
+| ResNet global | U-maze | 25.0 | 23.8 | 9.0 | 0.1 |
+| ResNet global | Medium | 11.3 | 21.0 | 27.5 | 0.001 |
 
 The upstream selection on the dataset-segment tasks chose 0.01 for DINO global on the
 U-maze and 0.01 for ResNet global on Medium; the two choices are near ties on the
@@ -201,47 +201,50 @@ Success rate (%), mean ± std over the three test draws, baseline / straightened
 
 | encoder | level | GD base | GD straightened | MPC base | MPC straightened |
 |---|---|---|---|---|---|
-| DINO channel | easy | 24.7 ± 4.7 | 54.0 ± 2.8 | 59.3 ± 1.9 | 96.0 ± 4.3 |
-| DINO channel | hard | 8.0 ± 4.3 | 30.0 ± 5.9 | 34.0 ± 4.3 | 84.7 ± 2.5 |
-| DINO global | easy | 10.0 ± 1.6 | 29.3 ± 5.2 | 33.3 ± 6.2 | 90.0 ± 4.9 |
-| DINO global | hard | 10.0 ± 4.3 | 12.7 ± 2.5 | 10.7 ± 5.2 | 96.7 ± 2.5 |
-| ResNet spatial | easy | 4.7 ± 0.9 | 44.0 ± 7.5 | 38.7 ± 5.0 | 100.0 ± 0.0 |
-| ResNet spatial | hard | 6.0 ± 2.8 | 24.0 ± 5.7 | 20.0 ± 4.3 | 99.3 ± 0.9 |
-| ResNet global | easy | 13.3 ± 2.5 | 34.7 ± 2.5 | 39.3 ± 0.9 | 69.3 ± 9.0 |
-| ResNet global | hard | 4.7 ± 0.9 | 14.0 ± 2.8 | 31.3 ± 4.1 | 18.7 ± 4.1 |
+| DINO channel | easy | 14.0 ± 1.6 | 60.0 ± 8.2 | 50.7 ± 10.6 | 95.3 ± 2.5 |
+| DINO channel | hard | 7.3 ± 0.9 | 23.3 ± 3.4 | 14.7 ± 1.9 | 79.3 ± 0.9 |
+| DINO global | easy | 16.0 ± 2.8 | 22.7 ± 2.5 | 29.3 ± 5.0 | 90.7 ± 0.9 |
+| DINO global | hard | 6.7 ± 0.9 | 10.7 ± 3.4 | 8.0 ± 2.8 | 98.0 ± 0.0 |
+| ResNet spatial | easy | 5.3 ± 3.4 | 31.3 ± 6.2 | 42.7 ± 4.7 | 99.3 ± 0.9 |
+| ResNet spatial | hard | 6.7 ± 1.9 | 16.0 ± 4.3 | 16.7 ± 0.9 | 97.3 ± 2.5 |
+| ResNet global | easy | 3.3 ± 1.9 | 27.3 ± 3.8 | 35.3 ± 2.5 | 57.3 ± 5.0 |
+| ResNet global | hard | 4.7 ± 0.9 | 8.0 ± 2.8 | 27.3 ± 9.4 | 10.0 ± 1.6 |
 
 **Medium**
 
 | encoder | level | GD base | GD straightened | MPC base | MPC straightened |
 |---|---|---|---|---|---|
-| DINO channel | easy | 31.3 ± 4.1 | 22.7 ± 0.9 | 58.7 ± 6.2 | 66.7 ± 2.5 |
-| DINO channel | hard | 6.7 ± 5.7 | 9.3 ± 6.6 | 28.7 ± 6.2 | 42.7 ± 4.1 |
-| DINO channel | long | 3.3 ± 3.4 | 0.7 ± 0.9 | 4.7 ± 2.5 | 14.7 ± 3.8 |
-| DINO global | easy | 6.0 ± 3.3 | 4.7 ± 0.9 | 36.0 ± 4.3 | 70.0 ± 5.9 |
-| DINO global | hard | 2.7 ± 0.9 | 3.3 ± 1.9 | 16.0 ± 4.3 | 46.7 ± 2.5 |
-| DINO global | long | 2.0 ± 1.6 | 1.3 ± 0.9 | 8.0 ± 2.8 | 18.7 ± 5.0 |
-| ResNet spatial | easy | 10.7 ± 5.2 | 34.7 ± 4.1 | 35.3 ± 0.9 | 89.3 ± 3.4 |
-| ResNet spatial | hard | 5.3 ± 4.1 | 11.3 ± 5.7 | 18.0 ± 4.3 | 72.7 ± 3.4 |
-| ResNet spatial | long | 4.0 ± 1.6 | 11.3 ± 1.9 | 6.0 ± 2.8 | 55.3 ± 4.1 |
-| ResNet global | easy | 18.7 ± 3.4 | 24.7 ± 4.1 | 42.7 ± 2.5 | 54.7 ± 2.5 |
-| ResNet global | hard | 4.7 ± 2.5 | 6.7 ± 2.5 | 21.3 ± 7.7 | 30.0 ± 1.6 |
-| ResNet global | long | 4.0 ± 0.0 | 3.3 ± 1.9 | 10.0 ± 4.9 | 6.7 ± 0.9 |
+| DINO channel | easy | 42.0 ± 1.6 | 39.3 ± 6.8 | 65.3 ± 1.9 | 85.3 ± 3.8 |
+| DINO channel | hard | 4.7 ± 0.9 | 8.0 ± 4.3 | 12.0 ± 3.3 | 43.3 ± 2.5 |
+| DINO channel | long | 0.0 ± 0.0 | 0.7 ± 0.9 | 1.3 ± 0.9 | 2.0 ± 1.6 |
+| DINO global | easy | 4.7 ± 3.4 | 8.0 ± 5.9 | 35.3 ± 7.5 | 72.0 ± 4.3 |
+| DINO global | hard | 2.0 ± 0.0 | 2.7 ± 0.9 | 11.3 ± 5.7 | 38.0 ± 4.9 |
+| DINO global | long | 1.3 ± 1.9 | 3.3 ± 0.9 | 6.7 ± 3.4 | 10.0 ± 3.3 |
+| ResNet spatial | easy | 11.3 ± 5.0 | 52.0 ± 6.5 | 39.3 ± 2.5 | 98.7 ± 1.9 |
+| ResNet spatial | hard | 1.3 ± 0.9 | 10.0 ± 6.5 | 16.7 ± 6.6 | 78.7 ± 9.8 |
+| ResNet spatial | long | 0.0 ± 0.0 | 1.3 ± 0.9 | 1.3 ± 0.9 | 35.3 ± 0.9 |
+| ResNet global | easy | 10.0 ± 1.6 | 16.7 ± 4.1 | 36.0 ± 5.9 | 49.3 ± 8.4 |
+| ResNet global | hard | 6.0 ± 4.3 | 4.0 ± 1.6 | 12.7 ± 4.1 | 16.0 ± 2.8 |
+| ResNet global | long | 2.0 ± 1.6 | 1.3 ± 1.9 | 7.3 ± 5.0 | 8.7 ± 3.4 |
 
 The leveled tasks separate the arms where the dataset-segment tasks did not. Under
 that protocol, as run by the upstream code on these same checkpoints (the Table 1
 README), the U-maze MPC comparison is 93 against 100 for DINO channel and 76 against
 98 for DINO global. This port's own runs of its retrained arms, in the tables above,
-give 77 against 100 and 82 against 99. On the hard level the comparison is 34 against
-85 and 11 against 97.
+give 77 against 100 and 82 against 99. On the hard level the comparison is 15 against
+79 and 8 against 98.
 
 Straightening is a large MPC gain for every spatial encoder and for DINO global, and
 a small one for ResNet global, whose U-maze hard MPC score falls. The straightened
-spatial ResNet is the strongest Medium model and the only arm above half on the long
-level. Open-loop planning on Medium stays below 35% for every arm; straightening
-lifts it for the spatial ResNet on the easy level (11 to 35) and not for the DINO
-arms. The standard deviation over the three draws runs from 0 to 9 points across
-the cells, and both arms are scored on the same tasks, so compare arms paired by
-draw rather than by the pooled spread.
+spatial ResNet is the strongest Medium model and the only arm above 10% on the long
+level, where every other arm is near zero.
+
+Open-loop planning on Medium stays below
+55% on the easy level and below 10% on the hard and long levels for every arm;
+straightening lifts it for the spatial ResNet on the easy level (11 to 52) and not for
+the DINO arms. The standard deviation over the three draws runs from 0 to 11 points
+across the cells, and both arms are scored on the same tasks, so compare arms paired
+by draw rather than by the pooled spread.
 
 ## PushT checks across code bases
 
