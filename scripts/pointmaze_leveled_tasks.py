@@ -10,12 +10,14 @@ both lie at least
 controller to each goal and writes a ``task_spec.npz``
 that ``task_source=file`` loads, plus per-seed 50-task files and a
 ``tasks.json`` with one row per task. ``examples`` renders a few tasks per
-level with the geodesic drawn on the env's own frame, and ``stats`` prints the
-table in ``docs/envs/pointmaze.md``.
+level with the geodesic drawn on the env's own frame, ``maps`` draws the test
+draws' starts and goals on each maze, and ``stats`` prints the table in
+``docs/envs/pointmaze.md``.
 
     python scripts/pointmaze_leveled_tasks.py sample point_maze_medium \\
         --out tasks --dsets $DATASET_DIR easy=2:3.5:3000000 hard=3.5:5:4000000 long=5:inf:2000000
     python scripts/pointmaze_leveled_tasks.py examples tasks docs/assets/pointmaze
+    python scripts/pointmaze_leveled_tasks.py maps tasks docs/assets/pointmaze
     python scripts/pointmaze_leveled_tasks.py stats tasks
 
 ``--dsets`` is the datasets root (``$DATASET_DIR``, one folder per env as
@@ -319,6 +321,49 @@ def examples(args: argparse.Namespace) -> None:
                 )
 
 
+# -- maps -------------------------------------------------------------------------
+
+
+def maps(args: argparse.Namespace) -> None:
+    """One image per level: the maze grid with the test draws' starts and goals."""
+    from PIL import Image, ImageDraw
+
+    from jepa_agent.envs.pointmaze.env import MAZE_SPECS, WALL, parse_maze
+    from jepa_agent.envs.pointmaze.wrapper import QPOS_CELL_OFFSET
+    from jepa_agent.planning.tasks import TaskSpec
+
+    args.out.mkdir(parents=True, exist_ok=True)
+    sc, n_test = 40, 150  # pixels per cell; rows 0-149 are the three test draws
+    for env_name, (maze, _) in MAZES.items():
+        arr = parse_maze(MAZE_SPECS[maze])
+        for level in LEVEL_ORDER:
+            d = args.tasks / env_name / level
+            if not d.exists():
+                continue
+            spec = TaskSpec.load(d / "task_spec.npz", env_name)
+            im = Image.new("RGB", (arr.shape[0] * sc, arr.shape[1] * sc), (43, 52, 68))
+            draw = ImageDraw.Draw(im)
+            for i in range(arr.shape[0]):
+                for j in range(arr.shape[1]):
+                    if arr[i, j] != WALL:
+                        draw.rectangle(
+                            [i * sc, j * sc, (i + 1) * sc - 1, (j + 1) * sc - 1],
+                            fill=(233, 217, 189),
+                        )
+            for states, color in (
+                (spec.state_0[:n_test], (0, 131, 0)),
+                (spec.state_g[:n_test], (227, 73, 72)),
+            ):
+                for q in states:
+                    x, y = (
+                        (q[0] + QPOS_CELL_OFFSET + 0.5) * sc,
+                        (q[1] + QPOS_CELL_OFFSET + 0.5) * sc,
+                    )
+                    draw.ellipse([x - 4, y - 4, x + 4, y + 4], fill=color)
+            im.save(args.out / f"{env_name}_{level}_tasks.png", optimize=True)
+            print(f"{env_name}_{level}_tasks.png: {n_test} starts and goals")
+
+
 # -- stats ------------------------------------------------------------------------
 
 
@@ -382,6 +427,10 @@ def main(argv=None) -> None:
     p.add_argument("out", type=Path)
     p.add_argument("--per-level", type=int, default=3)
     p.set_defaults(func=examples)
+    p = sub.add_parser("maps", help="draw the test draws' starts and goals on each maze")
+    p.add_argument("tasks", type=Path)
+    p.add_argument("out", type=Path)
+    p.set_defaults(func=maps)
     p = sub.add_parser("stats", help="print the per-level table")
     p.add_argument("tasks", type=Path)
     p.set_defaults(func=stats)

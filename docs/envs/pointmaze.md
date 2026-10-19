@@ -139,6 +139,8 @@ Each level holds 500 tasks. The generator rejects a draw whose start or goal
 lies within 0.02 maze units, in position and velocity, of a state of the
 training data; in the published sets the nearest such state is 0.020 away.
 
+### Examples
+
 The frames below are the env's own 224 px observations. Green is the start,
 red the goal (shown here only; the goal frame the planner sees has no marker),
 and yellow the geodesic. Each row shows the 10th, 50th and 90th percentile of
@@ -173,3 +175,14 @@ the level by distance.
 | 5.1 cells, 1 bend | 5.7 cells, 2 bends | 6.8 cells, 2 bends |
 |---|---|---|
 | ![Medium long, 5.1 cells, 1 bend](../assets/pointmaze/point_maze_medium_long_0.png){ width=200 } | ![Medium long, 5.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_1.png){ width=200 } | ![Medium long, 6.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_2.png){ width=200 } |
+
+**Test draws on the maze**
+
+Starts (green) and goals (red) of the three test draws, 150 tasks per level,
+on the maze grid in the frames' orientation. Positions are uniform over the
+free space 0.1 maze units from the walls; the U-maze hard level is tip to tip,
+and the Medium long level leaves the central cells almost empty.
+
+| U-maze easy | U-maze hard | Medium easy | Medium hard | Medium long |
+|---|---|---|---|---|
+| ![U-maze easy, test starts and goals](../assets/pointmaze/point_maze_easy_tasks.png){ width=160 } | ![U-maze hard, test starts and goals](../assets/pointmaze/point_maze_hard_tasks.png){ width=160 } | ![Medium easy, test starts and goals](../assets/pointmaze/point_maze_medium_easy_tasks.png){ width=160 } | ![Medium hard, test starts and goals](../assets/pointmaze/point_maze_medium_hard_tasks.png){ width=160 } | ![Medium long, test starts and goals](../assets/pointmaze/point_maze_medium_long_tasks.png){ width=160 } |
