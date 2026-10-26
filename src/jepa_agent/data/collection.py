@@ -107,10 +107,23 @@ def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
     return out
 
 
+def view_path(split_path: str | Path, view: str) -> Path:
+    """Where a split's frames from camera ``view`` live: the sibling collection
+    ``<collection>-<view>`` holds the same episodes, split by split, with its own video
+    (``<root>/<collection>/<split>`` -> ``<root>/<collection>-<view>/<split>``)."""
+    split_path = Path(split_path)
+    return split_path.parent.with_name(f"{split_path.parent.name}-{view}") / split_path.name
+
+
 class CollectionDataset(TrajDataset):
     """Named splits of a collection, concatenated in the given order, at the task's
     real widths (``spec``; None keeps the stored widths). ``dset[i]`` is the whole
-    episode."""
+    episode.
+
+    ``views`` names the camera views whose RGB frames are stacked on the channel axis,
+    in order: the first is the collection's own video, each other one is read from the
+    sibling collection at :func:`view_path`, which must hold the same episodes. None
+    reads the collection's own video alone."""
 
     def __init__(
         self,
@@ -120,12 +133,25 @@ class CollectionDataset(TrajDataset):
         n_rollout: int | None = None,
         transform: Callable | None = None,
         normalize_action: bool = True,
+        views: Sequence[str] | None = None,
     ) -> None:
         self.env_name = env_name
         self.transform = transform
         paths = [data_path] if isinstance(data_path, str | Path) else list(data_path)
         self.readers = [LeRobotV3Reader(resolve_data_path(p)) for p in paths]
         self.data_path = self.readers[0].root
+        self.views = list(views or ())
+        if len(set(self.views)) != len(self.views):
+            raise ValueError(f"views must be distinct, got {self.views}")
+        # one reader list per further view, aligned with self.readers episode by episode
+        self.view_readers = [
+            [LeRobotV3Reader(view_path(r.root, view)) for r in self.readers]
+            for view in self.views[1:]
+        ]
+        for readers in self.view_readers:
+            for own, other in zip(self.readers, readers, strict=True):
+                if other.valid_counts != own.valid_counts:
+                    raise ValueError(f"{other.root} does not match {own.root} episode by episode")
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:
             proprio_key = "observation.proprio"
@@ -241,7 +267,12 @@ class CollectionDataset(TrajDataset):
 
     def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
         reader, episode = self._episodes[episode_idx]
-        visual = reader.frames(episode, list(frame_indices)) / 255.0
+        frames = reader.frames(episode, list(frame_indices))
+        if self.view_readers:  # every view's RGB, stacked on the channel axis
+            index = self.readers.index(reader)
+            others = [v[index].frames(episode, list(frame_indices)) for v in self.view_readers]
+            frames = torch.cat([frames, *others], dim=-1)
+        visual = frames / 255.0
         visual = rearrange(visual, "T H W C -> T C H W")
         return self.transform(visual) if self.transform else visual
 
@@ -258,23 +289,40 @@ def load_collection_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    stats_splits: Sequence[str] | None = None,
+    views: Sequence[str] | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
     ``normalize_action`` both sides share one set of statistics over all their
-    valid rows, train then val."""
+    valid rows, train then val, or over the named ``stats_splits`` instead (so
+    runs that load different splits can share one normalization). ``views``: see
+    :class:`CollectionDataset`."""
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
-            spec, env_name, [root / s for s in names], n_rollout, transform, normalize_action=False
+            spec,
+            env_name,
+            [root / s for s in names],
+            n_rollout,
+            transform,
+            normalize_action=False,
+            views=views,
         )
         for names in (train_splits, val_splits)
     )
     if normalize_action:
-        stats = {
-            name: mean_std_guarded(
-                torch.cat([d.valid_rows(getattr(d, attr)) for d in (train, val)])
+        sources = (
+            (train, val)
+            if stats_splits is None
+            else (
+                CollectionDataset(
+                    spec, env_name, [root / s for s in stats_splits], normalize_action=False
+                ),
             )
+        )
+        stats = {
+            name: mean_std_guarded(torch.cat([d.valid_rows(getattr(d, attr)) for d in sources]))
             for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios"))
         }
         for d in (train, val):

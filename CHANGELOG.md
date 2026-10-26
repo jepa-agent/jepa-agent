@@ -56,6 +56,13 @@ results.
 - `scripts/pusht_segment_stats.py` reports how often the agent touches the block
   and how far the block moves in PushT dataset segments, summarized in
   `docs/envs/pusht.md` (#19).
+- Collection loaders take `views`, camera views stacked on the channel axis:
+  the first is the collection's own video and each other view is read from the
+  sibling collection `<collection>-<view>`. `default_transform` normalizes any
+  channel count.
+- Collection loaders take `stats_splits`, which fixes the action, state and
+  proprio normalization to the named splits, so runs that load different splits
+  share one normalization.
 
 #### Models and training
 
@@ -238,6 +245,9 @@ results.
 
 #### Data and environments
 
+- Training no longer leaks native memory when it reads more than 8 videos (one
+  per split and camera view): the video reader keeps up to 32 decoders open
+  instead of reopening one on most samples (`JEPA_VIDEO_DECODER_CACHE`).
 - Two-room planning with `task_source=dset` no longer crashes at reset on the
   released `wall_single` data.
 - A failed Cube conversion now reports its real error instead of
