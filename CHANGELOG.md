@@ -14,14 +14,11 @@ results.
 
 #### Environments
 
-- `maniskill_pickcube_pose` is PickCube under the 7-D `pd_ee_delta_pose`
-  controller of push, pull and poke (`env=maniskill_pickcube_pose`), so one
-  action space covers the four cube tasks; `maniskill_pickcube` stays mmbench2's
-  4-D controller.
-- The ManiSkill env renders more cameras with `views`, stacked on the channel
-  axis: `side`, the task's render camera, and `wrist`, a camera on the gripper.
-  `hide_goal` stops rendering the task's goal marker without changing the state
-  or success (`docs/envs/maniskill.md`).
+- `env=maniskill_pickcube_pose` is PickCube under the 7-D controller of push,
+  pull and poke, so one action space covers the four cube tasks.
+- The ManiSkill env takes `views`, which stacks the side camera and a wrist
+  camera on the channel axis, and `hide_goal`, which stops rendering the goal
+  marker.
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and
   visual shifts in the `envs-pusht` extra, also as the gymnasium ids
   `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0`.
@@ -51,20 +48,13 @@ results.
 
 #### Data
 
-- `python -m jepa_agent.data.envs.maniskill.ppo --task <task> --out <run>`
-  downloads ManiSkill3's PPO baseline checkpoint for a ManiSkill task, pinned
-  on the Hub, and writes it as a policy the collectors load (`PPOPolicy`).
+- `python -m jepa_agent.data.envs.maniskill.ppo` downloads ManiSkill3's pinned
+  PPO baseline checkpoint for a task as a policy the ManiSkill collectors load.
 - `jepa_agent.data.envs.maniskill.collect` collects ManiSkill episodes from PPO
-  policies into a collection: the policy alone, or with per-episode action noise
-  (Gaussian, Ornstein-Uhlenbeck or a mixture with random actions) and per-step
-  action transforms (Hansen & Wang 2026). It records each episode's physical
-  outcome, keeps only successful episodes for test splits (`success_only`), and
-  can record frames without the goal marker (`hide_goal`).
-- `python -m jepa_agent.data.envs.maniskill.render` renders a camera view of an
-  existing ManiSkill collection by replaying its states, as the sibling
-  collection the loaders' `views` read (`<collection>-wrist`). It first checks
-  that the recorded view re-renders to the stored pixels, and can re-render the
-  recorded view without the goal marker.
+  policies, with or without per-episode action noise and per-step action
+  transforms (Hansen & Wang 2026).
+- `python -m jepa_agent.data.envs.maniskill.render` renders another camera view
+  of a ManiSkill collection by replaying its recorded states.
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
   `ja data convert` converts older collections (#114). On a cluster login
   node it prints the `ja submit` command to run it as a job instead.
@@ -78,13 +68,10 @@ results.
 - `scripts/pusht_segment_stats.py` reports how often the agent touches the block
   and how far the block moves in PushT dataset segments, summarized in
   `docs/envs/pusht.md` (#19).
-- Collection loaders take `views`, camera views stacked on the channel axis:
-  the first is the collection's own video and each other view is read from the
-  sibling collection `<collection>-<view>`. `default_transform` normalizes any
-  channel count.
-- Collection loaders take `stats_splits`, which fixes the action, state and
-  proprio normalization to the named splits, so runs that load different splits
-  share one normalization.
+- Collection loaders take `views`, which stacks camera views from the sibling
+  collections `<collection>-<view>` on the channel axis.
+- Collection loaders take `stats_splits`, which computes the normalization
+  statistics from the named splits only.
 
 #### Models and training
 
@@ -130,10 +117,9 @@ results.
 
 #### Projects and benchmarks
 
-- `projects/maniskill-pilot` collects 4,032 training and 360 validation episodes
-  per cube task (PushCube, PullCube, PokeCube, PickCube) from ManiSkill3's PPO
-  policies with action noise and transforms, without the goal marker, plus their
-  wrist view.
+- `projects/maniskill-pilot` collects 4,032 training episodes per cube task from
+  ManiSkill3's PPO policies with action noise and transforms, without the goal
+  marker.
 - `projects/adajepa` and `projects/temporal-straightening` hold the entry points
   and paper configs for those two papers.
 - `ja bench` runs pinned planning benchmark suites over several seeds and
@@ -184,10 +170,9 @@ results.
 - The v0.1 suites load their checkpoints from Hub model repos pinned to a
   commit, instead of a cluster path.
 - ManiSkill dataset configs need an explicit `data_path`.
-- The ManiSkill data modules are one package, `jepa_agent.data.envs.maniskill`:
-  the mmbench2 loader is `maniskill.mmbench2` (still imported from the package),
-  and the converter runs as `python -m jepa_agent.data.envs.maniskill.convert`.
-  Dataset configs are unchanged.
+- The ManiSkill mmbench2 converter now runs as
+  `python -m jepa_agent.data.envs.maniskill.convert`, in the new
+  `jepa_agent.data.envs.maniskill` package.
 - OGBench cube models now train on the arm's proprioception.
 
 #### Planning and evaluation
@@ -271,9 +256,8 @@ results.
 
 #### Data and environments
 
-- Training no longer leaks native memory when it reads more than 8 videos (one
-  per split and camera view): the video reader keeps up to 32 decoders open
-  instead of reopening one on most samples (`JEPA_VIDEO_DECODER_CACHE`).
+- Training no longer leaks memory when it reads more than 8 videos, because the
+  video reader keeps up to 32 decoders open (`JEPA_VIDEO_DECODER_CACHE`).
 - Two-room planning with `task_source=dset` no longer crashes at reset on the
   released `wall_single` data.
 - A failed Cube conversion now reports its real error instead of
