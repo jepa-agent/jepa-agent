@@ -14,6 +14,10 @@ results.
 
 #### Environments
 
+- The ManiSkill env renders more cameras with `views`, stacked on the channel
+  axis: `side`, the task's render camera, and `wrist`, a camera on the gripper.
+  `hide_goal` stops rendering the task's goal marker without changing the state
+  or success (`docs/envs/maniskill.md`).
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and
   visual shifts in the `envs-pusht` extra, also as the gymnasium ids
   `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0`.

@@ -251,3 +251,51 @@ def test_restore_is_deterministic(pushcube_env):
     _, s1 = env.reset(7, init)
     _, s2 = env.reset(7, init)
     np.testing.assert_allclose(s1, s2, atol=1e-5)
+
+
+def test_views_and_hide_goal_are_checked_at_construction():
+    from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
+
+    assert ms.TASKS["maniskill_pushcube"].goal_markers == ("goal_region",)
+    assert ms.TASKS["maniskill_pickcube"].goal_markers == ("goal_site",)
+    with pytest.raises(ValueError, match="no goal markers"):
+        ManiSkillAgentEnv(task="maniskill_stackcube", hide_goal=True)
+    with pytest.raises(ValueError, match="views must name"):
+        ManiSkillAgentEnv(task="maniskill_pushcube", views=("side", "top"))
+    with pytest.raises(ValueError, match="distinct"):
+        ManiSkillAgentEnv(task="maniskill_pushcube", views=("wrist", "wrist"))
+
+
+@pytest.mark.env
+def test_views_stack_side_then_wrist(pushcube_env):
+    from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
+
+    init = pushcube_env.sample_random_start_state(5)
+    side_obs, _ = pushcube_env.reset(5, init)
+    env = ManiSkillAgentEnv(task="maniskill_pushcube", image_size=64, views=("side", "wrist"))
+    try:
+        obs, _ = env.reset(5, init)
+        assert obs["visual"].shape == (64, 64, 6) and obs["visual"].dtype == np.uint8
+        np.testing.assert_array_equal(obs["visual"][..., :3], side_obs["visual"].reshape(64, 64, 3))
+        assert np.abs(obs["visual"][..., 3:].astype(int) - obs["visual"][..., :3]).mean() > 10
+        obses, _ = env.step(np.zeros((2, env.action_dim), dtype=np.float32))
+        assert obses["visual"].shape == (2, 64, 64, 6)
+    finally:
+        env.close()
+
+
+@pytest.mark.env
+def test_hide_goal_changes_pixels_only(pushcube_env):
+    from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
+
+    init = pushcube_env.sample_random_start_state(5)
+    goal = pushcube_env.sample_random_goal_state(5, init)
+    shown, shown_state = pushcube_env.reset(5, init)
+    env = ManiSkillAgentEnv(task="maniskill_pushcube", image_size=64, hide_goal=True)
+    try:
+        hidden, hidden_state = env.reset(5, init)
+        np.testing.assert_allclose(hidden_state, shown_state, atol=1e-6)
+        assert np.abs(hidden["visual"].astype(int) - shown["visual"]).sum() > 0
+        assert env.evaluate(goal, goal).success
+    finally:
+        env.close()
