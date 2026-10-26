@@ -69,6 +69,24 @@ def test_encoders_per_part_take_their_own_channel_counts():
     assert torch.allclose(z[:, :, 16:], torch.tensor(2.5))
 
 
+def test_any_number_of_parts_share_one_encoder():
+    enc = ConcatEncoder(channels=[3, 3, 3], encoder=ChannelMean(grid=2))
+    assert enc.num_tokens == 12 and enc.token_slices[2] == slice(8, 12)
+    z = enc(frames(0.1, 0.2, 0.3, channels=(3, 3, 3)))
+    assert [round(float(z[0, 0, s].mean().detach()), 3) for s in enc.token_slices] == [
+        0.1,
+        0.2,
+        0.3,
+    ]
+
+
+def test_parts_may_pool_differently_around_one_backbone():
+    backbone = IndexGrid(grid=4)
+    enc = ConcatEncoder(channels=[3, 3], encoders=[backbone, GridPool(backbone, pool=2)])
+    assert enc.token_slices == [slice(0, 16), slice(16, 20)]
+    assert enc(frames(0.0, 0.0)).shape == (B, T, 20, 2)
+
+
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
