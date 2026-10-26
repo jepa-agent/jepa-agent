@@ -61,7 +61,8 @@ results.
 
 - `ConcatEncoder` runs inputs stacked on the channel axis (camera views, or an
   RGB image and a depth map) through one shared encoder or one per part and
-  concatenates their tokens; `GridPool` average-pools any encoder's square token
+  concatenates them on the token or the embedding axis (`fusion: token` or
+  `broadcast`, as for proprio); `GridPool` average-pools any encoder's square token
   grid. `model/encoder=dino_2view` and `dino_2view_pool2` compose them with
   DINOv2 for two camera views (392 and 98 tokens per frame).
 - The JEPA world model is built from a swappable encoder, predictor, readout

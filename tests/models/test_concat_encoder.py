@@ -7,7 +7,7 @@ from hydra import compose, initialize_config_module  # noqa: E402
 from torch import nn  # noqa: E402
 from training_helpers import stub_dino_hub  # noqa: E402
 
-from jepa_agent.models import Encoder, Modality  # noqa: E402
+from jepa_agent.models import Encoder, Fusion, Modality  # noqa: E402
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.encoders import ConcatEncoder, GridPool  # noqa: E402
 
@@ -51,11 +51,11 @@ def test_shared_encoder_runs_every_part_and_is_registered_once():
     inner = ChannelMean()
     enc = ConcatEncoder(channels=[3, 3], encoder=inner)
     assert enc.num_tokens == 32 and enc.emb_dim == 5 and enc.modalities == (Modality.VISUAL,)
-    assert enc.token_slices == [slice(0, 16), slice(16, 32)]
+    assert enc.part_slices == [slice(0, 16), slice(16, 32)]
     z = enc(frames(0.25, 0.75))
     assert z.shape == (B, T, 32, 5)
-    assert torch.allclose(z[:, :, enc.token_slices[0]], torch.tensor(0.25))
-    assert torch.allclose(z[:, :, enc.token_slices[1]], torch.tensor(0.75))
+    assert torch.allclose(z[:, :, enc.part_slices[0]], torch.tensor(0.25))
+    assert torch.allclose(z[:, :, enc.part_slices[1]], torch.tensor(0.75))
     assert len(list(enc.parameters())) == 1 and list(enc.state_dict()) == ["encoders.0.weight"]
 
 
@@ -63,7 +63,7 @@ def test_encoders_per_part_take_their_own_channel_counts():
     enc = ConcatEncoder(
         channels=[3, 1], encoders=[ChannelMean(grid=4), ChannelMean(grid=2, scale=10.0)]
     )
-    assert enc.num_tokens == 16 + 4 and enc.token_slices == [slice(0, 16), slice(16, 20)]
+    assert enc.num_tokens == 16 + 4 and enc.part_slices == [slice(0, 16), slice(16, 20)]
     z = enc(frames(0.5, 0.25, channels=(3, 1)))
     assert torch.allclose(z[:, :, :16], torch.tensor(0.5))
     assert torch.allclose(z[:, :, 16:], torch.tensor(2.5))
@@ -71,9 +71,9 @@ def test_encoders_per_part_take_their_own_channel_counts():
 
 def test_any_number_of_parts_share_one_encoder():
     enc = ConcatEncoder(channels=[3, 3, 3], encoder=ChannelMean(grid=2))
-    assert enc.num_tokens == 12 and enc.token_slices[2] == slice(8, 12)
+    assert enc.num_tokens == 12 and enc.part_slices[2] == slice(8, 12)
     z = enc(frames(0.1, 0.2, 0.3, channels=(3, 3, 3)))
-    assert [round(float(z[0, 0, s].mean().detach()), 3) for s in enc.token_slices] == [
+    assert [round(float(z[0, 0, s].mean().detach()), 3) for s in enc.part_slices] == [
         0.1,
         0.2,
         0.3,
@@ -83,8 +83,38 @@ def test_any_number_of_parts_share_one_encoder():
 def test_parts_may_pool_differently_around_one_backbone():
     backbone = IndexGrid(grid=4)
     enc = ConcatEncoder(channels=[3, 3], encoders=[backbone, GridPool(backbone, pool=2)])
-    assert enc.token_slices == [slice(0, 16), slice(16, 20)]
+    assert enc.part_slices == [slice(0, 16), slice(16, 20)]
     assert enc(frames(0.0, 0.0)).shape == (B, T, 20, 2)
+
+
+def test_broadcast_concatenates_on_the_embedding_axis():
+    enc = ConcatEncoder(
+        channels=[3, 1],
+        encoders=[ChannelMean(grid=4, emb_dim=5), ChannelMean(grid=4, emb_dim=2, scale=10.0)],
+        fusion="broadcast",
+    )
+    assert enc.fusion is Fusion.BROADCAST and enc.num_tokens == 16 and enc.emb_dim == 7
+    assert enc.part_slices == [slice(0, 5), slice(5, 7)]
+    z = enc(frames(0.5, 0.25, channels=(3, 1)))
+    assert z.shape == (B, T, 16, 7)
+    assert torch.allclose(z[..., :5], torch.tensor(0.5)) and torch.allclose(
+        z[..., 5:], torch.tensor(2.5)
+    )
+
+
+def test_broadcast_copies_a_one_token_part_onto_every_token():
+    enc = ConcatEncoder(
+        channels=[3, 3],
+        encoders=[ChannelMean(grid=4), ChannelMean(grid=1, emb_dim=3)],
+        fusion="broadcast",
+    )
+    assert enc.num_tokens == 16 and enc.emb_dim == 8
+    z = enc(frames(0.5, 0.75))
+    assert torch.allclose(z[..., 5:], torch.tensor(0.75))
+    with pytest.raises(ValueError, match="one token count"):
+        ConcatEncoder(
+            channels=[3, 3], encoders=[ChannelMean(grid=4), ChannelMean(grid=2)], fusion="broadcast"
+        )
 
 
 @pytest.mark.parametrize(
@@ -154,5 +184,5 @@ def test_pooled_views_compose_from_config(monkeypatch):
     wm = build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
     visual = wm.encoder.visual
     assert isinstance(visual, ConcatEncoder) and isinstance(visual.encoders[0], GridPool)
-    assert visual.num_tokens == 2 * 49 and visual.token_slices[1] == slice(49, 98)
+    assert visual.num_tokens == 2 * 49 and visual.part_slices[1] == slice(49, 98)
     assert visual(torch.rand(1, 2, 6, 224, 224)).shape == (1, 2, 98, visual.emb_dim)

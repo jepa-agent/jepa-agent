@@ -40,7 +40,8 @@ The DINOv2 encoders are the frozen backbone used by DINO-WM, read as a patch
 grid, a CLS token or a projected feature. Two encoders compose with any of
 them: `ConcatEncoder` splits frames stacked on the channel axis into parts (camera
 views, or different image inputs), runs each part through one shared encoder or its
-own, and concatenates the tokens; `GridPool` average-pools an encoder's square
+own, and concatenates them on the token or the embedding axis (`fusion`, as in
+the visual-proprio encoder); `GridPool` average-pools an encoder's square
 token grid. `dino_2view` is two views through one DINOv2 (392 tokens), and
 `dino_2view_pool2` pools each view 2x2 first (98 tokens). The pixel decoders read
 one square grid, so these run with `model/head@model.heads.decoder=none

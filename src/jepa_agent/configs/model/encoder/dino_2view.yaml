@@ -5,6 +5,7 @@
 # model/objective=latent.
 _target_: jepa_agent.models.encoders.ConcatEncoder
 channels: [3, 3]
+fusion: token # the views' tokens one after the other
 encoder:
   _target_: jepa_agent.models.encoders.DinoV2Encoder
   name: dinov2_vits14
