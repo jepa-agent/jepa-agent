@@ -40,7 +40,7 @@ class IndexGrid(Encoder):
         return index.expand(self.num_tokens, self.emb_dim).expand(x.shape[0], x.shape[1], -1, -1)
 
 
-def frames(*values: float, channels=(3, 3)) -> torch.Tensor:
+def frames(*values: float, channels=(3, 3)):
     """Each part filled with its value, stacked on the channel axis."""
     return torch.cat(
         [torch.full((B, T, c, H, W), v) for v, c in zip(values, channels, strict=True)], dim=2
@@ -174,12 +174,7 @@ def test_pooled_views_compose_from_config(monkeypatch):
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
         cfg = compose(
             config_name="config",
-            overrides=[
-                "+model=jepa_wm",
-                "model/encoder=dino_2view_pool2",
-                "model/head@model.heads.decoder=none",
-                "model/objective=latent",
-            ],
+            overrides=["+model=jepa_wm_2view"],
         )
     wm = build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
     visual = wm.encoder.visual
