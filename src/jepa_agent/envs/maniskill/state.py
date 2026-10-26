@@ -245,6 +245,16 @@ class PickCube(_PickToGoalTask):
         _set_actor(base.goal_site, goal, kinematic=True)
 
 
+class PickCubePose(PickCube):
+    """PickCube-v1 under the 7-D ``pd_ee_delta_pose`` controller of the other cube tasks
+    (state, restore and success unchanged), so one action space covers all four and
+    ManiSkill's ``pd_ee_delta_pose`` PickCube policy can drive it. mmbench2's PickCube
+    data is 4-D ``pd_ee_delta_pos`` (``maniskill_pickcube``)."""
+
+    control_mode = "pd_ee_delta_pose"
+    action_dim = 7
+
+
 class PickBanana(_PickToGoalTask):
     env_id = "PickSingleYCB-v1"
     control_mode = "pd_ee_delta_pose"
@@ -525,10 +535,11 @@ class StackCube(ManiSkillTask):
         goal[lay["cubeA_to_cubeB_pos"]] = b - _pos(goal, lay, "cubeA_pose")
 
 
-#: Keyed by registry env name. State dims (42/54/35/45/35/39/31/48) match the
+#: Keyed by registry env name. State dims (42/42/54/35/45/35/39/31/48) match the
 #: collections' last live column; ``ManiSkillDataset`` re-checks on every load.
 TASKS: dict[str, ManiSkillTask] = {
     "maniskill_pickcube": PickCube(),
+    "maniskill_pickcube_pose": PickCubePose(),
     "maniskill_pokecube": PokeCube(),
     "maniskill_pushcube": PushCube(),
     "maniskill_pickbanana": PickBanana(),

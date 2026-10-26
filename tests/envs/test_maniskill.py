@@ -140,6 +140,8 @@ def test_controllers_match_mmbench2():
     split drives all 7 dims)."""
     expect = {
         "maniskill_pickcube": ("pd_ee_delta_pos", 4),
+        # not an mmbench2 task: PickCube under the other cube tasks' 7-D pose control
+        "maniskill_pickcube_pose": ("pd_ee_delta_pose", 7),
         "maniskill_pokecube": ("pd_ee_delta_pose", 7),
         "maniskill_pushcube": ("pd_ee_delta_pose", 7),
         "maniskill_pickbanana": ("pd_ee_delta_pose", 7),
@@ -155,6 +157,7 @@ def test_layout_dims():
     """Last live column of each mmbench2 collection's 128-dim state."""
     dims = {
         "maniskill_pickcube": 42,
+        "maniskill_pickcube_pose": 42,
         "maniskill_pokecube": 54,
         "maniskill_pushcube": 35,
         "maniskill_pickbanana": 45,
@@ -176,7 +179,7 @@ def test_goal_state_from_init_is_successful(task):
     obj_key = next((k for k in ("cube_pose", "cubeA_pose", "obj_pose") if k in lay), None)
     if obj_key is not None:
         init[lay[obj_key].start : lay[obj_key].start + 3] = rng.normal(size=3) * 0.1
-    if task in ("maniskill_pickcube", "maniskill_pickbanana"):
+    if task in ("maniskill_pickcube", "maniskill_pickcube_pose", "maniskill_pickbanana"):
         init[lay["goal_pos"]] = [0.1, 0.1, 0.2]
         obj = init[lay["obj_pose"].start : lay["obj_pose"].start + 3]
         init[lay["obj_to_goal_pos"]] = init[lay["goal_pos"]] - obj

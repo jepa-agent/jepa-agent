@@ -14,6 +14,10 @@ results.
 
 #### Environments
 
+- `maniskill_pickcube_pose` is PickCube under the 7-D `pd_ee_delta_pose`
+  controller of push, pull and poke (`env=maniskill_pickcube_pose`), so one
+  action space covers the four cube tasks; `maniskill_pickcube` stays mmbench2's
+  4-D controller.
 - The ManiSkill env renders more cameras with `views`, stacked on the channel
   axis: `side`, the task's render camera, and `wrist`, a camera on the gripper.
   `hide_goal` stops rendering the task's goal marker without changing the state
@@ -47,6 +51,9 @@ results.
 
 #### Data
 
+- `python -m jepa_agent.data.envs.maniskill.ppo --task <task> --out <run>`
+  downloads ManiSkill3's PPO baseline checkpoint for a ManiSkill task, pinned
+  on the Hub, and writes it as a policy the collectors load (`PPOPolicy`).
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
   `ja data convert` converts older collections (#114). On a cluster login
   node it prints the `ja submit` command to run it as a job instead.
