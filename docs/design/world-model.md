@@ -29,7 +29,7 @@ uv run python projects/temporal-straightening/train.py --config-name=straighten 
 
 | Group | Options |
 |---|---|
-| `model/encoder` | `dino`, `dino_cls`, `dino_global`, `dino_channel`, `resnet18`, `resnet_spatial`, `small_resnet`, `small_resnet_gem`, `vit_tiny` |
+| `model/encoder` | `dino`, `dino_cls`, `dino_global`, `dino_channel`, `dino_2view`, `dino_2view_pool2`, `resnet18`, `resnet_spatial`, `small_resnet`, `small_resnet_gem`, `vit_tiny` |
 | `model/predictor` | `vit`, `adaln` |
 | `model/action_encoder` | `proprio`, `action_embedder` |
 | `model/proprio_encoder` | `proprio`, `none` |
@@ -37,7 +37,14 @@ uv run python projects/temporal-straightening/train.py --config-name=straighten 
 | `model/objective` | `jepa`, `latent`, `lewm` |
 
 The DINOv2 encoders are the frozen backbone used by DINO-WM, read as a patch
-grid, a CLS token or a projected feature. `resnet18` starts from ImageNet
+grid, a CLS token or a projected feature. Two encoders compose with any of
+them: `ConcatEncoder` splits frames stacked on the channel axis into parts (camera
+views, or different image inputs), runs each part through one shared encoder or its
+own, and concatenates the tokens; `GridPool` average-pools an encoder's square
+token grid. `dino_2view` is two views through one DINOv2 (392 tokens), and
+`dino_2view_pool2` pools each view 2x2 first (98 tokens). The pixel decoders read
+one square grid, so these run with `model/head@model.heads.decoder=none
+model/objective=latent`. `resnet18` starts from ImageNet
 weights, and the other ResNet encoders and the ViT train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and
 `model=lewm` selects the whole LeWM model, which you train with
 `training=lewm`. The defaults in `model/jepa_wm.yaml` are a `dino` encoder, a
