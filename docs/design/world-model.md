@@ -44,9 +44,10 @@ own, and concatenates them on the token or the embedding axis (`fusion`, as in
 the visual-proprio encoder); `GridPool` average-pools an encoder's square
 token grid. `dino_2view` is two views through one DINOv2 (392 tokens), and
 `dino_2view_pool2` pools each view 2x2 first (98 tokens). The pixel decoders read
-one square grid, so these run with `model/head@model.heads.decoder=none
-model/objective=latent`. `resnet18` starts from ImageNet
-weights, and the other ResNet encoders and the ViT train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and
+one square grid, so you select these through `model=jepa_wm_2view`, the default
+model with the pooled two-view encoder, no decoder and the `latent` objective
+(add `model/encoder=dino_2view` for the unpooled views). `resnet18` starts from
+ImageNet weights, and the other ResNet encoders and the ViT train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and
 `model=lewm` selects the whole LeWM model, which you train with
 `training=lewm`. The defaults in `model/jepa_wm.yaml` are a `dino` encoder, a
 `vit` predictor and a `vqvae` decoder head.

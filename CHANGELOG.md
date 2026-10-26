@@ -64,7 +64,9 @@ results.
   concatenates them on the token or the embedding axis (`fusion: token` or
   `broadcast`, as for proprio); `GridPool` average-pools any encoder's square token
   grid. `model/encoder=dino_2view` and `dino_2view_pool2` compose them with
-  DINOv2 for two camera views (392 and 98 tokens per frame).
+  DINOv2 for two camera views (392 and 98 tokens per frame), and
+  `model=jepa_wm_2view` selects the pooled one without the pixel decoder, which
+  reads one square grid.
 - The JEPA world model is built from a swappable encoder, predictor, readout
   heads and a weighted sum of loss terms, described in
   `docs/design/world-model.md` and `docs/design/objectives.md`.
