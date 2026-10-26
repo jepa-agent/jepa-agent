@@ -60,6 +60,11 @@ results.
   action transforms (Hansen & Wang 2026). It records each episode's physical
   outcome, keeps only successful episodes for test splits (`success_only`), and
   can record frames without the goal marker (`hide_goal`).
+- `python -m jepa_agent.data.envs.maniskill.render` renders a camera view of an
+  existing ManiSkill collection by replaying its states, as the sibling
+  collection the loaders' `views` read (`<collection>-wrist`). It first checks
+  that the recorded view re-renders to the stored pixels, and can re-render the
+  recorded view without the goal marker.
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
   `ja data convert` converts older collections (#114). On a cluster login
   node it prints the `ja submit` command to run it as a job instead.

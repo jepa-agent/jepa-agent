@@ -1,0 +1,77 @@
+"""Rendering a camera view of a ManiSkill collection by replaying its states."""
+
+from pathlib import Path
+
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from jepa_agent.data.collection import CollectionDataset  # noqa: E402
+from jepa_agent.data.envs.maniskill.collect import (  # noqa: E402
+    CollectionConfig,
+    Collector,
+    Split,
+    collect,
+)
+from jepa_agent.data.envs.maniskill.render import render  # noqa: E402
+from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
+
+TASK = "maniskill_pushcube"
+
+
+def test_rerendering_the_side_view_needs_a_new_collection(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="pass out"):
+        render(tmp_path, TASK, view="side")
+    with pytest.raises(ValueError, match="view must be"):
+        render(tmp_path, TASK, view="top")
+
+
+@pytest.fixture(scope="module")
+def recorded(tmp_path_factory) -> Path:
+    from test_maniskill_collect import fake_checkpoint
+
+    root = tmp_path_factory.mktemp("render")
+    ppo_dir = root / "ppo"
+    ppo_dir.mkdir()
+    fake_checkpoint(ppo_dir / "ckpt_final.pt", task=TASK, bias=0.3, logstd=-1.0)
+    collect(
+        CollectionConfig(
+            output=root / TASK / "policy",
+            task=TASK,
+            ppo_dir=ppo_dir,
+            collector=Collector.POLICY,
+            stages=("ppofinal",),
+            splits=(Split("train", 3_000_600, 2), Split("val", 3_000_700, 1)),
+            steps=6,
+            image_size=64,
+        )
+    )
+    return root / TASK / "policy"
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_wrist_view_is_a_sibling_collection_the_loader_stacks(recorded: Path) -> None:
+    report = render(recorded, TASK, image_size=64)
+    assert {name: s["episodes"] for name, s in report["splits"].items()} == {"train": 2, "val": 1}
+    assert report["splits"]["train"]["max_side_mae"] < 0.5
+    assert (recorded.parent / "policy-wrist" / "render.json").is_file()
+    side = CollectionDataset(TASKS[TASK], TASK, recorded / "train")
+    both = CollectionDataset(TASKS[TASK], TASK, recorded / "train", views=["side", "wrist"])
+    torch.testing.assert_close(both.states, side.states, rtol=0, atol=0)
+    frames = both.load_visual_frames(1, [0, 6])
+    assert frames.shape == (2, 6, 64, 64)
+    assert (frames[:, :3] - frames[:, 3:]).abs().mean() > 0.05  # two different cameras
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_the_side_check_catches_the_wrong_marker_setting(recorded: Path, tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="check --hide-goal"):
+        render(recorded, TASK, hide_goal=True, image_size=64, out=tmp_path / "wrist")
+    # re-rendering the recorded view without its marker: the same episodes, other pixels
+    render(recorded, TASK, view="side", out_hide_goal=True, image_size=64, out=tmp_path / "bare")
+    shown = CollectionDataset(TASKS[TASK], TASK, recorded / "train")
+    bare = CollectionDataset(TASKS[TASK], TASK, tmp_path / "bare" / "train")
+    torch.testing.assert_close(bare.states, shown.states, rtol=0, atol=0)
+    assert (bare.load_visual_frames(0, [0]) - shown.load_visual_frames(0, [0])).abs().max() > 0.2
