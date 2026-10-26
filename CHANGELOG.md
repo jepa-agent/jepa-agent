@@ -54,6 +54,12 @@ results.
 - `python -m jepa_agent.data.envs.maniskill.ppo --task <task> --out <run>`
   downloads ManiSkill3's PPO baseline checkpoint for a ManiSkill task, pinned
   on the Hub, and writes it as a policy the collectors load (`PPOPolicy`).
+- `jepa_agent.data.envs.maniskill.collect` collects ManiSkill episodes from PPO
+  policies into a collection: the policy alone, or with per-episode action noise
+  (Gaussian, Ornstein-Uhlenbeck or a mixture with random actions) and per-step
+  action transforms (Hansen & Wang 2026). It records each episode's physical
+  outcome, keeps only successful episodes for test splits (`success_only`), and
+  can record frames without the goal marker (`hide_goal`).
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
   `ja data convert` converts older collections (#114). On a cluster login
   node it prints the `ja submit` command to run it as a job instead.
