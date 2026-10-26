@@ -1,4 +1,4 @@
-"""maniskill_convert over a synthetic raw mmbench2 layout (plain-dict .pt + PNG strips),
+"""maniskill.convert over a synthetic raw mmbench2 layout (plain-dict .pt + PNG strips),
 and the collection loader over its output (named split datasets, padded widths)."""
 
 import json
@@ -11,7 +11,7 @@ torch = pytest.importorskip("torch")
 PIL_Image = pytest.importorskip("PIL.Image")
 
 from jepa_agent.data.envs.maniskill import load_maniskill_slice_train_val  # noqa: E402
-from jepa_agent.data.envs.maniskill_convert import convert, env_name_for  # noqa: E402
+from jepa_agent.data.envs.maniskill.convert import convert, env_name_for  # noqa: E402
 from jepa_agent.data.lerobot import LeRobotV3Reader  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 

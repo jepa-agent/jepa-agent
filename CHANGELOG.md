@@ -151,6 +151,10 @@ results.
 - The v0.1 suites load their checkpoints from Hub model repos pinned to a
   commit, instead of a cluster path.
 - ManiSkill dataset configs need an explicit `data_path`.
+- The ManiSkill data modules are one package, `jepa_agent.data.envs.maniskill`:
+  the mmbench2 loader is `maniskill.mmbench2` (still imported from the package),
+  and the converter runs as `python -m jepa_agent.data.envs.maniskill.convert`.
+  Dataset configs are unchanged.
 - OGBench cube models now train on the arm's proprioception.
 
 #### Planning and evaluation
