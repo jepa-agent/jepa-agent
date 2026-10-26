@@ -1,0 +1,16 @@
+# PokeCube-v1. The policy is ManiSkill3's PPO baseline at <ppo_root>/pokecube/ckpt_final.pt
+# (python -m jepa_agent.data.envs.maniskill.ppo --task maniskill_pokecube --out <ppo_root>/pokecube).
+# Splits are <name>: [first scene seed, episodes]; seed ranges never overlap across purposes.
+env: maniskill_pokecube
+ppo_run: pokecube
+collections:
+  # The policy with per-episode structured noise and per-step action transforms on 30% of
+  # steps, recorded without the goal marker, in shards of 672 training episodes plus val.
+  # wrist: the manifests also render each shard's wrist view.
+  officialtf:
+    collector: transformed
+    stages: [ppofinal]
+    hide_goal: true
+    wrist: true
+    shards: 672
+    splits: {train: [8000000, 4032], val: [9000000, 360]}

@@ -130,6 +130,10 @@ results.
 
 #### Projects and benchmarks
 
+- `projects/maniskill-pilot` collects 4,032 training and 360 validation episodes
+  per cube task (PushCube, PullCube, PokeCube, PickCube) from ManiSkill3's PPO
+  policies with action noise and transforms, without the goal marker, plus their
+  wrist view.
 - `projects/adajepa` and `projects/temporal-straightening` hold the entry points
   and paper configs for those two papers.
 - `ja bench` runs pinned planning benchmark suites over several seeds and
