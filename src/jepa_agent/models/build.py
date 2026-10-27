@@ -67,11 +67,11 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
     # The observation encoder concatenates the visual and proprio tokens per cfg.fusion;
     # num_proprio_repeat widens BROADCAST only, and TOKEN appends proprio once.
     fusion = Fusion(cfg.fusion)
-    encoders = {Modality.VISUAL.value: visual}
+    encoders: dict[str, Encoder] = {Modality.VISUAL: visual}
     if proprio is not None:
-        encoders[Modality.PROPRIO.value] = proprio
-    repeats = (
-        {Modality.PROPRIO.value: int(cfg.get("num_proprio_repeat", 1))}
+        encoders[Modality.PROPRIO] = proprio
+    repeats: dict[str, int] | None = (
+        {Modality.PROPRIO: int(cfg.get("num_proprio_repeat", 1))}
         if proprio is not None and fusion is Fusion.BROADCAST
         else None
     )
