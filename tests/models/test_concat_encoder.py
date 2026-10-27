@@ -224,6 +224,14 @@ def test_a_nested_two_view_encoder_stays_one_visual_latent():
     assert list(enc.state_dict()) == ["visual.encoder.weight", "proprio.weight"]
 
 
+def test_a_single_repeated_part_reports_its_repeated_width():
+    visual = torch.randn(B, T, P, D)
+    enc = ConcatEncoder({"visual": Fixed(visual)}, fusion="broadcast", repeats={"visual": 2})
+    z = enc({"visual": torch.zeros(1)})
+    assert enc.emb_dim == 2 * D and z.shape == (B, T, P, 2 * D)
+    assert torch.equal(enc.parts(z)["visual"], visual) and torch.equal(z[..., D:], visual)
+
+
 def test_parts_of_one_modality_join_in_split():
     enc = ConcatEncoder(
         {"left": Fixed(torch.ones(B, T, 4, 2)), "right": Fixed(torch.zeros(B, T, 4, 3))},
@@ -275,3 +283,13 @@ def test_the_two_view_model_composes_from_config(monkeypatch):
     assert isinstance(visual, ConcatEncoder) and isinstance(visual.encoder, GridPool)
     assert visual.num_tokens == 2 * 49 and visual.part_slices["wrist"] == slice(49, 98)
     assert visual(torch.rand(1, 2, 6, 224, 224)).shape == (1, 2, 98, visual.emb_dim)
+
+
+def test_a_pixel_decoder_on_two_views_fails_at_build(monkeypatch):
+    stub_dino_hub(monkeypatch)
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(
+            config_name="config", overrides=["+model=jepa_wm", "model/encoder=dino_2view_pool2"]
+        )
+    with pytest.raises(ValueError, match="one square token grid, but the visual encoder emits 98"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)

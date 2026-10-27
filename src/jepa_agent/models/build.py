@@ -96,6 +96,17 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
         for name, head_cfg in (cfg.get("heads") or {}).items()
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }
+    # The pixel decoders read one square token grid; several views or a pooled grid per
+    # view are not one, and would otherwise fail at the first reconstruction.
+    side = round(visual.num_tokens**0.5)
+    for name, head in heads.items():
+        if isinstance(head, Decoder) and side * side != visual.num_tokens:
+            raise ValueError(
+                f"model.heads.{name} decodes one square token grid, but the visual encoder "
+                f"emits {visual.num_tokens} tokens: drop it with "
+                f"model/head@model.heads.{name}=none model/objective=latent "
+                "(as model=jepa_wm_2view does)"
+            )
 
     objective: Objective = hydra.utils.instantiate(cfg.objective, _convert_="all")
 
