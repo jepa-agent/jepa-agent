@@ -21,7 +21,7 @@ from jepa_agent.data.envs.maniskill.collect import (  # noqa: E402
     retained_pickup,
     transform_action,
 )
-from jepa_agent.data.envs.maniskill.ppo import official_checkpoint  # noqa: E402
+from jepa_agent.data.envs.maniskill.ppo import PPOPolicy  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
 CUBE_TASKS = [
@@ -34,18 +34,15 @@ CUBE_TASKS = [
 ]
 
 
-def fake_checkpoint(path: Path, *, task: str, bias: float = 0.0, logstd: float = -20.0) -> None:
-    """A policy whose actor has all-zero weights, so its mean action is ``bias``."""
-    spec = TASKS[task]
-    state = {}
-    for head, out in (("critic", 1), ("actor_mean", spec.action_dim)):
-        dims = [(spec.state_dim, 256), (256, 256), (256, 256), (256, out)]
-        for index, (i, o) in zip((0, 2, 4, 6), dims, strict=True):
-            state[f"{head}.{index}.weight"] = torch.zeros(o, i)
-            state[f"{head}.{index}.bias"] = torch.zeros(o)
-    state["actor_mean.6.bias"] = torch.full((spec.action_dim,), bias)
-    state["actor_logstd"] = torch.full((1, spec.action_dim), logstd)
-    torch.save(official_checkpoint(task, state), path)
+def stub_official_policy(monkeypatch, *, bias: float = 0.0, logstd: float = -20.0) -> None:
+    """Replace the downloaded baseline by an actor with all-zero weights, whose mean action
+    is ``bias``."""
+    from test_maniskill_ppo import agent_state_dict
+
+    def official(cls, task: str) -> PPOPolicy:
+        return cls(task, agent_state_dict(task, bias=bias, logstd=logstd))
+
+    monkeypatch.setattr(PPOPolicy, "official", classmethod(official))
 
 
 def test_every_cube_task_has_recorded_actors() -> None:
@@ -67,25 +64,22 @@ def test_config_rejects_bad_collections(tmp_path: Path) -> None:
     splits = (Split("train", 0, 2),)
     common: dict[str, Any] = dict(
         output=tmp_path / "out",
-        ppo_dir=tmp_path,
         splits=splits,
         task="maniskill_pullcube",
         collector=Collector.POLICY,
     )
     bad_configs: list[dict[str, Any]] = [
-        dict(stages=()),  # no policy
-        dict(stages=("close",)),  # not a PPO stage
-        dict(stages=("ppo10",), action_repeat=1),
-        dict(stages=("ppo10",), splits=(Split("train", 0, 2), Split("train", 9, 2))),
-        dict(stages=("ppo10",), success_only=True, attempts=1),  # fewer scenes than episodes
-        dict(stages=("ppo10",), splits=(Split("train", None, 2),)),  # nothing to continue
-        dict(stages=("ppo10",), transform_prob=1.5),
-        dict(stages=("ppo10",), task="maniskill_reach"),  # no actor table
+        dict(action_repeat=1),
+        dict(splits=(Split("train", 0, 2), Split("train", 9, 2))),
+        dict(success_only=True, attempts=1),  # fewer scenes than episodes
+        dict(splits=(Split("train", None, 2),)),  # nothing to continue
+        dict(transform_prob=1.5),
+        dict(task="maniskill_reach"),  # no actor table
     ]
     for bad in bad_configs:
         with pytest.raises(ValueError):
             CollectionConfig(**(common | bad))
-    CollectionConfig(stages=("ppo10",), steps=32, hide_goal=True, **common)
+    CollectionConfig(steps=32, hide_goal=True, deterministic=True, **common)
 
 
 def test_action_transforms_are_bounded_and_do_what_they_say() -> None:
@@ -133,28 +127,24 @@ def test_policy_state_input_equals_maniskill_state_observation(task: str) -> Non
 @pytest.mark.gpu
 @pytest.mark.env
 @pytest.mark.parametrize("task", ["maniskill_pickcube_pose", "maniskill_pushcube"])
-def test_real_collections(tmp_path: Path, task: str) -> None:
-    ppo_dir = tmp_path / "ppo"
-    ppo_dir.mkdir()
-    fake_checkpoint(ppo_dir / "ckpt_1.pt", task=task, bias=0.0, logstd=-1.0)
-    fake_checkpoint(ppo_dir / "ckpt_final.pt", task=task, bias=-0.5, logstd=-20.0)
+def test_real_collections(tmp_path: Path, task: str, monkeypatch) -> None:
+    stub_official_policy(monkeypatch, bias=-0.5, logstd=-1.0)
 
     def actions(output: Path, split: str) -> Any:
         return CollectionDataset(
             TASKS[task], task, [output / split], normalize_action=False
         ).actions
 
-    def policy(output: Path, hide_goal: bool = False) -> dict:
+    def policy(output: Path, hide_goal: bool = False, deterministic: bool = False) -> dict:
         return collect(
             CollectionConfig(
                 output=output,
                 task=task,
-                ppo_dir=ppo_dir,
                 collector=Collector.POLICY,
-                stages=("ppo1", "ppofinal:det"),
                 splits=(Split("train", 3_000_100, 2), Split("val", 3_000_200, 1)),
                 steps=32,
                 hide_goal=hide_goal,
+                deterministic=deterministic,
             )
         )
 
@@ -163,16 +153,19 @@ def test_real_collections(tmp_path: Path, task: str) -> None:
     rows = [
         json.loads(line) for line in (tmp_path / "policy/episodes.jsonl").read_text().splitlines()
     ]
-    assert [(row["split"], row["stage"]) for row in rows] == [
-        ("train", "ppo1"),
-        ("train", "ppofinal:det"),
-        ("val", "ppo1"),
+    assert [(row["split"], row["deterministic"]) for row in rows] == [
+        ("train", False),
+        ("train", False),
+        ("val", False),
     ]
     assert all(len(row["physical"]) == 33 for row in rows)
-    # The deterministic stage holds its constant command; the stochastic one is reproducible,
+    # The deterministic policy holds its constant command; the sampled one is reproducible,
     # and hiding the goal marker changes the frames only.
+    policy(tmp_path / "mean", deterministic=True)
+    mean = actions(tmp_path / "mean", "train")[:, :-1]
+    torch.testing.assert_close(mean, torch.full_like(mean, -0.5), rtol=0, atol=0)
     train = actions(tmp_path / "policy", "train")
-    torch.testing.assert_close(train[1, :-1], torch.full_like(train[1, :-1], -0.5), rtol=0, atol=0)
+    assert not torch.equal(train[:, :-1], torch.full_like(train[:, :-1], -0.5))
     policy(tmp_path / "hidden", hide_goal=True)
     torch.testing.assert_close(train, actions(tmp_path / "hidden", "train"), rtol=0, atol=0)
     shown = CollectionDataset(TASKS[task], task, [tmp_path / "policy/train"])
@@ -183,9 +176,8 @@ def test_real_collections(tmp_path: Path, task: str) -> None:
         CollectionConfig(
             output=tmp_path / "transformed",
             task=task,
-            ppo_dir=ppo_dir,
             collector=Collector.TRANSFORMED,
-            stages=("ppofinal:det",),
+            deterministic=True,
             splits=(Split("train", 3_000_300, 2),),
             steps=32,
         )
@@ -196,20 +188,17 @@ def test_real_collections(tmp_path: Path, task: str) -> None:
 
 @pytest.mark.gpu
 @pytest.mark.env
-def test_success_only_keeps_successful_episodes(tmp_path: Path) -> None:
+def test_success_only_keeps_successful_episodes(tmp_path: Path, monkeypatch) -> None:
     task = "maniskill_pullcube"
-    ppo_dir = tmp_path / "ppo"
-    ppo_dir.mkdir()
-    fake_checkpoint(ppo_dir / "ckpt_final.pt", task=task, bias=0.0, logstd=-20.0)
+    stub_official_policy(monkeypatch)
     # A still arm rarely solves a scene: the collection fails loudly instead of keeping failures.
     with pytest.raises(RuntimeError, match="successful episodes"):
         collect(
             CollectionConfig(
                 output=tmp_path / "test",
                 task=task,
-                ppo_dir=ppo_dir,
                 collector=Collector.POLICY,
-                stages=("ppofinal:det",),
+                deterministic=True,
                 splits=(Split("0", 3_000_500, 2),),
                 success_only=True,
                 attempts=2,

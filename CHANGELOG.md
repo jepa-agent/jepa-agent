@@ -48,11 +48,9 @@ results.
 
 #### Data
 
-- `python -m jepa_agent.data.envs.maniskill.ppo` downloads ManiSkill3's pinned
-  PPO baseline checkpoint for a task as a policy the ManiSkill collectors load.
-- `jepa_agent.data.envs.maniskill.collect` collects ManiSkill episodes from PPO
-  policies, with or without per-episode action noise and per-step action
-  transforms (Hansen & Wang 2026).
+- `jepa_agent.data.envs.maniskill.collect` collects ManiSkill episodes from
+  ManiSkill3's PPO baseline (`PPOPolicy.official`, pinned on the Hub), with or
+  without per-episode action noise and per-step action transforms.
 - `python -m jepa_agent.data.envs.maniskill.render` renders another camera view
   of a ManiSkill collection by replaying its recorded states.
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and

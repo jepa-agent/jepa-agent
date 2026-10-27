@@ -25,7 +25,7 @@ from jepa_agent.data.envs.maniskill.collect import CollectionConfig, Collector, 
 PROJECT = Path(__file__).resolve().parent
 CONFIGS = PROJECT / "configs"
 #: Collection keys that are collector options, passed through to CollectionConfig.
-OPTIONS = ("success_only", "attempts", "hide_goal", "steps")
+OPTIONS = ("deterministic", "success_only", "attempts", "hide_goal", "steps")
 
 
 def _load_mapping(path: Path) -> DictConfig:
@@ -65,11 +65,9 @@ def task_config(task: str) -> DictConfig:
     return cfg
 
 
-def collection_config(
-    task: DictConfig, name: str, *, root: Path, ppo_root: Path
-) -> CollectionConfig:
+def collection_config(task: DictConfig, name: str, *, root: Path) -> CollectionConfig:
     spec = task.collections[name]
-    unknown = set(spec) - {"collector", "stages", "splits", "wrist", *OPTIONS}
+    unknown = set(spec) - {"collector", "splits", "wrist", *OPTIONS}
     if unknown:
         raise ValueError(f"{name}: unknown collection keys {sorted(unknown)}")
     return CollectionConfig(
@@ -80,17 +78,13 @@ def collection_config(
             Split(str(k), None if v[0] is None else int(v[0]), int(v[1]))
             for k, v in spec.splits.items()
         ),
-        stages=tuple(spec.stages),
-        ppo_dir=ppo_root / str(task.ppo_run),
         **{key: spec[key] for key in OPTIONS if key in spec},
     )
 
 
 def collect_command(args: argparse.Namespace) -> None:
     root = args.root / args.task
-    config = collection_config(
-        task_config(args.task), args.collection, root=root, ppo_root=args.ppo_root
-    )
+    config = collection_config(task_config(args.task), args.collection, root=root)
     if (config.output / "summary.json").exists():
         print(f"{config.output} already complete", flush=True)
         return
@@ -103,7 +97,7 @@ def collect_command(args: argparse.Namespace) -> None:
 
 def manifests_command(args: argparse.Namespace) -> None:
     python, me = sys.executable, Path(__file__).resolve()
-    paths = f"--root {args.root} --ppo-root {args.ppo_root}"
+    paths = f"--root {args.root}"
     collect_lines, render_lines = [], []
     for task in args.tasks:
         cfg = task_config(task)
@@ -126,9 +120,6 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", type=Path, required=True, help="Collections: <root>/<task>")
-    common.add_argument(
-        "--ppo-root", type=Path, required=True, help="Policies: <ppo_root>/<ppo_run>"
-    )
     commands = parser.add_subparsers(dest="command", required=True)
     collect_parser = commands.add_parser("collect", parents=[common])
     collect_parser.add_argument("--task", required=True)
@@ -137,7 +128,7 @@ def main() -> None:
     manifests_parser.add_argument("--tasks", nargs="+", required=True)
     manifests_parser.add_argument("--out", type=Path, required=True, help="Manifest folder")
     args = parser.parse_args()
-    args.root, args.ppo_root = args.root.resolve(), args.ppo_root.resolve()
+    args.root = args.root.resolve()
     {"collect": collect_command, "manifests": manifests_command}[args.command](args)
 
 

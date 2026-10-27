@@ -28,24 +28,21 @@ def test_rerendering_the_side_view_needs_a_new_collection(tmp_path: Path) -> Non
 
 @pytest.fixture(scope="module")
 def recorded(tmp_path_factory) -> Path:
-    from test_maniskill_collect import fake_checkpoint
+    from test_maniskill_collect import stub_official_policy
 
     root = tmp_path_factory.mktemp("render")
-    ppo_dir = root / "ppo"
-    ppo_dir.mkdir()
-    fake_checkpoint(ppo_dir / "ckpt_final.pt", task=TASK, bias=0.3, logstd=-1.0)
-    collect(
-        CollectionConfig(
-            output=root / TASK / "policy",
-            task=TASK,
-            ppo_dir=ppo_dir,
-            collector=Collector.POLICY,
-            stages=("ppofinal",),
-            splits=(Split("train", 3_000_600, 2), Split("val", 3_000_700, 1)),
-            steps=6,
-            image_size=64,
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        stub_official_policy(monkeypatch, bias=0.3, logstd=-1.0)
+        collect(
+            CollectionConfig(
+                output=root / TASK / "policy",
+                task=TASK,
+                collector=Collector.POLICY,
+                splits=(Split("train", 3_000_600, 2), Split("val", 3_000_700, 1)),
+                steps=6,
+                image_size=64,
+            )
         )
-    )
     return root / TASK / "policy"
 
 

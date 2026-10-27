@@ -1,16 +1,13 @@
-# PickCube-v1 under the 7-D pd_ee_delta_pose controller of the other three tasks. The policy
-# is ManiSkill3's PPO baseline at <ppo_root>/pickcube/ckpt_final.pt
-# (python -m jepa_agent.data.envs.maniskill.ppo --task maniskill_pickcube_pose --out <ppo_root>/pickcube).
+# PickCube-v1 under the 7-D pd_ee_delta_pose controller of the other three tasks,
+# collected from ManiSkill3's PPO baseline (PPOPolicy.official).
 # Splits are <name>: [first scene seed, episodes]; seed ranges never overlap across purposes.
 env: maniskill_pickcube_pose
-ppo_run: pickcube
 collections:
   # The policy with per-episode structured noise and per-step action transforms on 30% of
   # steps, recorded without the goal marker, in shards of 672 training episodes plus val.
   # wrist: the manifests also render each shard's wrist view.
   officialtf:
     collector: transformed
-    stages: [ppofinal]
     hide_goal: true
     wrist: true
     shards: 672

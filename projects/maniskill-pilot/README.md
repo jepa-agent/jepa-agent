@@ -41,35 +41,38 @@ them off course, so few episodes end at the goal:
 
 The rates are over the 4,032 training episodes of each task.
 
+## Using the Hub copy
+
+The side views of all four tasks are in the lab's private Hub dataset
+`agentic-learning-ai-lab/jepa-agent-maniskill`, without their wrist views, whose
+lossless video is about five times as large. Fetch them, then render the wrist views
+from their recorded states with the `render.txt` lines that step 1 below writes:
+
+```bash
+python -m jepa_agent.hub fetch maniskill   # into $DATASET_DIR/maniskill, checksums verified
+python projects/maniskill-pilot/pilot.py manifests --root "$DATASET_DIR/maniskill" \
+  --tasks pushcube pullcube pokecube pickcube --out manifests
+```
+
 ## Collecting
 
 Collection and rendering need a node with a GPU and Vulkan. On one GPU, a shard of 672
 episodes takes 17 to 28 minutes to collect and about 6 minutes to render from the wrist.
-With its wrist view it takes about 1.4 GB on disk.
+With its wrist view it takes about 1.4 GB on disk. The collector downloads each task's
+policy from ManiSkill3's Hub dataset on first use, pinned to one commit.
 
-1. Download the four policies. Each command fetches the task's checkpoint from
-   ManiSkill3's Hub dataset, pinned to one commit, and writes it as `ckpt_final.pt`:
-
-   ```bash
-   for task in pushcube pullcube pokecube; do
-     python -m jepa_agent.data.envs.maniskill.ppo --task maniskill_$task --out "$PPO_ROOT/$task"
-   done
-   python -m jepa_agent.data.envs.maniskill.ppo --task maniskill_pickcube_pose \
-     --out "$PPO_ROOT/pickcube"
-   ```
-
-2. Write the job manifests, one command per line:
+1. Write the job manifests, one command per line:
 
    ```bash
    python projects/maniskill-pilot/pilot.py manifests --root "$DATASET_DIR/maniskill" \
-     --ppo-root "$PPO_ROOT" --tasks pushcube pullcube pokecube pickcube --out manifests
+     --tasks pushcube pullcube pokecube pickcube --out manifests
    ```
 
-3. Run every line of `manifests/collect.txt`, one GPU each. Each line collects one shard
+2. Run every line of `manifests/collect.txt`, one GPU each. Each line collects one shard
    with `pilot.py collect`. A rerun skips a finished shard and sets aside an interrupted
    one before it starts over.
 
-4. Run every line of `manifests/render.txt`, one GPU each, after the shard it names is
+3. Run every line of `manifests/render.txt`, one GPU each, after the shard it names is
    collected. It renders the wrist view as the sibling collection `<shard>-wrist` and
    first checks that the side view re-renders to the recorded pixels.
 

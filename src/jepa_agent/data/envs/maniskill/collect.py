@@ -1,13 +1,13 @@
-"""Collect ManiSkill episodes from PPO policies.
+"""Collect ManiSkill episodes from ManiSkill3's PPO baseline.
 
 Two collectors share one recording loop:
 
-- ``policy``: every episode is one policy stage rolled out from a fresh seeded scene;
-  stages cycle over episodes by scene seed.
+- ``policy``: every episode is the policy rolled out from a fresh seeded scene, sampled
+  or (``deterministic``) its mean action.
 - ``transformed``: policy episodes with per-episode structured action noise and
   per-step action transforms (Hansen & Wang 2026, App. D).
 
-Stage tokens name PPO checkpoints (:mod:`jepa_agent.data.envs.maniskill.ppo`). A
+The policy is :meth:`jepa_agent.data.envs.maniskill.ppo.PPOPolicy.official`. A
 collection is one root with named splits, written in one run; ``success_only`` keeps
 the episodes that hold the task's success at their last frame (held-out test
 episodes), and ``hide_goal`` records the frames without the goal marker. Each task's
@@ -27,7 +27,7 @@ import numpy as np
 import torch
 
 from jepa_agent.data.collection import CollectionWriter, Episode
-from jepa_agent.data.envs.maniskill.ppo import PPOPolicy, parse_stage, stage_checkpoint
+from jepa_agent.data.envs.maniskill.ppo import PPOPolicy
 from jepa_agent.envs.maniskill.state import TASKS, _np
 from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
 
@@ -111,8 +111,7 @@ class CollectionConfig:
     task: str
     collector: Collector
     splits: tuple[Split, ...]
-    stages: tuple[str, ...]  # cycled over episodes by scene seed
-    ppo_dir: Path  # where the stages' checkpoints live
+    deterministic: bool = False  # the policy's mean action instead of a sample
     success_only: bool = False  # keep only episodes that end in the task's success
     attempts: int = 0  # success_only: scenes tried per split, from its seed_start
     steps: int = 48
@@ -137,10 +136,6 @@ class CollectionConfig:
             raise ValueError("Split names must be distinct")
         if self.splits[0].seed_start is None:
             raise ValueError("The first split needs a seed_start")
-        if not self.stages:
-            raise ValueError("A collection needs at least one policy stage")
-        for token in self.stages:
-            parse_stage(token)
         if self.success_only and any(self.attempts < split.episodes for split in self.splits):
             raise ValueError("success_only needs at least as many attempts as episodes")
         if not 0 <= self.transform_prob <= 1:
@@ -185,18 +180,6 @@ def physical_record(base: Any, actors: TaskActors) -> dict[str, Any]:
     }
 
 
-def load_stages(config: CollectionConfig, env: ManiSkillAgentEnv) -> dict[str, PPOPolicy]:
-    policies = {}
-    for token in sorted(set(config.stages)):
-        policy = PPOPolicy.load(stage_checkpoint(config.ppo_dir, token))
-        if policy.task != config.task or policy.control_mode != TASKS[config.task].control_mode:
-            raise ValueError(f"{token} was trained for {policy.task}/{policy.control_mode}")
-        if policy.obs_dim != TASKS[config.task].state_dim or policy.action_dim != env.action_dim:
-            raise ValueError(f"{token} does not match the {config.task} state/action interface")
-        policies[token] = policy
-    return policies
-
-
 def collect(config: CollectionConfig) -> dict[str, Any]:
     """Write every split of ``config`` into ``config.output``, plus ``episodes.jsonl``
     (one physical record per kept episode) and ``summary.json`` beside the splits."""
@@ -217,21 +200,17 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
         hide_goal=config.hide_goal,
     )
     writer = CollectionWriter(task, config.task, config.output)
-    policies = load_stages(config, env)
+    policy = PPOPolicy.official(config.task)
     records: list[dict[str, Any]] = []
     began = time.monotonic()
 
     def rollout(seed: int) -> tuple[dict[str, Any], Episode]:
-        # Cycle by scene seed so any seed range keeps the global stage mixture.
-        stage = config.stages[seed % len(config.stages)]
         reset_began = time.monotonic()
         env.close()
         state = env.sample_random_start_state(seed)
         reset_seconds = time.monotonic() - reset_began
         base = env.env.unwrapped
         generator = episode_generator(seed)
-        policy = policies[stage]
-        deterministic = parse_stage(stage)[1]
         noise_rng = np.random.default_rng([seed, 7])
         noise_mode = (
             config.noise_modes[seed % len(config.noise_modes)]
@@ -251,7 +230,7 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
         physical = [record]
         for _ in range(config.steps):
             action = policy.act(
-                task.build_state(base), deterministic=deterministic, generator=generator
+                task.build_state(base), deterministic=config.deterministic, generator=generator
             )
             if config.collector == Collector.TRANSFORMED:
                 if noise_mode == NoiseMode.GAUSSIAN:
@@ -293,7 +272,7 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
             "seed": seed,
             "task": config.task,
             "collector": config.collector.value,
-            "stage": stage,
+            "deterministic": config.deterministic,
             "noise_mode": noise_mode.value if transformed else None,
             "transforms": transform_counts if transformed else None,
             "initial_state_sha256": hashlib.sha256(
@@ -357,13 +336,13 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
             writer.add_split(
                 split.name,
                 episodes(split),
-                source={"collector": config.collector.value, "stages": list(config.stages)},
+                source={"collector": config.collector.value, "deterministic": config.deterministic},
             )
         writer.write(config.task)
         log_path.replace(config.output / "episodes.jsonl")
         result: dict[str, Any] = {
             "collector": config.collector.value,
-            "stages": list(config.stages),
+            "deterministic": config.deterministic,
             "elapsed_seconds": time.monotonic() - began,
             "splits": {},
         }

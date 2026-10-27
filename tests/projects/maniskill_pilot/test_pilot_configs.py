@@ -34,9 +34,9 @@ def test_task_collections_are_valid_and_seed_ranges_disjoint(task: str, tmp_path
     assert set(cfg.collections) == {*(f"officialtf-{k}" for k in range(6)), "officialtf-val"}
     ranges: dict[str, list[range]] = {}
     for name in cfg.collections:
-        config = pilot.collection_config(cfg, name, root=tmp_path, ppo_root=tmp_path / "ppo")
+        config = pilot.collection_config(cfg, name, root=tmp_path)
         assert config.output == tmp_path / name and config.task == cfg.env
-        assert config.ppo_dir == tmp_path / "ppo" / task and config.hide_goal
+        assert config.hide_goal and not config.deterministic
         start = 0
         for split in config.splits:
             scenes = config.attempts if config.success_only else split.episodes
@@ -76,23 +76,22 @@ def test_unknown_collection_keys_are_refused(tmp_path: Path) -> None:
     cfg = pilot.task_config("pushcube")
     cfg.collections["officialtf-val"].noise = 0.5
     with pytest.raises(ValueError, match="unknown collection keys"):
-        pilot.collection_config(cfg, "officialtf-val", root=tmp_path, ppo_root=tmp_path)
+        pilot.collection_config(cfg, "officialtf-val", root=tmp_path)
 
 
 def test_manifests_collect_every_collection_and_render_the_wrist_views(
     tmp_path: Path, monkeypatch
 ) -> None:
     out = tmp_path / "manifests"
-    argv = ["pilot.py", "manifests", "--root", str(tmp_path / "data"), "--ppo-root"]
-    argv += [str(tmp_path / "ppo"), "--tasks", "pushcube", "pickcube", "--out", str(out)]
+    argv = ["pilot.py", "manifests", "--root", str(tmp_path / "data")]
+    argv += ["--tasks", "pushcube", "pickcube", "--out", str(out)]
     monkeypatch.setattr(sys, "argv", argv)
     pilot.main()
     collect = (out / "collect.txt").read_text().splitlines()
     render = (out / "render.txt").read_text().splitlines()
     assert len(collect) == len(render) == 2 * 7
     assert collect[0].endswith(
-        f"collect --root {tmp_path}/data --ppo-root {tmp_path}/ppo --task pushcube "
-        "--collection officialtf-0"
+        f"collect --root {tmp_path}/data --task pushcube --collection officialtf-0"
     )
     assert render[-1].endswith(
         f"--collection-dir {tmp_path}/data/pickcube/officialtf-val "
@@ -105,7 +104,7 @@ def test_collect_skips_finished_shards_and_restarts_interrupted_ones(
 ) -> None:
     configs: list[Any] = []
     monkeypatch.setattr(pilot, "collect", configs.append)
-    argv = ["pilot.py", "collect", "--root", str(tmp_path), "--ppo-root", str(tmp_path / "ppo")]
+    argv = ["pilot.py", "collect", "--root", str(tmp_path)]
     monkeypatch.setattr(sys, "argv", [*argv, "--task", "pokecube", "--collection", "officialtf-2"])
     shard = tmp_path / "pokecube" / "officialtf-2"
     shard.mkdir(parents=True)  # an interrupted run

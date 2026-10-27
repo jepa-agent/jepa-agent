@@ -2,8 +2,8 @@
 
 - :mod:`.mmbench2`: the loader for converted collections, bound to the task table.
 - :mod:`.convert`: raw mmbench2 collections to the collection layout.
-- :mod:`.ppo`: state-based PPO actors, and ManiSkill3's baseline checkpoints.
-- :mod:`.collect`: collect episodes from PPO policies, with action noise and transforms.
+- :mod:`.ppo`: ManiSkill3's state-based PPO baseline, as a policy.
+- :mod:`.collect`: collect episodes from that policy, with action noise and transforms.
 - :mod:`.render`: render a further camera view of a collection by replaying its states.
 """
 

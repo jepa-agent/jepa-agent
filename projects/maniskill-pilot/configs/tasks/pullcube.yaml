@@ -1,15 +1,12 @@
-# PullCube-v1. The policy is ManiSkill3's PPO baseline at <ppo_root>/pullcube/ckpt_final.pt
-# (python -m jepa_agent.data.envs.maniskill.ppo --task maniskill_pullcube --out <ppo_root>/pullcube).
+# PullCube-v1, collected from ManiSkill3's PPO baseline (PPOPolicy.official).
 # Splits are <name>: [first scene seed, episodes]; seed ranges never overlap across purposes.
 env: maniskill_pullcube
-ppo_run: pullcube
 collections:
   # The policy with per-episode structured noise and per-step action transforms on 30% of
   # steps, recorded without the goal marker, in shards of 672 training episodes plus val.
   # wrist: the manifests also render each shard's wrist view.
   officialtf:
     collector: transformed
-    stages: [ppofinal]
     hide_goal: true
     wrist: true
     shards: 672
