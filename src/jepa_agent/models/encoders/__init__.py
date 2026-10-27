@@ -1,6 +1,7 @@
-"""Encoders: visual backbones, vector (action/proprio) encoders, and the fused
-observation encoder — all under the :class:`~jepa_agent.models.base.Encoder`
-contract, ``(b, t, ...) -> (b, t, num_tokens, emb_dim)``."""
+"""Encoders: visual backbones, vector (action/proprio) encoders, and the concatenation
+of named parts that builds the observation encoder and multi-view encoders, all under
+the :class:`~jepa_agent.models.base.Encoder` contract,
+``(b, t, ...) -> (b, t, num_tokens, emb_dim)``."""
 
 from jepa_agent.models.encoders.concat import ConcatEncoder
 from jepa_agent.models.encoders.dino import DinoV2Encoder
@@ -18,7 +19,6 @@ from jepa_agent.models.encoders.vector import (
     IdentityEmbedding,
     ProprioceptiveEmbedding,
 )
-from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder
 from jepa_agent.models.encoders.vit import ViTEncoder
 
 __all__ = [
@@ -36,5 +36,4 @@ __all__ = [
     "SmallResNet",
     "SmallResNetGeM",
     "ViTEncoder",
-    "VisualProprioEncoder",
 ]

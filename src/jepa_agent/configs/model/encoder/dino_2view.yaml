@@ -4,7 +4,7 @@
 # The pixel decoders read one square grid: select it on model=jepa_wm_2view, which has no
 # decoder (model=jepa_wm_2view model/encoder=dino_2view).
 _target_: jepa_agent.models.encoders.ConcatEncoder
-channels: [3, 3]
+channels: {side: 3, wrist: 3} # the views, in their order on the channel axis
 fusion: token # the views' tokens one after the other
 encoder:
   _target_: jepa_agent.models.encoders.DinoV2Encoder

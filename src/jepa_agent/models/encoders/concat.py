@@ -1,74 +1,150 @@
-"""Several inputs on one channel axis, each through an encoder, the outputs concatenated."""
+"""Named parts of an input, each through an encoder, the outputs concatenated."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping
+from typing import Any
 
 import torch
-from torch import nn
 
-from jepa_agent.models.base import Encoder, Fusion
+from jepa_agent.models.base import Encoder, Fusion, Modality
 
 
 class ConcatEncoder(Encoder):
-    """Inputs stacked on the channel axis (``channels`` per part, in order), each part
-    through its encoder, the parts' tokens concatenated per :class:`~jepa_agent.models.base.Fusion`.
+    """Encodes the named parts of an input, each with an encoder, and concatenates their
+    tokens per :class:`~jepa_agent.models.base.Fusion`, in part order.
 
-    The parts can be camera views of one scene (an RGB side and an RGB wrist view: one
-    ``encoder`` shared by every part, one backbone in memory) or different image inputs
-    (an RGB view and a depth map: ``encoders``, one per part).
+    The input is a dict keyed by part name, such as an observation's ``visual`` and
+    ``proprio``; or, with ``channels``, one tensor whose channel axis stacks the parts,
+    such as the ``side`` and ``wrist`` views of one scene. Each part has its own encoder
+    (``encoders``, keyed by part name), or every part runs one shared ``encoder``, which is
+    registered once and needs ``channels`` to name the parts.
 
     - ``TOKEN`` concatenates on the token axis: ``num_tokens`` is the sum of the parts',
       which must agree on ``emb_dim``.
     - ``BROADCAST`` concatenates on the embedding axis: ``emb_dim`` is the sum of the
-      parts', which must agree on ``num_tokens``, except that a one-token part is copied
-      onto every token (as :class:`~jepa_agent.models.encoders.VisualProprioEncoder` does
-      with proprio).
+      parts' widths, each times its count in ``repeats`` (default 1). The parts must agree
+      on ``num_tokens``, except that a one-token part is copied onto every token.
 
-    ``part_slices[k]`` locates part ``k`` on the concatenated axis.
+    A part's encoder is the attribute of its name (``encoder.visual``), so state-dict keys
+    follow the part names. :meth:`parts` takes a latent apart into one latent per part,
+    :meth:`split` into one per modality, and ``part_slices`` locates each part on the
+    concatenated axis.
     """
 
     def __init__(
         self,
-        channels: Sequence[int],
+        encoders: Mapping[str, Encoder] | None = None,
+        *,
         encoder: Encoder | None = None,
-        encoders: Sequence[Encoder] | None = None,
+        channels: Mapping[str, int] | None = None,
         fusion: Fusion | str = Fusion.TOKEN,
+        repeats: Mapping[str, int] | None = None,
     ) -> None:
         super().__init__()
         if (encoder is None) == (encoders is None):
             raise ValueError("pass one shared encoder or encoders, one per part")
-        self.channels = [int(c) for c in channels]
-        if not self.channels or min(self.channels) < 1:
-            raise ValueError(f"channels must be positive counts, got {self.channels}")
-        parts = [encoder] * len(self.channels) if encoder is not None else list(encoders or [])
-        if len(parts) != len(self.channels):
-            raise ValueError(f"{len(parts)} encoders for {len(self.channels)} parts")
-        modalities = {p.modalities for p in parts}
-        if len(modalities) != 1:
-            raise ValueError(f"the parts' encoders emit different modalities: {modalities}")
-        self.modalities = modalities.pop()
+        if encoder is not None and channels is None:
+            raise ValueError("a shared encoder needs channels to name the parts")
+        self.channels = None if channels is None else {str(k): int(c) for k, c in channels.items()}
+        names = list(self.channels or {}) if encoders is None else [str(k) for k in encoders]
+        if not names:
+            raise ValueError("a ConcatEncoder needs at least one part")
+        if self.channels is not None:
+            if list(self.channels) != names:
+                raise ValueError(f"channels name the parts {list(self.channels)}, not {names}")
+            if min(self.channels.values()) < 1:
+                raise ValueError(f"channels must be positive counts, got {self.channels}")
+        unknown = set(repeats or {}) - set(names)
+        if unknown:
+            raise ValueError(f"repeats name no part: {sorted(unknown)}")
+        self.part_names = tuple(names)
+        self.shared = encoder is not None
         self.fusion = Fusion(fusion)
-        widths, counts = [p.emb_dim for p in parts], [p.num_tokens for p in parts]
-        if self.fusion is Fusion.TOKEN:
-            if len(set(widths)) != 1:
-                raise ValueError(f"token fusion needs one emb_dim, got {sorted(set(widths))}")
-            self.emb_dim, self.num_tokens, sizes = widths[0], sum(counts), counts
+        self.repeats = {name: int((repeats or {}).get(name, 1)) for name in names}
+        parts = [encoder] * len(names) if encoder is not None else list((encoders or {}).values())
+        self.modalities = tuple(dict.fromkeys(m for part in parts for m in part.modalities))
+        self._layout(parts)
+        # registered last, so a part named after an attribute fails here
+        if encoder is not None:
+            self.encoder = encoder
         else:
-            grids = set(counts) - {1}
-            if len(grids) > 1:
-                raise ValueError(f"broadcast fusion needs one token count, got {sorted(grids)}")
-            self.emb_dim, self.num_tokens, sizes = sum(widths), grids.pop() if grids else 1, widths
-        starts = [sum(sizes[:k]) for k in range(len(sizes))]
-        self.part_slices = [slice(s, s + n) for s, n in zip(starts, sizes, strict=True)]
-        # a shared encoder is registered once; part k runs encoders[index[k]]
-        self.encoders = nn.ModuleList([encoder] if encoder is not None else parts)
-        self.index = [0] * len(parts) if encoder is not None else list(range(len(parts)))
+            for name, part in zip(names, parts, strict=True):
+                self.add_module(name, part)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """``(b, t, sum(channels), H, W)`` -> ``(b, t, num_tokens, emb_dim)``."""
-        if x.shape[2] != sum(self.channels):
-            raise ValueError(f"expected {sum(self.channels)} channels, got {x.shape[2]}")
-        inputs = x.split(self.channels, dim=2)
-        parts = [self.encoders[i](p) for i, p in zip(self.index, inputs, strict=True)]
+    def _layout(self, parts: list[Any]) -> None:
+        self.widths = {n: int(p.emb_dim) for n, p in zip(self.part_names, parts, strict=True)}
+        self.counts = {n: int(p.num_tokens) for n, p in zip(self.part_names, parts, strict=True)}
+        if min(self.repeats.values()) < 1:
+            raise ValueError(f"repeats must be positive counts, got {self.repeats}")
         if self.fusion is Fusion.TOKEN:
-            return torch.cat(parts, dim=2)
-        return torch.cat([z.expand(-1, -1, self.num_tokens, -1) for z in parts], dim=3)
+            if len(set(self.widths.values())) != 1:
+                raise ValueError(f"TOKEN fusion needs one emb_dim, got {self.widths}")
+            if set(self.repeats.values()) != {1}:
+                raise ValueError("TOKEN fusion does not repeat parts")
+            self.emb_dim, self.num_tokens = parts[0].emb_dim, sum(self.counts.values())
+            sizes = list(self.counts.values())
+        else:
+            grids = set(self.counts.values()) - {1}
+            if len(grids) > 1:
+                raise ValueError(f"BROADCAST fusion needs one token count, got {self.counts}")
+            sizes = [self.widths[n] * self.repeats[n] for n in self.part_names]
+            self.emb_dim, self.num_tokens = sum(sizes), grids.pop() if grids else 1
+        starts = [sum(sizes[:k]) for k in range(len(sizes))]
+        self.part_slices = {
+            n: slice(s, s + size) for n, s, size in zip(self.part_names, starts, sizes, strict=True)
+        }
+
+    def part_encoder(self, name: str) -> Encoder:
+        part = self.encoder if self.shared else getattr(self, name)
+        assert isinstance(part, Encoder)
+        return part
+
+    def forward(self, x: Any) -> torch.Tensor:
+        """``{part: (b, t, ...)}``, or with ``channels`` one ``(b, t, sum(channels), H, W)``
+        tensor -> ``(b, t, num_tokens, emb_dim)``."""
+        if self.channels is None:
+            inputs = [x[name] for name in self.part_names]
+        else:
+            if x.shape[2] != sum(self.channels.values()):
+                raise ValueError(
+                    f"expected {sum(self.channels.values())} channels, got {x.shape[2]}"
+                )
+            inputs = list(x.split(list(self.channels.values()), dim=2))
+        latents = [self.part_encoder(n)(i) for n, i in zip(self.part_names, inputs, strict=True)]
+        if len(latents) == 1 and self.repeats[self.part_names[0]] == 1:
+            return latents[0]
+        if self.fusion is Fusion.TOKEN:
+            return torch.cat(latents, dim=2)
+        return torch.cat(
+            [
+                z.expand(-1, -1, self.num_tokens, -1).repeat(1, 1, 1, self.repeats[n])
+                for n, z in zip(self.part_names, latents, strict=True)
+            ],
+            dim=3,
+        )
+
+    def parts(self, z: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Each part's latent out of a concatenated ``z``: under ``BROADCAST`` a repeated
+        part's first copy, and a one-token part's first token."""
+        if self.fusion is Fusion.TOKEN:
+            return {n: z[:, :, s] for n, s in self.part_slices.items()}
+        out = {}
+        for n, s in self.part_slices.items():
+            part = z[..., s.start : s.start + self.widths[n]]
+            out[n] = part[:, :, :1] if self.counts[n] == 1 else part
+        return out
+
+    def split(self, z: torch.Tensor) -> dict[Modality, torch.Tensor]:
+        """One latent per modality: each part split by its own encoder, and the parts of
+        one modality concatenated as fused (all camera views are one visual latent)."""
+        groups: dict[Modality, list[torch.Tensor]] = {}
+        for name, latent in self.parts(z).items():
+            for modality, view in self.part_encoder(name).split(latent).items():
+                groups.setdefault(modality, []).append(view)
+        return {
+            m: views[0] if len(views) == 1 else self._join(views) for m, views in groups.items()
+        }
+
+    def _join(self, views: list[torch.Tensor]) -> torch.Tensor:
+        if self.fusion is Fusion.TOKEN:
+            return torch.cat(views, dim=2)
+        return torch.cat([v.expand(-1, -1, self.num_tokens, -1) for v in views], dim=3)

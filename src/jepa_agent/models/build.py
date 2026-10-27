@@ -15,7 +15,7 @@ import hydra
 from omegaconf import DictConfig
 
 from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor, freeze
-from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder
+from jepa_agent.models.encoders.concat import ConcatEncoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.models.objectives.base import Objective
 
@@ -64,12 +64,18 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
             emb_dim=cfg.proprio_emb_dim,
             modality=Modality.PROPRIO,
         )
-    encoder = VisualProprioEncoder(
-        visual=visual,
-        proprio=proprio,
-        fusion=Fusion(cfg.fusion),
-        num_proprio_repeat=int(cfg.get("num_proprio_repeat", 1)),
+    # The observation encoder concatenates the visual and proprio tokens per cfg.fusion;
+    # num_proprio_repeat widens BROADCAST only, and TOKEN appends proprio once.
+    fusion = Fusion(cfg.fusion)
+    encoders = {Modality.VISUAL.value: visual}
+    if proprio is not None:
+        encoders[Modality.PROPRIO.value] = proprio
+    repeats = (
+        {Modality.PROPRIO.value: int(cfg.get("num_proprio_repeat", 1))}
+        if proprio is not None and fusion is Fusion.BROADCAST
+        else None
     )
+    encoder = ConcatEncoder(encoders, fusion=fusion, repeats=repeats)
 
     action_encoder: Encoder = hydra.utils.instantiate(
         cfg.action_encoder,
