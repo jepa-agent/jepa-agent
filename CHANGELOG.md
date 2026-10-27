@@ -64,7 +64,7 @@ results.
 - `GridPool` average-pools the square token grid of any encoder.
 - `model=jepa_wm_2view` is the default model on side and wrist camera views
   through one pooled DINOv2 (`model/encoder=dino_2view_pool2`), without the pixel
-  decoder.
+  decoder or proprio.
 - The JEPA world model is built from a swappable encoder, predictor, readout
   heads and a weighted sum of loss terms, described in
   `docs/design/world-model.md` and `docs/design/objectives.md`.

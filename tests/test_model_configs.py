@@ -65,6 +65,7 @@ def test_two_view_model_drops_the_decoder():
     assert cfg.model.encoder._target_.endswith("ConcatEncoder")
     assert cfg.model.encoder.encoder._target_.endswith("GridPool")
     assert not cfg.model.heads.decoder  # the pixel decoders read one square grid
+    assert cfg.model.proprio_encoder is None
     assert list(cfg.model.objective.losses) == ["pred_mse"]
 
 

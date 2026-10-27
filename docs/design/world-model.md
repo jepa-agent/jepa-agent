@@ -47,8 +47,8 @@ grid. `dino_2view` is two views through one DINOv2 (392 tokens), and
 
 The pixel decoders read one square grid, so you select these through
 `model=jepa_wm_2view`, the default model with the pooled two-view encoder, no
-decoder and the `latent` objective (add `model/encoder=dino_2view` for the unpooled
-views). A model that pairs them with a pixel decoder fails at build time.
+decoder, no proprio and the `latent` objective (add `model/encoder=dino_2view` for
+the unpooled views, or `model/proprio_encoder=proprio` for proprio). A model that pairs them with a pixel decoder fails at build time.
 
 `resnet18` starts from ImageNet weights, and the other ResNet encoders and the ViT
 train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and

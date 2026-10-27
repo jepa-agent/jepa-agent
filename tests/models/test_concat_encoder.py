@@ -278,7 +278,7 @@ def test_the_two_view_model_composes_from_config(monkeypatch):
         cfg = compose(config_name="config", overrides=["+model=jepa_wm_2view"])
     wm = build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
     assert isinstance(wm.encoder, ConcatEncoder)
-    assert wm.encoder.part_names == ("visual", "proprio")
+    assert wm.encoder.part_names == ("visual",)  # no proprio by default
     visual = wm.encoder.visual
     assert isinstance(visual, ConcatEncoder) and isinstance(visual.encoder, GridPool)
     assert visual.num_tokens == 2 * 49 and visual.part_slices["wrist"] == slice(49, 98)
