@@ -5,6 +5,7 @@ use :func:`get_video_decoder` rather than torchcodec directly so the backend
 can be swapped in one place.
 """
 
+import ctypes
 import os
 from collections import OrderedDict
 from pathlib import Path
@@ -15,6 +16,32 @@ from typing import Any
 #: state is dead there — a fresh key misses and the stale entries are dropped.
 _DECODERS: OrderedDict[tuple[int, str], Any] = OrderedDict()
 _DECODER_CACHE_SIZE = 8
+
+#: glibc's ``malloc_trim``, looked up on first use; False where there is none
+_malloc_trim: Any = None
+
+
+def release_freed_memory() -> None:
+    """Return the allocator's freed pages to the OS (glibc ``malloc_trim``).
+
+    Closing a decoder frees its FFmpeg buffers, but glibc keeps the pages, so a
+    dataloader worker that keeps reopening decoders grows without bound (PushT,
+    11 video files through 8 cache slots: about 1.3 GB per worker per hour; one
+    decoder per sample: about 1 MB per sample). ``malloc_trim(0)`` hands them
+    back. A no-op where the C library has no ``malloc_trim`` (macOS, musl,
+    Windows).
+    """
+    global _malloc_trim
+    if _malloc_trim is None:
+        try:  # the symbols already loaded into this process, libc among them
+            trim = ctypes.CDLL(None).malloc_trim
+            trim.argtypes = [ctypes.c_size_t]
+            trim.restype = ctypes.c_int
+            _malloc_trim = trim
+        except (OSError, TypeError, AttributeError):
+            _malloc_trim = False
+    if _malloc_trim:
+        _malloc_trim(0)
 
 
 def video_decoder_cls() -> Any:
@@ -61,8 +88,12 @@ def get_video_decoder(path: str | Path) -> Any:
             num_ffmpeg_threads=1,
         )
         _DECODERS[key] = decoder
+        evicted = False
         while len(_DECODERS) > _DECODER_CACHE_SIZE:
             _DECODERS.popitem(last=False)
+            evicted = True
+        if evicted:  # the closed decoder's buffers are free now; give them back
+            release_freed_memory()
     else:
         _DECODERS.move_to_end(key)
     return decoder

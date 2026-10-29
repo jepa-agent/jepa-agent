@@ -252,6 +252,9 @@ results.
   losses on point_maze and tworoom may rise.
 - Episodes too short for one training window are now skipped with a warning.
 - `jepa-agent[envs-maze]` installs can now build `point_maze` without `cv2`.
+- Dataloader workers no longer grow without bound when a dataset reads more
+  video files than the decoder cache holds: freed decoder memory is now
+  returned to the OS on Linux.
 
 #### Models and training
 
