@@ -39,10 +39,5 @@ jobs:
       # comments are under the old logins
       bot_login: 'outerloop-science[bot]'
       bot_aliases: 'outerloop-autoresearch[bot], agentic-learning-bot'
-      backend: hermes
-      # openai-direct: same token rate, no OpenRouter platform fee; the
-      # model id is provider-native
-      hermes_provider: openai
-      model: gpt-5.6-terra
     secrets:
       openai_reviewer_key: ${{ secrets.OPENAI_REVIEWER_KEY }}
