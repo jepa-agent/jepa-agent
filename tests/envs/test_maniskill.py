@@ -134,6 +134,13 @@ class TestSuccessCriterionNewTasks:
         assert not ms.TASKS["maniskill_stackcube"].eval(held, held).success  # arm-static proxy
 
 
+def test_every_task_is_a_registered_env():
+    from jepa_agent.envs import registration
+
+    for name in ms.TASKS:
+        assert name in registration._FACTORIES
+
+
 def test_controllers_match_mmbench2():
     """mmbench2 ``MANISKILL_TASKS`` / ``tasks.json``: pick is 4d position control,
     poke and push are 7d pose control (push was misdeclared 4d once; its expert

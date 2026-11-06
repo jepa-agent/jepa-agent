@@ -26,6 +26,16 @@ def test_rerendering_the_side_view_needs_a_new_collection(tmp_path: Path) -> Non
         render(tmp_path, TASK, view="top")
 
 
+def test_the_output_is_never_the_source_or_an_unasked_replacement(tmp_path: Path) -> None:
+    collection = tmp_path / "policy"
+    collection.mkdir()
+    with pytest.raises(ValueError, match="source collection"):
+        render(collection, TASK, out=collection)
+    (tmp_path / "policy-wrist").mkdir()  # the default output exists: an earlier render
+    with pytest.raises(FileExistsError, match="--overwrite"):
+        render(collection, TASK)
+
+
 @pytest.fixture(scope="module")
 def recorded(tmp_path_factory) -> Path:
     from test_maniskill_collect import stub_official_policy

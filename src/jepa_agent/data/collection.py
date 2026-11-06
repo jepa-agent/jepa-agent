@@ -107,6 +107,21 @@ def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
     return out
 
 
+#: The camera a collection records when its manifest names none: every collection
+#: written before manifests carried ``view`` is the task's side camera.
+DEFAULT_VIEW = "side"
+
+
+def collection_view(reader: LeRobotV3Reader) -> str:
+    """The camera a collection's own video records: the ``view`` its manifest names,
+    else the one view its split sources name, else :data:`DEFAULT_VIEW`."""
+    manifest = reader.sidecar.get("source_manifest", {})
+    if manifest.get("view"):
+        return str(manifest["view"])
+    named = {str(s["view"]) for s in manifest.get("sources", []) if s.get("view")}
+    return named.pop() if len(named) == 1 else DEFAULT_VIEW
+
+
 def view_path(split_path: str | Path, view: str) -> Path:
     """Where a split's frames from camera ``view`` live: the sibling collection
     ``<collection>-<view>`` holds the same episodes, split by split, with its own video
@@ -115,15 +130,29 @@ def view_path(split_path: str | Path, view: str) -> Path:
     return split_path.parent.with_name(f"{split_path.parent.name}-{view}") / split_path.name
 
 
+def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
+    """The reader of ``view``'s frames for ``reader``'s split: itself for the view it
+    records, else the sibling collection's."""
+    own = collection_view(reader)
+    if view == own:
+        return reader
+    path = view_path(reader.root, view)
+    if not (path / "meta" / "info.json").is_file():
+        raise FileNotFoundError(
+            f"{reader.root} records the {own!r} view and has no {view!r} sibling at {path}"
+        )
+    return LeRobotV3Reader(path)
+
+
 class CollectionDataset(TrajDataset):
     """Named splits of a collection, concatenated in the given order, at the task's
     real widths (``spec``; None keeps the stored widths). ``dset[i]`` is the whole
     episode.
 
     ``views`` names the camera views whose RGB frames are stacked on the channel axis,
-    in order: the first is the collection's own video, each other one is read from the
-    sibling collection at :func:`view_path`, which must hold the same episodes. None
-    reads the collection's own video alone."""
+    in order. The view a collection records (:func:`collection_view`) is read from its
+    own video; every other view from the sibling collection at :func:`view_path`, which
+    must hold the same episodes. None reads the collection's own video alone."""
 
     def __init__(
         self,
@@ -143,14 +172,12 @@ class CollectionDataset(TrajDataset):
         self.views = list(views or ())
         if len(set(self.views)) != len(self.views):
             raise ValueError(f"views must be distinct, got {self.views}")
-        # one reader list per further view, aligned with self.readers episode by episode
-        self.view_readers = [
-            [LeRobotV3Reader(view_path(r.root, view)) for r in self.readers]
-            for view in self.views[1:]
-        ]
+        # one reader list per view, aligned with self.readers episode by episode: the
+        # collection's own reader for the view it records, the sibling for any other
+        self.view_readers = [[_view_reader(r, view) for r in self.readers] for view in self.views]
         for readers in self.view_readers:
             for own, other in zip(self.readers, readers, strict=True):
-                if other.valid_counts != own.valid_counts:
+                if other is not own and other.valid_counts != own.valid_counts:
                     raise ValueError(f"{other.root} does not match {own.root} episode by episode")
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:
@@ -267,11 +294,12 @@ class CollectionDataset(TrajDataset):
 
     def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
         reader, episode = self._episodes[episode_idx]
-        frames = reader.frames(episode, list(frame_indices))
+        indices = list(frame_indices)
         if self.view_readers:  # every view's RGB, stacked on the channel axis
             index = self.readers.index(reader)
-            others = [v[index].frames(episode, list(frame_indices)) for v in self.view_readers]
-            frames = torch.cat([frames, *others], dim=-1)
+            frames = torch.cat([v[index].frames(episode, indices) for v in self.view_readers], -1)
+        else:
+            frames = reader.frames(episode, indices)
         visual = frames / 255.0
         visual = rearrange(visual, "T H W C -> T C H W")
         return self.transform(visual) if self.transform else visual
@@ -358,8 +386,18 @@ class CollectionWriter:
     removes the staging folder. Every check that can fail fails before a tensor
     file exists, so a misdeclared width is never baked into a collection."""
 
-    def __init__(self, spec: CollectionSpec, env_name: str, out: Path, fps: int = 10) -> None:
+    def __init__(
+        self,
+        spec: CollectionSpec,
+        env_name: str,
+        out: Path,
+        fps: int = 10,
+        view: str = DEFAULT_VIEW,
+    ) -> None:
+        """``view`` names the camera the frames record (the manifest keeps it, so a loader
+        knows which view is the collection's own)."""
         self.spec, self.env_name, self.final, self.fps = spec, env_name, Path(out), fps
+        self.view = view
         self.out = self.final.parent / f".{self.final.name}.raw"
         if self.out.exists():  # left by an interrupted run
             shutil.rmtree(self.out)
@@ -451,6 +489,7 @@ class CollectionWriter:
             "task": self.final.name,
             "source_task": task,
             "env_name": self.env_name,
+            "view": self.view,
             "conventions": {
                 "action": "outgoing",
                 "action_boundary": "zero",

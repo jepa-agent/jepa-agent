@@ -165,7 +165,8 @@ class LeRobotV3Reader:
                 f"{what}; `bin/ja data fetch <name>` (python -m jepa_agent.hub fetch) "
                 "downloads a published collection into $DATASET_DIR, `bin/ja data convert` "
                 "(python -m jepa_agent.data.lerobot convert) converts a legacy dataset, and "
-                "`jepa_agent.data.envs.{maniskill,ogbench}_convert` a named-split collection"
+                "`python -m jepa_agent.data.envs.maniskill.convert` or "
+                "`python -m jepa_agent.data.envs.ogbench_convert` a named-split collection"
             )
         self.info = json.loads(info.read_text())
         sidecar = self.root / "meta" / "jepa_agent.json"

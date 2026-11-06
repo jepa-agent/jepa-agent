@@ -14,6 +14,7 @@ import gymnasium
 
 from jepa_agent.envs.core import AgentEnv
 from jepa_agent.envs.corruption import CorruptionWrapper
+from jepa_agent.envs.maniskill.state import TASKS as _MANISKILL_TASKS
 
 _FACTORIES: dict[str, Callable[..., AgentEnv]] = {}
 
@@ -132,17 +133,9 @@ register_env("dmc_ball_in_cup_catch", _dmc_ball_in_cup_catch_factory)
 # the engine, as the ManiSkill tasks are, so the granular arm-control version of
 # this task can sit beside it rather than rename it.
 register_env("newton_rope", _newton_rope_factory)
-# ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering): SyncVectorAgentEnv only.
-for _ms_name in (
-    "maniskill_pickcube",
-    "maniskill_pokecube",
-    "maniskill_pushcube",
-    "maniskill_pickbanana",
-    "maniskill_pullcube",
-    "maniskill_pullcubetool",
-    "maniskill_reach",
-    "maniskill_stackcube",
-):
+# ManiSkill3 tabletop tasks (SAPIEN/Vulkan rendering): SyncVectorAgentEnv only. Every
+# task of the sim-free state module is an env (state.py imports no simulator).
+for _ms_name in _MANISKILL_TASKS:
     register_env(_ms_name, _maniskill_factory(_ms_name))
 # OGBench tasks (point-maze locomaze + cube manipspace; MuJoCo rendering):
 # SyncVectorAgentEnv only.

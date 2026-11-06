@@ -23,8 +23,8 @@ class Spec:
     proprio_dim: int = 1
 
 
-def write(out: Path, value: int, lengths=(4, 5)) -> None:
-    writer = CollectionWriter(Spec(), "toy", out)
+def write(out: Path, value: int, lengths=(4, 5), view: str = "side") -> None:
+    writer = CollectionWriter(Spec(), "toy", out, view=view)
     episodes = [
         Episode(
             states=torch.arange(n * 3, dtype=torch.float32).view(n, 3),
@@ -79,3 +79,28 @@ def test_views_are_distinct(tmp_path):
         CollectionDataset(
             Spec(), "toy", tmp_path / "task" / "play" / "train", views=["side", "side"]
         )
+
+
+def test_every_view_is_read_from_the_collection_that_records_it(tmp_path):
+    write(tmp_path / "task" / "play", value=60)
+    write(tmp_path / "task" / "play-wrist", value=200, view="wrist")
+    split = tmp_path / "task" / "play" / "train"
+    # the sibling alone, and the views in the other order: the channels follow views
+    wrist = CollectionDataset(Spec(), "toy", split, views=["wrist"]).load_visual_frames(1, [0])
+    assert wrist.shape == (1, 3, 32, 32)
+    assert abs(wrist.mean().item() - 200 / 255) < 0.02
+    frames = CollectionDataset(Spec(), "toy", split, views=["wrist", "side"])
+    frames = frames.load_visual_frames(1, [0])
+    assert abs(frames[:, :3].mean().item() - 200 / 255) < 0.02
+    assert abs(frames[:, 3:].mean().item() - 60 / 255) < 0.02
+    # the sibling knows the view it records, so it needs no sibling of its own
+    own = CollectionDataset(
+        Spec(), "toy", tmp_path / "task" / "play-wrist" / "train", views=["wrist"]
+    )
+    assert abs(own.load_visual_frames(1, [0]).mean().item() - 200 / 255) < 0.02
+
+
+def test_a_view_the_collection_does_not_record_needs_its_sibling(tmp_path):
+    write(tmp_path / "task" / "play", value=60)
+    with pytest.raises(FileNotFoundError, match="records the 'side' view and has no 'top'"):
+        CollectionDataset(Spec(), "toy", tmp_path / "task" / "play" / "train", views=["top"])

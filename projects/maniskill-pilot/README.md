@@ -74,7 +74,8 @@ policy from ManiSkill3's Hub dataset on first use, pinned to one commit.
 
 3. Run every line of `manifests/render.txt`, one GPU each, after the shard it names is
    collected. It renders the wrist view as the sibling collection `<shard>-wrist` and
-   first checks that the side view re-renders to the recorded pixels.
+   first checks that the side view re-renders to the recorded pixels. A line whose
+   sibling exists is refused; add `--overwrite` to render it again.
 
 One shard per process is a limit of ManiSkill rather than a choice: one process can build
 only about 1,100 scenes before Vulkan refuses another.

@@ -107,24 +107,34 @@ def render(
     max_side_mae: float = 0.5,
     out: Path | None = None,
     splits: Sequence[str] | None = None,
+    overwrite: bool = False,
 ) -> dict[str, Any]:
     """Write ``view``'s frames of every split of ``collection_dir`` into ``out`` (by default
     the sibling ``<collection>-<view>``) and return the run's report, also saved there as
     ``render.json``. ``hide_goal``: the recording hid the goal marker; ``out_hide_goal``
-    (default: the same): the rendered frames hide it."""
+    (default: the same): the rendered frames hide it. The output is one collection of the
+    splits rendered in this run: an existing one is refused unless ``overwrite``, and the
+    source collection is never an output."""
     if view not in VIEWS:
         raise ValueError(f"view must be one of {VIEWS}, got {view!r}")
     if view == "side" and out is None:
         raise ValueError("Re-rendering the side view writes a new collection: pass out")
     out_hide_goal = hide_goal if out_hide_goal is None else out_hide_goal
     out = out or view_path(collection_dir / "_", view).parent
+    if out.resolve() == collection_dir.resolve():
+        raise ValueError(f"{out} is the source collection; a render never replaces its source")
+    if out.exists() and not overwrite:
+        raise FileExistsError(
+            f"{out} exists; pass --overwrite to replace it (every split not rendered in this "
+            "run is lost), or --out for another folder"
+        )
     env = ManiSkillAgentEnv(task=task, image_size=image_size, hide_goal=out_hide_goal)
     check = (
         env
         if out_hide_goal == hide_goal
         else ManiSkillAgentEnv(task=task, image_size=image_size, hide_goal=hide_goal)
     )
-    writer = CollectionWriter(TASKS[task], task, out)
+    writer = CollectionWriter(TASKS[task], task, out, view=view)
     report: dict[str, Any] = {
         "source": str(collection_dir),
         "task": task,
@@ -177,6 +187,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--max-side-mae", type=float, default=0.5)
     parser.add_argument("--out", type=Path, help="Default: the sibling <collection>-<view>")
     parser.add_argument("--splits", nargs="+", help="Only these splits (default: all)")
+    parser.add_argument(
+        "--overwrite", action="store_true", help="Replace an existing output collection"
+    )
     args = parser.parse_args(argv)
     report = render(
         args.collection_dir,
@@ -189,6 +202,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         max_side_mae=args.max_side_mae,
         out=args.out,
         splits=args.splits,
+        overwrite=args.overwrite,
     )
     print(json.dumps({k: report[k] for k in ("splits", "seconds")}), flush=True)
 
