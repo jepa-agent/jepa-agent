@@ -277,6 +277,10 @@ def test_gymnasium_v1_id_is_the_goal_episode_env():
     assert obs["visual"].shape == (RENDER, RENDER, 3)
     assert info["goal"]["visual"].shape == (RENDER, RENDER, 3)
     assert "state" not in info  # the goal state stays inside the env
+    # not the sim's [0, 512] position box: the wrapper's actions are offsets
+    space = env.action_space
+    assert isinstance(space, gymnasium.spaces.Box)
+    assert np.isinf(space.low).all() and space.shape == (2,)
     action = env.action_space.sample()
     obs, reward, _, truncated, info = env.step(action)
     assert reward in (0.0, 1.0) and "state_dist" in info["metrics"]

@@ -31,6 +31,10 @@ class PointEnv(AgentEnv):
     def __init__(self) -> None:
         self._pos = np.zeros(STATE_DIM)
         self.resets = 0
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
 
     def _obs(self) -> dict[str, np.ndarray]:
         visual = np.zeros((RENDER, RENDER, 3), dtype=np.uint8)
@@ -197,11 +201,11 @@ def test_tasks_argument_is_validated():
 
 
 def test_an_env_without_a_goal_sampler_needs_tasks():
-    with pytest.raises(ValueError, match="tasks="):
+    with pytest.raises(ValueError, match=r"random task distribution.*tasks="):
         GymEnv(NoGoalSampler()).reset(seed=0)
     # without a goal the start sampler alone suffices
     GymEnv(NoGoalSampler(), tasks=None).reset(seed=0)
-    with pytest.raises(ValueError, match="tasks="):
+    with pytest.raises(ValueError, match=r"random start distribution.*tasks="):
         GymEnv(NoStartSampler(), tasks=None).reset(seed=0)
 
 
@@ -259,6 +263,20 @@ def test_make_builds_the_registered_env_with_a_step_budget():
     _, _, terminated, truncated, _ = env.step(np.zeros(STATE_DIM))
     assert not terminated and truncated
     env.close()
+
+
+def test_make_closes_the_world_when_the_view_cannot_be_built():
+    worlds: list[PointEnv] = []
+
+    def build() -> PointEnv:
+        worlds.append(PointEnv())
+        return worlds[-1]
+
+    with contextlib.suppress(ValueError):
+        register_env("test_gym_point_tracked", build)
+    with pytest.raises(ValueError, match="render_mode"):
+        make("test_gym_point_tracked", render_mode="human")
+    assert worlds and worlds[-1].closed
 
 
 def test_make_without_a_budget_never_truncates():

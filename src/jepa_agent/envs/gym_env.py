@@ -59,23 +59,17 @@ class GymEnv(gymnasium.Env):
         self.observation_space, self.action_space = self._spaces()
 
     def _spaces(self) -> tuple[spaces.Dict, spaces.Box]:
-        """The world's own spaces where it defines them (PushT), else a frame
-        from a reset to the first task's start, and ``action_dim`` with the
-        world's ``action_low`` / ``action_high`` if any."""
-        obs_space = getattr(self.world, "observation_space", None)
-        if not isinstance(obs_space, spaces.Dict):
-            task = self._tasks[0] if self._tasks else self._sample(0)
-            obs, _ = self.world.reset(0, task.state_0, **task.params)
-            obs_space = spaces.Dict({key: _box(np.asarray(val)) for key, val in obs.items()})
-        act_space = getattr(self.world, "action_space", None)
-        if not isinstance(act_space, spaces.Box):
-            dim = int(getattr(self.world, "action_dim"))  # noqa: B009 — not an AgentEnv attribute
-            low = np.broadcast_to(getattr(self.world, "action_low", -np.inf), (dim,))
-            high = np.broadcast_to(getattr(self.world, "action_high", np.inf), (dim,))
-            act_space = spaces.Box(
-                low.astype(np.float64), high.astype(np.float64), dtype=np.float64
-            )
-        return obs_space, act_space
+        """Observation space from one frame (a reset to the first task's start);
+        action space from ``action_dim``, bounded by the world's ``action_low`` /
+        ``action_high`` when it has them. A world's own gym spaces are not
+        reused: PushT's sim space is absolute positions, its actions are offsets."""
+        task = self._tasks[0] if self._tasks else self._sample(0)
+        obs, _ = self.world.reset(0, task.state_0, **task.params)
+        obs_space = spaces.Dict({key: _box(np.asarray(val)) for key, val in obs.items()})
+        dim = int(getattr(self.world, "action_dim"))  # noqa: B009 — not an AgentEnv attribute
+        low = np.broadcast_to(getattr(self.world, "action_low", -np.inf), (dim,))
+        high = np.broadcast_to(getattr(self.world, "action_high", np.inf), (dim,))
+        return obs_space, spaces.Box(low.astype(np.float64), high.astype(np.float64))
 
     def _sample(self, seed: int) -> Task:
         """A random task from the world's samplers; the goal frame rendered at the goal."""
@@ -85,10 +79,7 @@ class GymEnv(gymnasium.Env):
                 return Task(state_0)
             state_g = self.world.sample_random_goal_state(seed, state_0)
         except NotImplementedError as exc:
-            raise ValueError(
-                f"{type(self.world).__name__} has no random task distribution: "
-                "pass tasks=[...] (or tasks=None for no goal)"
-            ) from exc
+            raise ValueError(f"{exc}; pass tasks=[...] with the tasks to run") from exc
         obs_g, _ = self.world.reset(seed, state_g)
         return Task(state_0, state_g, goal_obs=obs_g)
 
@@ -159,7 +150,12 @@ def make(
     limit by default). Through it, the ``AgentEnv`` is ``env.unwrapped.world``."""
     from jepa_agent.envs.registration import make_env
 
-    env: gymnasium.Env = GymEnv(make_env(name, corruption=corruption, **kwargs), tasks, render_mode)
+    world = make_env(name, corruption=corruption, **kwargs)
+    try:
+        env: gymnasium.Env = GymEnv(world, tasks, render_mode)
+    except Exception:
+        world.close()
+        raise
     if max_env_steps is not None:
         from gymnasium.wrappers import TimeLimit
 

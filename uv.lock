@@ -1370,11 +1370,13 @@ envs-pusht = [
 ]
 envs-rope = [
     { name = "gitpython" },
+    { name = "gymnasium" },
     { name = "imageio", extra = ["ffmpeg"], marker = "extra == 'extra-10-jepa-agent-envs-rope'" },
     { name = "newton", extra = ["importers", "sim"], marker = "extra == 'extra-10-jepa-agent-envs-rope'" },
     { name = "warp-lang" },
 ]
 envs-tworoom = [
+    { name = "gymnasium" },
     { name = "torch" },
     { name = "torchvision" },
 ]
@@ -1427,6 +1429,8 @@ requires-dist = [
     { name = "gymnasium", marker = "extra == 'envs-metaworld'", specifier = ">=1.0" },
     { name = "gymnasium", marker = "extra == 'envs-ogbench'", specifier = ">=1.0" },
     { name = "gymnasium", marker = "extra == 'envs-pusht'", specifier = ">=1.0" },
+    { name = "gymnasium", marker = "extra == 'envs-rope'", specifier = ">=1.0" },
+    { name = "gymnasium", marker = "extra == 'envs-tworoom'", specifier = ">=1.0" },
     { name = "h5py", marker = "extra == 'all'", specifier = ">=3.10" },
     { name = "h5py", marker = "extra == 'data-lewm'", specifier = ">=3.10" },
     { name = "hdf5plugin", marker = "extra == 'all'", specifier = ">=4" },

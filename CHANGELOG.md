@@ -32,7 +32,8 @@ results.
   a list of `Task` rows (a planning run's `TaskSpec.rows()`), or `None` for
   free play; `max_env_steps=` applies gymnasium's `TimeLimit`. `make`,
   `GymEnv`, `Task`, `AgentEnv`, `EvalResult` and `register_env` are reachable
-  from `import jepa_agent`, which still needs neither torch nor gymnasium
+  from `import jepa_agent`, which still needs neither torch nor gymnasium;
+  the `envs-tworoom` and `envs-rope` extras now install gymnasium for it
   (#112).
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and
   visual shifts in the `envs-pusht` extra, also as the gymnasium ids

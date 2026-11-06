@@ -31,6 +31,7 @@ envs-pusht = [
 ]
 # The two-room env renders with torch and resizes with torchvision.
 envs-tworoom = [
+    "gymnasium>=1.0",
     "torch>=2.6",
     "torchvision>=0.21",
 ]
@@ -72,6 +73,7 @@ envs-rope = [
     # GitPython is what it shells out through, and it rides in newton[examples],
     # which would otherwise drag in pyglet/imgui for a viewer we never open.
     "gitpython>=3.1.58",
+    "gymnasium>=1.0",
     "imageio[ffmpeg]>=2.34",
 ]
 # OGBench point-maze tasks on modern MuJoCo (goal-conditioned locomaze).
