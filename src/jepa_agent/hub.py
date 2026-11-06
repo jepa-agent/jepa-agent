@@ -119,6 +119,11 @@ def resolve_hub_file(path: str | Path) -> Path:
     if len(parts) < 3 or not parts[2]:
         raise ValueError(f"expected hf://<org>/<name>[@<revision>]/<file>, got {path!r}")
     ref = HubRef.parse(HF_PREFIX + parts[0] + "/" + parts[1])
+    if ref.revision == "refs":  # `@refs/pr/1/<file>` split at the revision's own slash
+        raise ValueError(
+            f"a revision with a slash (refs/..., refs/pr/N) is not supported in {path!r}; "
+            "name its commit instead"
+        )
     file = PurePosixPath(parts[2])
     if file.is_absolute() or ".." in file.parts:
         raise ValueError(f"the file part must be a relative path inside the repo, got {parts[2]!r}")

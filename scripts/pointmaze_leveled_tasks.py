@@ -306,12 +306,12 @@ def examples(args: argparse.Namespace) -> None:
             for k, i in enumerate(picks):
                 start, goal = spec.state_0[i], spec.state_g[i]
                 obs, _ = marked.reset(0, np.concatenate([start[:4], goal[:2]]))
-                im = Image.fromarray(obs["visual"]).resize((448, 448), Image.NEAREST)
+                im = Image.fromarray(obs["visual"])  # the env's own 224 px frame
                 draw = ImageDraw.Draw(im)
-                pts = [tuple(2 * np.array(to_px(p))) for p in geodesic_path(env, start, goal)]
-                draw.line(pts, fill=(255, 235, 59), width=4)
+                pts = [tuple(to_px(p)) for p in geodesic_path(env, start, goal)]
+                draw.line(pts, fill=(255, 235, 59), width=2)
                 for p in pts[1:-1]:
-                    draw.ellipse([p[0] - 4, p[1] - 4, p[0] + 4, p[1] + 4], fill=(255, 235, 59))
+                    draw.ellipse([p[0] - 2, p[1] - 2, p[0] + 2, p[1] + 2], fill=(255, 235, 59))
                 name = f"{env_name}_{level}_{k}.png"
                 im.save(args.out / name, optimize=True)
                 row = meta["tasks"][i]
@@ -333,7 +333,7 @@ def maps(args: argparse.Namespace) -> None:
     from jepa_agent.planning.tasks import TaskSpec
 
     args.out.mkdir(parents=True, exist_ok=True)
-    sc, n_test = 40, 150  # pixels per cell; rows 0-149 are the three test draws
+    sc, n_test = 32, 150  # pixels per cell; rows 0-149 are the three test draws
     for env_name, (maze, _) in MAZES.items():
         arr = parse_maze(MAZE_SPECS[maze])
         for level in LEVEL_ORDER:
@@ -359,7 +359,7 @@ def maps(args: argparse.Namespace) -> None:
                         (q[0] + QPOS_CELL_OFFSET + 0.5) * sc,
                         (q[1] + QPOS_CELL_OFFSET + 0.5) * sc,
                     )
-                    draw.ellipse([x - 4, y - 4, x + 4, y + 4], fill=color)
+                    draw.ellipse([x - 3, y - 3, x + 3, y + 3], fill=color)
             im.save(args.out / f"{env_name}_{level}_tasks.png", optimize=True)
             print(f"{env_name}_{level}_tasks.png: {n_test} starts and goals")
 

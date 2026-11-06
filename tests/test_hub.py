@@ -82,6 +82,8 @@ def test_hub_file_downloads_one_file_of_a_dataset_repo(tmp_path, monkeypatch):
         resolve_hub_file("hf://org/tasks")
     with pytest.raises(ValueError, match="relative path"):
         resolve_hub_file("hf://org/tasks/../../etc/passwd")
+    with pytest.raises(ValueError, match="revision with a slash"):
+        resolve_hub_file("hf://org/tasks@refs/pr/1/point_maze/easy/task_spec.npz")
 
 
 def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):

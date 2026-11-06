@@ -118,7 +118,8 @@ maze cells, over the env's own random start and goal distribution (the
 `random_state` sampler). A position is uniform over the free space, 0.1 maze
 units from the walls, and start and goal are at rest. The bands are the same for both mazes, because a
 planner's reach is set by cells and corners rather than by the size of the
-maze. The U-maze has no long level: its longest path, tip to tip, is 4.6 cells.
+maze. The U-maze has no long level: the longest task in its hard set is 4.6
+cells, short of the 5-cell band.
 
 | maze | level | geodesic (cells) | share of random pairs | median geodesic | mean bends | controller reached | scripted steps (median) |
 |---|---|---|---|---|---|---|---|
@@ -150,31 +151,31 @@ the level by distance.
 
 | 2.1 cells, in view | 2.6 cells, 1 bend | 3.2 cells, 2 bends |
 |---|---|---|
-| ![U-maze easy, 2.1 cells, in view](../assets/pointmaze/point_maze_easy_0.png){ width=200 } | ![U-maze easy, 2.6 cells, 1 bend](../assets/pointmaze/point_maze_easy_1.png){ width=200 } | ![U-maze easy, 3.2 cells, 2 bends](../assets/pointmaze/point_maze_easy_2.png){ width=200 } |
+| ![U-maze easy, 2.1 cells, in view](../assets/pointmaze/point_maze_easy_0.png) | ![U-maze easy, 2.6 cells, 1 bend](../assets/pointmaze/point_maze_easy_1.png) | ![U-maze easy, 3.2 cells, 2 bends](../assets/pointmaze/point_maze_easy_2.png) |
 
 **U-maze hard**
 
 | 3.6 cells, 2 bends | 3.8 cells, 2 bends | 4.4 cells, 2 bends |
 |---|---|---|
-| ![U-maze hard, 3.6 cells, 2 bends](../assets/pointmaze/point_maze_hard_0.png){ width=200 } | ![U-maze hard, 3.8 cells, 2 bends](../assets/pointmaze/point_maze_hard_1.png){ width=200 } | ![U-maze hard, 4.4 cells, 2 bends](../assets/pointmaze/point_maze_hard_2.png){ width=200 } |
+| ![U-maze hard, 3.6 cells, 2 bends](../assets/pointmaze/point_maze_hard_0.png) | ![U-maze hard, 3.8 cells, 2 bends](../assets/pointmaze/point_maze_hard_1.png) | ![U-maze hard, 4.4 cells, 2 bends](../assets/pointmaze/point_maze_hard_2.png) |
 
 **Medium easy**
 
 | 2.2 cells, in view | 2.8 cells, 2 bends | 3.4 cells, 1 bend |
 |---|---|---|
-| ![Medium easy, 2.2 cells, in view](../assets/pointmaze/point_maze_medium_easy_0.png){ width=200 } | ![Medium easy, 2.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_easy_1.png){ width=200 } | ![Medium easy, 3.4 cells, 1 bend](../assets/pointmaze/point_maze_medium_easy_2.png){ width=200 } |
+| ![Medium easy, 2.2 cells, in view](../assets/pointmaze/point_maze_medium_easy_0.png) | ![Medium easy, 2.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_easy_1.png) | ![Medium easy, 3.4 cells, 1 bend](../assets/pointmaze/point_maze_medium_easy_2.png) |
 
 **Medium hard**
 
 | 3.7 cells, 2 bends | 4.3 cells, 3 bends | 4.9 cells, 1 bend |
 |---|---|---|
-| ![Medium hard, 3.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_0.png){ width=200 } | ![Medium hard, 4.3 cells, 3 bends](../assets/pointmaze/point_maze_medium_hard_1.png){ width=200 } | ![Medium hard, 4.9 cells, 1 bend](../assets/pointmaze/point_maze_medium_hard_2.png){ width=200 } |
+| ![Medium hard, 3.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_0.png) | ![Medium hard, 4.3 cells, 3 bends](../assets/pointmaze/point_maze_medium_hard_1.png) | ![Medium hard, 4.9 cells, 1 bend](../assets/pointmaze/point_maze_medium_hard_2.png) |
 
 **Medium long**
 
 | 5.1 cells, 1 bend | 5.7 cells, 2 bends | 6.8 cells, 2 bends |
 |---|---|---|
-| ![Medium long, 5.1 cells, 1 bend](../assets/pointmaze/point_maze_medium_long_0.png){ width=200 } | ![Medium long, 5.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_1.png){ width=200 } | ![Medium long, 6.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_2.png){ width=200 } |
+| ![Medium long, 5.1 cells, 1 bend](../assets/pointmaze/point_maze_medium_long_0.png) | ![Medium long, 5.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_1.png) | ![Medium long, 6.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_2.png) |
 
 **Test draws on the maze**
 
@@ -183,6 +184,10 @@ on the maze grid in the frames' orientation. Positions are uniform over the
 free space 0.1 maze units from the walls; the U-maze hard level is tip to tip,
 and the Medium long level leaves the central cells almost empty.
 
-| U-maze easy | U-maze hard | Medium easy | Medium hard | Medium long |
-|---|---|---|---|---|
-| ![U-maze easy, test starts and goals](../assets/pointmaze/point_maze_easy_tasks.png){ width=160 } | ![U-maze hard, test starts and goals](../assets/pointmaze/point_maze_hard_tasks.png){ width=160 } | ![Medium easy, test starts and goals](../assets/pointmaze/point_maze_medium_easy_tasks.png){ width=160 } | ![Medium hard, test starts and goals](../assets/pointmaze/point_maze_medium_hard_tasks.png){ width=160 } | ![Medium long, test starts and goals](../assets/pointmaze/point_maze_medium_long_tasks.png){ width=160 } |
+| U-maze easy | U-maze hard |
+|---|---|
+| ![U-maze easy, test starts and goals](../assets/pointmaze/point_maze_easy_tasks.png) | ![U-maze hard, test starts and goals](../assets/pointmaze/point_maze_hard_tasks.png) |
+
+| Medium easy | Medium hard | Medium long |
+|---|---|---|
+| ![Medium easy, test starts and goals](../assets/pointmaze/point_maze_medium_easy_tasks.png) | ![Medium hard, test starts and goals](../assets/pointmaze/point_maze_medium_hard_tasks.png) | ![Medium long, test starts and goals](../assets/pointmaze/point_maze_medium_long_tasks.png) |
