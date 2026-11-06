@@ -162,9 +162,9 @@ class LeRobotV3Reader:
                 where = "it" if hit.parent == self.root else str(hit.parent)
                 what += f"; {where} is in the legacy DINO-WM layout ({hit.name})"
             raise FileNotFoundError(
-                f"{what}; `ja data fetch <name>` downloads a published "
-                "collection into $DATASET_DIR, `ja data convert` (python -m "
-                "jepa_agent.data.lerobot convert) converts a legacy dataset, and "
+                f"{what}; `bin/ja data fetch <name>` (python -m jepa_agent.hub fetch) "
+                "downloads a published collection into $DATASET_DIR, `bin/ja data convert` "
+                "(python -m jepa_agent.data.lerobot convert) converts a legacy dataset, and "
                 "`jepa_agent.data.envs.{maniskill,ogbench}_convert` a named-split collection"
             )
         self.info = json.loads(info.read_text())

@@ -35,10 +35,11 @@ In `env.sh`, set at least these variables:
   cluster, use the lab's directory and ask in the lab channel for its path.
 - `DATASET_DIR`: the dataset root that the configs read, holding one LeRobot
   v3.0 collection per dataset name. `bin/ja data fetch <name>` downloads a
-  published collection into it. On the NYU cluster, the lab keeps a converted
-  copy of its collections; ask in the lab channel for its path and point
-  `DATASET_DIR` there. Data in an older layout fails with "not a LeRobot v3.0
-  dataset" until `bin/ja data convert` has converted it.
+  published collection into it once the first `submit` has built the venv.
+  On the NYU cluster, the lab keeps a converted copy of its collections; ask
+  in the lab channel for its path and point `DATASET_DIR` there. Data in an
+  older layout fails with "not a LeRobot v3.0 dataset" until
+  `bin/ja data convert` has converted it.
 
 The other storage paths in the template already point at `/scratch/$USER`.
 
