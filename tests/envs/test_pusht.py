@@ -261,6 +261,29 @@ def test_gymnasium_registration():
     assert obs["visual"].shape == (RENDER, RENDER, 3)
 
 
+def test_gymnasium_v1_id_is_the_goal_episode_env():
+    """The v1 id builds the gym view over the AgentEnv, with gymnasium's own
+    env checker on, and forwards make's keywords."""
+    import gymnasium
+
+    from jepa_agent.envs.gym_env import GymEnv
+
+    env = gymnasium.make("jepa_agent/PushT-v1", render_size=RENDER, max_env_steps=2)
+    assert isinstance(env.unwrapped, GymEnv)
+    assert isinstance(env.unwrapped.world, PushTAgentEnv)
+    obs, info = env.reset(seed=0)
+    assert obs["visual"].shape == (RENDER, RENDER, 3)
+    assert info["goal"]["visual"].shape == (RENDER, RENDER, 3)
+    assert "state" not in info  # the goal state stays inside the env
+    action = env.action_space.sample()
+    obs, reward, _, truncated, info = env.step(action)
+    assert reward in (0.0, 1.0) and "state_dist" in info["metrics"]
+    assert not truncated
+    _, _, _, truncated, _ = env.step(action)
+    assert truncated
+    env.close()
+
+
 class TestCorruptions:
     def test_deterministic_given_seed(self):
         frames = np.random.RandomState(0).randint(0, 255, (2, 16, 16, 3), dtype=np.uint8)

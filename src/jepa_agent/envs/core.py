@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -25,6 +25,43 @@ class EvalResult:
 
     success: bool
     metrics: dict[str, float]
+
+
+@dataclass(frozen=True)
+class Task:
+    """One goal-reaching task: where an episode starts, under which world
+    settings, and what it must reach. The row form of a planning run's
+    ``TaskSpec`` (:meth:`jepa_agent.planning.tasks.TaskSpec.rows`), and what
+    :class:`~jepa_agent.envs.gym_env.GymEnv` runs one episode of.
+
+    ``goal_obs`` is the frame the sim emitted at ``state_g`` when the task was
+    made, kept because a re-render need not reproduce it (PushT ticks physics
+    on reset); the gym env shows it as the goal and renders one only when it
+    is absent. ``state_g`` is privileged: the env judges states against it,
+    and the agent never sees it. A task without ``state_g`` has no goal to
+    judge (free play, data collection).
+    """
+
+    state_0: np.ndarray
+    """(S,) the start state, restored with ``env.reset(seed, state_0, **params)``."""
+
+    state_g: np.ndarray | None = None
+    """(S,) the goal state the env judges against, or ``None`` for no goal."""
+
+    params: Mapping[str, Any] = field(default_factory=dict)
+    """Per-episode env knobs for ``reset`` (a PushT block shape, a TwoRoom layout)."""
+
+    goal_obs: ObsDict | None = None
+    """Single-frame observation of the goal, per key, when it was stored."""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "state_0", np.asarray(self.state_0))
+        if self.state_g is not None:
+            state_g = np.asarray(self.state_g)
+            if state_g.shape != self.state_0.shape:
+                raise ValueError(f"state_g {state_g.shape} must match state_0 {self.state_0.shape}")
+            object.__setattr__(self, "state_g", state_g)
+        object.__setattr__(self, "params", dict(self.params))
 
 
 @dataclass

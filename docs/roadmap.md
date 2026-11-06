@@ -16,6 +16,9 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
 - [x] Port PushT/PushObj (pymunk — no MuJoCo, physics reproduces exactly);
       `[envs-pusht]` extra
       [also: sensor-level `CorruptionWrapper` installed at the env boundary]
+- [x] `jepa_agent.make`: the gymnasium view of any `AgentEnv` (`GymEnv`, one
+      episode at a time, tasks from the env's samplers or a `TaskSpec`), with
+      the public names reachable from `import jepa_agent` (#112)
 - [ ] Port point_maze / point_maze_medium / diverse_maze from `mujoco_py`+`d4rl` to
       Gymnasium + `mujoco>=3.2`; runtime MJCF generation via `mujoco.MjSpec`;
       `[envs-maze]` extra

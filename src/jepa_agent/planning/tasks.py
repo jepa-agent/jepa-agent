@@ -32,6 +32,7 @@ from einops import rearrange
 from jepa_agent.agents.base import Goal, ObsGoal, TextGoal
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.traj_dataset import TrajDataset
+from jepa_agent.envs.core import Task
 from jepa_agent.envs.vector import VectorAgentEnv
 
 _GOAL_PREFIX = "goal."  # npz keys of an ObsGoal's arrays
@@ -105,6 +106,26 @@ class TaskSpec:
     def __len__(self) -> int:
         """B, the number of tasks."""
         return len(self.state_0)
+
+    def rows(self) -> list[Task]:
+        """The tasks one by one, as :class:`~jepa_agent.envs.core.Task` rows
+        for the gym env: each with its start, params, goal state and the
+        stored goal frame (``(1, ...)`` per key here, one frame there). A
+        ``TextGoal`` has no frame, so its rows carry the goal state only."""
+        goal = self.goal if isinstance(self.goal, ObsGoal) else None
+        return [
+            Task(
+                state_0=self.state_0[i],
+                state_g=self.state_g[i] if self.state_g is not None else None,
+                params=self.params[i],
+                goal_obs=(
+                    {key: np.asarray(val)[i, 0] for key, val in goal.obs.items()}
+                    if goal is not None
+                    else None
+                ),
+            )
+            for i in range(len(self))
+        ]
 
     def save(self, path: str | Path) -> None:
         """Write an ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""

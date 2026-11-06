@@ -165,8 +165,16 @@ for _mw_task in _MW_TASKS:
     _mw_reg = _mw_slug(_mw_task)  # e.g. metaworld_drawer_open -- the TASKS key the wrapper expects
     register_env(_mw_reg, _metaworld_factory(_mw_reg))
 
-# The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
-# is not itself a gymnasium.Env).
+# Gymnasium ids. The v1 ids are the goal-reaching episode env over the AgentEnv
+# (jepa_agent.envs.gym_env.GymEnv, the same object `jepa_agent.make` returns);
+# `gymnasium.make(id, **kwargs)` forwards kwargs to `make`, so `tasks=` and
+# `max_env_steps=` work there too. The v0 ids expose the raw PushT sim and are
+# deprecated: they stay registered so existing callers keep working, and go
+# away in a later release.
+for _gym_id, _env_name in (("jepa_agent/PushT-v1", "pusht"), ("jepa_agent/PushObj-v1", "pushobj")):
+    gymnasium.register(
+        id=_gym_id, entry_point="jepa_agent.envs.gym_env:make", kwargs={"name": _env_name}
+    )
 for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
     gymnasium.register(
         id=_gym_id,
