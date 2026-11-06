@@ -171,9 +171,10 @@ def test_a_stored_goal_frame_is_shown_verbatim():
     task = Task(state_0=np.zeros(2), state_g=np.ones(2), goal_obs=stored)
     world = PointEnv()
     env = GymEnv(world, tasks=[task])
+    before = world.resets
     _, info = env.reset(seed=0)
     np.testing.assert_array_equal(info["goal"]["visual"], stored["visual"])
-    assert world.resets == 1  # the goal was not re-rendered
+    assert world.resets == before + 1  # the goal was not re-rendered
 
 
 def test_reset_options_take_one_task():
@@ -196,9 +197,8 @@ def test_tasks_argument_is_validated():
 
 
 def test_an_env_without_a_goal_sampler_needs_tasks():
-    env = GymEnv(NoGoalSampler())
     with pytest.raises(ValueError, match="tasks="):
-        env.reset(seed=0)
+        GymEnv(NoGoalSampler()).reset(seed=0)
     # without a goal the start sampler alone suffices
     GymEnv(NoGoalSampler(), tasks=None).reset(seed=0)
     with pytest.raises(ValueError, match="tasks="):

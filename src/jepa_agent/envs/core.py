@@ -29,30 +29,16 @@ class EvalResult:
 
 @dataclass(frozen=True)
 class Task:
-    """One goal-reaching task: where an episode starts, under which world
-    settings, and what it must reach. The row form of a planning run's
-    ``TaskSpec`` (:meth:`jepa_agent.planning.tasks.TaskSpec.rows`), and what
-    :class:`~jepa_agent.envs.gym_env.GymEnv` runs one episode of.
-
-    ``goal_obs`` is the frame the sim emitted at ``state_g`` when the task was
-    made, kept because a re-render need not reproduce it (PushT ticks physics
-    on reset); the gym env shows it as the goal and renders one only when it
-    is absent. ``state_g`` is privileged: the env judges states against it,
-    and the agent never sees it. A task without ``state_g`` has no goal to
-    judge (free play, data collection).
+    """One goal-reaching task: start state, per-episode env knobs, goal state,
+    and the goal frame as stored (a re-render need not match it). The row form
+    of a ``TaskSpec``, and what ``GymEnv`` runs one episode of. ``state_g`` is
+    privileged; ``None`` means no goal to judge.
     """
 
     state_0: np.ndarray
-    """(S,) the start state, restored with ``env.reset(seed, state_0, **params)``."""
-
     state_g: np.ndarray | None = None
-    """(S,) the goal state the env judges against, or ``None`` for no goal."""
-
     params: Mapping[str, Any] = field(default_factory=dict)
-    """Per-episode env knobs for ``reset`` (a PushT block shape, a TwoRoom layout)."""
-
     goal_obs: ObsDict | None = None
-    """Single-frame observation of the goal, per key, when it was stored."""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "state_0", np.asarray(self.state_0))

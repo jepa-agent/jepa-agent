@@ -110,10 +110,8 @@ class TaskSpec:
         return len(self.state_0)
 
     def rows(self) -> list[Task]:
-        """The tasks one by one, as :class:`~jepa_agent.envs.core.Task` rows
-        for the gym env: each with its start, params, goal state and the
-        stored goal frame (``(1, ...)`` per key here, one frame there). A
-        ``TextGoal`` has no frame, so its rows carry the goal state only."""
+        """One :class:`~jepa_agent.envs.core.Task` per episode, for the gym
+        env; the stored ``(1, ...)`` goal frames become single frames."""
         goal = self.goal if isinstance(self.goal, ObsGoal) else None
         return [
             Task(

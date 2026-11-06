@@ -1,18 +1,14 @@
 """JEPA world models, planners, and environments for embodied agents.
 
-The public surface is a few names re-exported here and resolved on first
-use, so ``import jepa_agent`` needs neither torch nor gymnasium nor any
-simulator: ``make`` and ``GymEnv`` (the gym view of an env), ``AgentEnv``,
-``Task`` and ``EvalResult`` (the env contract) and ``register_env``. Each
-import error surfaces at the first use of the name, naming the extra to
-install.
+The public names below resolve on first use, so ``import jepa_agent`` needs
+neither torch, gymnasium nor a simulator.
 """
 
 from typing import TYPE_CHECKING, Any
 
 __version__ = "0.1.0.dev0"
 
-if TYPE_CHECKING:  # what the lazy names below resolve to, for type checkers and IDEs
+if TYPE_CHECKING:
     from jepa_agent.envs.core import AgentEnv as AgentEnv
     from jepa_agent.envs.core import EvalResult as EvalResult
     from jepa_agent.envs.core import Task as Task
@@ -41,7 +37,7 @@ def __getattr__(name: str) -> Any:
     import importlib
 
     value = getattr(importlib.import_module(module_name), attr)
-    globals()[name] = value  # resolved once; later lookups skip this hook
+    globals()[name] = value
     return value
 
 
