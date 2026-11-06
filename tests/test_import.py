@@ -23,3 +23,15 @@ def test_package_import_pulls_no_heavy_dependency() -> None:
 
 def test_version_is_pep440() -> None:
     assert re.fullmatch(r"\d+\.\d+\.\d+(\.(dev|post)\d+)?([ab]|rc\d+)?", jepa_agent.__version__)
+
+
+def test_make_env_needs_no_gymnasium() -> None:
+    """The registry and its factories import without gymnasium; only the gym
+    view and the gymnasium ids need it."""
+    code = (
+        "import sys\n"
+        "sys.modules['gymnasium'] = None\n"  # makes `import gymnasium` raise ImportError
+        "from jepa_agent.envs.registration import make_env, register_env\n"
+        "assert callable(make_env) and callable(register_env)\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

@@ -255,7 +255,9 @@ def test_make_env_installs_corruption_wrapper():
 def test_gymnasium_registration():
     import gymnasium
 
-    env = gymnasium.make("jepa_agent/PushT-v0", render_size=RENDER)
+    # deprecated rather than re-pointed: gymnasium names the v1 id
+    with pytest.warns(DeprecationWarning, match="v1"):
+        env = gymnasium.make("jepa_agent/PushT-v0", render_size=RENDER)
     obs, info = env.reset(seed=0)
     assert "state" in info
     assert obs["visual"].shape == (RENDER, RENDER, 3)

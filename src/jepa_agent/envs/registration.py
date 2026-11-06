@@ -10,7 +10,10 @@ env (``maniskill/tasks.py``, ``ogbench/tasks.py``), never a copy of the suite.
 from collections.abc import Callable
 from typing import Any
 
-import gymnasium
+try:
+    import gymnasium
+except ImportError:  # every env extra installs it; make_env itself needs none of it
+    gymnasium = None  # type: ignore[assignment]
 
 from jepa_agent.envs.core import AgentEnv
 from jepa_agent.envs.corruption import CorruptionWrapper
@@ -165,19 +168,23 @@ for _mw_task in _MW_TASKS:
     _mw_reg = _mw_slug(_mw_task)  # e.g. metaworld_drawer_open -- the TASKS key the wrapper expects
     register_env(_mw_reg, _metaworld_factory(_mw_reg))
 
-# Gymnasium ids. The v1 ids are the goal-reaching episode env over the AgentEnv
-# (jepa_agent.envs.gym_env.GymEnv, the same object `jepa_agent.make` returns);
-# `gymnasium.make(id, **kwargs)` forwards kwargs to `make`, so `tasks=` and
-# `max_env_steps=` work there too. The v0 ids expose the raw PushT sim and are
-# deprecated: they stay registered so existing callers keep working, and go
-# away in a later release.
-for _gym_id, _env_name in (("jepa_agent/PushT-v1", "pusht"), ("jepa_agent/PushObj-v1", "pushobj")):
-    gymnasium.register(
-        id=_gym_id, entry_point="jepa_agent.envs.gym_env:make", kwargs={"name": _env_name}
-    )
-for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
-    gymnasium.register(
-        id=_gym_id,
-        entry_point="jepa_agent.envs.pusht.env:PushTEnv",
-        disable_env_checker=True,
-    )
+# Gymnasium ids, registered when gymnasium is installed. The v1 ids are the
+# goal-reaching episode env over the AgentEnv (jepa_agent.envs.gym_env.GymEnv,
+# the same object `jepa_agent.make` returns); `gymnasium.make(id, **kwargs)`
+# forwards kwargs to `make`, so `tasks=` and `max_env_steps=` work there too.
+# The v0 ids expose the raw PushT sim and are deprecated: they stay registered
+# so existing callers keep working, and go away in a later release.
+if gymnasium is not None:
+    for _gym_id, _env_name in (
+        ("jepa_agent/PushT-v1", "pusht"),
+        ("jepa_agent/PushObj-v1", "pushobj"),
+    ):
+        gymnasium.register(
+            id=_gym_id, entry_point="jepa_agent.envs.gym_env:make", kwargs={"name": _env_name}
+        )
+    for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
+        gymnasium.register(
+            id=_gym_id,
+            entry_point="jepa_agent.envs.pusht.env:PushTEnv",
+            disable_env_checker=True,
+        )

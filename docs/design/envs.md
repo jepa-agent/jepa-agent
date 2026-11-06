@@ -79,11 +79,11 @@ the loop above ends on failure too. The name differs from the
 `max_episode_steps` knob of the ManiSkill, OGBench and Meta-World envs, which
 bounds their own sims. Through that wrapper the `AgentEnv` is
 `env.unwrapped.world`; without it, `env.world`. `AgentEnv` stays buildable on
-its own through `make_env`, and `jepa_agent.envs` never imports gymnasium:
-only `make` does, on first use. The ids `jepa_agent/PushT-v1` and
-`jepa_agent/PushObj-v1`, registered by `jepa_agent.envs.registration`, build
+its own through `make_env`, which needs no gymnasium: only `make` imports it,
+on first use. The ids `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1` build
 the same view through `gymnasium.make`, with `tasks=` and `max_env_steps=`
-forwarded.
+forwarded; `jepa_agent.envs.registration` registers them when gymnasium is
+installed.
 
 The batched counterpart is the episode in
 [docs/design/agents.md](agents.md), which steps a vector env in the model's

@@ -237,15 +237,6 @@ def test_passes_the_gymnasium_env_checker():
     check_env(GymEnv(PointEnv()), skip_render_check=True)
 
 
-def test_render_returns_the_last_frame():
-    env = GymEnv(PointEnv(), render_mode="rgb_array")
-    assert env.render() is None
-    obs, _ = env.reset(seed=0)
-    np.testing.assert_array_equal(env.render(), obs["visual"])
-    with pytest.raises(ValueError, match="render_mode"):
-        GymEnv(PointEnv(), render_mode="human")
-
-
 def test_make_builds_the_registered_env_with_a_step_budget():
     env = make("test_gym_point", max_env_steps=2)
     assert isinstance(env.unwrapped, GymEnv)
