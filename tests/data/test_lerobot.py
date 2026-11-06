@@ -755,11 +755,18 @@ def test_refusals(case, request, tmp_path, monkeypatch):
         monkeypatch.setitem(sys.modules, "torchcodec.decoders", None)  # import fails
         with pytest.raises(RuntimeError, match="FFmpeg shared libraries"):
             convert_mp4(tmp_path, tmp_path / "out")
-    elif case == "not_v3":  # a legacy layout names the converter
-        with pytest.raises(FileNotFoundError, match="convert a legacy dataset"):
+    elif case == "not_v3":  # a legacy layout is named as such, with fetch and convert
+        with pytest.raises(
+            FileNotFoundError, match=r"legacy DINO-WM layout \(states\.pth\).*ja data fetch"
+        ) as e:
             load_point_maze_slice_train_val(
                 transform=None, data_path=str(request.getfixturevalue("pm_src"))
             )
+        assert "converts a legacy dataset" in str(e.value)
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        with pytest.raises(FileNotFoundError, match=r"no meta/info.json.*ja data fetch"):
+            LeRobotV3Reader(empty)
     elif case == "dmc_manifest":  # the collector's manifest must match the task and env
         for manifest, action_repeat, env_name in (
             (_dmc_manifest(), 4, "dmc_reacher_hard"),  # action_repeat drift

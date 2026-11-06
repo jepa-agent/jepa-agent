@@ -85,6 +85,8 @@ log = logging.getLogger(__name__)
 
 #: bumped whenever the converter's output layout changes in a reader-visible way
 CONVERTER_VERSION = "1"
+#: files of the legacy (DINO-WM) layout, so the not-v3 error can say which layout it found
+LEGACY_MARKERS = ("states.pth", "seq_lengths.pth", "seq_lengths.pkl", "obses")
 VIDEO_KEY = "observation.image"
 #: frames kind: optional per-frame low-dim files and the data-table columns they become
 #: (wall's door and wall layout; the proprio and rewards a collection writer stores)
@@ -145,10 +147,25 @@ class LeRobotV3Reader:
         self.root = Path(root)
         info = self.root / "meta" / "info.json"
         if not info.is_file():
+            # the split folder, or for the point-maze layout its collection root
+            hit = next(
+                (
+                    d / n
+                    for d in (self.root, self.root.parent)
+                    for n in LEGACY_MARKERS
+                    if (d / n).exists()
+                ),
+                None,
+            )
+            what = f"{self.root} is not a LeRobot v3.0 dataset (no meta/info.json)"
+            if hit is not None:
+                where = "it" if hit.parent == self.root else str(hit.parent)
+                what += f"; {where} is in the legacy DINO-WM layout ({hit.name})"
             raise FileNotFoundError(
-                f"{self.root} is not a LeRobot v3.0 dataset (no meta/info.json); convert "
-                "a legacy dataset with `python -m jepa_agent.data.lerobot convert`, or a "
-                "named-split collection with `jepa_agent.data.envs.{maniskill,ogbench}_convert`"
+                f"{what}; `ja data fetch <name>` downloads a published "
+                "collection into $DATASET_DIR, `ja data convert` (python -m "
+                "jepa_agent.data.lerobot convert) converts a legacy dataset, and "
+                "`jepa_agent.data.envs.{maniskill,ogbench}_convert` a named-split collection"
             )
         self.info = json.loads(info.read_text())
         sidecar = self.root / "meta" / "jepa_agent.json"

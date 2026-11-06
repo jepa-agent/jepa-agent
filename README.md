@@ -44,9 +44,12 @@ source env.sh
 bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 ```
 
-`submit` pulls the image and builds the `.venv` in a short CPU job when either
-is missing or stale. `bin/ja` finds the checkout itself and works without PATH
-changes, and you can symlink it into `~/.local/bin` to call it as plain `ja`.
+Before the first training job, point `DATASET_DIR` at LeRobot v3.0
+collections: `bin/ja data fetch <name>` downloads a published one, or use your
+lab's converted copy. `submit` pulls the image and builds the `.venv` in a
+short CPU job when either is missing or stale. `bin/ja` finds the checkout
+itself and works without PATH changes, and you can symlink it into
+`~/.local/bin` to call it as plain `ja`.
 [docs/cluster.md](docs/cluster.md) covers setup, sweeps and troubleshooting.
 
 ## Repository layout
