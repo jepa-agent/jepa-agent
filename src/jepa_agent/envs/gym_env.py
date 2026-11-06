@@ -63,6 +63,9 @@ class GymEnv(gymnasium.Env):
             order, wrapping around; ``None`` runs without a goal (no reward,
             never terminates; collection and free play). ``reset`` can also be
             given one task in ``options={"task": ...}``.
+        render_mode: gymnasium's rendering switch. ``"rgb_array"`` makes
+            :meth:`render` return the last frame's ``visual`` key, which is
+            what ``RecordVideo`` and the other recorders call.
 
     ``observation_space`` and ``action_space`` are built on first access:
     from the world's own spaces when it defines them (PushT), else from the
@@ -70,7 +73,14 @@ class GymEnv(gymnasium.Env):
     ``action_high`` as bounds when the world has them.
     """
 
-    def __init__(self, world: AgentEnv, tasks: TaskSource = RANDOM) -> None:
+    metadata = {"render_modes": ["rgb_array"]}  # noqa: RUF012 — gymnasium's class attribute
+
+    def __init__(
+        self, world: AgentEnv, tasks: TaskSource = RANDOM, render_mode: str | None = None
+    ) -> None:
+        if render_mode is not None and render_mode not in self.metadata["render_modes"]:
+            raise ValueError(f"render_mode must be None or 'rgb_array', got {render_mode!r}")
+        self.render_mode = render_mode
         self._world = world
         self._fixed: list[Task] | None
         if tasks is None or (isinstance(tasks, str) and tasks == RANDOM):
@@ -243,6 +253,12 @@ class GymEnv(gymnasium.Env):
         success = bool(result.success)
         return obs, float(success), success, False, info
 
+    def render(self) -> np.ndarray | None:
+        """The last observation's ``visual`` frame under ``rgb_array``, else ``None``."""
+        if self.render_mode != "rgb_array" or self._last_obs is None:
+            return None
+        return self._last_obs["visual"]
+
     def close(self) -> None:
         self._world.close()
 
@@ -253,6 +269,7 @@ def make(
     tasks: TaskSource = RANDOM,
     max_env_steps: int | None = None,
     corruption: str | None = None,
+    render_mode: str | None = None,
     **kwargs: Any,
 ) -> gymnasium.Env:
     """The gym view of the registered env ``name``, built with its constructor
@@ -264,7 +281,9 @@ def make(
     own sims. Through the wrapper, the ``AgentEnv`` is ``env.unwrapped.world``."""
     from jepa_agent.envs.registration import make_env
 
-    env: gymnasium.Env = GymEnv(make_env(name, corruption=corruption, **kwargs), tasks=tasks)
+    env: gymnasium.Env = GymEnv(
+        make_env(name, corruption=corruption, **kwargs), tasks=tasks, render_mode=render_mode
+    )
     if max_env_steps is not None:
         from gymnasium.wrappers import TimeLimit
 
