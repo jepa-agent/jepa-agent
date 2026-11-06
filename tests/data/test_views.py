@@ -89,8 +89,8 @@ def test_every_view_is_read_from_the_collection_that_records_it(tmp_path):
     wrist = CollectionDataset(Spec(), "toy", split, views=["wrist"]).load_visual_frames(1, [0])
     assert wrist.shape == (1, 3, 32, 32)
     assert abs(wrist.mean().item() - 200 / 255) < 0.02
-    frames = CollectionDataset(Spec(), "toy", split, views=["wrist", "side"])
-    frames = frames.load_visual_frames(1, [0])
+    both = CollectionDataset(Spec(), "toy", split, views=["wrist", "side"])
+    frames = both.load_visual_frames(1, [0])
     assert abs(frames[:, :3].mean().item() - 200 / 255) < 0.02
     assert abs(frames[:, 3:].mean().item() - 60 / 255) < 0.02
     # the sibling knows the view it records, so it needs no sibling of its own
