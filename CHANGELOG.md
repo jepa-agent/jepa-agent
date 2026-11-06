@@ -12,6 +12,16 @@ results.
 
 ### Added
 
+- PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
+  hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
+  `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
+  generator `scripts/pointmaze_leveled_tasks.py` (#113).
+- `task_source=file` reads a task file from a dataset repo with
+  `task_spec_path=hf://<org>/<name>[@<revision>]/<file>` (`resolve_hub_file`).
+- `scripts/convert_upstream_checkpoint.py` turns a run of the upstream
+  temporal-straightening code into a jepa-agent checkpoint, for the four
+  encoders of its Table 1.
+
 #### Environments
 
 - `env=maniskill_pickcube_pose` is PickCube under the 7-D controller of push,
@@ -154,6 +164,10 @@ results.
 
 ### Changed
 
+- `task_source=file` now plans at the run's `goal_H` instead of the task file's,
+  so one task file serves every horizon.
+- `TaskSpec.save` writes a compressed `.npz` (goal frames shrink about 40×);
+  `np.load` reads the old files unchanged.
 #### Data
 
 - Loaders read only LeRobot v3.0 collections, so you must convert old data with
@@ -252,6 +266,12 @@ results.
 
 ### Fixed
 
+- `PointMazeAgentEnv` random start and goal states are now uniform over the
+  maze's free space, 0.1 maze units from every wall, on every maze; the Medium
+  draws were offset by 0.2 cells toward +x/+y, so every start and goal sat in
+  one quarter of its cell, and the U-maze draws covered only the middle of
+  each corridor. A goal is redrawn until it is at least the success radius
+  from the start. `task_velocity: zero` gives tasks at rest.
 #### Data and environments
 
 - Training no longer leaks memory when it reads more than 8 videos, because the
@@ -274,6 +294,9 @@ results.
   losses on point_maze and tworoom may rise.
 - Episodes too short for one training window are now skipped with a warning.
 - `jepa-agent[envs-maze]` installs can now build `point_maze` without `cv2`.
+- Loading a dataset in the older DINO-WM layout now says so and names
+  `ja data fetch` and `ja data convert`, and the cluster guide, the `env.sh`
+  template and the README say what `DATASET_DIR` must hold (#147).
 
 #### Models and training
 
@@ -291,6 +314,9 @@ results.
 
 - Planning a model without a proprio encoder no longer raises
   `KeyError: 'proprio'` (#116).
+- `dset` and `random_action` tasks are now distinct segments, drawn without
+  replacement (#128). An `n_evals` above the usable segments raises, and seeded
+  draws differ from earlier runs.
 - `plan_mpc planner=cem` no longer fails with `TypeError` or silently uses GD's
   100 optimization steps.
 - The temporal-straightening MPC protocol now optimizes `objective=all`, as
