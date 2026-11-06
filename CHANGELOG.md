@@ -238,6 +238,8 @@ results.
 - `VisualProprioEncoder` is removed, and the model's observation encoder is a
   `ConcatEncoder` with the parts `visual` and `proprio`, whose checkpoints load
   unchanged.
+- Model cards name the encoders nested under a `ConcatEncoder` or `GridPool`
+  and keep the DINOv2 attribution for a DINOv2 among them.
 
 ### Fixed
 
