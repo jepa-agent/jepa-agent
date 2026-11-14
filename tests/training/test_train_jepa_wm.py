@@ -426,3 +426,123 @@ def test_optimizer_weight_decay_reaches_the_optimizer(tmp_path, monkeypatch):
     trainer = Trainer(cfg)
     groups = {name: opt.param_groups[0] for name, opt in trainer.optimizers.items()}
     assert groups["predictor"]["weight_decay"] == pytest.approx(1e-3)
+
+
+@pytest.mark.parametrize("budget, expected", [(3, 3), (10, 10), (13, 13), (25, 20), (None, 20)])
+def test_max_steps_budget_and_final_checkpoint(tmp_path, monkeypatch, budget, expected):
+    monkeypatch.chdir(tmp_path)
+    value = "null" if budget is None else str(budget)
+    trainer = Trainer(
+        make_cfg(
+            ["training.epochs=2", f"training.max_steps={value}", "training.save_every_x_epoch=5"]
+        )
+    )
+    assert trainer.steps_per_epoch == 10
+    steps = []
+    original = trainer._step_optimizers
+
+    def step(loss, decoder_active):
+        steps.append((trainer.epoch, trainer.step_in_epoch))
+        return original(loss, decoder_active)
+
+    monkeypatch.setattr(trainer, "_step_optimizers", step)
+    trainer.run()
+    assert len(steps) == trainer.global_step == expected
+    if budget is None:
+        # The default still follows the save cadence without a forced final save.
+        assert not Path("checkpoints/model_latest.pt").exists()
+        return
+    saved_model, ckpt = load_jepa_wm("checkpoints/model_latest.pt")
+    assert ckpt.meta["global_step"] == expected
+    assert ckpt.meta["epoch"] == math.ceil(expected / trainer.steps_per_epoch)
+    assert ckpt.meta["step_in_epoch"] == (expected - 1) % trainer.steps_per_epoch + 1
+    assert all(
+        torch.equal(value.cpu(), saved_model.state_dict()[key])
+        for key, value in trainer.wm.state_dict().items()
+    )
+    records = [json.loads(line) for line in Path("metrics.train.jsonl").read_text().splitlines()]
+    assert records[-1]["global_step"] == expected
+    assert "val_loss" in records[-1]
+    completed = Trainer(trainer.cfg)
+    monkeypatch.setattr(completed, "_step_optimizers", lambda *_: pytest.fail("budget exceeded"))
+    completed.run()
+
+
+@pytest.mark.parametrize("budget, horizon", [(None, 40), (7, 7), (50, 40)])
+def test_max_steps_lr_horizon(tmp_path, monkeypatch, budget, horizon):
+    monkeypatch.chdir(tmp_path)
+    value = "null" if budget is None else str(budget)
+    trainer = Trainer(make_schedule_cfg([f"training.max_steps={value}"]))
+    assert trainer.total_optimizer_steps == horizon
+    assert trainer.warmup_steps == max(1, int(horizon * 0.5))
+    trainer._apply_lr(1, horizon - 1)
+    expected = warmup_cosine_factor(
+        horizon - 1, warmup_steps=trainer.warmup_steps, max_steps=horizon
+    )
+    assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(
+        trainer.base_lrs["predictor"] * expected
+    )
+
+
+def test_max_steps_resume_from_iteration_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg(["training.max_steps=23", "training.save_every_x_iterations=2"])
+    trainer = Trainer(cfg)
+    save = trainer.save_ckpt
+
+    def interrupt_after_save():
+        save()
+        raise RuntimeError("interrupted after checkpoint")
+
+    monkeypatch.setattr(trainer, "save_ckpt", interrupt_after_save)
+    with pytest.raises(RuntimeError, match="interrupted after checkpoint"):
+        trainer.run()
+    assert load_checkpoint("checkpoints/model_latest.pt").meta["global_step"] == 3
+
+    resumed = Trainer(cfg)
+    assert resumed.global_step == resumed.step_in_epoch == 3
+    assert resumed.epoch == 1
+    steps = []
+    apply_lr = resumed._apply_lr
+
+    def record_lr(epoch, step):
+        steps.append((epoch, step))
+        return apply_lr(epoch, step)
+
+    monkeypatch.setattr(resumed, "_apply_lr", record_lr)
+    resumed.run()
+    assert len(steps) == 20
+    assert steps[0] == (1, 3) and steps[-1] == (2, 2)
+    assert resumed.total_optimizer_steps == 23
+    saved_model, ckpt = load_jepa_wm("checkpoints/model_latest.pt")
+    assert ckpt.meta["global_step"] == 23
+    assert ckpt.meta["epoch"] == 2 and ckpt.meta["step_in_epoch"] == 3
+    assert all(
+        torch.equal(value.cpu(), saved_model.state_dict()[key])
+        for key, value in resumed.wm.state_dict().items()
+    )
+
+
+def test_null_max_steps_matches_legacy_config(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    legacy_cfg = make_cfg()
+    with open_dict(legacy_cfg):
+        del legacy_cfg.training.max_steps
+    legacy = Trainer(legacy_cfg)
+    legacy.run()
+    (tmp_path / "explicit_null").mkdir()
+    monkeypatch.chdir(tmp_path / "explicit_null")
+    explicit = Trainer(make_cfg(["training.max_steps=null"]))
+    explicit.run()
+    assert legacy.global_step == explicit.global_step == 10
+    assert all(
+        torch.equal(value, explicit.wm.state_dict()[key])
+        for key, value in legacy.wm.state_dict().items()
+    )
+    assert "global_step" not in load_checkpoint("checkpoints/model_latest.pt").meta
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "true"])
+def test_max_steps_rejects_invalid_budget(value):
+    with pytest.raises(ValueError, match=r"training\.max_steps"):
+        Trainer(make_cfg([f"training.max_steps={value}"]))

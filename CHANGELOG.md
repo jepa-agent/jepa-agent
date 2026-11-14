@@ -12,6 +12,8 @@ results.
 
 ### Added
 
+- `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
+
 - PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
   hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
   `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
