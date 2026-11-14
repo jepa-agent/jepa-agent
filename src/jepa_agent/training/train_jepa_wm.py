@@ -281,6 +281,7 @@ class Trainer:
             split: self.accelerator.prepare(loader) for split, loader in dataloaders.items()
         }
         self.steps_per_epoch = len(self.dataloaders["train"])
+        self._objective_step = self.epoch * self.steps_per_epoch
         if self.lr_schedule_cfg is not None:
             self._init_lr_schedule()
         if self.accelerator.is_main_process:
@@ -464,8 +465,9 @@ class Trainer:
             self._gate_decoder_terms(decoder_active)
             self.model.train()
             lr_logs = self._apply_lr(self.epoch, i) if self.lr_schedule_cfg is not None else {}
-            out = self.model(obs, act)
+            out = self.model(obs, act, optimizer_step=(self.epoch - 1) * self.steps_per_epoch + i)
             grad_norm = self._step_optimizers(out.loss, decoder_active)
+            self._objective_step = (self.epoch - 1) * self.steps_per_epoch + i + 1
 
             logs = self._gathered_means(out.logs)
             self.metrics.update({f"train_{k}": [v] for k, v in logs.items()})
@@ -506,7 +508,7 @@ class Trainer:
         for batch_idx, (obs, act, _state) in enumerate(self.dataloaders["valid"]):
             if batch_idx >= n_batches:
                 break
-            out = self.model(obs, act)
+            out = self.model(obs, act, optimizer_step=self._objective_step)
             for k, v in self._gathered_means(out.logs).items():
                 sums[k] = sums.get(k, 0.0) + v
         self.model.train()
@@ -536,7 +538,7 @@ class Trainer:
         for i, (obs, act, _state) in enumerate(
             tqdm(self.dataloaders["valid"], desc=f"Epoch {self.epoch} Valid")
         ):
-            out = self.model(obs, act)
+            out = self.model(obs, act, optimizer_step=self._objective_step)
             logs = self._gathered_means(out.logs)
             self.metrics.update({f"val_{k}": [v] for k, v in logs.items()})
             if i == 0 and decoder_active:

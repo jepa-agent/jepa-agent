@@ -1,0 +1,12 @@
+# Mean-convention VICReg: squared per-dimension floor + covariance at 0.04 lambda.
+defaults:
+  - svreg
+  - _self_
+losses:
+  variance_floor:
+    form: per-dim
+    std: torch-std
+    epsilon: 0.0
+  covar:
+    _target_: jepa_agent.models.objectives.Covar
+    weight: 4.0 # keep at 0.04 * variance_floor.weight when changing lambda

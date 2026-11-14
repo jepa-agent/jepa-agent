@@ -12,6 +12,8 @@ results.
 
 ### Added
 
+- SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
+  floors, optional slow channels and a gated identity-residual ViT predictor.
 - PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
   hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
   `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the

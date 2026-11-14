@@ -16,7 +16,13 @@ from jepa_agent.models.objectives.curvature import Curv, cos_curvature
 from jepa_agent.models.objectives.prediction import PredMSE, prediction_mse
 from jepa_agent.models.objectives.reconstruction import ReconMSE
 from jepa_agent.models.objectives.sigreg import SigReg, SigRegConfig, sigreg_epps_pulley
-from jepa_agent.models.objectives.vicreg import Covar, Var
+from jepa_agent.models.objectives.vicreg import (
+    Covar,
+    Var,
+    VarianceFloor,
+    VarianceFloorConfig,
+    variance_floor,
+)
 
 __all__ = [
     "Covar",
@@ -31,7 +37,10 @@ __all__ = [
     "SigRegConfig",
     "TargetMode",
     "Var",
+    "VarianceFloor",
+    "VarianceFloorConfig",
     "cos_curvature",
     "prediction_mse",
     "sigreg_epps_pulley",
+    "variance_floor",
 ]
