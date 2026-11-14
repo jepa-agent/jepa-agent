@@ -1,0 +1,19 @@
+# @package _global_
+# Add the ID term and its optimizer together: +model/loss=inverse_dynamics.
+model:
+  objective:
+    losses:
+      inverse_dynamics:
+        _target_: jepa_agent.models.objectives.InverseDynamicsMSE
+        weight: 1.0 # multiplier in the objective; absent from shipped objectives (off)
+        hidden_dim: 512 # hidden width of the automatically constructed two-layer head
+        head: inverse_dynamics # head name; requires predictor.num_pred=1
+training:
+  optimizers:
+    head_inverse_dynamics:
+      modules: ["heads.${model.objective.losses.inverse_dynamics.head}"]
+      # Match the predictor group, or LeWM's joint model group, including overrides.
+      optimizer: ${oc.select:training.optimizers.predictor.optimizer,${oc.select:training.optimizers.model.optimizer}}
+      lr: ${oc.select:training.optimizers.predictor.lr,${oc.select:training.optimizers.model.lr}}
+      # Null leaves the optimizer default (AdamW: 0.01, as on the research branch).
+      weight_decay: ${oc.select:training.optimizers.predictor.weight_decay,${oc.select:training.optimizers.model.weight_decay}}

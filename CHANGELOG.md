@@ -12,6 +12,8 @@ results.
 
 ### Added
 
+- Inverse dynamics predicts actions from consecutive online latents, with an
+  optional loss recipe that adds its head and optimizer group.
 - PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
   hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
   `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
