@@ -13,10 +13,42 @@ The two acceptance tests mirror the collection tests asked for in review:
   a restore.
 """
 
+import functools
+import importlib
+import os
+
 import numpy as np
 import pytest
 
 from jepa_agent.envs.metaworld import state as mw
+
+
+@functools.cache
+def _sim_unavailable() -> str | None:
+    """Why the sim-backed tests cannot run here, or None. Needs the extra and a GL
+    context for the backend the wrapper selects (``MUJOCO_GL``, default egl)."""
+    try:
+        import metaworld  # noqa: F401
+    except ImportError:
+        return "metaworld (envs-metaworld extra) not installed"
+    # Same path as gymnasium's MujocoRenderer: mujoco.<MUJOCO_GL>.GLContext, with the
+    # wrapper's default backend. Only GL code runs here, so wrapper bugs still fail.
+    backend = os.environ.setdefault("MUJOCO_GL", "egl")
+    try:
+        ctx = importlib.import_module(f"mujoco.{backend}").GLContext(16, 16)
+        ctx.make_current()
+        ctx.free()
+    except Exception as err:  # ImportError/OSError/RuntimeError, by backend and platform
+        if os.environ.get("CI"):  # CI installs a renderer; a GL failure there is a failure
+            raise
+        return f"no GL context for MUJOCO_GL={backend}: {err!r}"
+    return None
+
+
+def require_sim() -> None:
+    reason = _sim_unavailable()
+    if reason:
+        pytest.skip(reason)
 
 
 def make_state(task_key: str, *, obj=None, goal=None, success=0.0, extra=20) -> np.ndarray:
@@ -80,7 +112,7 @@ class TestSuccessCriterion:
 @pytest.mark.env
 def test_metaworld_sim_roundtrip():
     """Sim-backed: make_env -> reset -> step -> evaluate on the drawer task."""
-    pytest.importorskip("metaworld")
+    require_sim()
     from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
     from jepa_agent.envs.registration import make_env
 
@@ -111,7 +143,7 @@ def test_metaworld_sim_roundtrip():
 def test_metaworld_restore_replay_tracks(tmp_path):
     """Restore an expert episode's first state, replay its recorded actions, and assert the
     recorded states and frames track — the reviewer's acceptance test for ``restore``."""
-    pytest.importorskip("metaworld")
+    require_sim()
     from jepa_agent.data.envs.metaworld_collect import collect
     from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
 
@@ -149,7 +181,7 @@ def test_metaworld_verdict_matches_native(task):
     """For every MT50 task, our verdict equals Meta-World's ``info["success"]`` at every step
     of a scripted rollout — live, and preserved after a restore. Drives the raw sim (no
     rendering) so all 50 tasks stay tractable."""
-    pytest.importorskip("metaworld")
+    require_sim()
     from metaworld.policies import ENV_POLICY_MAP
 
     from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
