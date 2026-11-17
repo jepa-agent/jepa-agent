@@ -251,11 +251,6 @@ results.
   segments drawn from it. They used to decode the whole trajectory again for
   every task, so memory grew with `n_evals` times the trajectory length (two
   25k-frame episodes and 50 tasks exceeded 160 GB).
-- The JEPA trainer's `save_every_x_iterations` and `log_every_x_iterations`
-  count optimizer steps across epochs. Counted within an epoch, an interval
-  longer than the epoch never fired, so a run with short epochs saved no
-  intra-epoch checkpoint and a job resumed after a time limit or preemption
-  lost every step since its last checkpoint.
 
 - `PointMazeAgentEnv` random start and goal states are now uniform over the
   maze's free space, 0.1 maze units from every wall, on every maze; the Medium

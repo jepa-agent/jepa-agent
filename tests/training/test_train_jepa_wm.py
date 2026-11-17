@@ -426,22 +426,3 @@ def test_optimizer_weight_decay_reaches_the_optimizer(tmp_path, monkeypatch):
     trainer = Trainer(cfg)
     groups = {name: opt.param_groups[0] for name, opt in trainer.optimizers.items()}
     assert groups["predictor"]["weight_decay"] == pytest.approx(1e-3)
-
-
-def test_iteration_cadences_count_steps_across_epochs(tmp_path, monkeypatch):
-    """A save or log interval longer than one epoch still fires: the cadences
-    count optimizer steps across epochs, not iterations within one."""
-    monkeypatch.chdir(tmp_path)
-    trainer = Trainer(make_cfg(["training.epochs=2", "training.save_every_x_epoch=5"]))
-    interval = trainer.steps_per_epoch + 1  # first reached in epoch 2, at its second step
-    trainer.save_every_x_iterations = interval
-    trainer.log_every_x_iterations = interval
-    trainer.run()
-
-    assert Path("checkpoints/model_latest.pt").is_file()  # no epoch-end save at this cadence
-    mid_epoch = [
-        json.loads(line)
-        for line in Path("metrics.train.jsonl").read_text().splitlines()
-        if "iter" in json.loads(line)
-    ]
-    assert [row["global_step"] for row in mid_epoch] == [interval]

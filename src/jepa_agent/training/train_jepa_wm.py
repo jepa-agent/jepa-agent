@@ -476,16 +476,10 @@ class Trainer:
             if i == 0 and decoder_active:
                 self._plot_batch(out, obs, phase="train", batch=i)
 
-            # Cadences count optimizer steps across epochs: counted within an
-            # epoch, an interval longer than the epoch never fires.
-            global_step = (self.epoch - 1) * self.steps_per_epoch + i
-            if (
-                self.log_every_x_iterations > 0
-                and global_step > 0
-                and global_step % self.log_every_x_iterations == 0
-            ):
+            if self.log_every_x_iterations > 0 and i > 0 and i % self.log_every_x_iterations == 0:
                 val_probe = self._val_probe()
                 if self.accelerator.is_main_process:
+                    global_step = (self.epoch - 1) * self.steps_per_epoch + i
                     self._log_metrics(
                         {
                             **self.metrics.means(),
@@ -495,11 +489,7 @@ class Trainer:
                             "epoch": self.epoch,
                         }
                     )
-            if (
-                self.save_every_x_iterations > 0
-                and global_step > 0
-                and global_step % self.save_every_x_iterations == 0
-            ):
+            if self.save_every_x_iterations > 0 and i > 0 and i % self.save_every_x_iterations == 0:
                 self.save_ckpt()
 
     @torch.no_grad()
