@@ -216,6 +216,7 @@ def test_samples_population_pools_tokens_and_frames():
         {"std": "other"},
         {"threshold": -1},
         {"epsilon": float("nan")},
+        {"std": "sqrt-var", "epsilon": 0.0},
         {"num_slices": 0},
         {"slice_seed": 0.5},
         {"slow_groups": 8},

@@ -64,6 +64,9 @@ class VarianceFloorConfig:
             raise ValueError("form must be per-dim or sliced")
         if self.std not in ("torch-std", "sqrt-var"):
             raise ValueError("std must be torch-std or sqrt-var")
+        if self.std == "sqrt-var" and not self.epsilon > 0:
+            # sqrt(var) has an infinite gradient at zero variance
+            raise ValueError("std=sqrt-var needs epsilon > 0")
         for name in ("threshold", "epsilon", "slow_weight"):
             value = getattr(self, name)
             if not math.isfinite(value) or value < 0:
