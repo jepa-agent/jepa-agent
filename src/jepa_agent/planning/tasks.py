@@ -275,6 +275,11 @@ def _sample_traj_segment_from_dset(
     # Without replacement: one seeded permutation of the segments, each drawn at
     # most once, so no two tasks share a segment.
     order = iter(random.sample(segment_ids, len(segment_ids)))
+    # A trajectory is decoded once and shared by every accepted segment drawn
+    # from it, so memory follows the trajectories in use rather than n_evals
+    # times the trajectory length (two 25k-frame episodes and 50 tasks exceeded
+    # 160 GB). A trajectory whose draws were all rejected may be decoded again.
+    loaded: dict[int, tuple] = {}
 
     def draw() -> tuple[dict, torch.Tensor, torch.Tensor, dict, int]:
         try:
@@ -286,7 +291,9 @@ def _sample_traj_segment_from_dset(
                 f"min_mean_measures={dict(ctx.min_mean_measures)}); the dataset's "
                 f"{len(segment_ids)} segments ran out: ask for fewer tasks or relax them"
             ) from None
-        obs, act, state, traj_params = dset[traj_id]
+        if traj_id not in loaded:
+            loaded[traj_id] = dset[traj_id]
+        obs, act, state, traj_params = loaded[traj_id]
         return obs, act, state, traj_params, offset
 
     segments: list[tuple | None] = [None] * ctx.n_evals
@@ -305,6 +312,12 @@ def _sample_traj_segment_from_dset(
             else:
                 still.append(slot)
         pending = still
+        # keep only the decodes an accepted segment uses, and drop this round's
+        # candidates, so rejected decodes are freed before the next round decodes
+        in_use = {id(segment[0]) for segment in segments if segment is not None}
+        for traj_id in [k for k, v in loaded.items() if id(v[0]) not in in_use]:
+            del loaded[traj_id]
+        del candidates, candidate
         if not pending:
             break
     else:
