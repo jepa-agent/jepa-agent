@@ -497,10 +497,10 @@ def test_max_steps_resume_from_iteration_checkpoint(tmp_path, monkeypatch):
     monkeypatch.setattr(trainer, "save_ckpt", interrupt_after_save)
     with pytest.raises(RuntimeError, match="interrupted after checkpoint"):
         trainer.run()
-    assert load_checkpoint("checkpoints/model_latest.pt").meta["global_step"] == 3
+    assert load_checkpoint("checkpoints/model_latest.pt").meta["global_step"] == 2
 
     resumed = Trainer(cfg)
-    assert resumed.global_step == resumed.step_in_epoch == 3
+    assert resumed.global_step == resumed.step_in_epoch == 2
     assert resumed.epoch == 1
     steps = []
     apply_lr = resumed._apply_lr
@@ -511,8 +511,8 @@ def test_max_steps_resume_from_iteration_checkpoint(tmp_path, monkeypatch):
 
     monkeypatch.setattr(resumed, "_apply_lr", record_lr)
     resumed.run()
-    assert len(steps) == 20
-    assert steps[0] == (1, 3) and steps[-1] == (2, 2)
+    assert len(steps) == 21
+    assert steps[0] == (1, 2) and steps[-1] == (2, 2)
     assert resumed.total_optimizer_steps == 23
     saved_model, ckpt = load_jepa_wm("checkpoints/model_latest.pt")
     assert ckpt.meta["global_step"] == 23
@@ -539,7 +539,65 @@ def test_null_max_steps_matches_legacy_config(tmp_path, monkeypatch):
         torch.equal(value, explicit.wm.state_dict()[key])
         for key, value in legacy.wm.state_dict().items()
     )
-    assert "global_step" not in load_checkpoint("checkpoints/model_latest.pt").meta
+    assert load_checkpoint("checkpoints/model_latest.pt").meta["global_step"] == 10
+
+
+def test_iteration_cadences_count_steps_across_epochs(tmp_path, monkeypatch):
+    """With 20 steps per epoch, intervals of 25 and 40 fire at those global
+    steps; the 40-step interval equals the whole run."""
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg(
+        ["training.save_every_x_iterations=25", "training.log_every_x_iterations=40"]
+    )
+    trainer = Trainer(cfg)
+    assert trainer.steps_per_epoch == 20
+    saved, records = [], []
+    save = trainer.save_ckpt
+
+    def record_save():
+        saved.append(trainer.global_step)
+        return save()
+
+    monkeypatch.setattr(trainer, "save_ckpt", record_save)
+    trainer.wandb_run = SimpleNamespace(log=lambda d, **k: records.append(d))
+    trainer.run()
+    assert 25 in saved
+    assert [r["global_step"] for r in records if "iter" in r] == [40]
+
+
+def test_null_budget_resumes_mid_epoch_checkpoint(tmp_path, monkeypatch):
+    """Without max_steps, a mid-epoch checkpoint resumes at its next batch
+    instead of skipping the rest of its epoch."""
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg(
+        ["training.save_every_x_iterations=25", "training.save_every_x_epoch=5"]
+    )
+    trainer = Trainer(cfg)
+    save = trainer.save_ckpt
+
+    def interrupt_after_save():
+        save()
+        raise RuntimeError("interrupted after checkpoint")
+
+    monkeypatch.setattr(trainer, "save_ckpt", interrupt_after_save)
+    with pytest.raises(RuntimeError, match="interrupted after checkpoint"):
+        trainer.run()
+
+    resumed = Trainer(cfg)
+    assert (resumed.epoch, resumed.global_step, resumed.step_in_epoch) == (2, 25, 5)
+    steps = []
+    apply_lr = resumed._apply_lr
+
+    def record_lr(epoch, step):
+        steps.append((epoch, step))
+        return apply_lr(epoch, step)
+
+    monkeypatch.setattr(resumed, "_apply_lr", record_lr)
+    resumed.run()
+    assert steps[0] == (2, 5) and len(steps) == 15
+    assert resumed.global_step == 40
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "1.5", "true"])

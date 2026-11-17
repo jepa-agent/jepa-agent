@@ -344,8 +344,7 @@ class Trainer:
             "frameskip": int(self.cfg.frameskip),
             "wandb_run_id": getattr(self.wandb_run, "id", None),
         }
-        if self.max_steps is not None:
-            meta.update(global_step=self.global_step, step_in_epoch=self.step_in_epoch)
+        meta.update(global_step=self.global_step, step_in_epoch=self.step_in_epoch)
         if env_name := self.cfg.get("env", {}).get("name"):
             meta["env"] = str(env_name)  # the environment the run trained on
         if self.git_commit:
@@ -371,7 +370,7 @@ class Trainer:
 
     def run(self) -> None:
         init_epoch = self.epoch + 1  # epoch starts from 1
-        if self.max_steps is not None and self.step_in_epoch < self.steps_per_epoch:
+        if self.step_in_epoch < self.steps_per_epoch:
             init_epoch = max(1, self.epoch)  # finish the checkpoint's partial epoch
         # training.epochs is the TOTAL budget: a resumed run completes it
         # rather than training that many more epochs.
@@ -395,8 +394,7 @@ class Trainer:
 
             epoch_log = self.metrics.flush()
             epoch_log["epoch"] = epoch
-            if self.max_steps is not None:
-                epoch_log["global_step"] = self.global_step
+            epoch_log["global_step"] = self.global_step
             log.info(
                 "Epoch %s  train loss: %.4f  val loss: %.4f",
                 epoch,
@@ -484,7 +482,8 @@ class Trainer:
         return grad_norm
 
     def train_epoch(self) -> None:
-        start_step = self.step_in_epoch if self.max_steps is not None else 0
+        # a mid-epoch checkpoint resumes at its next batch
+        start_step = self.step_in_epoch
         for i, (obs, act, _state) in enumerate(
             tqdm(self.dataloaders["train"], desc=f"Epoch {self.epoch} Train")
         ):
@@ -510,24 +509,27 @@ class Trainer:
             if i == 0 and decoder_active:
                 self._plot_batch(out, obs, phase="train", batch=i)
 
-            if self.log_every_x_iterations > 0 and i > 0 and i % self.log_every_x_iterations == 0:
+            # iteration cadences count completed optimizer steps across epochs,
+            # so an interval longer than an epoch still fires
+            if (
+                self.log_every_x_iterations > 0
+                and self.global_step % self.log_every_x_iterations == 0
+            ):
                 val_probe = self._val_probe()
                 if self.accelerator.is_main_process:
-                    global_step = (
-                        self.global_step
-                        if self.max_steps is not None
-                        else (self.epoch - 1) * self.steps_per_epoch + i
-                    )
                     self._log_metrics(
                         {
                             **self.metrics.means(),
                             **val_probe,
                             "iter": i,
-                            "global_step": global_step,
+                            "global_step": self.global_step,
                             "epoch": self.epoch,
                         }
                     )
-            if self.save_every_x_iterations > 0 and i > 0 and i % self.save_every_x_iterations == 0:
+            if (
+                self.save_every_x_iterations > 0
+                and self.global_step % self.save_every_x_iterations == 0
+            ):
                 self.save_ckpt()
             if self.max_steps is not None and self.global_step >= self.max_steps:
                 break

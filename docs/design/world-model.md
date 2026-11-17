@@ -201,10 +201,11 @@ Validation also runs after each completed epoch. The optional warmup-cosine
 schedule uses the smaller of the step budget and epochs × batches per epoch
 as its horizon, including when computing the warmup length.
 
-Budgeted checkpoints record completed steps and the position within the epoch.
-Resume with the same budget and data layout to continue toward the same total,
-skipping batches already processed. Older checkpoints without step progress
-retain the completed-epoch interpretation. Checkpoints do not restore random
+Checkpoints record completed steps and the position within the epoch, with or
+without a step budget. `save_every_x_iterations` and `log_every_x_iterations`
+count completed steps across epochs. Resume with the same budget and data layout
+to continue toward the same total, skipping batches already processed. Older
+checkpoints without step progress retain the completed-epoch interpretation. Checkpoints do not restore random
 number generator state, so resumed stochastic operations can differ from an
 uninterrupted run.
 
