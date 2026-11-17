@@ -289,3 +289,46 @@ def test_no_render_with_corruption_stays_simulator_free():
     env = RopeVectorAgentEnv(2, render_obs=False, corruption="dark")
     assert env._obs()["visual"].shape == (2, 0, 0, 3)
     assert env._scene is None
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_short_push_keeps_its_own_completion_state(rope_sim):
+    env = RopeVectorAgentEnv(2, render_obs=False)
+    try:
+        starts = env.sample_random_start_state([0, 0])
+        env.reset([0, 0], starts)
+        scene = env.scene
+        actions = np.array([[0.50, -0.02, 0.50, 0.02], [0.32, -0.34, 0.72, 0.34]])
+        lengths = [
+            len(scene._push_targets(action, tip, home, cloud)[0])
+            for action, tip, home, cloud in zip(
+                actions, scene._tip, scene._home_tip, scene.object_cloud(), strict=True
+            )
+        ]
+        assert lengths[1] > lengths[0] + 30
+        deadline = lengths[0] + scene.cfg.settle_frames
+        arrays = [
+            scene.state_0.body_q,
+            scene.state_0.body_qd,
+            scene.state_0.joint_q,
+            scene.state_0.joint_qd,
+            scene.ik_joint_q,
+            scene._control_target_q,
+        ]
+        saved: list[np.ndarray] = []
+        frame = 0
+
+        def capture():
+            nonlocal frame
+            frame += 1
+            if frame == deadline:
+                saved.extend(a.numpy().reshape(2, -1)[0].copy() for a in arrays)
+
+        scene.push(actions, on_frame=capture)
+        assert frame == max(lengths) + scene.cfg.settle_frames
+        assert len(saved) == len(arrays)
+        for array, expected in zip(arrays, saved, strict=True):
+            np.testing.assert_array_equal(array.numpy().reshape(2, -1)[0], expected)
+    finally:
+        env.close()

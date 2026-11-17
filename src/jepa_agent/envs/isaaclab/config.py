@@ -55,6 +55,8 @@ class IsaacLabSceneConfig:
         return 0.0
 
     def __post_init__(self) -> None:
+        if self.settle_frames < 0:
+            raise ValueError("settle_frames must be non-negative")
         contact_at = self.tool_radius + self.object_contact_radius
         reach = self.travel_speed * self.frame_dt + contact_at
         if self.contact_gate <= reach:

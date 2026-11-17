@@ -150,7 +150,10 @@ results.
 - Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
   renderer. Rename the extra to `envs-isaaclab`, package to `envs/isaaclab`, and
   registry/config to `isaaclab_rope`; retain only the planar MuJoCo chain model.
-  Planning uses a native batch; `agent.per_sample=true` is unsupported.
+  Planning uses a native batch with per-world completion snapshots, so longer
+  neighbouring pushes do not add relaxation time; `agent.per_sample=true` is
+  unsupported. Unsupported Python versions fail with a Python 3.12 requirement
+  before importing the simulator; pure rope evaluation remains available.
 
 - `task_source=file` now plans at the run's `goal_H` instead of the task file's,
   so one task file serves every horizon.

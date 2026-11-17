@@ -23,6 +23,7 @@ import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, ObsDict
 from jepa_agent.envs.corruption import CORRUPTIONS, corrupt_obs_dict
+from jepa_agent.envs.isaaclab import require_isaaclab
 from jepa_agent.envs.isaaclab.rope import state as rope_state
 from jepa_agent.envs.isaaclab.rope.config import RopeSceneConfig
 from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
@@ -77,6 +78,7 @@ class RopeVectorAgentEnv(VectorAgentEnv):
     @property
     def scene(self) -> Any:
         if self._scene is None:
+            require_isaaclab()
             from jepa_agent.envs.isaaclab.rope.scene import RopeScene
 
             self._scene = RopeScene(self.scene_config, device=self._device)

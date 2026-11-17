@@ -60,7 +60,10 @@ envs-maniskill = [
 ]
 # Isaac Lab 3.0, kit-less Newton physics and lightweight Warp rendering.
 # The aggregate wheel includes the Newton backend; no Isaac Sim/OVRTX extra.
+# Keep the core lockable on newer Python; lazy simulation entry points explicitly
+# reject unsupported interpreters before importing the Python-3.12-only runtime.
 envs-isaaclab = [
+    "gymnasium>=1.2",  # The registry must reach the runtime guard on newer Python too.
     "isaaclab==3.0.0; python_version == '3.12'",
     "imageio[ffmpeg]>=2.34",
 ]

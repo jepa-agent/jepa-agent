@@ -527,3 +527,8 @@ def test_scene_ownership_and_lazy_cameras(rope_env):
     rope_env.close()
     assert other.scene is not scene
     other.close()
+
+
+def test_negative_push_settle_duration_is_rejected():
+    with pytest.raises(ValueError, match="settle_frames"):
+        RopeAgentEnv(settle_frames=-1)

@@ -603,11 +603,10 @@ class IsaacLabScene:
 
         ``actions`` is ``(world_count, 4)`` — ``[x_start, y_start, x_end, y_end]``
         in metres. Every world's path is expanded to per-frame tool-tip targets
-        up front and the batch is stepped together; worlds whose own push needs
-        fewer frames hold their final target while the longest one finishes, so
-        the arm simply waits with the object untouched. ``on_frame`` is called
-        once per simulated frame (the video script); the env passes nothing and
-        only observes the final state.
+        up front and the batch is stepped together. Each world's complete state
+        is captured after its own path and settle duration; extra steps while a
+        neighbour finishes are discarded at the batch boundary. ``on_frame`` sees
+        the live batch during execution; observations use the completed states.
 
         The push ends by driving the tool back to its home pose and settling
         there, so every observation is taken with the arm in the same place. The
@@ -655,17 +654,39 @@ class IsaacLabScene:
             ]
         )
 
-        for frame in range(frames):
-            self._set_target(targets[:, frame], quats[:, frame])
+        # Snapshot on device at each world's deadline, not at the slowest world's deadline.
+        arrays = [
+            self.state_0.body_q,
+            self.state_0.body_qd,
+            self.state_0.joint_q,
+            self.state_0.joint_qd,
+            self.ik_joint_q.flatten(),
+            self._control_target_q.flatten(),
+        ]
+        completed = [wp.empty_like(array) for array in arrays]
+        deadlines = np.array([len(path) for path in paths]) + cfg.settle_frames
+        for frame in range(frames + cfg.settle_frames):
+            if frame < frames:
+                self._set_target(targets[:, frame], quats[:, frame])
             self._step_frame()
+            for world in np.flatnonzero(deadlines == frame + 1):
+                for array, saved in zip(arrays, completed, strict=True):
+                    stride = array.size // self.world_count
+                    wp.copy(
+                        saved,
+                        array,
+                        dest_offset=int(world) * stride,
+                        src_offset=int(world) * stride,
+                        count=stride,
+                    )
             if on_frame is not None:
                 on_frame()
 
-        # Hold at home so the object stops ringing before it is observed.
-        for _ in range(cfg.settle_frames):
-            self._step_frame()
-            if on_frame is not None:
-                on_frame()
+        for array, saved in zip(arrays, completed, strict=True):
+            wp.copy(array, saved)
+        # The solver must not warm-start the next push from discarded extra steps.
+        self.manager.invalidate_body_state()
+        self.manager.forward()
         self._tip = targets[:, -1]
 
     # -- rendering --------------------------------------------------------------

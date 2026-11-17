@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
+from jepa_agent.envs.isaaclab import require_isaaclab
 from jepa_agent.envs.isaaclab.config import WORKSPACE_X, WORKSPACE_Y
 from jepa_agent.envs.isaaclab.rope import state as rope_state
 from jepa_agent.envs.isaaclab.rope.config import RopeSceneConfig
@@ -69,6 +70,7 @@ class RopeAgentEnv(AgentEnv):
     @property
     def scene(self) -> Any:
         if self._scene is None:
+            require_isaaclab()
             from jepa_agent.envs.isaaclab.rope.scene import RopeScene
 
             self._scene = RopeScene(self.scene_config, device=self._device)

@@ -13,8 +13,12 @@ stored states, and evaluation need only NumPy.
 
 ## Install and interface
 
-Use Python 3.12 for the Isaac Lab extra (the base package still supports newer
-Python versions):
+Simulation requires Python 3.12: Isaac Lab 3.0 does not support Python 3.13 or
+newer. The base package and pure rope state/evaluation utilities still support
+Python >=3.12 without the simulator. The dependency's Python 3.12 marker keeps
+the base package universally lockable; requesting `envs-isaaclab` on newer Python
+skips Isaac Lab rather than installing a compatible runtime. Both rope wrappers
+check this requirement before importing simulation code. Install with:
 
 ```bash
 uv sync --python 3.12 --extra envs-isaaclab
@@ -100,7 +104,14 @@ scalar scenes and is rejected; use `agent.per_sample=false` for this native batc
 
 Physics and camera CUDA graphs are managed by Isaac Lab. Measure throughput
 after compilation/warmup, recording batch size, device and whether rendering
-is enabled. A batch waits for its longest push primitive. Historical timings
+is enabled. A batch waits for its longest push primitive, but each world's full
+body,
+joint, IK and control state is captured on device at the end of its own push
+plus settle interval. States are restored and solver history is cleared at the
+batch boundary, so extra waiting time does not alter the returned transition
+or the next push. Intermediate `on_frame` callbacks show the live simulation;
+only the batch-boundary observations use the captured completion states.
+Historical timings
 from the standalone Newton implementation do not establish migration speed.
 GPU contact results need not be bitwise repeatable; compare trajectories with
 measured tolerances. Non-finite results raise rather than entering a dataset.
@@ -115,9 +126,9 @@ whole primitive and its observation, excluding reset and compilation. Seeds are
 
 | Worlds | Images enabled (env-pushes/s) | Images disabled (env-pushes/s) |
 |---|---|---|
-| 1 | 0.78 | 0.79 |
-| 4 | 2.61 | 2.49 |
-| 16 | 7.15 | 7.61 |
+| 1 | 0.75 | 0.80 |
+| 4 | 2.62 | 2.65 |
+| 16 | 7.49 | 7.59 |
 
 Warmed observation renders took roughly 0.4 / 1.0 / 3.2 ms per batch at
 1 / 4 / 16 worlds. Three repeats are a smoke, not a statistical benchmark;
