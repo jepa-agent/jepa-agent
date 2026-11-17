@@ -56,7 +56,7 @@ STORAGE_VARS=(CACHE_ROOT UV_CACHE_DIR HF_HOME TORCH_HOME TRITON_CACHE_DIR
 # Required in the environment (env.sh) before any launcher runs.
 REQUIRED_VARS=(SIF_DIR APPTAINER_HOME APPTAINER_CACHEDIR APPTAINER_CONFIGDIR UV_PYTHON_INSTALL_DIR)
 # The venv sync arguments every prep job uses; env.sh may override them (JEPA_SYNC_ARGS).
-DEFAULT_SYNC_ARGS='--all-extras --no-extra envs-rope'
+DEFAULT_SYNC_ARGS='--all-extras --no-extra envs-isaaclab'
 outside_home() {
   local resolved home
   [[ $1 = /* ]] || fail "use an absolute path: $1"

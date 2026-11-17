@@ -43,8 +43,8 @@ results.
   `envs-ogbench` extra, with the cube rendered as in LeWM's dataset.
 - All 50 Meta-World MT50 tasks are available as `metaworld_<slug>` in the
   `envs-metaworld` extra, scored by Meta-World's own success flag.
-- A Franka arm pushing a deformable rope in Newton (`env=newton_rope`) is
-  available in the `envs-rope` extra, with three rope models and batched worlds,
+- A Franka arm pushing a planar rope in Isaac Lab (`env=isaaclab_rope`) is
+  available in the `envs-isaaclab` extra, with Newton physics and batched worlds,
   described in `docs/envs/rope.md`.
 - `scripts/render_rope_rollout.py` renders a random-push rope rollout to mp4.
 - Environments can now report a distance to the goal, and the `dset` and
@@ -147,6 +147,11 @@ results.
 
 ### Changed
 
+- Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
+  renderer. Rename the extra to `envs-isaaclab`, package to `envs/isaaclab`, and
+  registry/config to `isaaclab_rope`; retain only the planar MuJoCo chain model.
+  Planning uses a native batch; `agent.per_sample=true` is unsupported.
+
 - `task_source=file` now plans at the run's `goal_H` instead of the task file's,
   so one task file serves every horizon.
 - `TaskSpec.save` writes a compressed `.npz` (goal frames shrink about 40×);
@@ -225,7 +230,7 @@ results.
 - `ja model push` now works on an export in a read-only folder.
 - `ja bench run` now checks a Hub checkpoint's digest before submitting, and
   refuses a gated or missing model.
-- `envs-metaworld` and `envs-rope` can't be installed together, so
+- `envs-metaworld` and `envs-isaaclab` can't be installed together, so
   `uv sync --all-extras` must leave one out, and `all` includes neither.
 
 ### Removed

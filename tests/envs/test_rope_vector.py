@@ -9,15 +9,12 @@ neighbours, and that batching did not change the task.
 import numpy as np
 import pytest
 
-from jepa_agent.envs.newton.rope import state as rs
-from jepa_agent.envs.newton.rope.vector import RopeVectorAgentEnv
-from jepa_agent.envs.newton.rope.wrapper import RopeAgentEnv
+from jepa_agent.envs.isaaclab.rope import state as rs
+from jepa_agent.envs.isaaclab.rope.vector import RopeVectorAgentEnv
+from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
 from jepa_agent.envs.vector import VectorAgentEnv
 
-# Two runs of one config differ by ~0.6 mm of Chamfer (XPBD/ADMM accumulate with
-# atomics), so nothing here can assert equality tighter than that. 5 mm leaves
-# room for that floor while staying far below the centimetre a real cross-world
-# coupling bug would produce.
+# Allow millimetre-scale GPU contact variation while catching cross-world coupling.
 NOISE_M = 0.005
 
 
@@ -106,10 +103,10 @@ class TestPureCriterion:
         assert not np.allclose(goals[0], goals[1])
 
 
-# --- sim-backed: needs the envs-rope extra and a CUDA device ----------------
+# --- sim-backed: needs the envs-isaaclab extra and a CUDA device ----------------
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def batched(rope_sim):
     env = RopeVectorAgentEnv(4, render_obs=False)
     env.sample_random_start_state([0, 1, 2, 3])
@@ -184,6 +181,7 @@ def test_step_shapes_and_finiteness(batched):
     assert states.shape == (4, 2, starts.shape[1])
     assert obs["proprio"].shape == (4, 2, 1)
     assert np.isfinite(states).all()
+    assert batched.scene._renderer is None
 
 
 @pytest.mark.gpu
@@ -230,9 +228,6 @@ def test_batching_does_not_change_the_task(rope_sim):
     single = RopeAgentEnv()
     vector = RopeVectorAgentEnv(1, render_obs=False)
     start_single = single.sample_random_start_state(5)
-    start_batch = vector.sample_random_start_state([5])
-    # Start states come from the same deterministic placement, so these DO match.
-    assert rs.chamfer_distance(rs.positions(start_single), rs.positions(start_batch[0])) < NOISE_M
 
     action = np.array([0.50, -0.18, 0.50, 0.14], dtype=np.float32)
 
@@ -243,6 +238,9 @@ def test_batching_does_not_change_the_task(rope_sim):
     reference = pushed_single()
     floor = rs.chamfer_distance(rs.positions(reference), rs.positions(pushed_single()))
 
+    single.close()
+    start_batch = vector.sample_random_start_state([5])
+    assert rs.chamfer_distance(rs.positions(start_single), rs.positions(start_batch[0])) < NOISE_M
     vector.reset([5], start_batch)
     _, v_states = vector.step(action[None, None, :])
     cross = rs.chamfer_distance(rs.positions(reference), rs.positions(v_states[0, -1]))
@@ -252,3 +250,42 @@ def test_batching_does_not_change_the_task(rope_sim):
     )
     single.close()
     vector.close()
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_batched_camera_isolation(rope_sim):
+    env = RopeVectorAgentEnv(2)
+    try:
+        starts = env.sample_random_start_state([0, 1])
+        first, _ = env.reset([0, 1], starts)
+        assert first["visual"].shape == (2, 224, 224, 3)
+        assert not np.array_equal(first["visual"][0], first["visual"][1])
+        starts[1] = env.sample_random_goal_state([2], starts[1:])[0]
+        second, _ = env.reset([0, 1], starts)
+        np.testing.assert_array_equal(first["visual"][0], second["visual"][0])
+        assert not np.array_equal(first["visual"][1], second["visual"][1])
+    finally:
+        env.close()
+
+
+def test_native_corruption_changes_only_visual_observations():
+    from types import SimpleNamespace
+
+    env = RopeVectorAgentEnv(2, corruption="dark")
+    env._scene = SimpleNamespace(
+        render=lambda view: np.full((2, 4, 4, 3), 100, dtype=np.uint8),
+        close=lambda: None,
+    )
+    try:
+        obs = env._obs()
+        np.testing.assert_array_equal(obs["visual"], 50)
+        np.testing.assert_array_equal(obs["proprio"], np.zeros((2, 1)))
+    finally:
+        env.close()
+
+
+def test_no_render_with_corruption_stays_simulator_free():
+    env = RopeVectorAgentEnv(2, render_obs=False, corruption="dark")
+    assert env._obs()["visual"].shape == (2, 0, 0, 3)
+    assert env._scene is None

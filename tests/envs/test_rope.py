@@ -3,22 +3,23 @@
 The state layout, the Chamfer success criterion, the goal transform and the
 action sampler are simulator-free (numpy only), so those suites run everywhere —
 including in CI, which has neither Newton nor a GPU. The sim-backed tests need
-the ``envs-rope`` extra AND a CUDA device; they are marked ``gpu`` (excluded by
+the ``envs-isaaclab`` extra AND a CUDA device; they are marked ``gpu`` (excluded by
 default) and skip when the simulator cannot be built.
 """
+
+from typing import Any
 
 import numpy as np
 import pytest
 
-from jepa_agent.envs.newton.config import CONTACT_GAP, WORKSPACE_X, WORKSPACE_Y
-from jepa_agent.envs.newton.rope import state as rs
-from jepa_agent.envs.newton.rope.config import (
-    ROPE_MODELS,
+from jepa_agent.envs.isaaclab.config import CONTACT_GAP, WORKSPACE_X, WORKSPACE_Y
+from jepa_agent.envs.isaaclab.rope import state as rs
+from jepa_agent.envs.isaaclab.rope.config import (
     ROPE_PLACEMENT_MARGIN,
     START_CLEARANCE,
     RopeSceneConfig,
 )
-from jepa_agent.envs.newton.rope.wrapper import RopeAgentEnv
+from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
 
 
 def straight_rope(n=20, y=0.0, z=0.008, x0=0.40, x1=0.66):
@@ -194,17 +195,6 @@ class TestConstruction:
         assert WORKSPACE_X[1] - WORKSPACE_X[0] > needed
         assert WORKSPACE_Y[1] - WORKSPACE_Y[0] > needed
 
-    def test_default_rope_model_is_the_mujoco_chain(self):
-        assert RopeSceneConfig().rope_model == "mujoco_chain"
-        assert set(ROPE_MODELS) == {"mujoco_chain", "xpbd_chain", "vbd_cable"}
-
-    def test_unknown_rope_model_is_rejected(self):
-        """Must raise, not fall back: a typo silently giving the other model's
-        physics is the worst possible outcome for an A/B comparison."""
-        for bad in ("xpbd", "cable", "XPBD_CHAIN", ""):
-            with pytest.raises(ValueError, match="unknown rope_model"):
-                RopeAgentEnv(rope_model=bad)
-
     def test_chain_capsules_overlap(self):
         """Abutting capsules render as a string of beads rather than a rope."""
         cfg = RopeSceneConfig()
@@ -259,21 +249,15 @@ class TestConstruction:
         pytest.importorskip("gymnasium")
         from jepa_agent.envs.registration import make_env
 
-        assert isinstance(make_env("newton_rope"), RopeAgentEnv)
+        assert isinstance(make_env("isaaclab_rope"), RopeAgentEnv)
 
 
-# --- sim-backed: needs the envs-rope extra and a CUDA device ----------------
+# --- sim-backed: needs the envs-isaaclab extra and a CUDA device ----------------
 
 
-@pytest.fixture(scope="module", params=ROPE_MODELS)
-def rope_env(request, rope_sim):
-    """Every sim-backed test runs against both rope models.
-
-    They share a state layout, a metric and an action space, so every behavioural
-    guarantee below has to hold for either — otherwise the ``rope_model`` knob is
-    not really a swappable backend.
-    """
-    env = RopeAgentEnv(rope_model=request.param)
+@pytest.fixture
+def rope_env(rope_sim):
+    env = RopeAgentEnv()
     env.sample_random_start_state(0)
     yield env
     env.close()
@@ -317,12 +301,8 @@ def test_chain_is_planar_and_low_dof(rope_env):
     dofs = sum(int(dof_start[j + 1] - dof_start[j]) for j in scene.object_joints)
     kinds = {int(scene.model.joint_type.numpy()[j]) for j in scene.object_joints}
 
-    if rope_env.scene_config.rope_model.endswith("_chain"):
-        # Both chains are the same articulation; only the solver differs.
-        assert dofs == 14, f"chain should be 3 (planar root) + 11 hinges, got {dofs}"
-        assert kinds == {int(newton.JointType.D6), int(newton.JointType.REVOLUTE)}
-    else:
-        assert kinds == {int(newton.JointType.ROD)}
+    assert dofs == 14
+    assert kinds == {int(newton.JointType.D6), int(newton.JointType.REVOLUTE)}
 
 
 @pytest.mark.gpu
@@ -339,7 +319,8 @@ def test_build_pose_honours_rope_center_and_yaw(rope_env, yaw_deg):
     rigidly re-places the rope afterwards and hid it.
     """
     cfg = rope_env.scene_config
-    env = RopeAgentEnv(rope_model=cfg.rope_model, rope_yaw=np.radians(yaw_deg))
+    rope_env.close()
+    env = RopeAgentEnv(rope_yaw=np.radians(yaw_deg))
     try:
         env.scene.reset(None)
         cloud = rs.positions(env.scene.rope_state())
@@ -521,3 +502,28 @@ def test_arm_returns_home_after_every_push(rope_env):
         state = states[-1]
         assert np.abs(scene.tool_tip() - home_tip).max() < 1e-3
         assert np.abs(scene.tool_orientation() - home_quat).max() < 1e-3
+
+
+def test_removed_solver_options_are_rejected():
+    for option in ("rope_model", "admm_iterations", "xpbd_iterations", "vbd_iterations"):
+        with pytest.raises(TypeError, match=option):
+            kwargs: dict[str, Any] = {option: 1}
+            RopeAgentEnv(**kwargs)
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_scene_ownership_and_lazy_cameras(rope_env):
+    scene = rope_env.scene
+    assert scene._renderer is None
+    other = RopeAgentEnv()
+    with pytest.raises(RuntimeError, match="one live scene"):
+        _ = other.scene
+    image = scene.render("obs")
+    assert image.shape == (1, 224, 224, 3)
+    assert image.dtype == np.uint8
+    assert image.std() > 1.0
+    assert set(scene._cameras) == {"obs"}
+    rope_env.close()
+    assert other.scene is not scene
+    other.close()

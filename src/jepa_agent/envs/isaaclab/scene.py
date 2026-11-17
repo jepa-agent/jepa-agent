@@ -1,53 +1,34 @@
-# Solver stack, ADMM coupling, IK and camera arrangement from Newton's Franka
-# cable examples (Apache-2.0, The Newton Developers).
-"""A Franka on a table in Newton: model, solvers, IK, cameras, the push primitive.
-
-Everything here is engine and arm plumbing, shared by every task in this package.
-A task subclasses :class:`NewtonScene` and adds exactly one thing — the object
-being manipulated — through four hooks:
-
-``_register_object_attributes``
-    Register the object solver's custom model attributes, before emission.
-``_emit_object``
-    Emit the object into the per-world template.
-``_object_solver``
-    ``None`` if the object rides the arm's own MuJoCo solver, else a factory for
-    the second solver that ADMM will couple to the arm.
-``_mujoco_budget_per_world``
-    Constraint/contact rows the object needs when it does ride MuJoCo.
-
-The base then owns the model, the replication into worlds, the solvers, the IK
-that drives the arm, the headless cameras, state restore, and the push primitive.
-No :class:`AgentEnv` surface: nothing here knows about episodes, goals or
-observation dicts.
-
-Units are SI and the frame is z-up, so the workspace is the Franka's real one.
-"""
+# FR3 geometry and push primitive adapted from Newton's Franka examples (Apache-2.0).
+"""Isaac Lab kit-less scene, with native Newton geometry and batched push control."""
 
 from __future__ import annotations
 
 import itertools
 import math
-from typing import Any, cast
+from typing import Any
 
 import newton
 import newton.ik as ik
 import numpy as np
 import warp as wp
-from newton.sensors import SensorTiledCamera
+from isaaclab.renderers.camera_render_spec import CameraRenderSpec
+from isaaclab.sensors.camera import CameraCfg
+from isaaclab.sim import SimulationCfg, SimulationContext
+from isaaclab.utils.warp import ProxyArray
+from isaaclab_newton.physics import MJWarpSolverCfg, NewtonBuilderCfg, NewtonCfg
+from isaaclab_newton.renderers import NewtonWarpRendererCfg
 from newton.solvers import SolverMuJoCo
-from newton.solvers.experimental.coupled import SolverCoupled, SolverCoupledADMM
 
-from jepa_agent.envs.newton.config import (
+from jepa_agent.envs.isaaclab.config import (
     CONTACT_GAP,
     CONTACT_KD,
     CONTACT_KE,
     CONTACT_MARGIN,
     CONTACT_MU,
     RIGID_GAP,
-    NewtonSceneConfig,
+    IsaacLabSceneConfig,
 )
-from jepa_agent.envs.newton.franka import (
+from jepa_agent.envs.isaaclab.franka import (
     add_franka,
     emit_arm,
     identity_quat,
@@ -110,7 +91,7 @@ def _hold_fingers(joint_q: wp.array2d[float], idx0: int, idx1: int, width: float
     joint_q[world, idx1] = width  # type: ignore[index]
 
 
-class NewtonScene:
+class IsaacLabScene:
     """One Newton model: table, Franka with a push tool, and one manipulated object.
 
     Construction is expensive (asset download on first use, then Warp kernel
@@ -118,7 +99,7 @@ class NewtonScene:
     :meth:`push`.
     """
 
-    def __init__(self, cfg: NewtonSceneConfig, device: str | None = None) -> None:
+    def __init__(self, cfg: IsaacLabSceneConfig, device: str | None = None) -> None:
         self.cfg = cfg
         self._device = device
         #: independent environments in this model; every per-world quantity
@@ -137,43 +118,31 @@ class NewtonScene:
         self.object_shapes: list[int]
         self.gripper_bodies: list[int]
         self.hand_body: int
-        self._build_model()
-        self._build_solvers()
-        self._build_ik()
-        self._build_cameras()
-        # The build pose, snapshotted once nothing has stepped yet. It has to come
-        # *after* a home: eval_fk is what poses articulated bodies from their joint
-        # coordinates, while a rod's bodies already carry theirs. restore(None)
-        # then restores from this rather than trusting eval_fk, which does not move
-        # ROD bodies at all (see restore).
-        self._home_arm()
-        #: the tool pose every push returns to, so the arm is never part of what
-        #: distinguishes one observation from another (see :meth:`push`)
-        self._home_tip = self._tip.copy()
-        self._home_quat = self.tool_orientation()
-        self._build_poses = self.state_0.body_q.numpy()[self._object_bodies_by_world].copy()
-        # restore() steps the sim, so the graph handle must exist (empty) first;
-        # capture then runs against an already-homed scene.
-        self._graph: Any = None
-        self.restore()
-        self._capture_graph()
+        if SimulationContext.instance() is not None:
+            raise RuntimeError(
+                "Isaac Lab permits one live scene per process; close it before creating another"
+            )
+        self._renderer: Any = None
+        self._cameras: dict[str, Any] = {}
+        try:
+            self._build_model()
+            self._build_ik()
+            self._home_arm()
+            self._home_tip = self._tip.copy()
+            self._home_quat = self.tool_orientation()
+            self._build_poses = self.state_0.body_q.numpy()[self._object_bodies_by_world].copy()
+            self.restore()
+            # Capture IK together with the solver substeps, avoiding per-frame Python launches.
+            self.manager.activate_newton_actuator_path()
+            self.manager.register_post_actuator_callback(self._solve_ik)
+        except BaseException:
+            self.close()
+            raise
 
     # -- object hooks -----------------------------------------------------------
 
-    def _register_object_attributes(self, builder: Any) -> None:
-        """Register the object solver's custom model attributes. Default: none."""
-
     def _emit_object(self, builder: Any) -> None:
-        """Emit the manipulated object into the per-world template."""
         raise NotImplementedError
-
-    def _object_solver(self) -> Any:
-        """Factory for the object's own solver, or ``None`` to ride the arm's.
-
-        Returning ``None`` is the fast path: the object's articulation goes into
-        the same MuJoCo model as the arm, so there is one solver and no coupling.
-        """
-        return None
 
     def _mujoco_budget_per_world(self) -> int:
         """Constraint/contact rows one world needs from the arm's MuJoCo solver.
@@ -200,16 +169,43 @@ class NewtonScene:
         template: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
         template.rigid_gap = RIGID_GAP
         SolverMuJoCo.register_custom_attributes(template)
-        self._register_object_attributes(template)
         self._emit_world(template)
 
         bodies_per_world = template.body_count
         joints_per_world = template.joint_count
         shapes_per_world = template.shape_count
 
-        builder: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
+        per_world = self._mujoco_budget_per_world()
+        physics = NewtonCfg(
+            solver_cfg=MJWarpSolverCfg(
+                solver="newton",
+                integrator="implicitfast",
+                iterations=cfg.mujoco_iterations,
+                ls_iterations=cfg.mujoco_ls_iterations,
+                use_mujoco_contacts=False,
+                njmax=max(1024, 4 * per_world * self.world_count),
+                nconmax=max(256, per_world * self.world_count),
+            ),
+            num_substeps=cfg.substeps,
+            collision_decimation=1,
+            use_cuda_graph=cfg.use_cuda_graph,
+        )
+        self.sim = SimulationContext(
+            SimulationCfg(
+                dt=cfg.frame_dt,
+                device=self._device or "cuda:0",
+                physics=physics,
+                create_stage_in_memory=True,
+            )
+        )
+        self.manager = self.sim.physics_manager
+        builder = self.sim.get_or_create_backend(NewtonBuilderCfg(physics_cfg=self.sim.cfg.physics))
         builder.rigid_gap = RIGID_GAP
-        builder.replicate(template, world_count=self.world_count)
+        builder.replicate(
+            template,
+            world_count=self.world_count,
+            label_prefixes=[f"/World/envs/env_{i}/" for i in range(self.world_count)],
+        )
         self._expand_world_indices(bodies_per_world, joints_per_world, shapes_per_world)
 
         # Contact material on the gripper side, applied after replication so it
@@ -242,11 +238,28 @@ class NewtonScene:
         ]
 
         builder.color()
-        self.model: Any = builder.finalize(device=self._device)
+        self.sim.reset()
+        self.model: Any = self.manager.get_model()
         self.device = self.model.device
-        self.control: Any = self.model.control()
-        self.state_0: Any = self.model.state()
-        self.state_1: Any = self.model.state()
+        self.control: Any = self.manager.get_control()
+
+    @property
+    def state_0(self) -> Any:
+        return self.manager.get_state_0()
+
+    @property
+    def state_1(self) -> Any:
+        return self.manager.get_state_1()
+
+    def close(self) -> None:
+        sim = getattr(self, "sim", None)
+        if sim is not None and SimulationContext.instance() is sim:
+            if getattr(self, "_renderer", None) is not None:
+                for camera in self._cameras.values():
+                    self._renderer.cleanup(camera["data"])
+                self._cameras.clear()
+            SimulationContext.clear_instance()
+            self.sim = None
 
     def _expand_world_indices(self, bodies: int, joints: int, shapes: int) -> None:
         """Lift the template's index lists to every replicated world.
@@ -310,83 +323,6 @@ class NewtonScene:
             gap=CONTACT_GAP,
         )
 
-    def _build_solvers(self) -> None:
-        """One solver for everything, or two and an ADMM coupling.
-
-        When :meth:`_object_solver` returns ``None`` the object's articulation is
-        already in the same MuJoCo model as the arm, so there is no second solver
-        and no coupling at all. Profiling put almost the entire frame in the ADMM
-        loop, with the arm's own MuJoCo solve at 0%, so deleting the loop is the
-        lever.
-
-        ADMM rather than proxy coupling: it resolves robot-object contact as real
-        rigid contact drawn from the model's own collision pairs, so one coupling
-        path serves every object model. Proxy coupling instead exposes the gripper
-        to the object's solver as a virtual body, which only makes sense when that
-        solver is a deformable one.
-        """
-        cfg = self.cfg
-        object_solver = self._object_solver()
-        if object_solver is None:
-            self.solver: Any = self._mujoco_solver(self.model)
-            self._prepare_contacts()
-            return
-
-        self.solver = SolverCoupledADMM(
-            model=self.model,
-            entries=[
-                SolverCoupled.Entry(
-                    name="mjc",
-                    solver=self._mujoco_solver,
-                    bodies=self.franka_bodies,
-                    joints=self.franka_joints,
-                ),
-                SolverCoupled.Entry(
-                    name="object",
-                    solver=object_solver,
-                    bodies=self.object_bodies,
-                    joints=self.object_joints,
-                ),
-            ],
-            coupling=SolverCoupledADMM.Config(
-                iterations=cfg.admm_iterations,
-                rho=cfg.admm_rho,
-                gamma=cfg.admm_gamma,
-                baumgarte=cfg.admm_baumgarte,
-                rigid_contact_matching="latest",
-                contact_pairs=[
-                    SolverCoupledADMM.ContactPair(source="mjc", destination="object"),
-                ],
-            ),
-        )
-        self._prepare_contacts()
-
-    def _mujoco_solver(self, model: Any) -> Any:
-        cfg = self.cfg
-        per_world = self._mujoco_budget_per_world()
-        return SolverMuJoCo(
-            model=model,
-            solver="newton",
-            integrator="implicitfast",
-            iterations=cfg.mujoco_iterations,
-            ls_iterations=cfg.mujoco_ls_iterations,
-            use_mujoco_contacts=False,
-            njmax=max(1024, 4 * per_world * self.world_count),
-            nconmax=max(256, per_world * self.world_count),
-        )
-
-    def _prepare_contacts(self) -> None:
-        """Build the contact pipeline; only a coupled solver pre-binds it."""
-        # Unfiltered: contact between the tool and the object has to reach whichever
-        # solver owns the object, so filtering this to ground contacts would leave
-        # the object untouchable.
-        self.collision_pipeline: Any = newton.CollisionPipeline(self.model)
-        self.contacts: Any = self.collision_pipeline.contacts()
-        if isinstance(self.solver, SolverCoupled):
-            # A plain solver takes contacts at step(); only the coupled one has to
-            # hand them down to its entries up front.
-            self.solver.prepare_contacts(self.contacts)
-
     def _build_ik(self) -> None:
         """IK runs on a Franka-only model so the solver never sees the object's bodies."""
         ik_builder: Any = newton.ModelBuilder(gravity=(0.0, 0.0, -9.81))
@@ -442,46 +378,66 @@ class NewtonScene:
             jacobian_mode=ik.IKJacobianType.ANALYTIC,
         )
 
-    def _build_cameras(self) -> None:
+    def _camera(self, view: str) -> dict[str, Any]:
+        if view not in ("obs", "scene"):
+            raise ValueError(f"unknown camera {view!r}; expected obs or scene")
+        if view in self._cameras:
+            return self._cameras[view]
+        if self._renderer is None:
+            self._renderer = self.sim.get_or_create_backend(
+                NewtonWarpRendererCfg(
+                    enable_shadows=False,
+                    use_cuda_graph=self.cfg.use_cuda_graph,
+                )
+            )
         cfg = self.cfg
-        # cast, not a plain annotation: mypy narrows an ``Any``-declared attribute
-        # back to the assigned type inside the scope that assigns it, and Newton
-        # resolves SensorTiledCamera.utils / .default_render_config dynamically.
-        self._sensor = cast(Any, SensorTiledCamera(model=self.model))
-        self._sensor.default_render_config.enable_shadows = True
-        self._sensor.default_render_config.enable_textures = True
-        self._sensor.utils.create_default_light(enable_shadows=True)
-
-        def camera(size: int, fov: float, eye: Any, target: Any) -> dict[str, Any]:
-            return {
-                "size": size,
-                "rays": self._sensor.utils.compute_camera_rays_pinhole(
-                    size, size, camera_fovs=math.radians(fov)
-                ),
-                # (world_count, camera_count, h, w) — sized from the model itself.
-                "image": self._sensor.utils.create_color_image_output(size, size, 1),
-                # (camera_count, world_count). Worlds are replicated without
-                # spacing, so they share coordinates and every world sees the
-                # same camera pose; the raytracer renders each world separately.
-                "xform": wp.array(
-                    [
-                        [wp.transformf(wp.vec3f(*eye), wp.quatf(*_look_at(eye, target).tolist()))]
-                        * self.world_count
-                    ],
-                    dtype=wp.transformf,
-                    device=self.device,
-                ),
-            }
-
-        self._cameras = {
-            "obs": camera(cfg.image_size, cfg.camera_fov, cfg.camera_eye, cfg.camera_target),
-            "scene": camera(
+        if view == "obs":
+            size, fov, eye, target = (
+                cfg.image_size,
+                cfg.camera_fov,
+                cfg.camera_eye,
+                cfg.camera_target,
+            )
+        else:
+            size, fov, eye, target = (
                 cfg.scene_image_size,
                 cfg.scene_camera_fov,
                 cfg.scene_camera_eye,
                 cfg.scene_camera_target,
-            ),
-        }
+            )
+        camera_cfg = CameraCfg(
+            prim_path=f"/World/{view}", spawn=None, width=size, height=size, data_types=["rgba"]
+        )
+        spec = CameraRenderSpec(
+            camera_cfg, str(self.device), self.world_count, (), self.world_count
+        )
+        data = self._renderer.create_render_data(spec)
+        image = ProxyArray(
+            wp.zeros((self.world_count, size, size, 4), dtype=wp.uint8, device=self.device)
+        )
+        self._renderer.set_outputs(data, {"rgba": image})
+        # Lab camera orientations use world axes (+X forward, +Z up); convert OpenGL pose.
+        quat = wp.quat(*_look_at(eye, target).tolist())
+        quat = quat * wp.quat_inverse(wp.quat(0.5, -0.5, -0.5, 0.5))
+        positions = ProxyArray(
+            wp.array([eye] * self.world_count, dtype=wp.vec3, device=self.device)
+        )
+        orientations = ProxyArray(
+            wp.array([quat] * self.world_count, dtype=wp.quat, device=self.device)
+        )
+        focal = 0.5 * size / math.tan(0.5 * math.radians(fov))
+        intrinsic = np.array(
+            [[focal, 0.0, size / 2], [0.0, focal, size / 2], [0.0, 0.0, 1.0]], dtype=np.float32
+        )
+        intrinsics = ProxyArray(
+            wp.array(
+                np.tile(intrinsic, (self.world_count, 1, 1)), dtype=wp.mat33, device=self.device
+            )
+        )
+        self._renderer.update_camera(data, positions, orientations, intrinsics)
+        camera = {"data": data, "image": image}
+        self._cameras[view] = camera
+        return camera
 
     # -- state ------------------------------------------------------------------
 
@@ -518,13 +474,7 @@ class NewtonScene:
                 )
 
         self._home_arm()
-        # Always take the body_q path, even for the build pose. _home_arm's eval_fk
-        # re-poses articulated bodies from their joint coordinates, but it does NOT
-        # touch ROD bodies -- Newton advances those directly in SolverVBD -- and
-        # ``flags=0`` below deliberately skips the BODY_Q copy that would. So for a
-        # rod object a restore(None) used to leave it exactly where the last push
-        # left it, which then fed a deformed object to start-state sampling as if
-        # it were the build pose.
+        # Restore authored body poses, then recover joint coordinates for the solver.
         if poses is None:
             poses = self._build_poses
         body_q = self.state_0.body_q.numpy().copy()
@@ -534,22 +484,8 @@ class NewtonScene:
         # Joint coords are the solvers' currency; resync them from the poses.
         newton.eval_ik(self.model, self.state_0, self.state_0.joint_q, self.state_0.joint_qd)
 
-        # A restore teleports both the arm (from wherever the last push left it)
-        # and the object. VBD is position-based and caches ``body_q_prev``, contact
-        # multipliers and a coupling snapshot from the previous step, so without
-        # clearing them the teleport reads as motion over one dt: measured 1.2 m
-        # of rope launch on the very next frame, diverging to metres within ten.
-        #
-        # ``flags=0`` is load-bearing. The default (``flags=None``) resets every
-        # state quantity, and BODY_Q resets mean "copy ``model.body_q``" — the
-        # build pose — not "restore what was just authored", so a default reset
-        # silently discards the poses written above and every episode starts from
-        # the build pose. With ``flags=0`` the solver clears its history only and
-        # rebaselines from the pose it is given at the next step.
-        self.solver.reset(self.state_0, flags=0)
-        # The pose moved discontinuously, so frame-to-frame contact correspondence
-        # from before the restore is meaningless; the pipeline owns that history.
-        self.collision_pipeline.reset_contact_matching()
+        self.manager.invalidate_body_state()
+        self.manager.forward()
 
     def _home_arm(self) -> None:
         """Put both state buffers at the model's build pose and park IK there."""
@@ -568,15 +504,8 @@ class NewtonScene:
 
     # -- simulation -------------------------------------------------------------
 
-    def _simulate(self) -> None:
-        """One rendered frame: solve IK for the current target, then run the substeps.
-
-        Everything here is device work with a static launch sequence, so it is
-        safe to capture into a CUDA graph. The only per-frame input, the IK
-        target, is written by :meth:`_set_target` into arrays this reads.
-        """
-        cfg = self.cfg
-        self.ik_solver.step(self.ik_joint_q, self.ik_joint_q, iterations=cfg.ik_iterations)
+    def _solve_ik(self) -> None:
+        self.ik_solver.step(self.ik_joint_q, self.ik_joint_q, iterations=self.cfg.ik_iterations)
         wp.launch(
             _hold_fingers,
             dim=self.world_count,
@@ -585,38 +514,8 @@ class NewtonScene:
         )
         wp.copy(dest=self._control_target_q[:, : self.n_coords], src=self.ik_joint_q)
 
-        dt = cfg.frame_dt / cfg.substeps
-        for _ in range(cfg.substeps):
-            self.state_0.clear_forces()
-            self.collision_pipeline.collide(self.state_0, self.contacts)
-            self.solver.step(self.state_0, self.state_1, self.control, self.contacts, dt)
-            newton.eval_ik(self.model, self.state_1, self.state_1.joint_q, self.state_1.joint_qd)
-            self.state_0, self.state_1 = self.state_1, self.state_0
-
-    def _capture_graph(self) -> None:
-        """Try to capture one frame; an even substep count keeps the state
-        double-buffer swap consistent across graph replays."""
-        self._graph = None
-        if not (self.cfg.use_cuda_graph and self.device.is_cuda):
-            return
-        if self.cfg.substeps % 2:
-            raise ValueError(
-                f"substeps must be even for CUDA graph capture, got {self.cfg.substeps}: "
-                "an odd count leaves state_0/state_1 swapped after each replay"
-            )
-        try:
-            with wp.ScopedDevice(self.device), wp.ScopedCapture() as capture:
-                self._simulate()
-            self._graph = capture.graph
-        except Exception:  # capture is an optimization, never a hard requirement
-            self._graph = None
-
     def _step_frame(self) -> None:
-        if self._graph is not None:
-            with wp.ScopedDevice(self.device):
-                wp.capture_launch(self._graph)
-        else:
-            self._simulate()
+        self.sim.step(render=False)
 
     def _set_target(self, position: np.ndarray, orientation: np.ndarray) -> None:
         """Write every world's IK target; ``(world_count, 3)`` and ``(world_count, 4)``."""
@@ -772,24 +671,7 @@ class NewtonScene:
     # -- rendering --------------------------------------------------------------
 
     def render(self, view: str = "obs") -> np.ndarray:
-        """Raytrace every world from the named camera: ``(world_count, size, size, 3)`` uint8 RGB.
-
-        Headless by construction: :class:`newton.sensors.SensorTiledCamera` is a
-        Warp raytracer, so this needs no OpenGL/EGL/X11 context and runs over SSH
-        and on cluster nodes.
-        """
-        if view not in self._cameras:
-            raise ValueError(f"unknown camera {view!r}; have {sorted(self._cameras)}")
-        camera = self._cameras[view]
-        self.model.bvh_refit_shapes(self.state_0)
-        self.model.bvh_refit_particles(self.state_0)
-        self._sensor.update(
-            self.state_0,
-            camera["xform"],
-            camera["rays"],
-            color_image=camera["image"],
-            clear_data=SensorTiledCamera.GRAY_CLEAR_DATA,
-        )
-        size = camera["size"]
-        packed = camera["image"].numpy().reshape(self.world_count, size, size)
-        return packed.view(np.uint8).reshape(self.world_count, size, size, 4)[..., :3].copy()
+        """Render all worlds lazily through Isaac Lab's lightweight Newton renderer."""
+        camera = self._camera(view)
+        self._renderer.render(camera["data"])
+        return camera["image"].warp.numpy()[..., :3].copy()
