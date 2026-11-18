@@ -111,7 +111,11 @@ Planning runs many episodes at once through a vector env, which steps a batch
 of envs in lockstep. PushT and PushObj expose a gymnasium surface and can run
 the batch in subprocesses. Every other env sets `sync_only` in its config and
 runs the batch in one process. The rope env batches its worlds inside a single
-simulator model instead.
+Isaac Lab simulator context instead. Its config sets `vector_cls` to the native
+`RopeVectorAgentEnv`; the planning runner uses that class rather than creating
+several scalar contexts. Native batches currently require `agent.per_sample=false`
+because the per-sample adaptation protocol needs independent scalar `sub_env`
+instances.
 
 ## Adding an env
 
