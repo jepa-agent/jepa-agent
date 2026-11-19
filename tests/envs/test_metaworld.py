@@ -14,7 +14,7 @@ The two acceptance tests mirror the collection tests asked for in review:
 """
 
 import functools
-import importlib
+import importlib.util
 import os
 
 import numpy as np
@@ -25,23 +25,29 @@ from jepa_agent.envs.metaworld import state as mw
 
 @functools.cache
 def _sim_unavailable() -> str | None:
-    """Why the sim-backed tests cannot run here, or None. Needs the extra and a GL
-    context for the backend the wrapper selects (``MUJOCO_GL``, default egl)."""
-    try:
-        import metaworld  # noqa: F401
-    except ImportError:
+    """Why the sim-backed tests cannot run here, or None. Needs the extra and a
+    working renderer for the backend the wrapper selects (``MUJOCO_GL``, default egl)."""
+    if importlib.util.find_spec("metaworld") is None:
         return "metaworld (envs-metaworld extra) not installed"
-    # Same path as gymnasium's MujocoRenderer: mujoco.<MUJOCO_GL>.GLContext, with the
-    # wrapper's default backend. Only GL code runs here, so wrapper bugs still fail.
+    # MuJoCo picks its GL backend on import, so set the wrapper's default first.
     backend = os.environ.setdefault("MUJOCO_GL", "egl")
     try:
-        ctx = importlib.import_module(f"mujoco.{backend}").GLContext(16, 16)
-        ctx.make_current()
-        ctx.free()
-    except Exception as err:  # ImportError/OSError/RuntimeError, by backend and platform
+        import metaworld  # noqa: F401
+        import mujoco
+
+        # Render one frame: GLFW without a display creates no window and does not
+        # raise until something draws. Only MuJoCo code runs, so wrapper bugs still fail.
+        model = mujoco.MjModel.from_xml_string("<mujoco/>")
+        renderer = mujoco.Renderer(model, 16, 16)
+        try:
+            renderer.update_scene(mujoco.MjData(model))
+            renderer.render()
+        finally:
+            renderer.close()
+    except Exception as err:  # ImportError/OSError/FatalError, by backend and platform
         if os.environ.get("CI"):  # CI installs a renderer; a GL failure there is a failure
             raise
-        return f"no GL context for MUJOCO_GL={backend}: {err!r}"
+        return f"no GL rendering for MUJOCO_GL={backend}: {err!r}"
     return None
 
 
