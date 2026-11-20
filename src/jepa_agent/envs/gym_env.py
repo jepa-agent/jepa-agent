@@ -31,7 +31,8 @@ class GymEnv(gymnasium.Env):
     ``reset(seed=s)`` on a list runs task ``s`` (mod its length), and unseeded
     resets continue from there. ``reset(options={"task": task})`` runs one given
     task. Seeds reach the world's samplers, and several seed numpy's
-    ``RandomState``, which takes seeds below ``2**32`` only.
+    ``RandomState`` (below ``2**32``), some after adding to them: keep seeds
+    below ``2**31``, the range unseeded resets draw from.
     ``max_env_steps`` truncates an episode after that many env actions.
     The goal state stays inside; the agent sees ``info["goal"]`` and the verdicts.
     """
