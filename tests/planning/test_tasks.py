@@ -14,6 +14,7 @@ import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.base import ObsGoal, TextGoal  # noqa: E402
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub  # noqa: E402
+from jepa_agent.data.traj_dataset import TrajSubset  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.tasks import (  # noqa: E402
     TaskContext,
@@ -519,49 +520,41 @@ def test_pusht_stats_stub():
     assert isinstance(TaskSpec.__dataclass_fields__, dict)  # sanity: dataclass API
 
 
-class _CountingDset(ph.DummyDset):
-    """DummyDset that counts how often each trajectory is decoded."""
+class _WindowDset(ph.DummyDset):
+    """DummyDset with ``get_frames``; records the frames read and fails on a
+    whole-trajectory read."""
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self.loads: dict[int, int] = {}
+        self.reads: list[range] = []
 
     def get_seq_length(self, idx):
-        return ph.DummyDset.__getitem__(self, idx)[0]["visual"].shape[0]
+        return self._trajs[idx][0]["visual"].shape[0]
+
+    def get_frames(self, idx, frames):
+        self.reads.append(frames)
+        obs, act, state, params = self._trajs[idx]
+        rows = list(frames)
+        return {k: v[rows] for k, v in obs.items()}, act[rows], state[rows], params
 
     def __getitem__(self, idx):
-        self.loads[idx] = self.loads.get(idx, 0) + 1
-        return super().__getitem__(idx)
+        raise AssertionError("whole-trajectory read")
 
 
-def test_from_dset_decodes_each_trajectory_once(env):
-    """Segments that share a trajectory share one decode: memory follows the
-    trajectories drawn, not n_evals times the trajectory length."""
-    dset = _CountingDset(n_traj=1, traj_len=10)
-    random.seed(0)
-    targets = prepare_task_spec("dset", make_ctx(env, dset=dset))
-    assert targets.state_0.shape == (N_EVALS, ph.STATE_DIM)
-    assert dset.loads == {0: 1}
-
-
-def test_from_dset_reuses_an_accepted_decode_in_later_rounds(env, monkeypatch):
-    """A trajectory accepted in one filter round stays decoded for the next round's
-    draws from it: one decode in all, not one per draw."""
-    import jepa_agent.planning.tasks as tasks
-
-    dset = _CountingDset(n_traj=1, traj_len=10)
-    rounds = {"n": 0}
-
-    def reject_one_in_the_first_round(ctx, windows, params):
-        rounds["n"] += 1
-        keep = np.ones(len(windows), dtype=bool)
-        if rounds["n"] == 1:
-            keep[0] = False
-        return keep
-
-    monkeypatch.setattr(tasks, "_passes_filters", reject_one_in_the_first_round)
-    random.seed(0)
-    targets = prepare_task_spec("dset", make_ctx(env, dset=dset, min_mean_measures={"dist": 0.0}))
-    assert targets.state_0.shape == (N_EVALS, ph.STATE_DIM)
-    assert rounds["n"] == 2
-    assert dset.loads == {0: 1}
+@pytest.mark.parametrize("source", ["dset", "random_action"])
+def test_from_dset_reads_only_each_segment(env, source):
+    """With get_frames, each task reads only its segment (through a split's index
+    map) and gets the same task as a whole-trajectory read sliced."""
+    windowed = _WindowDset(n_traj=4, traj_len=30)
+    split = TrajSubset(windowed, [3, 1, 0, 2])
+    whole = TrajSubset(ph.DummyDset(n_traj=4, traj_len=30), [3, 1, 0, 2])
+    random.seed(0), torch.manual_seed(0)
+    got = prepare_task_spec(source, make_ctx(env, dset=split))
+    random.seed(0), torch.manual_seed(0)
+    want = prepare_task_spec(source, make_ctx(env, dset=whole))
+    assert windowed.reads and all(len(r) <= GOAL_H + 1 for r in windowed.reads)
+    np.testing.assert_array_equal(got.state_0, want.state_0)
+    np.testing.assert_array_equal(state_g(got), state_g(want))
+    assert got.params == want.params
+    if source == "dset":
+        torch.testing.assert_close(got.gt_actions, want.gt_actions)

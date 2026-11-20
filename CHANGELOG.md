@@ -247,10 +247,10 @@ results.
 ### Fixed
 
 - The dataset task sources (`task_source=dset`, `random_action`,
-  `random_state`) decode a trajectory once and share it across the accepted
-  segments drawn from it. They used to decode the whole trajectory again for
-  every task, so memory grew with `n_evals` times the trajectory length (two
-  25k-frame episodes and 50 tasks exceeded 160 GB).
+  `random_state`) read only each task's segment from datasets that support
+  windowed reads. They used to decode the whole trajectory for every task, so
+  memory grew with `n_evals` times the trajectory length (two 25k-frame
+  episodes and 50 tasks exceeded 160 GB).
 
 - `PointMazeAgentEnv` random start and goal states are now uniform over the
   maze's free space, 0.1 maze units from every wall, on every maze; the Medium
