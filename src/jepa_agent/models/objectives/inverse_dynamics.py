@@ -32,8 +32,7 @@ class InverseDynamicsMSE(Loss):
         if ctx.z.shape[1] != n + 1:
             raise ValueError("inverse dynamics requires predictor.num_pred=1")
         visual = ctx.z_split[Modality.VISUAL]
-        pairs = torch.stack((visual[:, :n], visual[:, 1 : n + 1]), dim=2).flatten(0, 1)
-        predicted = ctx.heads[self.head]({Modality.VISUAL: pairs}).reshape(ctx.z.shape[0], n, -1)
+        predicted = ctx.heads[self.head]({Modality.VISUAL: visual})  # (batch, n, action block)
         target = ctx.act[:, :n]
         if predicted.shape != target.shape:
             raise ValueError("inverse dynamics output must match the predictor action block")

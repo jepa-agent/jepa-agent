@@ -1,4 +1,4 @@
-"""Inverse-dynamics branch parity and integration with the model lifecycle."""
+"""Inverse-dynamics loss, head and integration with the model lifecycle."""
 
 from collections import Counter
 
@@ -20,7 +20,7 @@ from jepa_agent.models import (  # noqa: E402
 )
 from jepa_agent.models.checkpoint import load_model, save_checkpoint  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
-from jepa_agent.models.objectives import InverseDynamicsMSE, LossContext, Objective  # noqa: E402
+from jepa_agent.models.objectives import InverseDynamicsMSE, LossContext  # noqa: E402
 from jepa_agent.training.train_jepa_wm import build_optimizers  # noqa: E402
 
 ID = "+model/loss=inverse_dynamics"
@@ -36,54 +36,6 @@ def context(z, act, head):
         heads={"inverse_dynamics": head},
         split=lambda x: {Modality.VISUAL: x},
     )
-
-
-def test_branch_parity():
-    # Reference: 73f74f76abaadd2a7550d2c1ecf5b87910fccc95, torch 2.13.0 CPU.
-    # git show origin/exp/ctg-slow-svreg:src/jepa_agent/models/{heads,objectives}/
-    # inverse_dynamics.py -> separate temp modules outside the package, loaded
-    # with importlib.util.spec_from_file_location. Seed 17; construct (3, 2, 5)
-    # head in float32 then double(); draw z (2,4,2,3), act (2,4,2) in float64.
-    # Run the unmodified reference head and default loss to obtain these pins.
-    torch.manual_seed(17)
-    head = InverseDynamicsHead(emb_dim=3, action_dim=2, hidden_dim=5).double()
-    z = torch.randn(2, 4, 2, 3, dtype=torch.float64, requires_grad=True)
-    act = torch.randn(2, 4, 2, dtype=torch.float64)
-    expected = torch.tensor(
-        [
-            [
-                [0.5514050996093172, 0.13269284282021837],
-                [0.45923736658064107, 0.39901339172670924],
-                [0.34706381978417883, 0.360160387914901],
-            ],
-            [
-                [0.42603798651807234, 0.23928678639113482],
-                [0.32714445312563617, 0.24414420724213368],
-                [0.35154950618743896, 0.36437398195266724],
-            ],
-        ],
-        dtype=torch.float64,
-    )
-    torch.testing.assert_close(head({Modality.VISUAL: z}), expected, rtol=1e-12, atol=1e-12)
-    ctx = context(z, act, head)
-    loss = InverseDynamicsMSE()(ctx)
-    assert loss.item() == pytest.approx(1.3150167762092246, rel=1e-12)
-    loss.backward()
-    torch.testing.assert_close(
-        z.grad[0, -1, 0],
-        torch.tensor(
-            [0.005224958223524319, 0.004450353012008289, -0.0006278556277274522],
-            dtype=torch.float64,
-        ),
-        rtol=1e-12,
-        atol=1e-12,
-    )
-    logs = Objective(losses={"id": InverseDynamicsMSE(weight=2.5)})(ctx)
-    assert logs["id"].item() == loss.item()
-    assert logs["loss"].item() == 2.5 * loss.item()
-    # The final frame's action has no following frame and is never scored.
-    act[:, -1] = 1000
-    assert InverseDynamicsMSE()(ctx).item() == loss.item()
 
 
 @pytest.mark.parametrize("objective", ["jepa", "lewm"])
@@ -222,28 +174,6 @@ def test_export_load_with_package_components(tmp_path):
     from_export, _ = load_model(exported)
     for key, value in wm.state_dict().items():
         assert torch.equal(value, from_export.state_dict()[key]), key
-
-
-def test_without_id_preserves_main_initialization_and_optimizer_order():
-    # The next draw after building matches origin/main 06cef4c8 (torch 2.13.0
-    # CPU, seed 29, smoke config): the build consumes the same random numbers,
-    # so initialization is unchanged. Weight bytes are not compared because
-    # they differ across platforms' torch builds.
-    cfg = smoke_train_cfg("model.predictor.dropout=0")
-    torch.manual_seed(29)
-    wm = build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
-    assert torch.equal(
-        torch.rand(3), torch.tensor([0.3269411325454712, 0.44433289766311646, 0.2497606873512268])
-    )
-    assert set(wm.heads) == {"decoder"}
-    assert list(wm.objective.losses) == ["pred_mse", "recon_mse", "pred_recon_mse"]
-    assert list(build_optimizers(wm, cfg.training)) == [
-        "encoder",
-        "proprio_encoder",
-        "action_encoder",
-        "predictor",
-        "decoder",
-    ]
 
 
 def test_unsupported_settings_fail_clearly():

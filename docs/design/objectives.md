@@ -112,12 +112,11 @@ The loss is MSE against the normalized dataset action block, including all
 concatenated actions when using frameskip. Both frames train the encoder,
 independently of the prediction term's target mode.
 
-ID is off in every shipped objective. Append these overrides to a training
-command using the default JEPA objective to enable it at weight 1.0:
+ID is off in every shipped objective. Append this override to a training
+command using the default JEPA objective to add it at weight 1.0:
 
 ```text
 +model/loss=inverse_dynamics
-model.objective.losses.inverse_dynamics.weight=1.0
 ```
 
 For LeWM, append these overrides instead:
@@ -125,7 +124,6 @@ For LeWM, append these overrides instead:
 ```text
 model=lewm training=lewm
 +model/loss=inverse_dynamics
-model.objective.losses.inverse_dynamics.weight=1.0
 ```
 
 Only `model.predictor.num_pred=1` is supported; other horizons fail during
