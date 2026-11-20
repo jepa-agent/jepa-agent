@@ -482,13 +482,14 @@ class Trainer:
         return grad_norm
 
     def train_epoch(self) -> None:
-        # a mid-epoch checkpoint resumes at its next batch
+        # a mid-epoch checkpoint resumes at its next batch, without loading the skipped ones
         start_step = self.step_in_epoch
+        loader = self.dataloaders["train"]
+        if start_step:
+            loader = self.accelerator.skip_first_batches(loader, start_step)
         for i, (obs, act, _state) in enumerate(
-            tqdm(self.dataloaders["train"], desc=f"Epoch {self.epoch} Train")
+            tqdm(loader, desc=f"Epoch {self.epoch} Train"), start=start_step
         ):
-            if i < start_step:
-                continue
             if self.max_steps is not None and self.global_step >= self.max_steps:
                 break
             decoder_active = self.decoder_active()
