@@ -2,7 +2,8 @@
 
 The success criterion and state layout are simulator-free (numpy only), so the
 success-criterion suite runs everywhere. The sim-backed tests need the
-``envs-metaworld`` extra AND a GL-capable node; they skip when either is missing.
+``envs-metaworld`` extra, and the ones that render also a GL-capable node; they skip
+when either is missing.
 The two acceptance tests mirror the collection tests asked for in review:
 
 * ``test_metaworld_restore_replay_tracks`` — restore an expert episode's first state,
@@ -10,7 +11,7 @@ The two acceptance tests mirror the collection tests asked for in review:
   (i.e. ``restore`` reproduces the scene, not just the arm/object pose).
 * ``test_metaworld_verdict_matches_native`` — for every MT50 task, at every step of a
   scripted rollout, our verdict equals Meta-World's ``info["success"]``, live and after
-  a restore.
+  a restore. It never renders, so it needs only the extra.
 """
 
 import functools
@@ -25,30 +26,37 @@ from jepa_agent.envs.metaworld import state as mw
 
 @functools.cache
 def _sim_unavailable() -> str | None:
-    """Why the sim-backed tests cannot run here, or None. Needs the extra and a
-    working renderer for the backend the wrapper selects (``MUJOCO_GL``, default egl)."""
+    """Why the image tests cannot run here, or None. Needs the extra and a working GL
+    context for the backend the wrapper selects (``MUJOCO_GL``, default egl)."""
     if importlib.util.find_spec("metaworld") is None:
         return "metaworld (envs-metaworld extra) not installed"
-    # MuJoCo picks its GL backend on import, so set the wrapper's default first.
-    backend = os.environ.setdefault("MUJOCO_GL", "egl")
+    # Probe the way gymnasium's MujocoRenderer renders: it imports mujoco.<MUJOCO_GL>
+    # when it renders, so a backend locked in by an earlier ``import mujoco`` is bypassed.
+    # Read, don't set: a failed probe must not leave the variable for later imports.
+    backend = os.environ.get("MUJOCO_GL", "egl")
     try:
-        import metaworld  # noqa: F401
         import mujoco
 
-        # Render one frame: GLFW without a display creates no window and does not
-        # raise until something draws. Only MuJoCo code runs, so wrapper bugs still fail.
-        model = mujoco.MjModel.from_xml_string("<mujoco/>")
-        renderer = mujoco.Renderer(model, 16, 16)
+        ctx = importlib.import_module(f"mujoco.{backend}").GLContext(16, 16)
         try:
-            renderer.update_scene(mujoco.MjData(model))
-            renderer.render()
+            ctx.make_current()
+            # GLFW without a display gives an empty window that only fails here
+            model = mujoco.MjModel.from_xml_string("<mujoco/>")
+            mujoco.MjrContext(model, mujoco.mjtFontScale.mjFONTSCALE_150).free()
         finally:
-            renderer.close()
-    except Exception as err:  # ImportError/OSError/FatalError, by backend and platform
+            ctx.free()
+    except Exception as err:  # ImportError/RuntimeError/FatalError, by backend and platform
         if os.environ.get("CI"):  # CI installs a renderer; a GL failure there is a failure
             raise
-        return f"no GL rendering for MUJOCO_GL={backend}: {err!r}"
+        return f"no GL context for MUJOCO_GL={backend}: {err!r}"
+    import metaworld  # noqa: F401  (GL works, so an import error here is a real failure)
+
     return None
+
+
+def require_metaworld() -> None:
+    if importlib.util.find_spec("metaworld") is None:
+        pytest.skip("metaworld (envs-metaworld extra) not installed")
 
 
 def require_sim() -> None:
@@ -185,9 +193,9 @@ def test_metaworld_restore_replay_tracks(tmp_path):
 @pytest.mark.parametrize("task", mw.MT50_TASKS)
 def test_metaworld_verdict_matches_native(task):
     """For every MT50 task, our verdict equals Meta-World's ``info["success"]`` at every step
-    of a scripted rollout — live, and preserved after a restore. Drives the raw sim (no
-    rendering) so all 50 tasks stay tractable."""
-    require_sim()
+    of a scripted rollout — live, and preserved after a restore. Drives the raw sim and
+    never renders, so it runs without GL."""
+    require_metaworld()
     from metaworld.policies import ENV_POLICY_MAP
 
     from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
@@ -214,8 +222,10 @@ def test_metaworld_verdict_matches_native(task):
             last_state = st
             if info["success"]:
                 break
-        # restore the last state into a fresh reset and confirm the verdict is preserved
-        _, restored = env.reset(seed=0, state=last_state)
+        # restore the last state (env.reset would also render) and check the verdict holds
+        mwt.restore(sim, last_state)
+        mw_obs = env._mw_obs()
+        restored = mwt.build_state(sim, mw_obs, mwt.native_success(sim, mw_obs))
         assert mwt.eval(restored, restored).success == bool(last_state[mw.SUCCESS_IDX] > 0.5), (
             task,
             "after restore",
