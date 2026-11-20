@@ -1,0 +1,6 @@
+# Isaac Lab Newton worlds are batched inside one process.
+name: isaaclab_rope
+sync_only: true
+vector_cls: jepa_agent.envs.isaaclab.rope.vector.RopeVectorAgentEnv
+kwargs:
+  image_size: 224

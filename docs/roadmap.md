@@ -65,14 +65,14 @@ recover from PLDM only when someone needs it) and the deformable/FleX env
 paper need).
 [update: the wall (two-room) env was since recovered complete from DINO-WM
 upstream and ported — `envs-tworoom` extra]
-[update: the deformable rope env was since ported onto NVIDIA Newton instead of
-FleX, which removes the custom-build blocker entirely — Newton is
-pip-installable and ships both a Cosserat rod model and the Franka asset.
-Franka FR3 + stick tool, `envs-rope` extra, docs/envs/rope.md, registry name
-`newton_rope`. The engine, arm, IK and cameras live in `envs/newton/` and the
+[update: the deformable rope env was since ported onto Isaac Lab 3.0 with Newton instead of
+FleX, which removes the custom-build blocker entirely — the kit-less stack is
+pip-installable and uses a planar capsule chain with a Franka asset.
+Franka FR3 + stick tool, `envs-isaaclab` extra, docs/envs/rope.md, registry name
+`isaaclab_rope`. The engine, arm, IK and cameras live in `envs/isaaclab/` and the
 rope is one object plugged into them, so the next scene on this arm reuses the
 plumbing. **Next: the granular env (#37)** — per-step arm actions with the arm
-in the state, built on the same `NewtonScene`. The cloth FleX scene remains
+in the state, built on the same `IsaacLabScene`. The cloth FleX scene remains
 unported.]
 
 ## Phase 2 — Models and data

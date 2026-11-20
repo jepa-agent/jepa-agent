@@ -12,6 +12,16 @@ results.
 
 ### Added
 
+- PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
+  hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
+  `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
+  generator `scripts/pointmaze_leveled_tasks.py` (#113).
+- `task_source=file` reads a task file from a dataset repo with
+  `task_spec_path=hf://<org>/<name>[@<revision>]/<file>` (`resolve_hub_file`).
+- `scripts/convert_upstream_checkpoint.py` turns a run of the upstream
+  temporal-straightening code into a jepa-agent checkpoint, for the four
+  encoders of its Table 1.
+
 #### Environments
 
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and
@@ -33,8 +43,8 @@ results.
   `envs-ogbench` extra, with the cube rendered as in LeWM's dataset.
 - All 50 Meta-World MT50 tasks are available as `metaworld_<slug>` in the
   `envs-metaworld` extra, scored by Meta-World's own success flag.
-- A Franka arm pushing a deformable rope in Newton (`env=newton_rope`) is
-  available in the `envs-rope` extra, with three rope models and batched worlds,
+- A Franka arm pushing a planar rope in Isaac Lab (`env=isaaclab_rope`) is
+  available in the `envs-isaaclab` extra, with Newton physics and batched worlds,
   described in `docs/envs/rope.md`.
 - `scripts/render_rope_rollout.py` renders a random-push rope rollout to mp4.
 - Environments can now report a distance to the goal, and the `dset` and
@@ -137,6 +147,18 @@ results.
 
 ### Changed
 
+- Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
+  renderer. Rename the extra to `envs-isaaclab`, package to `envs/isaaclab`, and
+  registry/config to `isaaclab_rope`; retain only the planar MuJoCo chain model.
+  Planning uses a native batch with per-world completion snapshots, so longer
+  neighbouring pushes do not add relaxation time; `agent.per_sample=true` is
+  unsupported. Unsupported Python versions fail with a Python 3.12 requirement
+  before importing the simulator; pure rope evaluation remains available.
+
+- `task_source=file` now plans at the run's `goal_H` instead of the task file's,
+  so one task file serves every horizon.
+- `TaskSpec.save` writes a compressed `.npz` (goal frames shrink about 40×);
+  `np.load` reads the old files unchanged.
 #### Data
 
 - Loaders read only LeRobot v3.0 collections, so you must convert old data with
@@ -211,7 +233,7 @@ results.
 - `ja model push` now works on an export in a read-only folder.
 - `ja bench run` now checks a Hub checkpoint's digest before submitting, and
   refuses a gated or missing model.
-- `envs-metaworld` and `envs-rope` can't be installed together, so
+- `envs-metaworld` and `envs-isaaclab` can't be installed together, so
   `uv sync --all-extras` must leave one out, and `all` includes neither.
 
 ### Removed
@@ -232,6 +254,12 @@ results.
 
 ### Fixed
 
+- `PointMazeAgentEnv` random start and goal states are now uniform over the
+  maze's free space, 0.1 maze units from every wall, on every maze; the Medium
+  draws were offset by 0.2 cells toward +x/+y, so every start and goal sat in
+  one quarter of its cell, and the U-maze draws covered only the middle of
+  each corridor. A goal is redrawn until it is at least the success radius
+  from the start. `task_velocity: zero` gives tasks at rest.
 #### Data and environments
 
 - Two-room planning with `task_source=dset` no longer crashes at reset on the
@@ -255,6 +283,9 @@ results.
 - Dataloader workers no longer grow without bound when a dataset reads more
   video files than the decoder cache holds: freed decoder memory is now
   returned to the OS on Linux.
+- Loading a dataset in the older DINO-WM layout now says so and names
+  `ja data fetch` and `ja data convert`, and the cluster guide, the `env.sh`
+  template and the README say what `DATASET_DIR` must hold (#147).
 
 #### Models and training
 
@@ -272,6 +303,9 @@ results.
 
 - Planning a model without a proprio encoder no longer raises
   `KeyError: 'proprio'` (#116).
+- `dset` and `random_action` tasks are now distinct segments, drawn without
+  replacement (#128). An `n_evals` above the usable segments raises, and seeded
+  draws differ from earlier runs.
 - `plan_mpc planner=cem` no longer fails with `TypeError` or silently uses GD's
   100 optimization steps.
 - The temporal-straightening MPC protocol now optimizes `objective=all`, as

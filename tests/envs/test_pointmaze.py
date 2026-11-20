@@ -1,6 +1,8 @@
 import numpy as np
 import pytest
 
+from jepa_agent.envs.pointmaze.wrapper import QPOS_CELL_OFFSET, SUCCESS_DIST, TASK_WALL_MARGIN
+
 pytest.importorskip("mujoco")
 
 from jepa_agent.envs import AgentEnv
@@ -189,30 +191,38 @@ def test_measure_needs_a_goal():
     env.close()
 
 
-def test_start_and_goal_samplers_umaze():
-    env = PointMazeAgentEnv(maze="u_maze")
+def _clear_of_walls(env, xy):
+    walls = env._wall_boxes
+    dx = np.maximum(np.maximum(walls[:, 0] - xy[0], xy[0] - walls[:, 2]), 0.0)
+    dy = np.maximum(np.maximum(walls[:, 1] - xy[1], xy[1] - walls[:, 3]), 0.0)
+    return env._in_free_space(xy) and float(np.min(np.hypot(dx, dy))) >= TASK_WALL_MARGIN - 1e-9
+
+
+@pytest.mark.parametrize("maze", ["u_maze", "medium"])
+def test_start_and_goal_samplers_cover_the_free_space(maze):
+    env = PointMazeAgentEnv(maze=maze)
     init = env.sample_random_start_state(seed=3)
     goal = env.sample_random_goal_state(3, init)
     for state in (init, goal):
-        x, y = state[0], state[1]
-        assert ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
-            (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
-        )
+        assert _clear_of_walls(env, state[:2])
         assert np.all(np.abs(state[2:]) <= 5.3)
     assert np.array_equal(init, env.sample_random_start_state(seed=3))
-    assert not np.array_equal(init, goal)
+    assert np.linalg.norm(goal[:2] - init[:2]) >= SUCCESS_DIST
+    # draws reach the whole cell width minus the wall margin, not one band of it
+    xy = np.array([env.sample_random_start_state(seed=k)[:2] for k in range(300)])
+    offsets = (xy + QPOS_CELL_OFFSET) - np.round(xy + QPOS_CELL_OFFSET)
+    assert offsets.min() < -0.35 and offsets.max() > 0.35
+    env.close()
 
 
-def test_start_and_goal_samplers_medium_use_cells():
-    env = PointMazeAgentEnv(maze="medium")
-    init = env.sample_random_start_state(seed=3)
-    goal = env.sample_random_goal_state(3, init)
-    # positions are cell centers +- 0.25
-    for state in (init, goal):
-        cell = np.round(state[:2])
-        assert np.all(np.abs(state[:2] - cell) <= 0.25 + 1e-9)
-        assert tuple(cell) in {tuple(map(float, c)) for c in env.env.empty_and_goal_locations}
-    assert tuple(np.round(goal[:2])) != tuple(np.round(init[:2]))  # the goal is another cell
+def test_task_velocity_zero():
+    env = PointMazeAgentEnv(maze="medium", task_velocity="zero")
+    init = env.sample_random_start_state(seed=5)
+    goal = env.sample_random_goal_state(5, init)
+    assert np.all(init[2:] == 0) and np.all(goal[2:] == 0)
+    with pytest.raises(ValueError, match="task_velocity"):
+        PointMazeAgentEnv(maze="medium", task_velocity="slow")
+    env.close()
 
 
 class TestSuccessCriterion:

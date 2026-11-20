@@ -24,7 +24,7 @@ Each part of LeWM maps to a component or config here.
 ## Setup
 
 ```bash
-uv sync --all-extras --no-extra envs-rope
+uv sync --all-extras --no-extra envs-isaaclab
 export DATASET_DIR=/path/to/data   # pusht_noise/, wall_single/, point_maze/
 ```
 
