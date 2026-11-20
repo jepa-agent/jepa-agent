@@ -112,6 +112,9 @@ class TaskSpec:
     def rows(self) -> list[Task]:
         """One :class:`~jepa_agent.envs.core.Task` per episode, for the gym
         env; the stored ``(1, ...)`` goal frames become single frames."""
+        # A TextGoal's text is not carried yet: the gym view shows the frame
+        # rendered at state_g and judges state_g, and a text task without
+        # state_g runs as free play. Text goals in the gym view are future work.
         goal = self.goal if isinstance(self.goal, ObsGoal) else None
         return [
             Task(

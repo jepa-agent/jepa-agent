@@ -30,7 +30,9 @@ class GymEnv(gymnasium.Env):
     wraps around, ``None`` runs without a goal (no reward, never terminates).
     ``reset(seed=s)`` on a list runs task ``s`` (mod its length), and unseeded
     resets continue from there. ``reset(options={"task": task})`` runs one given
-    task. ``max_env_steps`` truncates an episode after that many env actions.
+    task. Seeds reach the world's samplers, and several seed numpy's
+    ``RandomState``, which takes seeds below ``2**32`` only.
+    ``max_env_steps`` truncates an episode after that many env actions.
     The goal state stays inside; the agent sees ``info["goal"]`` and the verdicts.
     """
 
@@ -77,7 +79,13 @@ class GymEnv(gymnasium.Env):
         task = self._tasks[0] if self._tasks else self._sample(0)
         obs, _ = self.world.reset(0, task.state_0, **task.params)
         obs_space = spaces.Dict({key: _box(np.asarray(val)) for key, val in obs.items()})
-        dim = int(getattr(self.world, "action_dim"))  # noqa: B009 — not an AgentEnv attribute
+        dim = getattr(self.world, "action_dim", None)  # not an AgentEnv attribute
+        if dim is None:
+            raise ValueError(
+                f"{type(self.world).__name__} has no action_dim; "
+                "GymEnv sizes its action space from it"
+            )
+        dim = int(dim)
         low = np.broadcast_to(getattr(self.world, "action_low", -np.inf), (dim,))
         high = np.broadcast_to(getattr(self.world, "action_high", np.inf), (dim,))
         return obs_space, spaces.Box(low.astype(np.float64), high.astype(np.float64))
@@ -142,7 +150,10 @@ class GymEnv(gymnasium.Env):
 
     def render(self) -> np.ndarray | None:
         if self.render_mode == "rgb_array" and self._obs is not None:
-            return self._obs["visual"]
+            frame = np.asarray(self._obs["visual"])
+            if frame.dtype != np.uint8:  # TwoRoom's frames are float32 in [0, 255]
+                frame = np.clip(np.rint(frame), 0, 255).astype(np.uint8)
+            return frame
         return None
 
     def close(self) -> None:

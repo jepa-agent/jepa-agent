@@ -69,6 +69,18 @@ class PointEnv(AgentEnv):
         return EvalResult(success=dist < 1e-6, metrics={"goal_distance": dist})
 
 
+class NoActionDimEnv(PointEnv):
+    action_dim = None  # type: ignore[assignment]
+
+
+class FloatFramePointEnv(PointEnv):
+    """Float frames in [0, 255], as TwoRoom emits."""
+
+    def _obs(self) -> dict[str, np.ndarray]:
+        obs = super()._obs()
+        return {**obs, "visual": obs["visual"].astype(np.float32) + 0.4}
+
+
 class BoundedPointEnv(PointEnv):
     action_low = np.array([-1.0, -1.0])
     action_high = np.array([1.0, 1.0])
@@ -262,6 +274,11 @@ def test_action_bounds_come_from_the_world_when_it_has_them():
     np.testing.assert_array_equal(space.high, [1.0, 1.0])
 
 
+def test_a_world_without_action_dim_is_named():
+    with pytest.raises(ValueError, match="NoActionDimEnv has no action_dim"):
+        GymEnv(NoActionDimEnv())
+
+
 def test_passes_the_gymnasium_env_checker():
     from gymnasium.utils.env_checker import check_env
 
@@ -276,6 +293,11 @@ def test_render_returns_the_last_frame_under_rgb_array():
     obs, *_ = env.step(np.ones(STATE_DIM))
     np.testing.assert_array_equal(env.render(), obs["visual"])
     assert GymEnv(PointEnv()).render() is None
+    float_env = GymEnv(FloatFramePointEnv(), render_mode="rgb_array")
+    obs, _ = float_env.reset(seed=0)
+    frame = float_env.render()
+    assert frame is not None and frame.dtype == np.uint8
+    np.testing.assert_array_equal(frame, np.rint(obs["visual"]))
     with pytest.raises(ValueError, match="render_mode"):
         GymEnv(PointEnv(), render_mode="human")
 
