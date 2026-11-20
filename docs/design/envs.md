@@ -74,11 +74,14 @@ task can also be passed to `reset` as `options={"task": task}`. A task's
 stored goal frame is shown as is, and one is rendered only when the task has
 none, because a re-render need not match: PushT ticks physics on reset.
 
-`max_env_steps` applies gymnasium's `TimeLimit`, one step per env action, so
-the loop above ends on failure too. The name differs from the
-`max_episode_steps` knob of the ManiSkill, OGBench and Meta-World envs, which
-bounds their own sims. Through that wrapper the `AgentEnv` is
-`env.unwrapped.world`; without it, `env.world`. `AgentEnv` stays buildable on
+`max_env_steps` sets `truncated` after that many env actions, so the loop
+above ends on failure too. The name differs from the `max_episode_steps` knob
+of the ManiSkill, OGBench and Meta-World envs, which bounds their own sims.
+`make` returns the `GymEnv` itself, so `env.world` is the `AgentEnv`; through
+`gymnasium.make`, which adds its own wrappers, it is `env.unwrapped.world`.
+With a task list, `reset(seed=s)` runs task `s` (modulo the list's length) and
+unseeded resets continue in order, so a seed always names the same episode.
+`AgentEnv` stays buildable on
 its own through `make_env`, which needs no gymnasium: only `make` imports it,
 on first use. The ids `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1` build
 the same view through `gymnasium.make`, with `tasks=` and `max_env_steps=`

@@ -39,7 +39,11 @@ def make_env(name: str, corruption: str | None = None, **kwargs: Any) -> AgentEn
         raise ValueError(f"Unknown env '{name}'. Registered: {sorted(_FACTORIES)}")
     env = _FACTORIES[name](**kwargs)
     if corruption is not None:
-        env = CorruptionWrapper(env, corruption=corruption)
+        try:
+            env = CorruptionWrapper(env, corruption=corruption)
+        except Exception:
+            env.close()
+            raise
     return env
 
 

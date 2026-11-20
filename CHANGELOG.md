@@ -30,11 +30,11 @@ results.
   the gymnasium five-tuple, with success as the reward and the per-step
   verdict as `terminated`. `tasks=` takes the env's random tasks (the default),
   a list of `Task` rows (a planning run's `TaskSpec.rows()`), or `None` for
-  free play; `max_env_steps=` applies gymnasium's `TimeLimit`. `make`,
+  free play; `max_env_steps=` truncates after that many env actions, and
+  `env.world` is the `AgentEnv`. `make`,
   `GymEnv`, `Task`, `AgentEnv`, `EvalResult` and `register_env` are reachable
   from `import jepa_agent`, which still needs neither torch nor gymnasium;
-  the `envs-tworoom` and `envs-rope` extras now install gymnasium for it
-  (#112).
+  the `envs-tworoom` extra now installs gymnasium for it (#112).
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and
   visual shifts in the `envs-pusht` extra, also as the gymnasium ids
   `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1` (the `GymEnv` view).
@@ -158,6 +158,8 @@ results.
 
 ### Changed
 
+- DM Control envs name their action bounds `action_low` and `action_high`
+  (formerly `action_min` and `action_max`), as the rope env does.
 - Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
   renderer. Rename the extra to `envs-isaaclab`, package to `envs/isaaclab`, and
   registry/config to `isaaclab_rope`; retain only the planar MuJoCo chain model.

@@ -82,6 +82,28 @@ class NoStartSampler(PointEnv):
     sample_random_start_state = AgentEnv.sample_random_start_state
 
 
+class NumpyVerdictEnv(PointEnv):
+    """Returns the verdict as ``np.bool_``, as numpy comparisons do."""
+
+    def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
+        result = super().evaluate(state, task)
+        return EvalResult(success=np.bool_(result.success), metrics=result.metrics)
+
+
+class ParamEnv(PointEnv):
+    """Records the per-episode knobs of every reset (PushT's shape, TwoRoom's door)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.params: list[dict[str, Any]] = []
+
+    def reset(  # type: ignore[override]
+        self, seed: int, state: np.ndarray, **params: Any
+    ) -> tuple[dict[str, np.ndarray], np.ndarray]:
+        self.params.append(params)
+        return super().reset(seed, state)
+
+
 with contextlib.suppress(ValueError):  # already registered by an earlier import
     register_env("test_gym_point", PointEnv)
 
@@ -160,10 +182,15 @@ def test_fixed_tasks_are_used_in_order_and_wrap_around():
         for i in range(2)
     ]
     env = GymEnv(PointEnv(), tasks=tasks)
-    starts = [env.reset(seed=0)[0]["proprio"][0] for _ in range(3)]
-    assert starts == [0.0, 1.0, 0.0]
+
+    def start(**kwargs: Any) -> float:
+        return float(env.reset(**kwargs)[0]["proprio"][0])
+
+    assert [start(seed=0), start(), start()] == [0.0, 1.0, 0.0]  # in order, wrapping
+    assert [start(seed=1), start(seed=1)] == [1.0, 1.0]  # the same seed, the same task
+    assert start(seed=4) == 0.0  # mod the list's length
     # the goal frame is rendered when a task stores none
-    _, info = env.reset(seed=0)
+    _, info = env.reset(seed=1)
     assert info["goal"]["proprio"].tolist() == [2.0, 1.0]
 
 
@@ -255,14 +282,47 @@ def test_render_returns_the_last_frame_under_rgb_array():
 
 def test_make_builds_the_registered_env_with_a_step_budget():
     env = make("test_gym_point", max_env_steps=2)
-    assert isinstance(env.unwrapped, GymEnv)
-    assert isinstance(env.unwrapped.world, PointEnv)
-    env.reset(seed=0)
-    _, _, terminated, truncated, _ = env.step(np.zeros(STATE_DIM))
-    assert not terminated and not truncated
-    _, _, terminated, truncated, _ = env.step(np.zeros(STATE_DIM))
-    assert not terminated and truncated
+    assert isinstance(env, GymEnv)
+    assert isinstance(env.world, PointEnv)
+    for _ in range(2):  # the count restarts on reset
+        env.reset(seed=0)
+        _, _, terminated, truncated, _ = env.step(np.zeros(STATE_DIM))
+        assert not terminated and truncated is False
+        _, _, terminated, truncated, _ = env.step(np.zeros(STATE_DIM))
+        assert not terminated and truncated is True
     env.close()
+
+
+def test_the_step_budget_also_truncates_free_play():
+    env = GymEnv(PointEnv(), tasks=None, max_env_steps=1)
+    env.reset(seed=0)
+    assert env.step(np.zeros(STATE_DIM))[3] is True
+
+
+@pytest.mark.parametrize("budget", [0, -1, 1.5, True])
+def test_the_step_budget_is_validated(budget):
+    with pytest.raises(ValueError, match="max_env_steps"):
+        GymEnv(PointEnv(), max_env_steps=budget)
+
+
+def test_terminated_is_a_python_bool():
+    env = GymEnv(NumpyVerdictEnv(), tasks=[Task(np.zeros(STATE_DIM), np.ones(STATE_DIM))])
+    env.reset(seed=0)
+    _, reward, terminated, _, _ = env.step(np.ones(STATE_DIM))
+    assert terminated is True and reward == 1.0
+    _, _, terminated, _, _ = env.step(np.ones(STATE_DIM))
+    assert terminated is False
+
+
+def test_task_params_reach_every_reset():
+    world = ParamEnv()
+    task = Task(np.zeros(STATE_DIM), np.ones(STATE_DIM), params={"shape": "L", "door": 2})
+    env = GymEnv(world, tasks=[task])
+    assert world.params == [{"shape": "L", "door": 2}]  # the reset that sizes the spaces
+    env.reset(seed=0)
+    env.reset(options={"task": task})
+    # each reset renders the goal, then restores the start, both with the task's knobs
+    assert world.params[1:] == [{"shape": "L", "door": 2}] * 4
 
 
 def test_make_closes_the_world_when_the_view_cannot_be_built():
@@ -277,6 +337,12 @@ def test_make_closes_the_world_when_the_view_cannot_be_built():
     with pytest.raises(ValueError, match="render_mode"):
         make("test_gym_point_tracked", render_mode="human")
     assert worlds and worlds[-1].closed
+    with pytest.raises(ValueError, match="max_env_steps"):
+        make("test_gym_point_tracked", max_env_steps=0)
+    assert len(worlds) == 2 and worlds[-1].closed
+    with pytest.raises(ValueError, match="Unknown corruption"):
+        make("test_gym_point_tracked", corruption="nope")
+    assert len(worlds) == 3 and worlds[-1].closed
 
 
 def test_make_without_a_budget_never_truncates():

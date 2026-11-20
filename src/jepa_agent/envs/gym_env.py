@@ -28,8 +28,10 @@ class GymEnv(gymnasium.Env):
     ``tasks`` is where episodes come from: ``"random"`` draws start and goal
     from the world's samplers, a list of :class:`Task` is used in order and
     wraps around, ``None`` runs without a goal (no reward, never terminates).
-    ``reset(options={"task": task})`` runs one given task. The goal state
-    stays inside; the agent sees ``info["goal"]`` and the verdicts.
+    ``reset(seed=s)`` on a list runs task ``s`` (mod its length), and unseeded
+    resets continue from there. ``reset(options={"task": task})`` runs one given
+    task. ``max_env_steps`` truncates an episode after that many env actions.
+    The goal state stays inside; the agent sees ``info["goal"]`` and the verdicts.
     """
 
     metadata = {"render_modes": ["rgb_array"]}  # noqa: RUF012 — gymnasium's class attribute
@@ -39,9 +41,18 @@ class GymEnv(gymnasium.Env):
         world: AgentEnv,
         tasks: str | Iterable[Task] | None = "random",
         render_mode: str | None = None,
+        max_env_steps: int | None = None,
     ) -> None:
         if render_mode not in (None, "rgb_array"):
             raise ValueError(f"render_mode must be None or 'rgb_array', got {render_mode!r}")
+        if max_env_steps is not None and (
+            isinstance(max_env_steps, bool)
+            or not isinstance(max_env_steps, int)
+            or max_env_steps < 1
+        ):
+            raise ValueError(f"max_env_steps must be a positive integer, got {max_env_steps!r}")
+        self.max_env_steps = max_env_steps
+        self._steps = 0
         self.render_mode = render_mode
         self.world = world
         self.task: Task | None = None
@@ -87,11 +98,14 @@ class GymEnv(gymnasium.Env):
         self, *, seed: int | None = None, options: Mapping[str, Any] | None = None
     ) -> tuple[ObsDict, dict[str, Any]]:
         super().reset(seed=seed)
+        explicit_seed = seed is not None
         if seed is None:
             seed = int(self.np_random.integers(2**31 - 1))
         if options and "task" in options:
             task = _task(options["task"])
         elif self._tasks:
+            if explicit_seed:  # the same seed runs the same task
+                self._next = seed
             task = self._tasks[self._next % len(self._tasks)]
             self._next += 1
         else:
@@ -104,11 +118,13 @@ class GymEnv(gymnasium.Env):
             info["goal"] = goal
         self._obs, _ = self.world.reset(seed, task.state_0, **task.params)
         self.task = task
+        self._steps = 0
         return self._obs, info
 
     def step(self, action: np.ndarray) -> tuple[ObsDict, float, bool, bool, dict[str, Any]]:
         """One env action. Reward is the success indicator, ``terminated`` the
-        verdict at this step, ``info["metrics"]`` the env's diagnostics."""
+        verdict at this step, ``truncated`` whether ``max_env_steps`` is reached,
+        ``info["metrics"]`` the env's diagnostics."""
         if self.task is None:
             raise RuntimeError("step() before reset()")
         action = np.asarray(action)
@@ -116,10 +132,13 @@ class GymEnv(gymnasium.Env):
             raise ValueError(f"step() takes one env action (action_dim,), got {action.shape}")
         obses, states = self.world.step(action[None])
         self._obs = {key: np.asarray(val)[0] for key, val in obses.items()}
+        self._steps += 1
+        truncated = self.max_env_steps is not None and self._steps >= self.max_env_steps
         if self.task.state_g is None:
-            return self._obs, 0.0, False, False, {}
+            return self._obs, 0.0, False, truncated, {}
         result = self.world.evaluate(np.asarray(states)[0], self.task.state_g)
-        return self._obs, float(result.success), result.success, False, {"metrics": result.metrics}
+        success = bool(result.success)  # gymnasium wants a Python bool, not np.bool_
+        return self._obs, float(success), success, truncated, {"metrics": result.metrics}
 
     def render(self) -> np.ndarray | None:
         if self.render_mode == "rgb_array" and self._obs is not None:
@@ -144,20 +163,15 @@ def make(
     corruption: str | None = None,
     render_mode: str | None = None,
     **kwargs: Any,
-) -> gymnasium.Env:
+) -> GymEnv:
     """The gym view of the registered env ``name`` built with ``kwargs``;
-    ``max_env_steps`` applies ``TimeLimit`` (one step per env action, no
-    limit by default). Through it, the ``AgentEnv`` is ``env.unwrapped.world``."""
+    ``max_env_steps`` truncates episodes after that many env actions (no limit
+    by default). The ``AgentEnv`` is ``env.world``."""
     from jepa_agent.envs.registration import make_env
 
     world = make_env(name, corruption=corruption, **kwargs)
     try:
-        env: gymnasium.Env = GymEnv(world, tasks, render_mode)
+        return GymEnv(world, tasks, render_mode, max_env_steps)
     except Exception:
         world.close()
         raise
-    if max_env_steps is not None:
-        from gymnasium.wrappers import TimeLimit
-
-        env = TimeLimit(env, max_episode_steps=int(max_env_steps))
-    return env
