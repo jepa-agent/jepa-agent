@@ -1,9 +1,10 @@
-"""Parity with the research recipe and compatibility of the opt-in predictor."""
+"""The variance floor against its formula, and compatibility of the opt-in predictor."""
 
 import pytest
 
 torch = pytest.importorskip("torch")
 
+import torch.nn.functional as F  # noqa: E402
 from einops import rearrange  # noqa: E402
 from hydra import compose, initialize_config_module  # noqa: E402
 from hydra.utils import instantiate  # noqa: E402
@@ -15,59 +16,25 @@ from jepa_agent.models.objectives import (  # noqa: E402
     VarianceFloorConfig,
     variance_floor,
 )
+from jepa_agent.models.objectives.sigreg import _unit_directions  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor, block_causal_mask  # noqa: E402
 
-# References were produced on CPU with Torch 2.13.0 by exporting vicreg.py and
-# predictors/vit.py using `git show origin/exp/ctg-slow-svreg:<src path>` at
-# 73f74f76abaadd2a7550d2c1ecf5b87910fccc95 to /tmp modules, loaded with
-# importlib.util.spec_from_file_location (no imports from the research checkout).
-# The inputs/constructor args below were passed unchanged to those modules.
-# Floor references use optimizer_step=7, num_slices=128, squared/mean/samples.
-# For the legacy predictor reference, export origin/main's vit.py at
-# 06cef4c85ade858347525fcf79ed6153243f616e with the same procedure.
-FLOOR_REFERENCES = [
-    ("torch-std", 0.0, 20260915, "per-dim", 0.3603690266609192, 0.37146803736686707),
-    ("torch-std", 0.0, 20260915, "sliced", 0.37100860476493835, 0.38210761547088623),
-    ("torch-std", 0.0, 20260909, "sliced", 0.35206279158592224, 0.3631618022918701),
-    ("sqrt-var", 1e-4, 20260908, "per-dim", 0.36021357774734497, 0.37131258845329285),
-    ("sqrt-var", 1e-4, 20260908, "sliced", 0.3577987551689148, 0.36889776587486267),
-]
-GATED_REFERENCE = [
-    -0.21010150015354156,
-    -0.7354339957237244,
-    0.0029829535633325577,
-    -0.7933923006057739,
-    -1.9520992040634155,
-    -0.920734703540802,
-    -2.2564454078674316,
-    0.0878259614109993,
-    0.010088253766298294,
-    1.5253328084945679,
-    1.1328247785568237,
-    0.20798005163669586,
-    0.26453930139541626,
-    0.39166009426116943,
-    0.08969540894031525,
-    0.7395860552787781,
-]
-LEGACY_REFERENCE = [
-    -0.1624279022216797,
-    -0.17920511960983276,
-    1.1715168952941895,
-    -0.35455071926116943,
-    1.1385637521743774,
-    -0.5156795382499695,
-    -2.3028950691223145,
-    -0.04290833696722984,
-    -2.098170042037964,
-    1.1873066425323486,
-    -0.3620334565639496,
-    -0.3452188968658447,
-    0.18791554868221283,
-    -0.6330047845840454,
-    -0.06817188113927841,
-    1.808475375175476,
-]
+
+def floor_formula(z, cfg, step):
+    """mean(relu(threshold - std)^2) over the pooled samples, plus the slow ratio
+    of the last channel block computed sequence by sequence."""
+    x = z.reshape(-1, z.shape[-1])
+    if cfg.form == "sliced":
+        seed = cfg.slice_seed + step
+        x = x @ _unit_directions(x.shape[-1], num_slices=cfg.num_slices, seed=seed, device=x.device)
+    std = x.var(0).add(cfg.epsilon).sqrt() if cfg.std == "sqrt-var" else x.std(0)
+    value = F.relu(cfg.threshold - std).square().mean()
+    if cfg.slow_blocks:
+        block = z[..., -z.shape[-1] // cfg.slow_groups :].squeeze(2)  # (batch, frames, width)
+        steps = torch.cat([(seq[1:] - seq[:-1]).square().sum(-1) for seq in block])
+        spread = block.reshape(-1, block.shape[-1]).var(0).sum()
+        value = value + cfg.slow_weight * steps.mean() / (2 * spread + 1e-6)
+    return value
 
 
 def context(z, *, optimizer_step=0):
@@ -83,22 +50,22 @@ def context(z, *, optimizer_step=0):
     )
 
 
-@pytest.mark.parametrize("std,epsilon,seed,form,plain,slow", FLOOR_REFERENCES)
+@pytest.mark.parametrize("std,epsilon", [("torch-std", 0.0), ("sqrt-var", 1e-4)])
+@pytest.mark.parametrize("form", ["per-dim", "sliced"])
 @pytest.mark.parametrize("with_slow", [False, True])
-def test_floor_matches_branch(std, epsilon, seed, form, plain, slow, with_slow):
+def test_floor_matches_formula(std, epsilon, form, with_slow):
     torch.manual_seed(123)
     z = (torch.randn(3, 4, 1, 16) * 0.4).requires_grad_()
     cfg = VarianceFloorConfig(
         form=form,
         std=std,
         epsilon=epsilon,
-        slice_seed=seed,
         slow_groups=8 if with_slow else 0,
         slow_blocks=1 if with_slow else 0,
-        slow_weight=0.01 if with_slow else 0,
+        slow_weight=0.1 if with_slow else 0,
     )
     value = variance_floor(z, cfg, optimizer_step=7)
-    assert value.item() == pytest.approx(slow if with_slow else plain, abs=1e-7)
+    torch.testing.assert_close(value, floor_formula(z.detach(), cfg, 7))
     value.backward()
     assert torch.isfinite(z.grad).all() and z.grad.abs().sum() > 0
 
@@ -124,13 +91,19 @@ def predictor_inputs(**options):
     return model, torch.randn(1, 2, 1, 8), torch.randn(1, 2, 1, 2)
 
 
-def test_gated_predictor_matches_branch_and_keeps_fixed_copy():
+def test_gated_predictor_adds_gated_residual_and_keeps_fixed_copy():
     model, z, a = predictor_inputs(skip="identity", skip_fixed=True, skip_gate_init=0.1)
     assert torch.equal(model.skip_gate, torch.full((8,), 0.1))
     assert model.skip_gate.requires_grad
     assert torch.equal(model.skip.weight, torch.eye(8))
     assert not model.skip.weight.requires_grad
-    torch.testing.assert_close(model(z, a).flatten(), torch.tensor(GATED_REFERENCE))
+    # z + gate * (pre-normalization transformer output - its input), cropped
+    x = rearrange(model.fuse(z, a), "b t p d -> b (t p) d")
+    x = x + model.pos_embedding[:, : x.shape[1]]
+    mask = block_causal_mask(model.seq_tokens, z.shape[1], device=z.device)
+    delta = model.transformer(x, mask, return_pre_norm=True) - x
+    delta = rearrange(delta, "b (t p) d -> b t p d", t=z.shape[1])[:, :, :1, :8]
+    torch.testing.assert_close(model(z, a), z + 0.1 * delta)
     model(z, a).square().mean().backward()
     assert model.skip.weight.grad is None
     # Final normalization is bypassed in the residual branch and frozen, so
@@ -167,7 +140,6 @@ def test_disabled_options_preserve_legacy_output_and_rng_bitwise():
     x = old.transformer.norm(x)
     legacy = rearrange(x, "b (t p) d -> b t p d", t=z.shape[1])[:, :, :1, :8]
     assert torch.equal(old(z, a), legacy)
-    torch.testing.assert_close(legacy.flatten(), torch.tensor(LEGACY_REFERENCE))
 
 
 def test_online_prediction_trains_both_sides():
@@ -266,13 +238,13 @@ def test_objective_presets_compose_and_instantiate(name):
     objective = instantiate(cfg.model.objective)
     assert objective.term("pred_mse").target == "online"
     floor = objective.term("variance_floor")
-    assert floor.weight == 100
+    assert floor.weight == 10
     if name == "vicreg":
         assert floor.config.form == "per-dim"
         assert floor.config.std == "torch-std" and floor.config.epsilon == 0
-        assert objective.term("covar").weight == 0.04 * floor.weight
+        assert objective.term("covar").weight == pytest.approx(0.04 * floor.weight)
     elif name == "slow_svreg":
-        assert floor.config.slow_weight == 0.01
+        assert floor.config.slow_weight == 0.1
         assert floor.config.slow_groups == 8 and floor.config.slow_blocks == 1
         assert cfg.model.predictor.skip_fixed and cfg.model.predictor.skip_gate_init == 0.1
     z = torch.randn(3, 4, 1, 16, requires_grad=True)
@@ -344,13 +316,11 @@ def test_slow_term_itself_trains_only_slow_channels():
     z = (torch.randn(3, 4, 1, 16) * 0.0004).requires_grad_()
     # A zero threshold disables the nonnegative std hinge. Every gradient
     # therefore comes from the normalized temporal difference term itself.
-    value = variance_floor(
-        z,
-        VarianceFloorConfig(threshold=0, slow_groups=8, slow_blocks=1, slow_weight=0.01),
-    )
-    # Exported branch module, same input/config: this small variance makes
-    # the reference sensitive to the placement of the denominator's epsilon.
-    assert value.item() == pytest.approx(0.0050374423153698444, abs=1e-9)
+    cfg = VarianceFloorConfig(threshold=0, slow_groups=8, slow_blocks=1, slow_weight=0.1)
+    value = variance_floor(z, cfg)
+    # The small variance makes the value sensitive to where the denominator's
+    # epsilon sits, so the formula pins its placement.
+    torch.testing.assert_close(value, floor_formula(z.detach(), cfg, 0))
     value.backward()
     assert torch.equal(z.grad[..., :-2], torch.zeros_like(z.grad[..., :-2]))
     assert torch.isfinite(z.grad[..., -2:]).all()

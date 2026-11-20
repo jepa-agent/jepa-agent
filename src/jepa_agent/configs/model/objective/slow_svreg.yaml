@@ -6,4 +6,4 @@ losses:
   variance_floor:
     slow_groups: 8
     slow_blocks: 1
-    slow_weight: 0.01
+    slow_weight: 0.1

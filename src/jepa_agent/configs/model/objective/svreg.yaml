@@ -1,4 +1,4 @@
-# Online prediction with a sliced squared mean variance floor (lambda = 100).
+# Online prediction with a sliced squared mean variance floor (lambda = 10).
 defaults:
   - /model/loss@losses.variance_floor: variance_floor
   - _self_
@@ -10,4 +10,4 @@ losses:
     weight: 1.0
   variance_floor:
     form: sliced
-    weight: 100.0
+    weight: 10.0

@@ -9,4 +9,4 @@ losses:
     epsilon: 0.0
   covar:
     _target_: jepa_agent.models.objectives.Covar
-    weight: 4.0 # keep at 0.04 * variance_floor.weight when changing lambda
+    weight: 0.4 # keep at 0.04 * variance_floor.weight when changing lambda

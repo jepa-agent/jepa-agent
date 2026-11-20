@@ -107,7 +107,7 @@ config that already has the `curv` term.
 ## SVReg, Slow SVReg and VICReg
 
 These presets combine online prediction MSE with a squared mean variance floor
-at weight λ, default 100. Both prediction sides receive gradients. From the
+at weight λ, default 10. Both prediction sides receive gradients. From the
 repository root, with the training dependencies and PointMaze data installed,
 run one of these commands (see [datasets](datasets.md) for dataset setup):
 
@@ -115,16 +115,24 @@ run one of these commands (see [datasets](datasets.md) for dataset setup):
 # SVReg
 uv run python projects/temporal-straightening/train.py \
   model/encoder=small_resnet model.encoder.dim=128 model/proprio_encoder=none \
-  model/objective=svreg model/head@model.heads.decoder=none
+  model/objective=svreg model/head@model.heads.decoder=none \
+  training.encoder_lr=1e-4 training.mixed_precision=no
 # Slow SVReg: single-token visual latent, width divisible by eight
 uv run python projects/temporal-straightening/train.py \
   model/encoder=small_resnet model.encoder.dim=128 model/proprio_encoder=none \
-  model/objective=slow_svreg model/predictor=vit_gated model/head@model.heads.decoder=none
+  model/objective=slow_svreg model/predictor=vit_gated model/head@model.heads.decoder=none \
+  training.encoder_lr=1e-4 training.mixed_precision=no
 # VICReg, mean convention
 uv run python projects/temporal-straightening/train.py \
   model/encoder=small_resnet model.encoder.dim=128 model/proprio_encoder=none \
-  model/objective=vicreg model/head@model.heads.decoder=none
+  model/objective=vicreg model/head@model.heads.decoder=none \
+  training.encoder_lr=1e-4 training.mixed_precision=no
 ```
+
+These commands use the settings of the published U-maze runs, which trained for
+10k optimizer steps. The PointMaze Medium runs used `training.encoder_lr=5e-4` and
+20k steps; the PushT runs used `model/encoder=small_resnet_gem model.encoder.gem_p=1`
+instead of `small_resnet`, and 50k steps.
 
 `variance_floor` computes `mean(relu(threshold - std(values))²)` in float32,
 pooling every sample, frame and token in the local batch. Under DDP, both floor
@@ -146,7 +154,7 @@ Slow SVReg partitions channels into eight equal blocks and scores the last one.
 It adds `slow_weight * E‖b[t+1] - b[t]‖² / (2 tr Var(b) + 1e-6)` inside the
 floor term, with sample variance across the batch and frames. Differences stay
 within each sequence. Defaults `slow_groups=8`, `slow_blocks=1` and
-`slow_weight=0.01` give total slow weight λ × 0.01 = 1. With multiple slow
+`slow_weight=0.1` give total slow weight λ × 0.1 = 1. With multiple slow
 blocks, the term averages their ratios.
 
 The standalone loss disables slowness
@@ -165,13 +173,15 @@ an identity skip also trains the copy map. AdaJEPA's `last_block` adaptation
 selects the final transformer block and norm; it does not adapt the gate.
 
 VICReg pins `std=torch-std` and `epsilon=0`, and uses `per-dim` plus covariance
-at weight 4, or 0.04 × λ. When changing
+at weight 0.4, or 0.04 × λ. When changing
 `model.objective.losses.variance_floor.weight`, also set
 `model.objective.losses.covar.weight` to 0.04 × λ for VICReg.
 The existing `Var` keeps its unsquared hinge and epsilon 1e-4.
 
-Floor defaults match PointMaze and PushT. Cube needs
-`model.objective.losses.variance_floor.slice_seed=20260909`. Reacher needs:
+The floor defaults reproduce the published PointMaze and PushT runs. The
+published Cube run used
+`model.objective.losses.variance_floor.slice_seed=20260909`, and the Reacher runs
+used:
 
 ```text
 model.objective.losses.variance_floor.std=sqrt-var
