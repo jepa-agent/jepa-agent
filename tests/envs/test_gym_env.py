@@ -87,7 +87,7 @@ class NumpyVerdictEnv(PointEnv):
 
     def evaluate(self, state: np.ndarray, task: Any) -> EvalResult:
         result = super().evaluate(state, task)
-        return EvalResult(success=np.bool_(result.success), metrics=result.metrics)
+        return EvalResult(success=np.bool_(result.success), metrics=result.metrics)  # type: ignore[arg-type]
 
 
 class ParamEnv(PointEnv):
@@ -97,7 +97,7 @@ class ParamEnv(PointEnv):
         super().__init__()
         self.params: list[dict[str, Any]] = []
 
-    def reset(  # type: ignore[override]
+    def reset(
         self, seed: int, state: np.ndarray, **params: Any
     ) -> tuple[dict[str, np.ndarray], np.ndarray]:
         self.params.append(params)
