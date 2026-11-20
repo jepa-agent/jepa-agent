@@ -12,7 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent / "training"))
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ARGS = ["--all-extras", "--no-extra", "envs-rope"]
+DEFAULT_ARGS = ["--all-extras", "--no-extra", "envs-isaaclab"]
 
 
 def _storage_vars():

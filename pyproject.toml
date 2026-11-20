@@ -59,21 +59,13 @@ envs-maniskill = [
     "mani_skill>=3.0.0b21",
     "opencv-python-headless>=4.10",
 ]
-# Newton rope manipulation (Warp/CUDA — GPU nodes only).
-# [importers] brings the URDF loader for the Franka asset; [sim] brings
-# mujoco-warp, which backs SolverMuJoCo for the arm. imageio writes the
-# rollout videos the render script produces.
-envs-rope = [
-    # Capped: the coupled solver and CollisionPipeline.reset_contact_matching are
-    # experimental APIs the rope env depends on, and CI never runs the sim, so a
-    # minor bump would break on a GPU node rather than here.
-    "newton[importers,sim]>=1.6,<1.7",
-    "warp-lang>=1.17",
-    # newton.utils.download_asset fetches the Franka URDF from a git folder;
-    # GitPython is what it shells out through, and it rides in newton[examples],
-    # which would otherwise drag in pyglet/imgui for a viewer we never open.
-    "gitpython>=3.1.58",
-    "gymnasium>=1.0",
+# Isaac Lab 3.0, kit-less Newton physics and lightweight Warp rendering.
+# The aggregate wheel includes the Newton backend; no Isaac Sim/OVRTX extra.
+# Keep the core lockable on newer Python; lazy simulation entry points explicitly
+# reject unsupported interpreters before importing the Python-3.12-only runtime.
+envs-isaaclab = [
+    "gymnasium>=1.2",  # The registry must reach the runtime guard on newer Python too.
+    "isaaclab==3.0.0; python_version == '3.12'",
     "imageio[ffmpeg]>=2.34",
 ]
 # OGBench point-maze tasks on modern MuJoCo (goal-conditioned locomaze).
@@ -121,7 +113,7 @@ data-lewm = [
 # neither pin is ours to loosen (see [tool.uv] conflicts):
 #   envs-metaworld  metaworld 3.1.1 hard-pins mujoco==3.3.0, which would drag the
 #                   whole MuJoCo stack (envs-maze, envs-ogbench) back from 3.11.x
-#   envs-rope       newton[sim] needs mujoco>=3.12, via mujoco-warp
+#   envs-isaaclab       newton[sim] needs mujoco>=3.12, via mujoco-warp
 # Install either explicitly. CI installs both, one per job, so both stay covered.
 all = ["jepa-agent[envs-pusht,envs-tworoom,envs-maze,envs-dmc,envs-maniskill,envs-ogbench,data-mmbench2,data-lewm,train,eval]"]
 
@@ -147,7 +139,7 @@ docs = [
 # --all-extras` must therefore drop one of the two (CI drops one in each job,
 # so both stay covered).
 conflicts = [
-    [{ extra = "envs-metaworld" }, { extra = "envs-rope" }],
+    [{ extra = "envs-metaworld" }, { extra = "envs-isaaclab" }],
 ]
 # The lockfile was resolved with pre-releases allowed (mani_skill ships as 3.0.0bN);
 # pinning the mode here keeps `uv sync`/`uv lock` from re-resolving under the default.
@@ -186,7 +178,7 @@ warn_unused_ignores = true
 # tests/parity imports the reference implementation and runs under its pinned interpreter.
 exclude = ['tests/.+/conftest\.py$', 'tests/parity/']
 
-# envs-metaworld and envs-rope cannot be installed together (mujoco==3.3.0 vs
+# envs-metaworld and envs-isaaclab cannot be installed together (mujoco==3.3.0 vs
 # >=3.12; see [tool.uv] conflicts), so mypy runs once per side in CI. These
 # modules carry `# type: ignore` comments that are *correct* with their own side
 # installed and *unused* on the other run, which warn_unused_ignores would fail.
@@ -194,7 +186,7 @@ exclude = ['tests/.+/conftest\.py$', 'tests/parity/']
 # stays on.
 [[tool.mypy.overrides]]
 module = [
-    "jepa_agent.envs.newton.*",
+    "jepa_agent.envs.isaaclab.*",
     "jepa_agent.data.envs.metaworld_collect",
     "tests.envs.test_metaworld",
     "test_metaworld",
