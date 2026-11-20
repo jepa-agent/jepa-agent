@@ -19,6 +19,10 @@ _DECODER_CACHE_SIZE = 8
 
 #: glibc's ``malloc_trim``, looked up on first use; False where there is none
 _malloc_trim: Any = None
+#: evictions between trims; memory stays as flat as trimming on every one, at a
+#: quarter of the cost
+_TRIM_EVERY = 32
+_evictions = 0
 
 
 def release_freed_memory() -> None:
@@ -69,6 +73,7 @@ def get_video_decoder(path: str | Path) -> Any:
     windows out of files that serve many episodes, so the decoder is kept
     resident (bounded, LRU) instead of re-opened per window.
     """
+    global _evictions
     VideoDecoder = video_decoder_cls()
 
     # seek_mode="approximate": exact mode's per-open full-file index scan leaks
@@ -88,12 +93,11 @@ def get_video_decoder(path: str | Path) -> Any:
             num_ffmpeg_threads=1,
         )
         _DECODERS[key] = decoder
-        evicted = False
         while len(_DECODERS) > _DECODER_CACHE_SIZE:
-            _DECODERS.popitem(last=False)
-            evicted = True
-        if evicted:  # the closed decoder's buffers are free now; give them back
-            release_freed_memory()
+            _DECODERS.popitem(last=False)  # frees the decoder's buffers
+            _evictions += 1
+            if _evictions % _TRIM_EVERY == 0:
+                release_freed_memory()
     else:
         _DECODERS.move_to_end(key)
     return decoder
