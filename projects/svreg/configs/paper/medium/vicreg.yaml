@@ -1,0 +1,19 @@
+# @package _global_
+# VICReg, the setting selected for Table 1: lambda 0.1, covariance 0.004, encoder lr 1e-4.
+defaults:
+  - common
+  - override /model/objective: vicreg
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+model:
+  objective:
+    losses:
+      variance_floor:
+        weight: 0.1
+      covar:
+        weight: 0.004 # 0.04 * lambda
+training:
+  encoder_lr: 1e-4

@@ -14,6 +14,8 @@ results.
 
 - SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
   floors, optional slow channels and a gated identity-residual ViT predictor.
+  `projects/svreg` holds the configs and results of the SVReg comparison on PushT,
+  U-maze and Medium.
 - Inverse dynamics predicts actions from consecutive online latents, with an
   optional loss recipe that adds its head and optimizer group.
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.

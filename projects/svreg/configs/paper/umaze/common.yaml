@@ -1,0 +1,13 @@
+# @package _global_
+# PointMaze U-maze: SmallResNet (BatchNorm, flatten readout), raw actions, 10k steps.
+defaults:
+  - /common
+  - override /env: point_maze
+  - override /dataset: point_maze
+  - override /model/encoder: small_resnet
+  - _self_
+
+dataset:
+  normalize_action: false # raw actions, as in the paper's runs; planning matches
+training:
+  max_steps: 10000

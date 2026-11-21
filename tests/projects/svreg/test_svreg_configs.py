@@ -1,0 +1,143 @@
+"""The SVReg project configs compose on top of the packaged tree, and the paper
+configs carry the settings selected for the paper's Table 1."""
+
+from pathlib import Path
+
+import pytest
+from hydra import compose, initialize_config_dir
+
+CONFIG_DIR = Path(__file__).parents[3] / "projects" / "svreg" / "configs"
+TASKS = {"pusht": "pusht", "umaze": "point_maze", "medium": "point_maze_medium"}
+
+# (task, method): (floor weight, encoder lr, slow weight, covariance weight)
+PAPER = {
+    ("umaze", "svreg"): (100.0, 1e-4, None, None),
+    ("umaze", "slow_svreg"): (100.0, 1e-4, 0.01, None),
+    ("umaze", "vicreg"): (1.0, 1e-3, None, 0.04),
+    ("medium", "svreg"): (30.0, 1e-4, None, None),
+    ("medium", "slow_svreg"): (10.0, 1e-3, 0.1, None),
+    ("medium", "vicreg"): (0.1, 1e-4, None, 0.004),
+    ("pusht", "svreg"): (100.0, 1e-4, None, None),
+    ("pusht", "slow_svreg"): (100.0, 1e-4, 0.01, None),
+    ("pusht", "vicreg"): (1.0, 1e-5, None, 0.04),
+}
+SHARED_ARMS = ["sigreg", "vicreg", "svreg", "slow_svreg", "slow_svreg_id"]
+
+
+def make_cfg(name):
+    with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base="1.3"):
+        return compose(config_name=name)
+
+
+def check_task(cfg, task):
+    assert cfg.env.name == TASKS[task]
+    assert cfg.model.encoder.dim == 128
+    assert cfg.training.mixed_precision == "no"
+    assert cfg.training.batch_size == 32
+    assert cfg.training.max_steps == {"pusht": 50000, "umaze": 10000, "medium": 20000}[task]
+    assert cfg.dataset.normalize_action is (task == "pusht")
+    gem = cfg.model.encoder._target_.endswith("SmallResNetGeM")
+    assert gem is (task == "pusht")
+    if gem:
+        assert cfg.model.encoder.gem_p == 1.0
+
+
+@pytest.mark.parametrize(("task", "method"), sorted(PAPER))
+def test_paper_config_carries_selected_setting(task, method):
+    cfg = make_cfg(f"paper/{task}/{method}")
+    check_task(cfg, task)
+    weight, lr, slow, covar = PAPER[(task, method)]
+    floor = cfg.model.objective.losses.variance_floor
+    assert floor.weight == weight
+    assert floor.form == ("per-dim" if method == "vicreg" else "sliced")
+    assert (floor.num_slices, floor.std, floor.epsilon) == (128, "torch-std", 0.0)
+    assert floor.slice_seed == 20260915
+    assert float(cfg.training.encoder_lr) == lr
+    if slow is not None:
+        assert floor.slow_weight == pytest.approx(1 / weight) == slow
+        assert (floor.slow_groups, floor.slow_blocks) == (8, 1)
+        predictor = cfg.model.predictor
+        assert (predictor.skip, predictor.skip_fixed, predictor.skip_gate_init) == (
+            "identity",
+            True,
+            0.1,
+        )
+    else:
+        assert floor.slow_groups == 0 and cfg.model.predictor.get("skip") is None
+    if covar is not None:
+        assert cfg.model.objective.losses.covar.weight == pytest.approx(0.04 * weight) == covar
+    assert cfg.model.objective.losses.pred_mse.target == "online"
+
+
+@pytest.mark.parametrize("task", sorted(TASKS))
+@pytest.mark.parametrize("arm", SHARED_ARMS)
+def test_shared_recipe_uses_one_setting_per_task(task, arm):
+    cfg = make_cfg(f"shared_recipe/{task}/{arm}")
+    check_task(cfg, task)
+    assert float(cfg.training.encoder_lr) == (5e-4 if task == "medium" else 1e-4)
+    losses = cfg.model.objective.losses
+    if arm == "sigreg":
+        assert "sigreg" in losses and "variance_floor" not in losses
+    else:
+        assert losses.variance_floor.weight == 10.0
+    assert ("inverse_dynamics" in losses) is (arm == "slow_svreg_id")
+
+
+def plan_protocol(cfg):
+    p = cfg.planner
+    return (
+        p.num_samples,
+        p.topk,
+        p.opt_steps,
+        p.horizon_env_steps,
+        cfg.goal_H,
+        cfg.max_replans,
+        cfg.agent.n_taken_env_steps,
+        cfg.n_evals,
+        cfg.task_source,
+        cfg.success_check,
+        cfg.objective.mode,
+    )
+
+
+def test_pusht_planning_protocol_and_bounds():
+    from jepa_agent.agents.action_space import ActionSpaceSpec
+    from jepa_agent.data.envs.pusht import ACTION_MEAN, ACTION_STD
+
+    paper = make_cfg("paper/plan_pusht")
+    shared = make_cfg("shared_recipe/plan_pusht")
+    assert plan_protocol(paper) == (
+        200,
+        30,
+        30,
+        25,
+        25,
+        20,
+        5,
+        50,
+        "dset",
+        "block_end",
+        "staged",
+    )
+    assert paper.objective.alpha == 1
+    spec = ActionSpaceSpec(
+        env_action_dim=2,
+        frameskip=5,
+        action_mean=ACTION_MEAN.numpy(),
+        action_std=ACTION_STD.numpy(),
+    )
+    low, high = spec.model_bounds(list(paper.raw_action_low), list(paper.raw_action_high))
+    assert low.tolist() == pytest.approx([-4.0] * 10, abs=1e-3)
+    assert high.tolist() == pytest.approx([4.0] * 10, abs=1e-3)
+    assert shared.raw_action_low is None and shared.raw_action_high is None
+    assert plan_protocol(shared) == plan_protocol(paper)
+
+
+@pytest.mark.parametrize("task", ["umaze", "medium"])
+def test_maze_planning_matches_raw_action_training(task):
+    cfg = make_cfg(f"paper/plan_{task}")
+    assert cfg.env.name == TASKS[task]
+    assert cfg.dataset.normalize_action is False
+    assert list(cfg.raw_action_low) == [-1.0, -1.0] and list(cfg.raw_action_high) == [1.0, 1.0]
+    assert cfg.min_start_measures.goal_distance == 3.0
+    assert plan_protocol(cfg) == (200, 30, 30, 50, 50, 20, 5, 50, "dset", "block_end", "all")

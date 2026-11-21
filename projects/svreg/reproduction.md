@@ -1,0 +1,176 @@
+# Reproduction: SVReg, Slow SVReg and VICReg
+
+This page gives two sets of runs on PushT, PointMaze U-maze and PointMaze Medium. The
+paper settings train SVReg, Slow SVReg and VICReg with the encoder learning rate and
+regularization weight selected for each cell of the paper's Table 1. The shared recipe
+trains every objective with one setting per task, so that arms differ only in the
+objective (plus the gated predictor for Slow SVReg and the inverse-dynamics head for
+its ID arm), and its results were measured with `main`.
+
+## Prerequisites
+
+Run everything from the repo root. `$DATASET_DIR` must hold `pusht_noise/`,
+`point_maze/` and `point_maze_medium/`, each with `train/` and `val/` splits (see
+[datasets](../../docs/design/datasets.md)). On SLURM, run `source env.sh` and wrap
+any command with `bin/ja submit --`, as described in
+[docs/cluster.md](../../docs/cluster.md).
+
+## Model and training
+
+Both sets share the task recipes in `configs/paper/<task>/common.yaml`.
+
+- **Encoder.** The mazes use `small_resnet`, a five-block ResNet with BatchNorm and a
+  flatten readout. PushT uses `small_resnet_gem`, a five-block ResNet with GroupNorm
+  and a learned GeM pooling power initialised at 1 (average pooling). Both project to
+  a single latent of width 128, with no proprio encoder and no decoder.
+- **Predictor.** The ViT preset (depth 6, 16 heads, MLP 2048, dropout 0.1) predicts
+  one frame from 3 history frames. Slow SVReg uses `vit_gated`, a fixed identity copy
+  of the latent plus a learned per-channel gate on the residual, initialised at 0.1.
+- **Actions.** One frame is 5 env steps, and the five 2D actions of a frame are
+  concatenated and fed to a learned 10-dimensional action encoder. PushT trains on
+  normalized actions. The mazes train on raw actions
+  (`dataset.normalize_action=false`), as the paper's runs did.
+- **Optimization.** Batch 32, fp32, Adam for the encoder, AdamW 5e-4 for the predictor
+  and action encoder, no learning-rate schedule and no gradient clipping.
+- **Budget.** `training.max_steps` ends a run at 50k optimizer steps on PushT, 10k on
+  U-maze and 20k on Medium. The final checkpoint is `checkpoints/model_latest.pt`.
+
+## Paper settings
+
+Each file in `configs/paper/<task>/` sets one method's encoder learning rate and floor
+weight λ. Slow SVReg sets its slow weight to 1/λ, and VICReg its covariance weight to
+0.04 λ. The paper selected each setting by its mean success over six training seeds
+on a separate planning seed (seed 7). The table lists the selected settings with the paper's
+results on hard goals (PointMaze) and on PushT, as the mean ± s.d. over six training
+seeds.
+
+| task | method | λ | encoder lr | paper success (%) |
+|---|---|---|---|---|
+| U-maze | SVReg | 100 | 1e-4 | 96.4 ± 1.3 |
+| U-maze | Slow SVReg | 100 | 1e-4 | 98.7 ± 0.7 |
+| U-maze | VICReg | 1 | 1e-3 | 94.3 ± 2.3 |
+| Medium | SVReg | 30 | 1e-4 | 81.3 ± 2.3 |
+| Medium | Slow SVReg | 10 | 1e-3 | 84.7 ± 2.7 |
+| Medium | VICReg | 0.1 | 1e-4 | 77.2 ± 2.3 |
+| PushT | SVReg | 100 | 1e-4 | 75.0 ± 8.6 |
+| PushT | Slow SVReg | 100 | 1e-4 | 87.3 ± 3.8 |
+| PushT | VICReg | 1 | 1e-5 | 55.0 ± 3.6 |
+
+Train six seeds per cell, then plan each checkpoint with task seeds 100, 101 and 102.
+
+```bash
+for s in 0 1 2 3 4 5; do
+  python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=$s
+done
+run=outputs/svreg/paper/pusht/slow_svreg/seed0
+for seed in 100 101 102; do
+  python projects/svreg/plan.py --config-name=paper/plan_pusht seed=$seed \
+      ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan_cem/seed$seed
+done
+```
+
+The planning configs are `configs/paper/plan_{pusht,umaze,medium}.yaml`. All three run
+CEM MPC with 200 samples, 30 elites and 30 iterations, 20 replans that each execute 5
+env steps, and 50 episodes with goals from the validation split.
+
+- PushT uses 25-step goals and a 25-step horizon and the staged objective
+  (`objective.alpha=1`), which scores the final predicted step on the first replan
+  and all steps afterwards, as in the code of the paper's runs. CEM actions are
+  clamped to ±4 in normalized units, the data's action range. The config writes this
+  bound in env units, since `raw_action_low` and `raw_action_high` convert through
+  the planning dataset's action normalization.
+- The mazes use 50-step goals at least 3 maze units from the start, a 50-step
+  horizon, the `all` objective and actions clamped to ±1 in env units.
+  `dataset.normalize_action=false` matches the training run.
+
+Each success rate is `final_eval/success_rate` from a run's `logs.json`, averaged over
+the three task seeds and then over the training seeds.
+
+### Differences from the paper
+
+These configs reproduce the paper's model, objective, optimization and planning
+settings. Three parts of the paper's runs are not on `main` yet, and these runs
+have not been repeated on `main`, so their results may differ from Table 1.
+
+1. **Maze data.** The paper trains each maze on one uniform-random exploration
+   trajectory, 5k frames on U-maze and 20k on Medium. These configs read `main`'s
+   PointMaze collections.
+2. **Sampler.** The paper's runs draw a fresh permutation of the training windows each
+   pass, from a sampling seed of the training seed plus 9999, and drop the incomplete
+   last batch. `main` repeats one permutation every epoch and keeps the last batch.
+3. **SIGReg-BN.** The paper's SIGReg baseline adds a BatchNorm MLP projector to the
+   encoder, which `main` does not have, so the paper settings leave this baseline out.
+   Its SIGReg term also differs from the shared recipe's: statistics pooled over the
+   batch and frames, 256 slices scaled by the latent width and slice seed 20260915,
+   against LeWM's per-frame form with 1,024 unscaled slices and seed 0.
+
+## Shared recipe
+
+The configs in `configs/shared_recipe/<task>/` train five arms with one setting per
+task: encoder learning rate 1e-4 (5e-4 on Medium) and λ 10 for every floor arm.
+
+| arm | objective | predictor |
+|---|---|---|
+| `sigreg` | LeWM's per-frame SIGReg at 0.09, 1,024 slices | `vit` |
+| `vicreg` | per-dimension floor at 10, covariance at 0.4 | `vit` |
+| `svreg` | sliced floor at 10, 128 slices | `vit` |
+| `slow_svreg` | SVReg + slow last block of 8 at weight 0.1 | `vit_gated` |
+| `slow_svreg_id` | Slow SVReg + inverse dynamics at weight 1 | `vit_gated` |
+
+The mazes plan with `paper/plan_umaze` and `paper/plan_medium`. PushT plans with
+`shared_recipe/plan_pusht`, which is `paper/plan_pusht` with unbounded CEM actions.
+
+```bash
+for task in pusht umaze medium; do
+  for arm in sigreg vicreg svreg slow_svreg slow_svreg_id; do
+    for s in 0 1 2; do
+      python projects/svreg/train.py --config-name=shared_recipe/$task/$arm training.seed=$s
+    done
+  done
+done
+```
+
+### Results
+
+CEM planning success (%), per training seed (mean over task seeds 100–102, 150
+episodes) and the mean over the three training seeds. The runs used `main`'s
+data and sampler.
+
+**PushT**
+
+| arm | seed 0 | seed 1 | seed 2 | mean |
+|---|---|---|---|---|
+| SIGReg | 19.3 | 43.3 | 61.3 | 41.3 |
+| VICReg | 44.7 | 52.0 | 38.0 | 44.9 |
+| SVReg | 66.7 | 79.3 | 77.3 | 74.4 |
+| Slow SVReg | 89.3 | 82.7 | 80.7 | 84.2 |
+| Slow SVReg + inverse dynamics | 92.0 | 94.0 | 90.0 | **92.0** |
+
+**PointMaze U-maze**
+
+| arm | seed 0 | seed 1 | seed 2 | mean |
+|---|---|---|---|---|
+| SIGReg | 22.0 | 96.0 | 96.7 | 71.6 |
+| VICReg | 89.3 | 84.0 | 82.0 | 85.1 |
+| SVReg | 96.7 | 96.0 | 92.0 | **94.9** |
+| Slow SVReg | 94.7 | 87.3 | 94.0 | 92.0 |
+| Slow SVReg + inverse dynamics | 94.0 | 96.0 | 88.0 | 92.7 |
+
+**PointMaze Medium**
+
+| arm | seed 0 | seed 1 | seed 2 | mean |
+|---|---|---|---|---|
+| SIGReg | 67.3 | 79.3 | 13.3 | 53.3 |
+| VICReg | 72.0 | 72.0 | 66.0 | 70.0 |
+| SVReg | 84.0 | 78.0 | 82.7 | 81.6 |
+| Slow SVReg | 89.3 | 84.7 | 83.3 | 85.8 |
+| Slow SVReg + inverse dynamics | 86.0 | 86.7 | 85.3 | **86.0** |
+
+SVReg and Slow SVReg plan better than SIGReg and VICReg on all three tasks. SIGReg
+fails on one training seed in each maze (22.0 on U-maze, 13.3 on Medium), while the
+SVReg arms vary by at most 13 points across seeds. Slow SVReg gains most over SVReg on
+PushT, where the model must keep the block's pose, and inverse dynamics adds another 8
+points there. On the mazes the three SVReg arms are within 5 points of each other.
+
+DMC Reacher is left out. Its collection renders differ from the paper's data, so its
+numbers do not test the recipe.

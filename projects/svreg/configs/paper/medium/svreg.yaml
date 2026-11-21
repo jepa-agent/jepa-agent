@@ -1,0 +1,17 @@
+# @package _global_
+# SVReg, the setting selected for Table 1: lambda 30, encoder lr 1e-4.
+defaults:
+  - common
+  - override /model/objective: svreg
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+model:
+  objective:
+    losses:
+      variance_floor:
+        weight: 30.0
+training:
+  encoder_lr: 1e-4
