@@ -255,10 +255,39 @@ def test_make_env_installs_corruption_wrapper():
 def test_gymnasium_registration():
     import gymnasium
 
-    env = gymnasium.make("jepa_agent/PushT-v0", render_size=RENDER)
+    # deprecated rather than re-pointed: gymnasium names the v1 id
+    with pytest.warns(DeprecationWarning, match="v1"):
+        env = gymnasium.make("jepa_agent/PushT-v0", render_size=RENDER)
     obs, info = env.reset(seed=0)
     assert "state" in info
     assert obs["visual"].shape == (RENDER, RENDER, 3)
+
+
+def test_gymnasium_v1_id_is_the_goal_episode_env():
+    """The v1 id builds the gym view over the AgentEnv, with gymnasium's own
+    env checker on, and forwards make's keywords."""
+    import gymnasium
+
+    from jepa_agent.envs.gym_env import GymEnv
+
+    env = gymnasium.make("jepa_agent/PushT-v1", render_size=RENDER, max_env_steps=2)
+    assert isinstance(env.unwrapped, GymEnv)
+    assert isinstance(env.unwrapped.world, PushTAgentEnv)
+    obs, info = env.reset(seed=0)
+    assert obs["visual"].shape == (RENDER, RENDER, 3)
+    assert info["goal"]["visual"].shape == (RENDER, RENDER, 3)
+    assert "state" not in info  # the goal state stays inside the env
+    # not the sim's [0, 512] position box: the wrapper's actions are offsets
+    space = env.action_space
+    assert isinstance(space, gymnasium.spaces.Box)
+    assert np.isinf(space.low).all() and space.shape == (2,)
+    action = env.action_space.sample()
+    obs, reward, _, truncated, info = env.step(action)
+    assert reward in (0.0, 1.0) and "state_dist" in info["metrics"]
+    assert not truncated
+    _, _, _, truncated, _ = env.step(action)
+    assert truncated
+    env.close()
 
 
 class TestCorruptions:

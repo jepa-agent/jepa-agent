@@ -15,7 +15,7 @@ in.
 | | |
 |---|---|
 | registry names | `metaworld_<slug>`, for example `drawer-open-v3` → `metaworld_drawer_open` |
-| requires | `jepa-agent[envs-metaworld]`. Meta-World pins `mujoco==3.3.0`, so this extra cannot be installed alongside `envs-rope` |
+| requires | `jepa-agent[envs-metaworld]`. Meta-World pins `mujoco==3.3.0`, so this extra cannot be installed alongside `envs-isaaclab` |
 | state | Meta-World's 39-D observation, the native success flag, then the sim state needed to restore the scene; see State |
 | action | 4-D, the Sawyer action space shared by all tasks |
 | observation | `visual` (H, W, 3) uint8 corner render at `image_size` (default 224); `proprio` (4,) hand state |

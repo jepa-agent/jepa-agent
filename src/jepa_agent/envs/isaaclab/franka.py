@@ -3,7 +3,7 @@
 # FRANKA_PANDA_HIGH_PD_CFG.
 """The arm half of a Newton scene: the FR3, its gains, and the welded push tool.
 
-Split from :mod:`jepa_agent.envs.newton.scene` so a task that wants the arm in a
+Split from :mod:`jepa_agent.envs.isaaclab.scene` so a task that wants the arm in a
 different pose — or in its own model, as the IK solver does — can emit it without
 dragging in the solver stack. Needs Newton and Warp; nothing in an ``AgentEnv``'s
 pure surface imports this.
@@ -20,13 +20,13 @@ import newton.utils
 import numpy as np
 import warp as wp
 
-from jepa_agent.envs.newton.config import (
+from jepa_agent.envs.isaaclab.config import (
     CONTACT_GAP,
     CONTACT_KD,
     CONTACT_KE,
     CONTACT_MARGIN,
     CONTACT_MU,
-    NewtonSceneConfig,
+    IsaacLabSceneConfig,
 )
 
 FRANKA_HOME = (
@@ -119,7 +119,7 @@ class FrankaLayout:
     """Distance [m] from the hand body frame to the tool tip, along local +Z."""
 
 
-def emit_arm(builder: Any, cfg: NewtonSceneConfig) -> FrankaLayout:
+def emit_arm(builder: Any, cfg: IsaacLabSceneConfig) -> FrankaLayout:
     """Emit the arm, its controller gains and the welded push tool into ``builder``.
 
     Added before the manipulated object so the arm's joint coordinates come first
