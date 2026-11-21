@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Rope · 32 episode preview</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1018;--panel:#121c28;--line:#29384c;--muted:#9eacc0;--green:#6fe1b3;--gold:#ffd285}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf3fc;font:15px/1.5 system-ui,sans-serif}header,main{max-width:1450px;margin:auto;padding:25px 30px}header{border-bottom:1px solid var(--line)}h1{font-size:30px;margin:5px 0}h2{font-size:21px;margin:0 0 12px}.eyebrow{color:var(--green);font-size:12px;letter-spacing:.15em;text-transform:uppercase}.muted{color:var(--muted)}.note{border-left:3px solid var(--gold);padding:10px 14px;background:#292315;color:#f8e3bc;margin:16px 0}.stats{display:flex;gap:15px;flex-wrap:wrap;margin:20px 0}.stat{background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:12px 22px;min-width:145px}.stat b{display:block;font-size:25px}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:22px}.panel{padding:20px;background:var(--panel);border:1px solid var(--line);border-radius:12px}video{display:block;width:100%;aspect-ratio:672/366;object-fit:contain;background:#000;border-radius:7px}.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}button,select,a.download{font:inherit;color:inherit;background:#1d2d42;border:1px solid #405673;padding:7px 12px;border-radius:6px;cursor:pointer}a{color:#9ccaff}input[type=range]{width:100%;accent-color:var(--green)}.frames{display:grid;grid-template-columns:1fr 1fr;gap:12px}.frames img{width:100%;border-radius:7px;background:#fff}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:12px;margin-top:15px}.card{padding:0;text-align:left;overflow:hidden;border:1px solid var(--line);background:var(--panel)}.card[aria-pressed=true]{outline:2px solid var(--green)}.card img{width:100%;aspect-ratio:1;display:block}.card span{display:block;padding:7px 10px}.card small{color:var(--muted)}table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:7px 5px;text-align:right;border-bottom:1px solid var(--line)}td:first-child,th:first-child{text-align:left}.scroll{max-height:350px;overflow:auto}.yes{color:var(--green)}.no{color:var(--gold)}#detail{margin-bottom:25px}[hidden]{display:none!important}@media(max-width:850px){.layout{grid-template-columns:1fr}header,main{padding:18px}.stat{min-width:120px}}
+</style></head><body>
+<header><div class="eyebrow">Isaac Lab · Native cable · Local review</div><h1>Rope pushing preview</h1><div id="status" class="muted" role="status">Waiting for the preview batch…</div></header>
+<main><div class="note">Contact means a detected stick–rope collision candidate, not a measured force. Rope motion is reported separately. Cable dynamics include explicit viscous drag to limit idle rolling. This is a temporary preview; reset/replay equivalence has not been established.</div>
+<div id="stats" class="stats"></div><section id="detail" class="layout" hidden>
+<div class="panel"><h2 id="title"></h2><video id="video" controls preload="metadata" playsinline></video><div class="toolbar"><button id="prev" aria-label="Previous episode">← Previous</button><select id="episode" aria-label="Select episode"></select><button id="next" aria-label="Next episode">Next →</button><a id="npz" class="download" download>Download trajectory .npz</a></div><div class="muted">Video: oblique robot view + overhead view, sampled at 10 fps. The slider below inspects only the initial and completed-push observations.</div></div>
+<div class="panel"><h2>Push boundary inspection</h2><div class="frames"><div><img id="initial" alt="Initial rope observation"><div class="muted">Initial state</div></div><div><img id="frame" alt="Selected push boundary observation"><div id="frameLabel" class="muted"></div></div></div><label for="slider" id="sliderLabel">Observation 0</label><input id="slider" type="range" min="0" max="20" value="0"><div id="metric" class="muted"></div><div class="scroll"><table><thead><tr><th>Push</th><th>Collision</th><th title="Symmetric Chamfer distance between rope positions before and after the push">Chamfer mm</th><th>Home error mm</th></tr></thead><tbody id="rows"></tbody></table></div></div>
+</section><h2>Episodes</h2><div class="muted">Choose an episode to inspect the full sweep, final shape, and individual transitions.</div><div id="grid" class="grid"></div><p><a href="data/trajectories.zip" download>Download all trajectories</a> · <a href="data/README.md">Data notes</a> · <a href="data/manifest.json">Batch manifest</a> · <a href="data/qa.json" id="qa">Validation report</a></p></main>
+<script>
+let manifest, current = 0;
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(3, '0');
+const path = id => `data/episodes/${pad(id)}/`;
+
+function boundary() {
+  const e = manifest.episodes[current], t = Number($('slider').value);
+  $('frame').src = path(e.id) + `frame_${String(t).padStart(2, '0')}.png`;
+  $('frameLabel').textContent = t ? `After push ${t}` : 'Initial state';
+  $('sliderLabel').textContent = `Observation ${t} of ${e.pushes}`;
+  const m = e.metrics[t - 1];
+  $('metric').textContent = m
+    ? `Push ${t}: ${m.collision_detected ? 'collision detected' : 'no collision detected'} · ${(m.chamfer_m * 1000).toFixed(2)} mm shape displacement · simulation t = ${m.end_time_s.toFixed(1)} s`
+    : 'Initial image before the first push.';
+}
+
+function choose(i) {
+  current = (i + manifest.episodes.length) % manifest.episodes.length;
+  const e = manifest.episodes[current];
+  $('title').textContent = `Episode ${pad(e.id)} · seed ${e.seed}`;
+  $('episode').value = current;
+  $('video').src = path(e.id) + 'rollout.mp4';
+  $('video').poster = path(e.id) + 'initial.png';
+  $('initial').src = path(e.id) + 'initial.png';
+  $('npz').href = path(e.id) + 'trajectory.npz';
+  $('slider').max = e.pushes;
+  $('slider').value = 0;
+  $('rows').replaceChildren();
+  for (const m of e.metrics) {
+    const row = $('rows').insertRow();
+    row.insertCell().textContent = m.push;
+    const collision = row.insertCell();
+    collision.textContent = m.collision_detected ? 'Detected' : 'None';
+    collision.className = m.collision_detected ? 'yes' : 'no';
+    row.insertCell().textContent = (1000 * m.chamfer_m).toFixed(2);
+    row.insertCell().textContent = (1000 * m.home_tip_error_m).toFixed(2);
+  }
+  for (const c of document.querySelectorAll('.card')) {
+    c.setAttribute('aria-pressed', Number(c.dataset.index) === current);
+  }
+  boundary();
+}
+
+async function load() {
+  try {
+    const response = await fetch('data/manifest.json', {cache: 'no-store'});
+    if (!response.ok) throw Error('collecting');
+    manifest = await response.json();
+    const episodes = manifest.episodes;
+    const total = episodes.reduce((s, e) => s + e.pushes, 0);
+    const contact = episodes.reduce((s, e) => s + e.contacts, 0);
+    $('status').textContent = manifest.backend;
+    $('stats').replaceChildren();
+    for (const [value, label] of [
+      [episodes.length, 'episodes'], [total, 'pushes'],
+      [episodes.reduce((s, e) => s + e.rows, 0), 'observations'],
+      [(100 * contact / total).toFixed(1) + '%', 'collision candidate rate'],
+      [episodes[0].duration_s.toFixed(0) + ' s', 'simulation / episode'],
+    ]) {
+      const stat = document.createElement('div');
+      stat.className = 'stat';
+      const number = document.createElement('b');
+      number.textContent = value;
+      const caption = document.createElement('span');
+      caption.className = 'muted';
+      caption.textContent = label;
+      stat.append(number, caption);
+      $('stats').append(stat);
+    }
+    $('episode').replaceChildren(...episodes.map((e, i) => new Option(`Episode ${pad(e.id)}`, i)));
+    $('grid').replaceChildren();
+    for (const [i, e] of episodes.entries()) {
+      const card = document.createElement('button');
+      card.className = 'card';
+      card.dataset.index = i;
+      card.setAttribute('aria-pressed', 'false');
+      const image = document.createElement('img');
+      image.loading = 'lazy';
+      image.src = path(e.id) + 'final.png';
+      image.alt = `Final rope shape in episode ${e.id}`;
+      const label = document.createElement('span');
+      label.textContent = `Episode ${pad(e.id)}`;
+      const summary = document.createElement('small');
+      summary.textContent = `${e.contacts}/${e.pushes} collisions · ${e.mean_motion_mm.toFixed(1)} mm mean motion`;
+      label.append(document.createElement('br'), summary);
+      card.append(image, label);
+      card.onclick = () => choose(i);
+      $('grid').append(card);
+    }
+    $('detail').hidden = false;
+    choose(0);
+  } catch (error) {
+    try {
+      const p = await (await fetch('data/progress.json', {cache: 'no-store'})).json();
+      $('status').textContent = `Collecting ${p.episodes} episodes: completed ${p.completed_pushes}/${p.pushes} pushes per episode. This page refreshes automatically.`;
+    } catch {
+      $('status').textContent = 'Waiting for a completed preview manifest…';
+    }
+    setTimeout(load, 4000);
+  }
+}
+$('slider').oninput = boundary;
+$('episode').onchange = e => choose(Number(e.target.value));
+$('prev').onclick = () => choose(current - 1);
+$('next').onclick = () => choose(current + 1);
+load();
+</script></body></html>

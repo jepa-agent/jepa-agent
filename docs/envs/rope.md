@@ -142,3 +142,9 @@ The task, goal construction, Chamfer metric and action sampler follow DINO-WM
 `env/deformable_env` (MIT). FR3 gains, tool geometry, IK and contact parameters
 follow Newton's Franka cable examples (Apache-2.0, The Newton Developers).
 Runtime integration uses Isaac Lab 3.0's native Newton backend and renderer.
+
+## Native-cable collection preview
+
+For the separately calibrated native-cable data collector and local review
+dashboard, see [Native-cable data preview](rope-preview.md). It uses a different
+rope model and state schema from this planar-chain environment.
