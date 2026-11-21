@@ -88,31 +88,10 @@ def test_cli_help_needs_no_simulator():
     assert "--episodes" in result.stdout
 
 
-def test_dashboard_serves_byte_ranges_and_confines_data(tmp_path):
-    pytest.importorskip("starlette")
-    pytest.importorskip("httpx")
-    from starlette.testclient import TestClient
-
-    from jepa_agent.envs.isaaclab.cable_preview.review import create_app
-
-    data = tmp_path / "data"
-    data.mkdir()
-    (data / "video.mp4").write_bytes(b"0123456789")
-    (tmp_path / "secret").write_text("private")
-    (data / "outside").symlink_to(tmp_path / "secret")
-    with TestClient(create_app(data)) as client:
-        assert client.get("/").status_code == 200
-        response = client.get("/data/video.mp4", headers={"Range": "bytes=2-5"})
-        assert response.status_code == 206
-        assert response.content == b"2345"
-        assert response.headers["content-range"] == "bytes 2-5/10"
-        assert client.get("/data/outside").status_code == 404
-
-
 def test_bad_manifest_cannot_write_outside_collection(tmp_path):
     import json
 
-    from jepa_agent.envs.isaaclab.cable_preview.review import validate_batch
+    from jepa_agent.envs.isaaclab.cable_preview.validate import validate_batch
 
     (tmp_path / "manifest.json").write_text(
         json.dumps(
@@ -154,12 +133,12 @@ def test_drag_uses_documented_linear_and_angular_rates():
     np.testing.assert_allclose(forces.numpy(), [[-40, 0, 0, 0, -400, 0]])
 
 
-def test_batch_export_preserves_temporary_symlink_targets(tmp_path, trajectory, monkeypatch):
+@pytest.fixture
+def batch(tmp_path, trajectory, monkeypatch):
     import json
-    import zipfile
 
     Image = pytest.importorskip("PIL.Image")
-    from jepa_agent.envs.isaaclab.cable_preview import review
+    from jepa_agent.envs.isaaclab.cable_preview import validate
 
     trajectory["actions"][:2] = [0.4, -0.1, 0.5, 0.1]
     episode = tmp_path / "episodes" / "000"
@@ -198,7 +177,7 @@ def test_batch_export_preserves_temporary_symlink_targets(tmp_path, trajectory, 
     (episode / "metadata.json").write_text(json.dumps(entry))
     (episode / "rollout.mp4").write_bytes(b"external decoder mocked at subprocess boundary")
     monkeypatch.setattr(
-        review.subprocess,
+        validate.subprocess,
         "check_output",
         lambda args: json.dumps(
             {
@@ -206,11 +185,21 @@ def test_batch_export_preserves_temporary_symlink_targets(tmp_path, trajectory, 
             }
         ).encode(),
     )
+    return tmp_path, manifest, entry
+
+
+def test_batch_export_preserves_temporary_symlink_targets(batch):
+    import json
+    import zipfile
+
+    from jepa_agent.envs.isaaclab.cable_preview.validate import validate_batch
+
+    tmp_path, manifest, entry = batch
     outside = tmp_path / "preserve"
     outside.write_text("private")
     for name in ["qa.json.tmp", "checksums.json.tmp", "trajectories.zip.tmp"]:
         (tmp_path / name).symlink_to(outside)
-    qa = review.validate_batch(tmp_path)
+    qa = validate_batch(tmp_path)
     assert qa["episodes"] == 1 and qa["pushes"] == 2 and qa["observations"] == 3
     assert qa["identical_adjacent_frames"] == 2  # Valid stationary transitions are retained.
     assert outside.read_text() == "private"
@@ -219,4 +208,53 @@ def test_batch_export_preserves_temporary_symlink_targets(tmp_path, trajectory, 
     manifest["episodes"] = [{**entry, "rows": "<img src=x onerror=alert(1)>"}]
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="row count"):
-        review.validate_batch(tmp_path)
+        validate_batch(tmp_path)
+
+
+@pytest.mark.parametrize("filename", ["initial.png", "final.png", "frame_01.png"])
+@pytest.mark.parametrize("corrupt", [False, True], ids=["mismatched", "corrupt"])
+def test_batch_rejects_wrong_boundary_images(batch, filename, corrupt):
+    from PIL import Image
+
+    from jepa_agent.envs.isaaclab.cable_preview.validate import validate_batch
+
+    root, _, _ = batch
+    image = root / "episodes" / "000" / filename
+    if corrupt:
+        image.write_bytes(b"not a PNG")
+    else:
+        Image.fromarray(np.ones((224, 224, 3), dtype=np.uint8)).save(image)
+    with pytest.raises(ValueError, match="image"):
+        validate_batch(root)
+    assert not (root / "qa.json").exists()
+
+
+@pytest.mark.parametrize("field", ["seed", "metrics"])
+def test_batch_rejects_contradictory_episode_metadata(batch, field):
+    import json
+
+    from jepa_agent.envs.isaaclab.cable_preview.validate import validate_batch
+
+    root, _, entry = batch
+    entry[field] = 999 if field == "seed" else []
+    (root / "episodes" / "000" / "metadata.json").write_text(json.dumps(entry))
+    with pytest.raises(ValueError, match="metadata"):
+        validate_batch(root)
+    assert not (root / "qa.json").exists()
+
+
+def test_provenance_tracks_sampler_and_drag_changes(tmp_path, monkeypatch):
+    import hashlib
+
+    from jepa_agent.envs.isaaclab.cable_preview import contract
+
+    for name in ["collect.py", "contract.py", "drag.py"]:
+        (tmp_path / name).write_text(name)
+    monkeypatch.setattr(contract, "__file__", str(tmp_path / "contract.py"))
+    before = contract.source_hashes()
+    for name in ["contract", "drag"]:
+        (tmp_path / f"{name}.py").write_text("changed")
+        after = contract.source_hashes()
+        assert after[name] != before[name]
+        assert after[name] == hashlib.sha256(b"changed").hexdigest()
+        assert after["collector"] == before["collector"]

@@ -1,5 +1,6 @@
 """Pure NumPy push sampling and the fixed native-cable preview schema."""
 
+import hashlib
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -45,6 +46,18 @@ def sample_push(rng, points):
         if distances.min() > 0.025:
             return pair.reshape(4).astype(np.float32)
     raise ValueError("no reachable push with clear start after 1000 samples")
+
+
+def source_hashes() -> dict[str, str]:
+    """Fingerprint every module that controls generation or applied forces."""
+    return {
+        key: hashlib.sha256(Path(__file__).with_name(filename).read_bytes()).hexdigest()
+        for key, filename in [
+            ("collector", "collect.py"),
+            ("contract", "contract.py"),
+            ("drag", "drag.py"),
+        ]
+    }
 
 
 def write_json(path: Path, value: dict) -> None:

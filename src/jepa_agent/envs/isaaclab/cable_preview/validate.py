@@ -1,11 +1,10 @@
-"""Validate and serve native-cable preview artifacts without a simulator."""
+"""Validate native-cable collection artifacts without a simulator."""
 
 import argparse
 import hashlib
 import json
 import subprocess
 import zipfile
-from importlib.resources import files
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -54,11 +53,16 @@ def validate_batch(data: Path) -> dict:
     """Decode every video, check aligned arrays, and write QA, ZIP and checksums."""
     root = Path(data).resolve()
     manifest = _manifest(root)
+    from PIL import Image
+
     checks = []
     trajectories = []
     for e in manifest["episodes"]:
         i = e["id"]
         ep = root / "episodes" / f"{i:03d}"
+        metadata = json.loads(_file(root, ep / "metadata.json").read_text())
+        if metadata != e:
+            raise ValueError(f"episode {i}: metadata differs from the collection manifest")
         count = e["pushes"]
         rows = count + 1
         with np.load(_file(root, ep / "trajectory.npz"), allow_pickle=False) as a:
@@ -73,7 +77,8 @@ def validate_batch(data: Path) -> dict:
                     raise ValueError(f"episode {i}: Chamfer metric mismatch")
                 if not np.isclose(a["timestamps_s"][t + 1], m["end_time_s"]):
                     raise ValueError(f"episode {i}: timestamp mismatch")
-            changed = np.any(np.diff(a["frames"].astype(np.int16), axis=0) != 0, axis=(1, 2, 3))
+            frames = a["frames"]
+            changed = np.any(np.diff(frames.astype(np.int16), axis=0) != 0, axis=(1, 2, 3))
             motion = np.array([m["chamfer_m"] for m in e["metrics"]])
             if ((~changed) & (motion > 0.003)).any():
                 raise ValueError(f"episode {i}: moving rope with stale RGB")
@@ -98,9 +103,19 @@ def validate_batch(data: Path) -> dict:
                     "max_rope_z_m": float(xyz[:, :, 2].max()),
                 }
             )
-        for filename in ["initial.png", "final.png"] + [f"frame_{k:02d}.png" for k in range(rows)]:
-            if _file(root, ep / filename).stat().st_size == 0:
-                raise ValueError(f"empty episode artifact: {ep / filename}")
+        for filename, index in [
+            ("initial.png", 0),
+            ("final.png", rows - 1),
+            *((f"frame_{k:02d}.png", k) for k in range(rows)),
+        ]:
+            try:
+                with Image.open(_file(root, ep / filename)) as image:
+                    if image.format != "PNG" or image.mode != "RGB" or image.size != (224, 224):
+                        raise ValueError(f"episode {i}: incompatible image {filename}")
+                    if not np.array_equal(np.asarray(image), frames[index]):
+                        raise ValueError(f"episode {i}: image {filename} differs from trajectory")
+            except OSError as error:
+                raise ValueError(f"episode {i}: unreadable image {filename}") from error
         probe = json.loads(
             subprocess.check_output(
                 [
@@ -172,39 +187,11 @@ def validate_batch(data: Path) -> dict:
     return qa
 
 
-def create_app(data: Path):
-    """Read-only static routes, including byte-range video requests."""
-    from starlette.applications import Starlette
-    from starlette.responses import HTMLResponse
-    from starlette.routing import Mount, Route
-    from starlette.staticfiles import StaticFiles
-
-    data = Path(data).resolve()
-    if (data / "manifest.json").exists():
-        _manifest(data)
-    html = files("jepa_agent.envs.isaaclab.cable_preview").joinpath("index.html").read_text()
-
-    async def index(request):
-        return HTMLResponse(html)
-
-    return Starlette(routes=[Route("/", index), Mount("/data", StaticFiles(directory=data))])
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, required=True)
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8532)
-    parser.add_argument(
-        "--validate", action="store_true", help="write QA/archive/checksums and exit"
-    )
     args = parser.parse_args()
-    if args.validate:
-        print(json.dumps(validate_batch(args.data), indent=2))
-    else:
-        import uvicorn
-
-        uvicorn.run(create_app(args.data), host=args.host, port=args.port)
+    print(json.dumps(validate_batch(args.data), indent=2))
 
 
 if __name__ == "__main__":

@@ -145,6 +145,6 @@ Runtime integration uses Isaac Lab 3.0's native Newton backend and renderer.
 
 ## Native-cable collection preview
 
-For the separately calibrated native-cable data collector and local review
-dashboard, see [Native-cable data preview](rope-preview.md). It uses a different
+For the separately calibrated native-cable data collector and offline validator,
+see [Native-cable data preview](rope-preview.md). It uses a different
 rope model and state schema from this planar-chain environment.

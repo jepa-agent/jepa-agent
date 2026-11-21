@@ -20,6 +20,7 @@ from jepa_agent.envs.isaaclab import require_isaaclab
 from jepa_agent.envs.isaaclab.cable_preview.contract import (
     make_outgoing,
     sample_push,
+    source_hashes,
     validate_trajectory,
     write_json,
 )
@@ -461,7 +462,7 @@ def main():
                     for name in ["isaaclab", "newton", "warp-lang", "torch", "imageio"]
                 },
                 "source_sha256": {
-                    "collector": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+                    **source_hashes(),
                     "upstream_cable_config": hashlib.sha256(
                         Path(inspect.getfile(FrankaCableCameraEnvCfg)).read_bytes()
                     ).hexdigest(),

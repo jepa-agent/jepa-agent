@@ -15,7 +15,8 @@ coupler and kit-less Newton Warp cameras. The reviewed run used Isaac Lab source
 metadata version 37.0.0, Newton 1.7.0.dev0, Warp 1.17.0 and Torch 2.11.0+cu130.
 This is a tested development-runtime snapshot, not a compatibility claim for
 the repository's pinned Isaac Lab 3.0 extra. The collector records versions and
-hashes its own code and the upstream cable config it actually imports.
+hashes its collector, sampler/contract and drag modules, plus the upstream cable
+config it actually imports.
 
 Use that development runtime's Python, rather than syncing the project's
 `envs-isaaclab` extra into it. Install this package and the preview's small IO
@@ -72,7 +73,7 @@ Post-push home-tip error is also recorded. Reset/replay equivalence has not been
 certified, and this preview is not a registered planning environment or a final
 LeRobot training collection.
 
-## Files and local review
+## Files and offline validation
 
 Each `episodes/NNN/` contains a diagnostic `rollout.mp4`, `trajectory.npz`,
 `metadata.json`, `initial.png`, `final.png` and `frame_00.png` through the final
@@ -91,25 +92,18 @@ velocities are linear XYZ followed by angular XYZ in world axes. `manifest.json`
 is published only after videos are closed and all episodes are exported.
 `scene_config.json` records the concrete scene and control configuration.
 
-The review tool needs only the `rope-preview` extra and system `ffprobe`, not
+The validation tool needs only the `rope-preview` extra and system `ffprobe`, not
 Isaac Lab or a GPU. Validate every trajectory and decode every video first:
 
 ```bash
-uv run --extra rope-preview python -m jepa_agent.envs.isaaclab.cable_preview.review \
-  --data "$DATASET_DIR/rope-preview" --validate
-uv run --extra rope-preview python -m jepa_agent.envs.isaaclab.cable_preview.review \
-  --data "$DATASET_DIR/rope-preview" --host 0.0.0.0 --port 8532
+uv run --extra rope-preview python -m jepa_agent.envs.isaaclab.cable_preview.validate \
+  --data "$DATASET_DIR/rope-preview"
 ```
 
 Validation writes `qa.json`, a `trajectories.zip` with numeric/RGB trajectories
 and metadata (without diagnostic videos), and `checksums.json`. It checks row
 alignment, terminal zeros, finite arrays, normalized quaternions, actions,
-timestamps, metric consistency, stale-image indicators and decoded video counts.
+timestamps, metric consistency, exact PNG/NPZ image agreement, episode metadata
+against the manifest, stale-image indicators and decoded video counts.
 Off-table boundary states are reported rather than silently discarded. Checksum
 generation is an integrity record; it does not certify replay or model quality.
-
-The dashboard provides episode selection, video playback/seeking, a boundary
-frame slider, collision/motion diagnostics and trajectory downloads. It serves
-only the supplied data folder, with byte-range support for video. It can also
-show progress while a collector writes that folder. Generated datasets, videos
-and local paths belong outside Git.
