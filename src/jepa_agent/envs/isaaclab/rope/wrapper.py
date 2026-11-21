@@ -16,9 +16,10 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
-from jepa_agent.envs.newton.config import WORKSPACE_X, WORKSPACE_Y
-from jepa_agent.envs.newton.rope import state as rope_state
-from jepa_agent.envs.newton.rope.config import RopeSceneConfig
+from jepa_agent.envs.isaaclab import require_isaaclab
+from jepa_agent.envs.isaaclab.config import WORKSPACE_X, WORKSPACE_Y
+from jepa_agent.envs.isaaclab.rope import state as rope_state
+from jepa_agent.envs.isaaclab.rope.config import RopeSceneConfig
 
 
 class RopeAgentEnv(AgentEnv):
@@ -69,13 +70,16 @@ class RopeAgentEnv(AgentEnv):
     @property
     def scene(self) -> Any:
         if self._scene is None:
-            from jepa_agent.envs.newton.rope.scene import RopeScene
+            require_isaaclab()
+            from jepa_agent.envs.isaaclab.rope.scene import RopeScene
 
             self._scene = RopeScene(self.scene_config, device=self._device)
         return self._scene
 
     def close(self) -> None:
-        self._scene = None
+        if self._scene is not None:
+            self._scene.close()
+            self._scene = None
 
     # -- observations -----------------------------------------------------------
 
@@ -158,7 +162,7 @@ class RopeAgentEnv(AgentEnv):
                 # Loud, not silent: a diverged solver otherwise returns NaN states
                 # that flow into a dataset or a planner and are hard to trace back.
                 raise RuntimeError(
-                    f"rope sim diverged during a push (model={self.scene_config.rope_model}, "
+                    f"rope sim diverged during a push ("
                     f"action={np.asarray(action).tolist()}); the state is not finite"
                 )
             frames.append(self.scene.render("obs")[0])

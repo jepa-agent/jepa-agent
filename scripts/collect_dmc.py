@@ -76,7 +76,7 @@ def _collect_episode(
     states = np.empty((steps, env.state_dim), dtype=np.float64)
     actions = np.empty((steps, env.action_dim), dtype=np.float32)
     for t in range(steps):
-        action = rng.uniform(env.action_min, env.action_max).astype(np.float32)
+        action = rng.uniform(env.action_low, env.action_high).astype(np.float32)
         frames[t] = obs["visual"]
         states[t] = state
         actions[t] = action

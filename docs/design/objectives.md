@@ -31,6 +31,7 @@ The package ships these loss terms.
 | `curv` | temporal straightening, `1 - cos` between successive latent steps |
 | `variance_floor` | squared standard-deviation floor, optionally with slow channels |
 | `sigreg` | LeJEPA's sketched test that the latents look like an isotropic Gaussian |
+| `inverse_dynamics` | action prediction from consecutive online visual latents |
 
 What each term trains under the default objective:
 
@@ -42,6 +43,7 @@ What each term trains under the default objective:
 | `var`, `covar` | `z` | encoder |
 | `curv` | `heads[agg](z)` or `z[visual]` per token | encoder, plus the `agg` head |
 | `sigreg` | `z` against the isotropic Gaussian | encoder |
+| `inverse_dynamics` | predicted action vs dataset action | encoder and inverse-dynamics head |
 
 `pred_mse` is the same quantity that AdaJEPA's test-time adaptation minimizes,
 so training and adaptation optimize one loss. VICReg needs no invariance term
@@ -104,35 +106,66 @@ well as the term. `+model/loss=curv_pooled` adds the `agg` head, its optimizer
 group and the link from `curv` to it in one file. Compose it on top of a
 config that already has the `curv` term.
 
+### Inverse dynamics
+
+Inverse dynamics predicts the action between consecutive frames from their
+online visual latents. The head mean-pools each frame's tokens, concatenates
+the two vectors in temporal order, and applies Linear, ReLU, Linear layers.
+The loss is MSE against the normalized dataset action block, including all
+concatenated actions when using frameskip. Both frames train the encoder,
+independently of the prediction term's target mode.
+
+ID is off in every shipped objective. Append this override to a training
+command using the default JEPA objective to add it at weight 1.0:
+
+```text
++model/loss=inverse_dynamics
+```
+
+For LeWM, append these overrides instead:
+
+```text
+model=lewm training=lewm
++model/loss=inverse_dynamics
+```
+
+Only `model.predictor.num_pred=1` is supported; other horizons fail during
+construction. The loss's `hidden_dim` defaults to 512 and `head` defaults to
+`inverse_dynamics`. Adding the term creates this head automatically.
+
+The recipe adds the `training.optimizers.head_inverse_dynamics` group, following
+`head` when you rename it. The group inherits the predictor optimizer's class,
+learning rate and weight decay, or LeWM's joint `model` group settings.
+Unspecified weight decay uses the optimizer default, which is 0.01 for
+AdamW in the research implementation. Override this group's settings to tune
+the head independently.
+
 ## SVReg, Slow SVReg and VICReg
 
 These presets combine online prediction MSE with a squared mean variance floor
 at weight λ, default 10. Both prediction sides receive gradients. From the
-repository root, with the training dependencies and PointMaze data installed,
-run one of these commands (see [datasets](datasets.md) for dataset setup):
+repository root, with the training dependencies and PointMaze data installed
+(see [datasets](datasets.md)), these commands train each objective on U-maze:
 
 ```bash
 # SVReg
 uv run python projects/temporal-straightening/train.py \
   model/encoder=small_resnet model.encoder.dim=128 model/proprio_encoder=none \
-  model/objective=svreg model/head@model.heads.decoder=none \
-  training.encoder_lr=1e-4 training.mixed_precision=no
+  model/objective=svreg model/head@model.heads.decoder=none
 # Slow SVReg: single-token visual latent, width divisible by eight
 uv run python projects/temporal-straightening/train.py \
   model/encoder=small_resnet model.encoder.dim=128 model/proprio_encoder=none \
-  model/objective=slow_svreg model/predictor=vit_gated model/head@model.heads.decoder=none \
-  training.encoder_lr=1e-4 training.mixed_precision=no
+  model/objective=slow_svreg model/predictor=vit_gated model/head@model.heads.decoder=none
 # VICReg, mean convention
 uv run python projects/temporal-straightening/train.py \
   model/encoder=small_resnet model.encoder.dim=128 model/proprio_encoder=none \
-  model/objective=vicreg model/head@model.heads.decoder=none \
-  training.encoder_lr=1e-4 training.mixed_precision=no
+  model/objective=vicreg model/head@model.heads.decoder=none
 ```
 
-These commands use the settings of the published U-maze runs, which trained for
-10k optimizer steps. The PointMaze Medium runs used `training.encoder_lr=5e-4` and
-20k steps; the PushT runs used `model/encoder=small_resnet_gem model.encoder.gem_p=1`
-instead of `small_resnet`, and 50k steps.
+Add `env=<env> dataset=<env>` for another task. The paper's per-task settings,
+with their encoder, learning rate, weight, action normalization and step budget,
+and a shared-recipe comparison measured with `main` are in
+[projects/svreg/reproduction.md](../../projects/svreg/reproduction.md).
 
 `variance_floor` computes `mean(relu(threshold - std(values))²)` in float32,
 pooling every sample, frame and token in the local batch. Under DDP, both floor
@@ -145,7 +178,8 @@ correction 1), epsilon 0 and seed 20260915.
 
 A CPU generator uses
 `slice_seed + optimizer_step` without advancing the global RNG. The trainer
-supplies completed optimizer steps; direct model calls default to step 0.
+supplies `global_step`, the completed optimizer steps, so a resumed run
+continues the sequence; direct model calls default to step 0.
 Evaluation holds the step fixed. `sqrt-var` uses `sqrt(sample_variance + epsilon)`;
 `torch-std` ignores epsilon. Squared penalty, mean reduction and the samples
 population are fixed.
@@ -154,7 +188,8 @@ Slow SVReg partitions channels into eight equal blocks and scores the last one.
 It adds `slow_weight * E‖b[t+1] - b[t]‖² / (2 tr Var(b) + 1e-6)` inside the
 floor term, with sample variance across the batch and frames. Differences stay
 within each sequence. Defaults `slow_groups=8`, `slow_blocks=1` and
-`slow_weight=0.1` give total slow weight λ × 0.1 = 1. With multiple slow
+`slow_weight=0.1` give total slow weight λ × 0.1 = 1 at the default λ = 10. The
+paper keeps the total at 1 by setting `slow_weight` to 1/λ. With multiple slow
 blocks, the term averages their ratios.
 
 The standalone loss disables slowness
@@ -178,10 +213,10 @@ at weight 0.4, or 0.04 × λ. When changing
 `model.objective.losses.covar.weight` to 0.04 × λ for VICReg.
 The existing `Var` keeps its unsquared hinge and epsilon 1e-4.
 
-The floor defaults reproduce the published PointMaze and PushT runs. The
-published Cube run used
-`model.objective.losses.variance_floor.slice_seed=20260909`, and the Reacher runs
-used:
+The floor defaults (slices, standard deviation, epsilon, seed) match the runs in
+`projects/svreg`. The paper's Cube run
+used `model.objective.losses.variance_floor.slice_seed=20260909`, and its Reacher
+runs used:
 
 ```text
 model.objective.losses.variance_floor.std=sqrt-var
@@ -262,6 +297,7 @@ A new term takes four steps.
    `params`.
 3. Export the class from `models/objectives/__init__.py` and add a
    `model/loss/<name>.yaml` with a comment on each setting.
-4. Pin the math in `tests/models/test_objective_terms.py`. The same file
-   checks every term against the shared contract, including a reviewed list
-   of allowed hyperparameter names.
+4. Pin the math in a test under `tests/models/` (for example,
+   `test_inverse_dynamics.py`). Update the shared contract checks in
+   `tests/models/test_objective_terms.py`, including its reviewed list of
+   allowed hyperparameter names.

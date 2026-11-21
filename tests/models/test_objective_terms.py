@@ -232,6 +232,7 @@ LOSS_FIELDS = {"head", "source", "modality", "target", "detach"}
 TERM_PARAMS = {
     "Covar": set(),
     "Curv": set(),
+    "InverseDynamicsMSE": {"hidden_dim"},
     "PredMSE": set(),
     "ReconMSE": set(),
     "SigReg": {

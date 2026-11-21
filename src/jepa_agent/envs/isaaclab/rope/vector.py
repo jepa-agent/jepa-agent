@@ -11,7 +11,7 @@ Worlds are replicated without spatial offset, so they share coordinates. Newton
 keeps them in separate collision groups, and the raytracer renders each world
 separately, so overlapping costs nothing and keeps one camera pose for all.
 
-The single-world :class:`~jepa_agent.envs.newton.rope.wrapper.RopeAgentEnv` remains the
+The single-world :class:`~jepa_agent.envs.isaaclab.rope.wrapper.RopeAgentEnv` remains the
 reference implementation of the task's semantics; this mirrors it with a leading
 env axis.
 """
@@ -22,9 +22,11 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, ObsDict
-from jepa_agent.envs.newton.rope import state as rope_state
-from jepa_agent.envs.newton.rope.config import RopeSceneConfig
-from jepa_agent.envs.newton.rope.wrapper import RopeAgentEnv
+from jepa_agent.envs.corruption import CORRUPTIONS, corrupt_obs_dict
+from jepa_agent.envs.isaaclab import require_isaaclab
+from jepa_agent.envs.isaaclab.rope import state as rope_state
+from jepa_agent.envs.isaaclab.rope.config import RopeSceneConfig
+from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
 from jepa_agent.envs.vector import VectorAgentEnv, evaluate_states
 
 
@@ -41,6 +43,7 @@ class RopeVectorAgentEnv(VectorAgentEnv):
         settle_frames_on_reset: int = 0,
         start_settle_frames: int = 60,
         render_obs: bool = True,
+        corruption: str | None = None,
         **scene_overrides: Any,
     ) -> None:
         if num_envs < 1:
@@ -55,6 +58,9 @@ class RopeVectorAgentEnv(VectorAgentEnv):
         #: the solver), and a state-based agent never looks at it. Off means the
         #: visual channel comes back as a zero-size array rather than a lie.
         self.render_obs = bool(render_obs)
+        if corruption is not None and corruption not in CORRUPTIONS:
+            raise ValueError(f"Unknown corruption {corruption!r}; choose from {list(CORRUPTIONS)}")
+        self.corruption = corruption
         self.scene_config = RopeSceneConfig(
             image_size=self.image_size, world_count=self._num_envs, **scene_overrides
         )
@@ -72,7 +78,8 @@ class RopeVectorAgentEnv(VectorAgentEnv):
     @property
     def scene(self) -> Any:
         if self._scene is None:
-            from jepa_agent.envs.newton.rope.scene import RopeScene
+            require_isaaclab()
+            from jepa_agent.envs.isaaclab.rope.scene import RopeScene
 
             self._scene = RopeScene(self.scene_config, device=self._device)
         return self._scene
@@ -82,7 +89,9 @@ class RopeVectorAgentEnv(VectorAgentEnv):
         return self._num_envs
 
     def close(self) -> None:
-        self._scene = None
+        if self._scene is not None:
+            self._scene.close()
+            self._scene = None
 
     # -- observations -----------------------------------------------------------
 
@@ -92,7 +101,8 @@ class RopeVectorAgentEnv(VectorAgentEnv):
             if self.render_obs
             else np.zeros((self._num_envs, 0, 0, 3), dtype=np.uint8)
         )
-        return {"visual": visual, "proprio": np.zeros((self._num_envs, 1), dtype=np.float32)}
+        obs = {"visual": visual, "proprio": np.zeros((self._num_envs, 1), dtype=np.float32)}
+        return corrupt_obs_dict(obs, self.corruption, seed=None) if self.render_obs else obs
 
     def _check_params(self, params: Sequence[Mapping[str, Any]] | None) -> None:
         """The rope env has no per-episode knobs; a non-empty mapping is a caller
@@ -182,7 +192,7 @@ class RopeVectorAgentEnv(VectorAgentEnv):
             if not np.isfinite(rope).all():
                 bad = np.flatnonzero(~np.isfinite(rope).all(axis=1))
                 raise RuntimeError(
-                    f"rope sim diverged during a push (model={self.scene_config.rope_model}, "
+                    f"rope sim diverged during a push ("
                     f"worlds={bad.tolist()}); the state is not finite"
                 )
             states.append(rope)

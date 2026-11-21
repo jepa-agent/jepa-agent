@@ -14,6 +14,7 @@ from jepa_agent.models.encoders import ProprioceptiveEmbedding, VisualProprioEnc
 from jepa_agent.models.heads import (
     AvgPoolHead,
     FlattenPoolHead,
+    InverseDynamicsHead,
     MLPPoolHead,
     TransposedConvDecoder,
     VQVAEDecoder,
@@ -27,6 +28,7 @@ __all__ = [
     "FlattenPoolHead",
     "Fusion",
     "Head",
+    "InverseDynamicsHead",
     "JEPAWorldModel",
     "JEPAWorldModelOutput",
     "MLPPoolHead",

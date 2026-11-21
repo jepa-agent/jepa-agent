@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -25,6 +25,29 @@ class EvalResult:
 
     success: bool
     metrics: dict[str, float]
+
+
+@dataclass(frozen=True)
+class Task:
+    """One goal-reaching task: start state, per-episode env knobs, goal state,
+    and the goal frame as stored (a re-render need not match it). The row form
+    of a ``TaskSpec``, and what ``GymEnv`` runs one episode of. ``state_g`` is
+    privileged; ``None`` means no goal to judge.
+    """
+
+    state_0: np.ndarray
+    state_g: np.ndarray | None = None
+    params: Mapping[str, Any] = field(default_factory=dict)
+    goal_obs: ObsDict | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "state_0", np.asarray(self.state_0))
+        if self.state_g is not None:
+            state_g = np.asarray(self.state_g)
+            if state_g.shape != self.state_0.shape:
+                raise ValueError(f"state_g {state_g.shape} must match state_0 {self.state_0.shape}")
+            object.__setattr__(self, "state_g", state_g)
+        object.__setattr__(self, "params", dict(self.params))
 
 
 @dataclass
