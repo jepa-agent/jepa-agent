@@ -24,9 +24,20 @@ results.
 
 #### Environments
 
+- `jepa_agent.make(name, ...)` returns a gymnasium view of any environment,
+  `GymEnv`: `reset(seed)` samples a task and returns the first frame with the
+  goal frame in `info["goal"]`, `step(action)` runs one env action and returns
+  the gymnasium five-tuple, with success as the reward and the per-step
+  verdict as `terminated`. `tasks=` takes the env's random tasks (the default),
+  a list of `Task` rows (a planning run's `TaskSpec.rows()`), or `None` for
+  free play; `max_env_steps=` truncates after that many env actions, and
+  `env.world` is the `AgentEnv`. `make`,
+  `GymEnv`, `Task`, `AgentEnv`, `EvalResult` and `register_env` are reachable
+  from `import jepa_agent`, which still needs neither torch nor gymnasium;
+  the `envs-tworoom` extra now installs gymnasium for it (#112).
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and
   visual shifts in the `envs-pusht` extra, also as the gymnasium ids
-  `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0`.
+  `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1` (the `GymEnv` view).
 - Image corruption (blur, salt-and-pepper, darken) can be applied to any
   environment with the plan-level `corruption:` key.
 - The DINO-WM two-room environment is available in the `envs-tworoom` extra,
@@ -147,6 +158,8 @@ results.
 
 ### Changed
 
+- DM Control envs name their action bounds `action_low` and `action_high`
+  (formerly `action_min` and `action_max`), as the rope env does.
 - Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
   renderer. Rename the extra to `envs-isaaclab`, package to `envs/isaaclab`, and
   registry/config to `isaaclab_rope`; retain only the planar MuJoCo chain model.
@@ -235,6 +248,12 @@ results.
   refuses a gated or missing model.
 - `envs-metaworld` and `envs-isaaclab` can't be installed together, so
   `uv sync --all-extras` must leave one out, and `all` includes neither.
+
+### Deprecated
+
+- The gymnasium ids `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0`, which
+  expose the raw PushT sim with its own reward and no goal. They stay
+  registered for now; gymnasium warns on use and points at `-v1`.
 
 ### Removed
 

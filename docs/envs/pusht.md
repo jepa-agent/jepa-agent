@@ -12,7 +12,7 @@ the observation function, so keep it when you change the renderer.
 
 | | |
 |---|---|
-| registry names | `pusht`, `pushobj`. Gymnasium ids for the raw sim are `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0` |
+| registry names | `pusht`, `pushobj`. `ja.make("pusht")` builds the goal-reaching episode view; the gymnasium ids `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1` build the same after `import jepa_agent.envs.registration`; the `-v0` ids expose the raw sim and are deprecated |
 | state | `[agent_x, agent_y, block_x, block_y, angle, (vel_x, vel_y)]`; the velocities are present with `with_velocity=true` |
 | action | 2-D offset of the agent's target position, scaled by 100 px and added to the agent position; a PD controller tracks the target |
 | observation | `visual` uint8 HWC at `render_size` (default 224); `proprio` = agent position, plus velocity when present |

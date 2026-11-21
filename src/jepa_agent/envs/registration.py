@@ -10,7 +10,10 @@ env (``maniskill/tasks.py``, ``ogbench/tasks.py``), never a copy of the suite.
 from collections.abc import Callable
 from typing import Any
 
-import gymnasium
+try:
+    import gymnasium
+except ImportError:  # only the gymnasium ids below need it
+    gymnasium = None  # type: ignore[assignment]
 
 from jepa_agent.envs.core import AgentEnv
 from jepa_agent.envs.corruption import CorruptionWrapper
@@ -36,7 +39,11 @@ def make_env(name: str, corruption: str | None = None, **kwargs: Any) -> AgentEn
         raise ValueError(f"Unknown env '{name}'. Registered: {sorted(_FACTORIES)}")
     env = _FACTORIES[name](**kwargs)
     if corruption is not None:
-        env = CorruptionWrapper(env, corruption=corruption)
+        try:
+            env = CorruptionWrapper(env, corruption=corruption)
+        except Exception:
+            env.close()
+            raise
     return env
 
 
@@ -163,11 +170,19 @@ for _mw_task in _MW_TASKS:
     _mw_reg = _mw_slug(_mw_task)  # e.g. metaworld_drawer_open -- the TASKS key the wrapper expects
     register_env(_mw_reg, _metaworld_factory(_mw_reg))
 
-# The gymnasium ids expose the raw sim (the AgentEnv wrapper composes it and
-# is not itself a gymnasium.Env).
-for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
-    gymnasium.register(
-        id=_gym_id,
-        entry_point="jepa_agent.envs.pusht.env:PushTEnv",
-        disable_env_checker=True,
-    )
+# Gymnasium ids: v1 is the GymEnv view (`jepa_agent.make`, kwargs forwarded);
+# v0 is the raw PushT sim, deprecated but kept so callers keep working.
+if gymnasium is not None:
+    for _gym_id, _env_name in (
+        ("jepa_agent/PushT-v1", "pusht"),
+        ("jepa_agent/PushObj-v1", "pushobj"),
+    ):
+        gymnasium.register(
+            id=_gym_id, entry_point="jepa_agent.envs.gym_env:make", kwargs={"name": _env_name}
+        )
+    for _gym_id in ("jepa_agent/PushT-v0", "jepa_agent/PushObj-v0"):
+        gymnasium.register(
+            id=_gym_id,
+            entry_point="jepa_agent.envs.pusht.env:PushTEnv",
+            disable_env_checker=True,
+        )

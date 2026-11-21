@@ -11,6 +11,7 @@ from jepa_agent.envs.core import (
     EvalResult,
     Feedback,
     ObsDict,
+    Task,
     stack_obs_dicts,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "EvalResult",
     "Feedback",
     "ObsDict",
+    "Task",
     "stack_obs_dicts",
 ]

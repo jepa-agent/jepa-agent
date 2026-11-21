@@ -1899,6 +1899,7 @@ envs-pusht = [
     { name = "shapely" },
 ]
 envs-tworoom = [
+    { name = "gymnasium" },
     { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.13' and extra == 'extra-10-jepa-agent-envs-isaaclab') or (extra == 'extra-10-jepa-agent-envs-isaaclab' and extra == 'extra-10-jepa-agent-envs-metaworld')" },
     { name = "torch", version = "2.13.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' or extra != 'extra-10-jepa-agent-envs-isaaclab' or (extra == 'extra-10-jepa-agent-envs-isaaclab' and extra == 'extra-10-jepa-agent-envs-metaworld')" },
     { name = "torchvision", version = "0.26.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.13' and extra == 'extra-10-jepa-agent-envs-isaaclab') or (extra == 'extra-10-jepa-agent-envs-isaaclab' and extra == 'extra-10-jepa-agent-envs-metaworld')" },
@@ -1955,6 +1956,7 @@ requires-dist = [
     { name = "gymnasium", marker = "extra == 'envs-metaworld'", specifier = ">=1.0" },
     { name = "gymnasium", marker = "extra == 'envs-ogbench'", specifier = ">=1.0" },
     { name = "gymnasium", marker = "extra == 'envs-pusht'", specifier = ">=1.0" },
+    { name = "gymnasium", marker = "extra == 'envs-tworoom'", specifier = ">=1.0" },
     { name = "h5py", marker = "extra == 'all'", specifier = ">=3.10" },
     { name = "h5py", marker = "extra == 'data-lewm'", specifier = ">=3.10" },
     { name = "hdf5plugin", marker = "extra == 'all'", specifier = ">=4" },
