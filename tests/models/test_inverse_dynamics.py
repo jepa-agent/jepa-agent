@@ -1,10 +1,11 @@
 """Inverse-dynamics loss, head and integration with the model lifecycle."""
 
+import json
 from collections import Counter
 
 import pytest
 from hydra import compose, initialize_config_module
-from omegaconf import open_dict
+from omegaconf import OmegaConf, open_dict
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("accelerate")
@@ -44,7 +45,7 @@ def test_config_creates_head_and_id_alone_trains_visual_encoder(objective, fusio
     cfg = smoke_train_cfg(
         ID,
         f"model/objective={objective}",
-        "model.objective.losses.inverse_dynamics.hidden_dim=17",
+        "model.heads.inverse_dynamics.hidden_dim=17",
         "model.objective.losses.inverse_dynamics.head=action_probe",
         f"model.fusion={fusion}",
         "model.proprio_emb_dim=8" if fusion == "token" else "model.proprio_emb_dim=3",
@@ -53,6 +54,8 @@ def test_config_creates_head_and_id_alone_trains_visual_encoder(objective, fusio
         if objective == "lewm"
         else "model.predictor.dropout=0",
     )
+    with open_dict(cfg.model.heads):
+        cfg.model.heads.action_probe = cfg.model.heads.pop("inverse_dynamics")
     # action_dim is the slicer's processed width, including frameskip blocks.
     torch.manual_seed(3)
     wm = build_jepa_wm(cfg.model, action_dim=6, proprio_dim=2)
@@ -247,3 +250,101 @@ def test_loss_reads_online_latents():
     ctx.z_pred = torch.full_like(ctx.z_pred, float("nan"))
     ctx.z_tgt = torch.full_like(ctx.z_tgt, float("nan"))
     torch.testing.assert_close(InverseDynamicsMSE()(ctx), expected)
+
+
+@pytest.mark.parametrize("head", ["missing", "decoder"])
+def test_build_rejects_missing_or_wrong_type_id_head(head):
+    cfg = smoke_train_cfg(ID)
+    cfg.model.objective.losses.inverse_dynamics.head = head
+    del cfg.model.heads.inverse_dynamics
+    with pytest.raises(ValueError, match=rf"head '{head}'.*model.heads.{head}"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_loss_width_config_directs_user_to_head():
+    cfg = smoke_train_cfg(ID)
+    with open_dict(cfg.model.objective.losses.inverse_dynamics):
+        cfg.model.objective.losses.inverse_dynamics.hidden_dim = 17
+    with pytest.raises(ValueError, match=r"move hidden_dim to model.heads.inverse_dynamics"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_recipe_declares_head_and_preserves_default_architecture(tmp_path):
+    cfg = smoke_train_cfg(ID)
+    resolved = OmegaConf.to_container(cfg.model, resolve=True)
+    assert isinstance(resolved, dict)
+    assert resolved["heads"]["inverse_dynamics"] == {
+        "_target_": "jepa_agent.models.heads.InverseDynamicsHead",
+        "hidden_dim": 512,
+    }
+    assert "hidden_dim" not in resolved["objective"]["losses"]["inverse_dynamics"]
+    wm = build_jepa_wm(cfg.model, action_dim=6, proprio_dim=2)
+    assert isinstance(wm.encoder, VisualProprioEncoder)
+    expected = InverseDynamicsHead(wm.encoder.visual.emb_dim, 6, hidden_dim=512)
+    actual = wm.heads["inverse_dynamics"]
+    assert {k: v.shape for k, v in actual.state_dict().items()} == {
+        k: v.shape for k, v in expected.state_dict().items()
+    }
+    assert sum(p.numel() for p in actual.parameters()) == (
+        (2 * wm.encoder.visual.emb_dim + 1) * 512 + (512 + 1) * 6
+    )
+    assert {k for k in wm.state_dict() if k.startswith("heads.inverse_dynamics.")} == {
+        f"heads.inverse_dynamics.{k}" for k in expected.state_dict()
+    }
+    path = tmp_path / "model.pt"
+    save_checkpoint(path, wm, config=cfg.model, action_dim=6, proprio_dim=2)
+    _, ckpt = load_model(path)
+    assert OmegaConf.to_container(ckpt.config, resolve=True) == resolved
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_legacy_checkpoint_and_export_preserve_id_weights(tmp_path, declared):
+    cfg = smoke_train_cfg(
+        ID,
+        "model.heads.inverse_dynamics.hidden_dim=17",
+        "model/objective=latent",
+        "model/head@model.heads.decoder=none",
+    )
+    cfg.model.encoder = {
+        "_target_": "jepa_agent.models.encoders.ViTEncoder",
+        "image_size": 32,
+        "patch_size": 16,
+        "width": 8,
+        "depth": 1,
+        "heads": 2,
+        "proj_hidden_dim": 16,
+        "emb_dim": 8,
+    }
+    wm = build_jepa_wm(cfg.model, action_dim=6, proprio_dim=2)
+    with open_dict(cfg.model):
+        # Previously a declared head's width took precedence over the loss's width.
+        cfg.model.objective.losses.inverse_dynamics.hidden_dim = 99 if declared else 17
+        if not declared:
+            del cfg.model.heads.inverse_dynamics
+    path = tmp_path / "legacy.pt"
+    save_checkpoint(path, wm, config=cfg.model, action_dim=6, proprio_dim=2)
+    restored, ckpt = load_model(path)
+    assert ckpt.config.heads.inverse_dynamics.hidden_dim == 17
+    assert "hidden_dim" not in ckpt.config.objective.losses.inverse_dynamics
+    exported = export_weights(path, tmp_path / "export")
+    from_export, _ = load_model(exported)
+    # Also exercise an export made before the head declaration was introduced.
+    config_path = exported / "config.json"
+    legacy_export = json.loads(config_path.read_text())
+    legacy_export["model"] = OmegaConf.to_container(cfg.model, resolve=True)
+    config_path.write_text(json.dumps(legacy_export))
+    from_legacy_export, _ = load_model(exported)
+    for key, value in wm.state_dict().items():
+        assert torch.equal(value, from_legacy_export.state_dict()[key]), key
+        assert torch.equal(value, restored.state_dict()[key]), key
+        assert torch.equal(value, from_export.state_dict()[key]), key
+
+
+def test_checkpoint_without_id_loss_keeps_its_config(tmp_path):
+    # The legacy-head upgrade touches only configs with an ID loss.
+    cfg = smoke_train_cfg("model/objective=latent", "model/head@model.heads.decoder=none")
+    wm = build_jepa_wm(cfg.model, action_dim=6, proprio_dim=2)
+    path = tmp_path / "plain.pt"
+    save_checkpoint(path, wm, config=cfg.model, action_dim=6, proprio_dim=2)
+    _, ckpt = load_model(path)
+    assert OmegaConf.to_container(ckpt.config) == OmegaConf.to_container(cfg.model, resolve=True)

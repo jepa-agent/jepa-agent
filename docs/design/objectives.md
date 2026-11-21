@@ -127,8 +127,15 @@ model=lewm training=lewm
 ```
 
 Only `model.predictor.num_pred=1` is supported; other horizons fail during
-construction. The loss's `hidden_dim` defaults to 512 and `head` defaults to
-`inverse_dynamics`. Adding the term creates this head automatically.
+construction. The recipe declares an `InverseDynamicsHead` under
+`model.heads.inverse_dynamics`, with `hidden_dim: 512`. Set
+`model.heads.inverse_dynamics.hidden_dim` to change its width. The loss's `head`
+selects this head; a missing head or a different head type fails during construction.
+Renaming requires changing both the `model.heads` key and the loss's `head`.
+Passing `hidden_dim` to the loss raises an error directing you to the head.
+
+Older checkpoints and exports receive the head declaration when loaded, preserving
+their weights and dimensions.
 
 The recipe adds the `training.optimizers.head_inverse_dynamics` group, following
 `head` when you rename it. The group inherits the predictor optimizer's class,
