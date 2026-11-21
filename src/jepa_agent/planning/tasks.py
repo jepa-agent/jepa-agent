@@ -31,7 +31,7 @@ from einops import rearrange
 
 from jepa_agent.agents.base import Goal, ObsGoal, TextGoal
 from jepa_agent.data.preprocessor import Preprocessor
-from jepa_agent.data.traj_dataset import TrajDataset
+from jepa_agent.data.traj_dataset import TrajDataset, resolve_episode
 from jepa_agent.envs.core import Task
 from jepa_agent.envs.vector import VectorAgentEnv
 from jepa_agent.hub import resolve_hub_file
@@ -268,6 +268,25 @@ def _passes_filters(
     return keep
 
 
+def _read_segment(
+    dset: TrajDataset, traj_id: int, offset: int, traj_len: int
+) -> tuple[dict, torch.Tensor, torch.Tensor, dict]:
+    """``(obs, actions, states, params)`` of one segment. Datasets with
+    ``get_frames`` decode only the segment's frames, so memory follows the
+    segments in use, not whole trajectories; the episode's params are read at
+    its frame 0. Others index the whole trajectory and slice it."""
+    ds: Any
+    ds, i = resolve_episode(dset, traj_id)  # a split would not forward get_frames
+    if not hasattr(ds, "get_frames"):
+        obs, act, state, params = ds[i]
+        window = slice(offset, offset + traj_len)
+        return {k: v[window] for k, v in obs.items()}, act[window], state[window], params
+    obs, act, state, params = ds.get_frames(i, range(offset, offset + traj_len))
+    if offset:
+        params = ds.get_frames(i, range(1))[3]
+    return obs, act, state, params
+
+
 def _sample_traj_segment_from_dset(
     ctx: TaskContext, traj_len: int
 ) -> tuple[list[dict], list[np.ndarray], list[torch.Tensor], list[dict]]:
@@ -298,7 +317,7 @@ def _sample_traj_segment_from_dset(
     # most once, so no two tasks share a segment.
     order = iter(random.sample(segment_ids, len(segment_ids)))
 
-    def draw() -> tuple[dict, torch.Tensor, torch.Tensor, dict, int]:
+    def draw() -> tuple[dict, torch.Tensor, torch.Tensor, dict]:
         try:
             traj_id, offset = next(order)
         except StopIteration:
@@ -308,15 +327,14 @@ def _sample_traj_segment_from_dset(
                 f"min_mean_measures={dict(ctx.min_mean_measures)}); the dataset's "
                 f"{len(segment_ids)} segments ran out: ask for fewer tasks or relax them"
             ) from None
-        obs, act, state, traj_params = dset[traj_id]
-        return obs, act, state, traj_params, offset
+        return _read_segment(dset, traj_id, offset, traj_len)
 
     segments: list[tuple | None] = [None] * ctx.n_evals
     pending = list(range(ctx.n_evals))
     for _round in range(_MAX_SEGMENT_DRAWS):
         candidates = [draw() for _ in pending]
         if filtered:
-            windows = np.stack([c[2][c[4] : c[4] + traj_len].numpy() for c in candidates])
+            windows = np.stack([c[2].numpy() for c in candidates])
             keep = _passes_filters(ctx, windows, [dict(c[3]) for c in candidates])
         else:
             keep = np.ones(len(candidates), dtype=bool)
@@ -340,10 +358,10 @@ def _sample_traj_segment_from_dset(
     states, actions, observations, params = [], [], [], []
     for segment in segments:
         assert segment is not None
-        obs, act, state, traj_params, offset = segment
-        observations.append({key: arr[offset : offset + traj_len] for key, arr in obs.items()})
-        states.append(state.numpy()[offset : offset + traj_len])
-        actions.append(act[offset : offset + ctx.goal_H])
+        obs, act, state, traj_params = segment
+        observations.append(obs)
+        states.append(state.numpy())
+        actions.append(act[: ctx.goal_H])
         params.append(dict(traj_params))
     return observations, states, actions, params
 
