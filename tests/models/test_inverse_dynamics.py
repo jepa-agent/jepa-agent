@@ -252,12 +252,15 @@ def test_loss_reads_online_latents():
     torch.testing.assert_close(InverseDynamicsMSE()(ctx), expected)
 
 
-@pytest.mark.parametrize("head", ["missing", "decoder"])
-def test_build_rejects_missing_or_wrong_type_id_head(head):
+@pytest.mark.parametrize(
+    ("head", "error"), [("missing", "is missing"), ("decoder", "must be an InverseDynamicsHead")]
+)
+def test_build_rejects_missing_or_wrong_type_id_head(head, error):
     cfg = smoke_train_cfg(ID)
     cfg.model.objective.losses.inverse_dynamics.head = head
     del cfg.model.heads.inverse_dynamics
-    with pytest.raises(ValueError, match=rf"head '{head}'.*model.heads.{head}"):
+    assert (head in cfg.model.heads) is (head == "decoder")
+    with pytest.raises(ValueError, match=rf"head '{head}' {error}.*model.heads.{head}"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
 
 

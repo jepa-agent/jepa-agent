@@ -208,7 +208,8 @@ def _declare_legacy_id_heads(ckpt: Checkpoint) -> None:
     names = [
         n
         for n, t in losses.items()
-        if _class_name(str(t.get("_target_", ""))) == "InverseDynamicsMSE"
+        if isinstance(t, Mapping)
+        and _class_name(str(t.get("_target_", ""))) == "InverseDynamicsMSE"
     ]
     if not names:
         return

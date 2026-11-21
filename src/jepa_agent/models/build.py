@@ -105,10 +105,12 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }
 
-    for term_cfg in cfg.objective.losses.values():
+    for term_cfg in (cfg.objective.get("losses") or {}).values():
         if (
-            issubclass(hydra.utils.get_class(term_cfg["_target_"]), InverseDynamicsMSE)
+            isinstance(term_cfg, Mapping)
             and "hidden_dim" in term_cfg
+            and "_target_" in term_cfg
+            and issubclass(hydra.utils.get_class(term_cfg["_target_"]), InverseDynamicsMSE)
         ):
             raise ValueError(
                 "InverseDynamicsMSE.hidden_dim was removed; move hidden_dim to "
