@@ -16,7 +16,7 @@ export SBATCH_PARTITION=GPU_PARTITION
 # CPU partition for the short prep job (pull and venv sync):
 export JEPA_PREP_SBATCH_ARGS="--partition=CPU_PARTITION --time=00:30:00"
 # Whitespace-separated arguments, without shell quoting or expansion.
-export JEPA_SYNC_ARGS="--all-extras --no-extra envs-rope"
+export JEPA_SYNC_ARGS="--all-extras --no-extra envs-isaaclab"
 
 # Dataset root: dataset configs resolve ${oc.env:DATASET_DIR}/<dataset>, one
 # LeRobot v3.0 collection each. `bin/ja data fetch <name>` downloads one here;

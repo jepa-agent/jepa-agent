@@ -32,6 +32,7 @@ from einops import rearrange
 from jepa_agent.agents.base import Goal, ObsGoal, TextGoal
 from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.traj_dataset import TrajDataset, resolve_episode
+from jepa_agent.envs.core import Task
 from jepa_agent.envs.vector import VectorAgentEnv
 from jepa_agent.hub import resolve_hub_file
 
@@ -107,6 +108,27 @@ class TaskSpec:
     def __len__(self) -> int:
         """B, the number of tasks."""
         return len(self.state_0)
+
+    def rows(self) -> list[Task]:
+        """One :class:`~jepa_agent.envs.core.Task` per episode, for the gym
+        env; the stored ``(1, ...)`` goal frames become single frames."""
+        # A TextGoal's text is not carried yet: the gym view shows the frame
+        # rendered at state_g and judges state_g, and a text task without
+        # state_g runs as free play. Text goals in the gym view are future work.
+        goal = self.goal if isinstance(self.goal, ObsGoal) else None
+        return [
+            Task(
+                state_0=self.state_0[i],
+                state_g=self.state_g[i] if self.state_g is not None else None,
+                params=self.params[i],
+                goal_obs=(
+                    {key: np.asarray(val)[i, 0] for key, val in goal.obs.items()}
+                    if goal is not None
+                    else None
+                ),
+            )
+            for i in range(len(self))
+        ]
 
     def save(self, path: str | Path) -> None:
         """Write a compressed ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""

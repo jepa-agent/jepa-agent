@@ -30,8 +30,8 @@ def test_reacher_identity_and_target_are_explicit() -> None:
     try:
         assert isinstance(env, AgentEnv)
         assert env.action_dim == 2
-        np.testing.assert_array_equal(env.action_min, [-1.0, -1.0])
-        np.testing.assert_array_equal(env.action_max, [1.0, 1.0])
+        np.testing.assert_array_equal(env.action_low, [-1.0, -1.0])
+        np.testing.assert_array_equal(env.action_high, [1.0, 1.0])
         target_id = env.env.physics.model.name2id("target", "geom")
         np.testing.assert_array_equal(env.env.physics.model.geom_rgba[target_id], [0, 0, 0, 0])
     finally:
@@ -67,8 +67,8 @@ def test_new_task_identity_and_random_states(env_cls, state_dim, action_dim) -> 
     try:
         assert env.state_dim == state_dim
         assert env.action_dim == action_dim
-        np.testing.assert_array_equal(env.action_min, np.full(action_dim, -1.0))
-        np.testing.assert_array_equal(env.action_max, np.full(action_dim, 1.0))
+        np.testing.assert_array_equal(env.action_low, np.full(action_dim, -1.0))
+        np.testing.assert_array_equal(env.action_high, np.full(action_dim, 1.0))
         init = env.sample_random_start_state(seed=7)
         goal = env.sample_random_goal_state(seed=7, start_state=init)
         init_again = env.sample_random_start_state(seed=7)

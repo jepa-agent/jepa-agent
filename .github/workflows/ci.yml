@@ -39,7 +39,7 @@ jobs:
       # degrade to Any/object, which flips warn_unused_ignores and breaks
       # arithmetic on env attributes. Shares the uv cache with test-extras.
       #
-      # Twice, because envs-metaworld and envs-rope cannot share a resolution
+      # Twice, because envs-metaworld and envs-isaaclab cannot share a resolution
       # (mujoco==3.3.0 vs >=3.12; see [tool.uv] conflicts). `warn_unused_ignores`
       # makes that a type-checking problem and not just an install one: each
       # side's `# type: ignore` comments are only correct with that side
@@ -47,7 +47,7 @@ jobs:
       # run alone covers the repo.
       - run: uv sync --locked --all-extras --no-extra envs-metaworld
       - run: uv run --no-sync mypy
-      - run: uv sync --locked --all-extras --no-extra envs-rope
+      - run: uv sync --locked --all-extras --no-extra envs-isaaclab
       - run: uv run --no-sync mypy
 
   test:
@@ -73,12 +73,12 @@ jobs:
       # torchcodec loads FFmpeg shared libraries at import time; mujoco renders
       # headless through OSMesa.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libosmesa6
-      # envs-rope is dropped rather than envs-metaworld (they cannot coexist, see
+      # envs-isaaclab is dropped rather than envs-metaworld (they cannot coexist, see
       # [tool.uv] conflicts): the rope env's sim tests are gpu-marked and never
       # run here anyway, while its pure tier needs no extra at all and is already
       # covered by the base `test` job. Dropping metaworld instead would lose
       # real coverage.
-      - run: uv sync --locked --all-extras --no-extra envs-rope
+      - run: uv sync --locked --all-extras --no-extra envs-isaaclab
       - run: uv run pytest
         env:
           SDL_VIDEODRIVER: dummy

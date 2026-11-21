@@ -558,3 +558,20 @@ def test_from_dset_reads_only_each_segment(env, source):
     assert got.params == want.params
     if source == "dset":
         torch.testing.assert_close(got.gt_actions, want.gt_actions)
+
+
+def test_rows_are_the_tasks_one_by_one(env):
+    """``rows()`` hands the gym env one Task per episode: the start, params,
+    goal state and the stored goal frame, squeezed to a single frame."""
+    spec = prepare_task_spec("random_state", make_ctx(env))
+    rows = spec.rows()
+    assert len(rows) == len(spec)
+    for i, row in enumerate(rows):
+        np.testing.assert_array_equal(row.state_0, spec.state_0[i])
+        np.testing.assert_array_equal(row.state_g, state_g(spec)[i])
+        assert row.params == spec.params[i]
+        assert row.goal_obs is not None
+        for key, val in goal_obs(spec).items():
+            np.testing.assert_array_equal(row.goal_obs[key], val[i, 0])
+    text = replace(spec, goal=TextGoal("push the block"))
+    assert all(row.goal_obs is None and row.state_g is not None for row in text.rows())

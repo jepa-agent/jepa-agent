@@ -200,8 +200,8 @@ A running job holds a shared lock on the venv, so a prep job for the same
 checkout waits until those jobs finish. If you need to change dependencies
 while jobs run, use a second checkout.
 
-`JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-rope`, because the
-`envs-metaworld` and `envs-rope` extras pin different MuJoCo versions and a
+`JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-isaaclab`, because the
+`envs-metaworld` and `envs-isaaclab` extras pin different MuJoCo versions and a
 checkout can use only one of them.
 
 ## Container image
