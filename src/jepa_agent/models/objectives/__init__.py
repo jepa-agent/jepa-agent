@@ -13,6 +13,7 @@ from jepa_agent.models.objectives.base import (
     TargetMode,
 )
 from jepa_agent.models.objectives.curvature import Curv, cos_curvature
+from jepa_agent.models.objectives.inverse_dynamics import InverseDynamicsMSE
 from jepa_agent.models.objectives.prediction import PredMSE, prediction_mse
 from jepa_agent.models.objectives.reconstruction import ReconMSE
 from jepa_agent.models.objectives.sigreg import SigReg, SigRegConfig, sigreg_epps_pulley
@@ -21,6 +22,7 @@ from jepa_agent.models.objectives.vicreg import Covar, Var
 __all__ = [
     "Covar",
     "Curv",
+    "InverseDynamicsMSE",
     "LatentSource",
     "Loss",
     "LossContext",
