@@ -90,6 +90,7 @@ of gymnasium; import the registration module first:
 
 ```python
 import jepa_agent.envs.registration  # registers the jepa_agent/* ids
+
 env = gymnasium.make("jepa_agent/PushT-v1")
 ```
 
