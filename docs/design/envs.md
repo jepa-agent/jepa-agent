@@ -85,10 +85,13 @@ unseeded resets continue in order, so a seed always names the same episode.
 its own through `make_env`, which needs no gymnasium: only `make` imports it,
 on first use. The ids `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1` build
 the same view through `gymnasium.make`, with `tasks=` and `max_env_steps=`
-forwarded; `jepa_agent.envs.registration` registers them when gymnasium is
-installed. `import jepa_agent` does not import that module, so that it stays
-free of gymnasium; name it in the id and gymnasium imports it first:
-`gymnasium.make("jepa_agent.envs.registration:jepa_agent/PushT-v1")`.
+forwarded. `import jepa_agent` does not register them, so that it stays free
+of gymnasium; import the registration module first:
+
+```python
+import jepa_agent.envs.registration  # registers the jepa_agent/* ids
+env = gymnasium.make("jepa_agent/PushT-v1")
+```
 
 The batched counterpart is the episode in
 [docs/design/agents.md](agents.md), which steps a vector env in the model's
