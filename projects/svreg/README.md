@@ -1,0 +1,65 @@
+# SVReg and Slow SVReg
+
+SVReg trains a JEPA world model end-to-end with online prediction and a sliced
+variance floor, which keeps the latents from collapsing without a stop-gradient.
+Slow SVReg adds a slow block of latent channels and a gated residual predictor.
+This project trains these objectives on PushT and PointMaze and plans with them. The
+objectives live in the `jepa_agent` package
+([docs/design/objectives.md](../../docs/design/objectives.md)), and this directory
+only composes configs and calls into it. Settings and results are in
+[reproduction.md](reproduction.md).
+
+The paper is Ren, Wang, Hoang, Kuang, LeCun, *The Content–Geometry Tradeoff in World
+Models: When JEPA Learns Latent Maps*, technical report AGL-TR-2026-04, 2026,
+[doi:10.5281/zenodo.24356797](https://doi.org/10.5281/zenodo.24356797), with a
+project page at
+[agenticlearning.ai/content-geometry-tradeoff](https://agenticlearning.ai/content-geometry-tradeoff/).
+
+## Configs
+
+The configs come in two sets.
+
+- `configs/paper/` holds the paper's Table 1 settings for SVReg, Slow SVReg and
+  VICReg on PushT, U-maze and Medium, one file per task and method, with the encoder
+  learning rate and regularization weight selected for that cell. Parts of the paper's
+  setup are not on `main` yet, so these configs do not reproduce Table 1 exactly
+  ([reproduction.md](reproduction.md#differences-from-the-paper) lists them).
+- `configs/shared_recipe/` holds a comparison that trains every objective with one
+  shared setting per task. Its results were measured with `main`.
+
+## Setup
+
+```bash
+uv sync --all-extras --no-extra envs-isaaclab
+export DATASET_DIR=/path/to/data   # pusht_noise/, point_maze/, point_maze_medium/
+# headless mujoco rendering:
+export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa
+```
+
+On SLURM, run `source env.sh`, which sets the mujoco variables. Then wrap the
+commands with `bin/ja submit --`, as described in
+[docs/cluster.md](../../docs/cluster.md).
+
+## Training
+
+```bash
+# paper settings: paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>
+python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
+# shared recipe: shared_recipe/<task>/<sigreg|vicreg|svreg|slow_svreg|slow_svreg_id>
+python projects/svreg/train.py --config-name=shared_recipe/umaze/svreg training.seed=0
+```
+
+A run writes `checkpoints/model_latest.pt` to
+`outputs/svreg/<config name>/seed<seed>/`.
+
+## Planning
+
+```bash
+python projects/svreg/plan.py --config-name=paper/plan_pusht seed=100 \
+    ckpt_path=outputs/svreg/paper/pusht/slow_svreg/seed0/checkpoints/model_latest.pt
+python projects/svreg/plan.py --config-name=paper/plan_umaze seed=100 ckpt_path=...
+python projects/svreg/plan.py --config-name=paper/plan_medium seed=100 ckpt_path=...
+```
+
+The shared recipe plans the mazes with the same configs and PushT with
+`shared_recipe/plan_pusht`, which leaves the CEM actions unbounded.

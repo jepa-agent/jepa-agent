@@ -133,6 +133,9 @@ nav:
     - LeWM:
       - Overview: projects/lewm/README.md
       - Reproduction: projects/lewm/reproduction.md
+    - SVReg:
+      - Overview: projects/svreg/README.md
+      - Reproduction: projects/svreg/reproduction.md
     - Planning optimization:
       - Overview: projects/planning_optimization/README.md
       - Active-set planning: projects/planning_optimization/active_set_planning.md

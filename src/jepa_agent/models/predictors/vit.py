@@ -11,6 +11,7 @@ the learned positional embedding is sized at construction, and ``forward``
 checks the input tiles it exactly.
 """
 
+import math
 from typing import cast
 
 import torch
@@ -62,10 +63,8 @@ class Attention(nn.Module):
         self.scale = dim_head**-0.5
 
         self.norm = nn.LayerNorm(dim)
-        # Attention dropout is applied inside the fused kernel, so it is a
-        # probability here rather than an nn.Dropout module. The output
-        # projection below keeps its own nn.Dropout.
-        self.attn_dropout_p = dropout
+        self.attend = nn.Softmax(dim=-1)
+        self.dropout = nn.Dropout(dropout)
         self.to_qkv = nn.Linear(dim, inner_dim * 3, bias=False)
         self.to_out = (
             nn.Sequential(nn.Linear(inner_dim, dim), nn.Dropout(dropout))
@@ -86,18 +85,17 @@ class Attention(nn.Module):
         qkv = self.to_qkv(x).chunk(3, dim=-1)
         q, k, v = (rearrange(t, "b n (h d) -> b h n d", h=self.heads) for t in qkv)
 
-        # One fused kernel in place of matmul -> mask -> softmax -> dropout ->
-        # matmul. The mask is bool, so it filters rather than being added. scale
-        # is stated rather than defaulted. Attention dropout now runs inside the
-        # kernel, on a different RNG stream than the nn.Dropout it replaces.
-        out = F.scaled_dot_product_attention(
-            q,
-            k,
-            v,
-            attn_mask=mask,
-            dropout_p=self.attn_dropout_p if self.training else 0.0,
-            scale=self.scale,
-        )
+        if self.training:
+            # Explicit attention while training: the fused kernel under bf16
+            # collapses stop-gradient training (#135).
+            dots = torch.matmul(q, k.transpose(-1, -2)) * self.scale
+            dots = dots.masked_fill(~mask, float("-inf"))
+            attn = self.dropout(self.attend(dots))
+            out = torch.matmul(attn, v)
+        else:
+            # The fused kernel for evaluation and planning, where it is faster
+            # and uses less memory. The mask is bool, so it filters.
+            out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=self.scale)
         out = rearrange(out, "b h n d -> b n (h d)")
         return self.to_out(out)
 
@@ -125,12 +123,14 @@ class Transformer(nn.Module):
                 )
             )
 
-    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self, x: torch.Tensor, mask: torch.Tensor, *, return_pre_norm: bool = False
+    ) -> torch.Tensor:
         for pair in self.layers:
             blocks = cast(nn.ModuleList, pair)
             x = blocks[0](x, mask) + x  # attention
             x = blocks[1](x) + x  # feed-forward
-        return self.norm(x)
+        return x if return_pre_norm else self.norm(x)
 
 
 class ViTPredictor(Predictor):
@@ -145,6 +145,12 @@ class ViTPredictor(Predictor):
         fusion: ``BROADCAST`` widens every token by
             ``action_emb_dim * num_action_repeat``; ``TOKEN`` appends the action
             as one extra token (and requires ``action_emb_dim == dim``).
+        skip: ``None`` (default) for the transformer output, or ``"identity"``
+            for an identity copy plus a gated pre-normalization residual.
+        skip_fixed: freeze the identity copy when true; defaults to false
+            and requires ``skip="identity"``.
+        skip_gate_init: initial value of each learned channel gate, default 0.
+            A nonzero value requires ``skip="identity"``.
     """
 
     def __init__(
@@ -163,8 +169,19 @@ class ViTPredictor(Predictor):
         dim_head: int = 64,
         dropout: float = 0.0,
         emb_dropout: float = 0.0,
+        skip: str | None = None,
+        skip_fixed: bool = False,
+        skip_gate_init: float = 0.0,
     ) -> None:
         super().__init__()
+        if skip not in (None, "identity"):
+            raise ValueError("skip must be None or identity")
+        if not isinstance(skip_fixed, bool) or (skip_fixed and skip != "identity"):
+            raise ValueError("skip_fixed needs skip=identity")
+        if isinstance(skip_gate_init, bool) or not math.isfinite(skip_gate_init):
+            raise ValueError("skip_gate_init must be finite")
+        if skip_gate_init != 0 and skip is None:
+            raise ValueError("skip_gate_init needs skip")
         self.num_hist = num_hist
         self.num_pred = num_pred
         self.num_tokens = num_tokens
@@ -202,6 +219,14 @@ class ViTPredictor(Predictor):
             dropout=dropout,
         )
 
+        self.skip = None
+        if skip is not None:
+            self.skip = nn.Linear(dim, dim, bias=False, device="meta")
+            self.skip.weight = nn.Parameter(torch.eye(dim))
+            self.transformer.norm.requires_grad_(False)
+            self.skip.weight.requires_grad_(not skip_fixed)
+            self.skip_gate = nn.Parameter(torch.full((dim,), float(skip_gate_init)))
+
     def fuse(self, z: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
         """(b, t, p, d) + (b, t, 1, d_a) -> (b, t, seq_tokens, model_dim)."""
         if self.fusion is Fusion.TOKEN:
@@ -236,6 +261,11 @@ class ViTPredictor(Predictor):
         x = rearrange(fused, "b t p d -> b (t p) d")
         x = x + self.pos_embedding[:, : x.shape[1]]
         x = self.dropout(x)
-        x = self.transformer(x, mask)
+        x = (
+            self.transformer(x, mask, return_pre_norm=True) - x
+            if self.skip is not None
+            else self.transformer(x, mask)
+        )
         x = rearrange(x, "b (t p) d -> b t p d", t=t)
-        return x[:, :, : self.num_tokens, : self.dim]
+        delta = x[:, :, : self.num_tokens, : self.dim]
+        return self.skip(z) + self.skip_gate * delta if self.skip is not None else delta

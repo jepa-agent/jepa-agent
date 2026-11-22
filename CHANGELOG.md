@@ -15,6 +15,10 @@ results.
 - `dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
 - `dataset.latents=<name>` trains on a frozen DINOv2 backbone's cached tokens, skipping video and backbone.
 - `scripts/build_cache.py` builds frame caches and sharded float16 latent caches beside a dataset's splits.
+- SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
+  floors, optional slow channels and a gated identity-residual ViT predictor.
+  `projects/svreg` holds the configs and results of the SVReg comparison on PushT,
+  U-maze and Medium.
 - Inverse dynamics predicts actions from consecutive online latents, with an
   optional loss recipe that adds its head and optimizer group.
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
@@ -236,9 +240,8 @@ results.
 - The JEPA model config is now `model=jepa_wm`, and Python code loads a
   checkpoint with `load_jepa_wm` or `load_model`.
 - In code, `encode(obs)` no longer takes actions and `rollout` returns latents.
-- Predictor attention now uses a fused kernel, so training with attention
-  dropout follows a different random sequence, while planning results and
-  checkpoints are unchanged.
+- Predictor attention uses a fused kernel in evaluation and planning, which is
+  faster and uses less memory; plans and checkpoints are unchanged.
 - Hydra run directories now include the Slurm job id.
 
 #### Cluster and tooling
@@ -331,6 +334,10 @@ results.
 - A frozen decoder now keeps its loss terms.
 - Open-loop evaluation during training no longer loops forever when every
   trajectory is too short.
+- Stop-gradient models trained in bf16 no longer collapse to a near-constant
+  latent: the predictor trains with explicit attention and uses the fused
+  kernel only in evaluation and planning. Check bf16 models trained since
+  2026-10-02 (#135).
 
 #### Planning
 
