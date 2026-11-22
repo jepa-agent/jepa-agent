@@ -44,11 +44,12 @@ from omegaconf import OmegaConf
 from jepa_agent.data.frame_cache import BuildGuard, NpyRows, building, episode_rows
 from jepa_agent.models.base import FROZEN_FEATURES
 
+log = logging.getLogger(__name__)
+
 FORMAT = "jepa-agent/feature-cache/v1"
 META = "meta.json"
-_FP16_MAX = float(np.finfo(np.float16).max)
-log = logging.getLogger(__name__)
 _TOKEN_DTYPE = np.dtype(np.float16)
+_FP16_MAX = float(np.finfo(np.float16).max)
 
 
 def feature_cache_dir(split: str | Path, name: str) -> Path:
@@ -199,73 +200,76 @@ def write_feature_cache(
     num_workers: int = 8,
     shard_bytes: float = 4e9,
     overwrite: bool = False,
-    log: Callable[[str], None] = print,
+    progress: Callable[[str], None] = print,
 ) -> Path:
     """Encode every valid frame of the split ``reader`` (one of ``dataset.readers``), as
-    ``dataset`` serves it, with the frozen backbone of ``encoder`` and write the cache to
-    ``out``.
+    ``dataset`` serves it, with the frozen part of ``encoder`` and write the cache to
+    ``out``; ``meta`` adds fields to its ``meta.json``.
 
     ``encoder`` is the model's visual encoder (a
     :class:`~jepa_agent.models.encoders.DinoV2Encoder` or a subclass): its
-    ``frozen_features`` map ``(1, t, C, H, W)`` frames to the backbone's
-    ``(1, t, tokens, dim)`` frozen features. Frames run under ``autocast_dtype`` on CUDA, the
-    precision training encodes them at. The cache is built in a private temporary directory
-    and renamed into place (:func:`~jepa_agent.data.frame_cache.building`), so an
-    interrupted or concurrent build leaves no cache that looks finished.
+    ``frozen_features`` map ``(1, t, C, H, W)`` frames to ``(1, t, tokens, dim)`` frozen
+    features. Frames run under ``autocast_dtype`` on CUDA, the precision training encodes
+    them at. The cache is built in a private temporary directory and renamed into place
+    (:func:`~jepa_agent.data.frame_cache.building`), so an interrupted or concurrent build
+    leaves no cache that looks finished.
     """
-    identity = encoder.cache_identity()  # an encoder without a frozen backbone fails here
-    episodes = _Chunks(dataset, reader, batch_frames)
-    lengths = episodes.lengths
+    identity = cache_identity(encoder)  # an encoder without a frozen part fails here
+    chunks = _Chunks(dataset, reader, batch_frames)
+    on_cuda = torch.device(device).type == "cuda"
+    cast = autocast_dtype if on_cuda else None  # a CPU build runs in float32
     with building(out, overwrite=overwrite) as tmp:
-        _encode(
-            episodes,
-            encoder,
+        encoded = _encode(
+            chunks,
+            encoder.to(device).eval(),
             tmp,
-            device,
-            autocast_dtype,
-            num_workers,
-            shard_bytes,
-            log,
-            record={
-                **meta,
-                "format": FORMAT,
-                "encoder": identity,
-                "dtype": "float16",
-                "episode_lengths": lengths,
-                "episodes_sha256": reader.episode_fingerprint(),
-                "split": reader.sidecar.get("split", reader.root.name),
-                "build_id": uuid.uuid4().hex,
-            },
+            device=device,
+            autocast_dtype=cast,
+            num_workers=num_workers,
+            shard_bytes=shard_bytes,
+            progress=progress,
         )
+        record = {
+            **meta,
+            "format": FORMAT,
+            "encoder": identity,
+            "dtype": "float16",
+            "episode_lengths": chunks.lengths,
+            "episodes_sha256": reader.episode_fingerprint(),
+            "split": reader.sidecar.get("split", reader.root.name),
+            "build_id": uuid.uuid4().hex,
+            **encoded,
+            # the precision the features were encoded at, as a run names it
+            "mixed_precision": (
+                "no" if cast is None else {torch.bfloat16: "bf16", torch.float16: "fp16"}[cast]
+            ),
+            "created": datetime.now(UTC).isoformat(timespec="seconds"),
+        }
+        (tmp / META).write_text(json.dumps(record, indent=1))
     return out
 
 
 def _encode(
-    episodes: _Chunks,
+    chunks: _Chunks,
     encoder: Any,
     tmp: Path,
+    *,
     device: str | torch.device,
     autocast_dtype: torch.dtype | None,
     num_workers: int,
     shard_bytes: float,
-    log: Callable[[str], None],
-    record: dict[str, Any],
-) -> None:
-    """Encode the chunks of ``episodes`` into token shards of whole episodes, and
-    ``meta.json``, in ``tmp``."""
-    lengths = episodes.lengths
-    encoder = encoder.to(device).eval()
-    on_cuda = torch.device(device).type == "cuda"
+    progress: Callable[[str], None],
+) -> dict[str, Any]:
+    """Encode ``chunks`` into float16 token shards of whole episodes in ``tmp``, under
+    ``autocast_dtype`` when given; returns the shards and what the encoding measured."""
+    lengths = chunks.lengths
     loader = torch.utils.data.DataLoader(
-        episodes, batch_size=None, num_workers=num_workers, pin_memory=on_cuda
+        chunks, batch_size=None, num_workers=num_workers, pin_memory=autocast_dtype is not None
     )
-    use_autocast = autocast_dtype is not None and on_cuda
-    cast = torch.autocast("cuda", dtype=autocast_dtype) if use_autocast else nullcontext()
-
+    cast = torch.autocast("cuda", dtype=autocast_dtype) if autocast_dtype else nullcontext()
     shards: list[dict[str, Any]] = []
     buffer: list[np.ndarray] = []  # finished episodes of the shard being filled
-    first_episode, buffered = 0, 0
-    peak = 0.0
+    first_episode, buffered, peak = 0, 0, 0.0
 
     def flush(stop: int) -> None:
         nonlocal buffer, buffered, first_episode
@@ -277,7 +281,7 @@ def _encode(
 
     parts: list[torch.Tensor] = []  # the chunks of the episode being encoded
     with torch.inference_mode():
-        for (episode, _lo, hi), frames in zip(episodes.items, loader, strict=True):
+        for (episode, _lo, hi), frames in zip(chunks.items, loader, strict=True):
             with cast:
                 x = frames.to(device, non_blocking=True)[None]
                 parts.append(encoder.frozen_features(x)[0].float())  # (t, tokens, dim)
@@ -295,28 +299,15 @@ def _encode(
             if buffered * z[0].numel() * 2 >= shard_bytes:  # float16 rows
                 flush(episode + 1)
             if episode % 100 == 0:
-                log(f"episode {episode}/{len(lengths)}")
+                progress(f"episode {episode}/{len(lengths)}")
     if buffer:
         flush(len(lengths))
     rows = sum(s["rows"] for s in shards)
     if rows != sum(lengths):
         raise RuntimeError(f"encoded {rows} frames, expected {sum(lengths)}")
-    record = {
-        **record,
-        "shape": [rows, *np.load(tmp / shards[0]["file"], mmap_mode="r").shape[1:]],
-        "max_abs": peak,
-        "shards": shards,
-        "autocast": str(autocast_dtype).removeprefix("torch.") if use_autocast else None,
-        # the precision the features were encoded at, as a run names it: a CPU build runs
-        # in float32 whatever the config asks
-        "mixed_precision": (
-            {torch.bfloat16: "bf16", torch.float16: "fp16"}[autocast_dtype]
-            if use_autocast and autocast_dtype is not None
-            else "no"
-        ),
-        "created": datetime.now(UTC).isoformat(timespec="seconds"),
-    }
-    (tmp / META).write_text(json.dumps(record, indent=1))
+    token_shape = np.load(tmp / shards[0]["file"], mmap_mode="r").shape[1:]
+    autocast = str(autocast_dtype).removeprefix("torch.") if autocast_dtype else None
+    return {"shape": [rows, *token_shape], "max_abs": peak, "shards": shards, "autocast": autocast}
 
 
 def check_feature_caches(datasets: Iterable[Any], cfg: Any, encoder: Any) -> list[dict[str, Any]]:
@@ -332,9 +323,9 @@ def check_feature_caches(datasets: Iterable[Any], cfg: Any, encoder: Any) -> lis
         None if transform is None else OmegaConf.to_container(transform, resolve=True)
     )
     precision = OmegaConf.select(cfg, "training.mixed_precision", default="no") or "no"
-    visual = getattr(encoder, "visual", encoder)
+    identity = cache_identity(getattr(encoder, "visual", encoder)) if metas else None
     for meta in metas:
-        check_feature_meta(meta, encoder=visual, transform=transform_cfg)
+        check_feature_meta(meta, identity=identity, transform=transform_cfg)
         if meta.get("mixed_precision") != precision:
             log.warning(
                 "the feature cache of split %s was encoded under %s, the run uses %s",
@@ -356,16 +347,22 @@ def require_frames(datasets: Iterable[Any], trainer: str) -> None:
         )
 
 
-def check_feature_meta(
-    meta: Mapping[str, Any], *, encoder: Any, transform: Mapping[str, Any] | None
-) -> None:
-    """Refuse a cache built with another backbone (``encoder.cache_identity()``) or another
-    frame transform (resolved config, a plain container) than the training run's."""
+def cache_identity(encoder: Any) -> dict[str, Any]:
+    """What a feature cache ``encoder`` reads must have been built with
+    (``encoder.cache_identity()``); refused for an encoder without a frozen part."""
     if not hasattr(encoder, "cache_identity"):
         raise ValueError(
             f"{type(encoder).__name__} has no frozen part whose features a cache could hold"
         )
-    expected = {"encoder": encoder.cache_identity(), "transform": transform}
+    return encoder.cache_identity()
+
+
+def check_feature_meta(
+    meta: Mapping[str, Any], *, identity: Mapping[str, Any] | None, transform: Any
+) -> None:
+    """Refuse a cache built with another backbone (``identity``, :func:`cache_identity`)
+    or another frame transform (resolved config, a plain container) than the run's."""
+    expected = {"encoder": identity, "transform": transform}
     for key, value in expected.items():
         if meta.get(key) != value:
             raise ValueError(
@@ -379,6 +376,7 @@ __all__ = [
     "FORMAT",
     "CachedVisualObs",
     "FeatureCache",
+    "cache_identity",
     "check_feature_caches",
     "check_feature_meta",
     "feature_cache_dir",

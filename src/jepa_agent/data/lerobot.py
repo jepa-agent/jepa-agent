@@ -242,13 +242,16 @@ class LeRobotV3Reader:
     def frames(self, episode: int, indices: Sequence[int]) -> torch.Tensor:
         """Frames of one episode by position: uint8 ``(T, H, W, C)``, read from the frame
         cache when one is attached (:meth:`attach_frame_cache`), decoded from the video
-        otherwise -- the same pixels either way.
-
-        The episode's first frame sits at ``round(from_timestamp * fps)`` in its
-        video file (stream-copied sources may start off the frame grid).
-        """
+        otherwise (:meth:`decode`) -- the same pixels either way."""
         if self.frame_cache is not None:
             return self.frame_cache.rows(episode, [int(i) for i in indices])
+        return self.decode(episode, indices)
+
+    def decode(self, episode: int, indices: Sequence[int]) -> torch.Tensor:
+        """Frames of one episode by position decoded from the video, never from a cache:
+        uint8 ``(T, H, W, C)``. The episode's first frame sits at
+        ``round(from_timestamp * fps)`` in its video file (stream-copied sources may start
+        off the frame grid)."""
         path = self._video_file(episode)
         first = round(self._video[episode][2] * self.fps)
         decoder = get_video_decoder(path)

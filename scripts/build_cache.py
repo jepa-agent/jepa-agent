@@ -37,6 +37,7 @@ from omegaconf import OmegaConf
 
 from jepa_agent.data.feature_cache import (
     FeatureCache,
+    cache_identity,
     check_feature_meta,
     feature_cache_dir,
     write_feature_cache,
@@ -103,6 +104,7 @@ def build_features(args: argparse.Namespace) -> None:
     autocast = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(precision)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     encoder = hydra.utils.instantiate(cfg.model.encoder).requires_grad_(False)
+    identity = cache_identity(encoder)
     transform = cfg.dataset.get("transform")
     meta = {
         "transform": None if transform is None else OmegaConf.to_container(transform, resolve=True),
@@ -124,7 +126,7 @@ def build_features(args: argparse.Namespace) -> None:
 
             def check(reader=reader, fingerprint=fingerprint) -> None:
                 cache = FeatureCache.open(reader.root, args.name, reader.valid_counts, fingerprint)
-                check_feature_meta(cache.meta, encoder=encoder, transform=meta["transform"])
+                check_feature_meta(cache.meta, identity=identity, transform=meta["transform"])
 
             if args.skip_existing and _still_valid(out, check):
                 log.info("%s: %s exists, skipped", reader.root, args.name)
@@ -143,7 +145,7 @@ def build_features(args: argparse.Namespace) -> None:
                 num_workers=args.num_workers,
                 shard_bytes=args.shard_gb * 1e9,
                 overwrite=args.overwrite or args.skip_existing,  # a stale cache is rebuilt
-                log=log.info,
+                progress=log.info,
             )
             log.info("%s: %.1f GB in %.0f s", out, _size_gb(out), time.time() - start)
 

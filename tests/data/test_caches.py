@@ -37,6 +37,7 @@ from jepa_agent.data.envs.point_maze import load_point_maze_slice_train_val  # n
 from jepa_agent.data.envs.tworoom import load_tworoom_slice_train_val  # noqa: E402
 from jepa_agent.data.feature_cache import (  # noqa: E402
     FeatureCache,
+    cache_identity,
     check_feature_caches,
     check_feature_meta,
     feature_cache_dir,
@@ -328,13 +329,19 @@ def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(
     reader = LeRobotV3Reader(collection.root / "train")
     fingerprint = reader.episode_fingerprint()
     meta = FeatureCache.open(reader.root, "toy", reader.valid_counts, fingerprint).meta
-    check_feature_meta(meta, encoder=projected(), transform=TRANSFORM)  # same backbone
+    check_feature_meta(
+        meta, identity=projected().cache_identity(), transform=TRANSFORM
+    )  # same backbone
     with pytest.raises(ValueError, match="encoder differs"):
-        check_feature_meta(meta, encoder=dino("x_norm_clstoken"), transform=TRANSFORM)
+        check_feature_meta(
+            meta, identity=dino("x_norm_clstoken").cache_identity(), transform=TRANSFORM
+        )
     with pytest.raises(ValueError, match="transform differs"):
-        check_feature_meta(meta, encoder=dino(), transform={**TRANSFORM, "img_size": 64})
+        check_feature_meta(
+            meta, identity=dino().cache_identity(), transform={**TRANSFORM, "img_size": 64}
+        )
     with pytest.raises(ValueError, match="no frozen part"):
-        check_feature_meta(meta, encoder=nn.Linear(2, 2), transform=TRANSFORM)
+        check_feature_meta(meta, identity=cache_identity(nn.Linear(2, 2)), transform=TRANSFORM)
     torch.manual_seed(1)  # the same backbone name under other weights
     other = FrameBackbone()
     with monkeypatch.context() as m:
@@ -342,7 +349,7 @@ def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(
         retrained = dino()
     assert retrained.cache_identity()["weights_sha256"] != dino().cache_identity()["weights_sha256"]
     with pytest.raises(ValueError, match="encoder differs"):
-        check_feature_meta(meta, encoder=retrained, transform=TRANSFORM)
+        check_feature_meta(meta, identity=retrained.cache_identity(), transform=TRANSFORM)
     with pytest.raises(ValueError, match="no frozen part"):
         VisualProprioEncoder(visual=_Scratch())({FROZEN_FEATURES: torch.zeros(1, 1, 4, WIDTH)})
     with pytest.raises(ValueError, match="other episodes"):
@@ -743,3 +750,23 @@ def test_skip_existing_rebuilds_only_a_stale_frame_cache(collection, tmp_path):
     build_cache.main(["frames", "--skip-existing", str(copy / "train")])
     assert build_id() != before  # stale: rebuilt
     LeRobotV3Reader(copy / "train").attach_frame_cache()
+
+
+def test_a_frame_cache_rebuilds_from_the_video_even_through_a_reader_reading_it(
+    collection, tmp_path
+):
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    frames = frame_cache_dir(copy / "train") / "frames.npy"
+    stale = np.load(frames, mmap_mode="r+")
+    stale[:] = 0  # a cache that no longer holds the video's pixels
+    stale.flush()
+    del stale
+    reader = LeRobotV3Reader(copy / "train")
+    reader.attach_frame_cache()  # frames() now reads the stale cache ...
+    assert int(reader.frames(0, [0]).max()) == 0
+    write_frame_cache(reader, overwrite=True)  # ... but a rebuild decodes the video
+    fresh, video = LeRobotV3Reader(copy / "train"), LeRobotV3Reader(copy / "train")
+    fresh.attach_frame_cache()
+    for e, n in enumerate(video.episode_lengths):
+        assert torch.equal(fresh.frames(e, list(range(n))), video.frames(e, list(range(n))))

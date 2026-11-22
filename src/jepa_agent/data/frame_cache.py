@@ -226,7 +226,7 @@ class _Decodable(Protocol):
     @property
     def episode_lengths(self) -> list[int]: ...
 
-    def frames(self, episode: int, indices: list[int]) -> torch.Tensor: ...
+    def decode(self, episode: int, indices: list[int]) -> torch.Tensor: ...
 
     def video_files(self) -> list[str]: ...
 
@@ -235,8 +235,8 @@ class _Decodable(Protocol):
 
 def write_frame_cache(reader: _Decodable, *, chunk: int = 256, overwrite: bool = False) -> Path:
     """Decode every episode of ``reader``'s split once, in order, into its frame cache
-    (built in a private temporary directory, see :func:`building`). Returns the cache
-    directory."""
+    (built in a private temporary directory, see :func:`building`): always from the video,
+    even when the reader has a frame cache attached. Returns the cache directory."""
     root = frame_cache_dir(reader.root)
     lengths = [int(n) for n in reader.episode_lengths]
     with building(root, overwrite=overwrite) as tmp:
@@ -245,7 +245,7 @@ def write_frame_cache(reader: _Decodable, *, chunk: int = 256, overwrite: bool =
         for episode, n in enumerate(lengths):
             for start in range(0, n, chunk):
                 stop = min(start + chunk, n)
-                frames = reader.frames(episode, list(range(start, stop))).numpy()
+                frames = reader.decode(episode, list(range(start, stop))).numpy()
                 if out is None:  # the frame shape, from the first decoded frames
                     shape = (sum(lengths), *frames.shape[1:])
                     out = np.lib.format.open_memmap(
