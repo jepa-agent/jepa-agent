@@ -212,7 +212,12 @@ config and uses its scale and radius. It reads frames from a raw collection, so
 pass `--valid-data` with the validation collection (`KEEP_RAW=1` keeps it). `MazeGrid` also accepts explicit
 `maze_scale`, `offset`, and `agent_radius`; distances are physical units and
 wall erosion prevents diagonal corner cutting. CLI overrides are `--maze-scale`,
-`--coordinate-offset`, and `--agent-radius`.
+`--coordinate-offset`, and `--agent-radius`. The pair subsets are set in maze cells, so
+they mean the same layout distance at any scale. The `geo<N>` block keeps pairs
+whose path distance is at least N cells, with no upper limit (`--min-geodesic`,
+default 3, so `geo3`). Wall-crossing pairs are under `--wall-max-euclidean`
+cells apart in a straight line and over `--wall-min-geodesic` cells by path
+(defaults 1 and 2).
 
 ## Videos and cluster checks
 

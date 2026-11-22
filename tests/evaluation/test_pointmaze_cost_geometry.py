@@ -55,13 +55,13 @@ def test_xy_and_geodesic_embedding_controls():
     metrics = m.pair_metrics(costs, geo[a, b], euclidean, pairs)
     assert metrics["spearman_euclidean"] == pytest.approx(1)
     assert metrics["partial_spearman_geodesic_given_euclidean"] is None
-    assert m.wall_crossing(costs, geo[a, b], euclidean)["fraction_ranked_far"] == 0
+    assert m.wall_crossing(costs, geo[a, b], euclidean, 1, 2)["fraction_ranked_far"] == 0
     # Classical MDS of this path metric is exactly a one-dimensional embedding.
     center = np.eye(len(xy)) - np.ones((len(xy), len(xy))) / len(xy)
     eigenvalues, vectors = np.linalg.eigh(-0.5 * center @ geo**2 @ center)
     embedding = vectors[:, eigenvalues > 1e-10] * np.sqrt(eigenvalues[eigenvalues > 1e-10])
     costs = m.geometry.pair_costs(m.geometry.build_objective(0), embedding[:, None], pairs)
-    assert m.wall_crossing(costs, geo[a, b], euclidean)["fraction_ranked_far"] == 1
+    assert m.wall_crossing(costs, geo[a, b], euclidean, 1, 2)["fraction_ranked_far"] == 1
 
 
 def test_output_schema_and_knn():
@@ -82,6 +82,9 @@ def test_output_schema_and_knn():
         alpha=1.0,
         readout_frames=30,
         readout_alpha=0.01,
+        min_geodesic=3,
+        wall_max_euclidean=1,
+        wall_min_geodesic=2,
     )
     result = m.analyze(frames, m.MazeGrid(np.full((6, 6), 11), 1, offset=0), args)
     json.dumps(result, allow_nan=False)
@@ -90,7 +93,7 @@ def test_output_schema_and_knn():
     for mode in ("visual", "visual_proprio"):
         block = result["costs"][mode]
         assert block["wall_crossing"]["fraction_ranked_far"] is None
-        for name in ("random", "hard"):
+        for name in ("random", "geo3"):
             assert {
                 "spearman_geodesic",
                 "spearman_euclidean",
@@ -101,6 +104,41 @@ def test_output_schema_and_knn():
             for k in ("5", "10", "20"):
                 overlap = block[name]["knn_xy_overlap"][k]
                 assert overlap["overlap"] in (None, 1.0)
+
+
+def test_subsets_are_in_maze_cells():
+    """Doubling the world with maze_scale=2 keeps the same pairs in every subset."""
+    pytest.importorskip("torch")
+    xy = np.column_stack([np.repeat(np.arange(6), 6), np.tile(np.arange(6), 6)]).astype(float)
+    args = SimpleNamespace(
+        seed=7,
+        max_anchors=12,
+        goals_per_anchor=30,
+        frameskip=1,
+        alpha=1.0,
+        readout_frames=30,
+        readout_alpha=0.01,
+        min_geodesic=3,
+        wall_max_euclidean=3,
+        wall_min_geodesic=2,
+    )
+    blocks = []
+    for scale in (1, 2):
+        frames = dict(
+            xy=scale * xy,
+            visual=xy[:, None],
+            episode=np.repeat([0, 1], 18),
+            step=np.tile(np.arange(18), 2),
+        )
+        grid = m.MazeGrid(np.full((6, 6), 11), scale, offset=0, maze_scale=scale)
+        blocks.append(m.analyze(frames, grid, args)["costs"]["visual"])
+    assert blocks[0]["geo3"]["n_pairs"] > 0
+    assert blocks[0]["wall_crossing"]["n_pairs"] > 0
+    for name in ("random", "geo3", "wall_crossing"):
+        assert blocks[0][name]["n_pairs"] == blocks[1][name]["n_pairs"]
+    assert blocks[0]["geo3"]["spearman_geodesic"] == pytest.approx(
+        blocks[1]["geo3"]["spearman_geodesic"]
+    )
 
 
 def test_empty_and_disconnected_metrics():
@@ -170,7 +208,7 @@ def test_temporal_neighbours_are_excluded():
     frames = dict(
         xy=np.zeros((3, 2)), visual=np.zeros((3, 1, 2)), episode=np.zeros(3), step=np.arange(3)
     )
-    args = SimpleNamespace(seed=0, max_anchors=3, goals_per_anchor=3, frameskip=1)
+    args = SimpleNamespace(seed=0, max_anchors=3, goals_per_anchor=3, frameskip=1, min_geodesic=3)
     with pytest.raises(ValueError, match="no eligible"):
         m.analyze(frames, m.MazeGrid(np.full((2, 2), 11)), args)
 

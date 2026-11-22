@@ -9,16 +9,19 @@ sphere-to-wall distance, with no diagonal corner cuts.
 
 Random pairs use uniformly sampled anchors and up to --goals-per-anchor other
 sampled frames, including cross-episode goals. All pairs exclude +/-2 model
-steps within an episode. The hard block filters these pairs to geodesic >=3;
-it does not assert reachability in 50 steps. Spearman uses average tie ranks;
-partial Spearman correlates rank residuals after OLS on Euclidean ranks and an
-intercept. Concordance pools within-anchor goal comparisons, drops true ties,
-and awards half credit for cost ties. kNN overlap is mean |N_latent & N_xy|/k
-among all eligible encoded frames (hard: only goals >=3 away), stable frame
-index breaks ties, and anchors with fewer than k candidates are omitted.
-Wall crossing uses Euclidean <1 and geodesic >2; "far" means strictly above
-the random finite-pair median cost. Empty subsets and undefined metrics are
-null. The visual ridge readout reports mean per-axis held-out R².
+steps within an episode. Distances in the subsets below are in maze cells
+(physical distance / maze_scale). The geo<N> block keeps pairs with geodesic
+>= --min-geodesic (default 3); it does not assert reachability in 50 steps.
+Spearman uses average tie ranks; partial Spearman correlates rank residuals
+after OLS on Euclidean ranks and an intercept. Concordance pools within-anchor
+goal comparisons, drops true ties, and awards half credit for cost ties. kNN
+overlap is mean |N_latent & N_xy|/k among all eligible encoded frames
+(geo<N>: only goals that far), stable frame index breaks ties, and anchors
+with fewer than k candidates are omitted. Wall crossing uses Euclidean <
+--wall-max-euclidean and geodesic > --wall-min-geodesic (defaults 1 and 2);
+"far" means strictly above the random finite-pair median cost. Empty subsets
+and undefined metrics are null. The visual ridge readout reports mean per-axis
+held-out R².
 
 Normalized proprio requires --proprio-stats with the exact training mean/std;
 without it visual costs remain available and proprio is explicitly skipped.
@@ -52,6 +55,7 @@ class MazeGrid:
             raise ValueError("agent_radius must be finite and nonnegative")
         self.agent_radius = agent_radius
         self.resolution = resolution
+        self.maze_scale = maze_scale
         self.free = np.repeat(np.repeat(maze != WALL, subdivisions, 0), subdivisions, 1)
         if agent_radius:
             # Euclidean distance to each wall box gives the sphere-center space.
@@ -255,9 +259,9 @@ def pair_metrics(costs, geodesic, euclidean, pairs):
     )
 
 
-def wall_crossing(costs, geodesic, euclidean):
+def wall_crossing(costs, geodesic, euclidean, max_euclidean, min_geodesic):
     finite = np.isfinite(geodesic)
-    subset = finite & (euclidean < 1) & (geodesic > 2)
+    subset = finite & (euclidean < max_euclidean) & (geodesic > min_geodesic)
     median = float(np.median(costs[finite])) if finite.any() else None
     return dict(
         n_pairs=int(subset.sum()),
@@ -330,6 +334,7 @@ def analyze(frames, grid, args):
     n = len(frames["xy"])
     anchors = np.sort(rng.choice(n, min(n, args.max_anchors), replace=False))
     snapped, errors = grid.snap(frames["xy"])
+    far = f"geo{args.min_geodesic:g}"
     rows, distances = [], []
     overlaps: dict[str, dict[str, list[float]]] = {}
     modes = {"visual": 0.0}
@@ -347,8 +352,12 @@ def analyze(frames, grid, args):
             continue
         pairs = np.column_stack([np.full(len(eligible), anchor), eligible])
         field = grid.distances(snapped[anchor])
-        geo = field[tuple(snapped[eligible].T)]
-        euclidean = np.linalg.norm(frames["xy"][eligible] - frames["xy"][anchor], axis=1)
+        # Subset thresholds are in maze cells, so the same values mean the same
+        # layout distance at any maze_scale.
+        geo = field[tuple(snapped[eligible].T)] / grid.maze_scale
+        euclidean = (
+            np.linalg.norm(frames["xy"][eligible] - frames["xy"][anchor], axis=1) / grid.maze_scale
+        )
         sampled = rng.choice(
             len(eligible), min(len(eligible), args.goals_per_anchor), replace=False
         )
@@ -364,7 +373,7 @@ def analyze(frames, grid, args):
             costs_by_mode[mode].append(costs[sampled])
             for label, mask in (
                 ("random", np.isfinite(geo)),
-                ("hard", np.isfinite(geo) & (geo >= 3)),
+                (far, np.isfinite(geo) & (geo >= args.min_geodesic)),
             ):
                 candidates = np.flatnonzero(mask)
                 latent_order = candidates[np.argsort(costs[candidates], kind="stable")]
@@ -384,7 +393,7 @@ def analyze(frames, grid, args):
     for mode in modes:
         costs = np.concatenate(costs_by_mode[mode])
         blocks = {}
-        for label, mask in (("random", np.ones(len(geo), bool)), ("hard", geo >= 3)):
+        for label, mask in (("random", np.ones(len(geo), bool)), (far, geo >= args.min_geodesic)):
             blocks[label] = pair_metrics(costs[mask], geo[mask], euclidean[mask], pairs[mask])
             blocks[label]["knn_xy_overlap"] = {
                 str(k): dict(
@@ -394,7 +403,11 @@ def analyze(frames, grid, args):
                 for k in (5, 10, 20)
             }
         results[mode] = dict(
-            alpha=modes[mode], **blocks, wall_crossing=wall_crossing(costs, geo, euclidean)
+            alpha=modes[mode],
+            **blocks,
+            wall_crossing=wall_crossing(
+                costs, geo, euclidean, args.wall_max_euclidean, args.wall_min_geodesic
+            ),
         )
     position = xy_readout(frames, args)
     heading = heading_readout(frames, args)
@@ -446,6 +459,21 @@ def main(argv=None):
     parser.add_argument("--coordinate-offset", type=float, default=-0.2)
     parser.add_argument("--agent-radius", type=float)
     parser.add_argument("--readout-alpha", type=float, default=1.0)
+    parser.add_argument(
+        "--min-geodesic", type=float, default=3.0, help="Far-pair block threshold, in maze cells"
+    )
+    parser.add_argument(
+        "--wall-max-euclidean",
+        type=float,
+        default=1.0,
+        help="Wall-crossing maximum Euclidean distance, in maze cells",
+    )
+    parser.add_argument(
+        "--wall-min-geodesic",
+        type=float,
+        default=2.0,
+        help="Wall-crossing minimum geodesic distance, in maze cells",
+    )
     args = parser.parse_args(argv)
     for key in (
         "max_episodes",
@@ -459,6 +487,9 @@ def main(argv=None):
             parser.error(f"{key} must be positive")
     if args.alpha <= 0 or args.readout_alpha < 0 or args.grid_resolution <= 0:
         parser.error("alpha and resolution must be positive; ridge alpha must be nonnegative")
+    thresholds = (args.min_geodesic, args.wall_max_euclidean, args.wall_min_geodesic)
+    if not (np.isfinite(thresholds).all() and min(thresholds) >= 0 and args.min_geodesic > 0):
+        parser.error("subset thresholds must be finite and nonnegative; --min-geodesic positive")
     checkpoint = args.checkpoint or args.run / "checkpoints/model_latest.pt"
     cfg, transform, model, _ = geometry.load_latent_model(args.run, checkpoint, args.device)
     layout, maze = resolve_layout(cfg, getattr(args, "layout", None))
@@ -478,7 +509,7 @@ def main(argv=None):
     frames, sampling = load_frames(cfg, model, transform, args)
     args.frameskip = sampling["frameskip"]
     report = dict(
-        schema_version=1,
+        schema_version=2,
         run=str(args.run),
         checkpoint=str(checkpoint),
         seed=args.seed,
@@ -495,9 +526,10 @@ def main(argv=None):
             particle_radius=radius,
             erosion="Euclidean sphere-to-wall-box distance",
             temporal_exclusion="+/-2 model steps in the same episode",
-            hard_threshold=3,
-            wall_euclidean_lt=1,
-            wall_geodesic_gt=2,
+            subset_distance_unit="maze cells",
+            min_geodesic=args.min_geodesic,
+            wall_max_euclidean=args.wall_max_euclidean,
+            wall_min_geodesic=args.wall_min_geodesic,
         ),
         results=analyze(frames, grid, args),
     )
