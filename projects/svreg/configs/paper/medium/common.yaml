@@ -1,0 +1,13 @@
+# @package _global_
+# PointMaze Medium: SmallResNet (BatchNorm, flatten readout), raw actions, 20k steps.
+defaults:
+  - /common
+  - override /env: point_maze_medium
+  - override /dataset: point_maze_medium
+  - override /model/encoder: small_resnet
+  - _self_
+
+dataset:
+  normalize_action: false # raw actions, as in the paper's runs; planning matches
+training:
+  max_steps: 20000

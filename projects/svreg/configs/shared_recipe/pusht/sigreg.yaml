@@ -1,0 +1,12 @@
+# @package _global_
+# Shared recipe, SIGReg (LeWM's per-frame form, weight 0.09). Encoder lr 1e-4, the same for every arm.
+defaults:
+  - /paper/pusht/common
+  - override /model/objective: lewm
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+training:
+  encoder_lr: 1e-4
