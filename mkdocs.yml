@@ -130,7 +130,6 @@ nav:
       - Overview: projects/temporal-straightening/README.md
       - Reproduction: projects/temporal-straightening/reproduction.md
     - TD-MPC2: projects/tdmpc2/README.md
-    - ManiSkill data pilot: projects/maniskill-pilot/README.md
     - LeWM:
       - Overview: projects/lewm/README.md
       - Reproduction: projects/lewm/reproduction.md
