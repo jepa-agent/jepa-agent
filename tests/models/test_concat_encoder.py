@@ -293,3 +293,20 @@ def test_a_pixel_decoder_on_two_views_fails_at_build(monkeypatch):
         )
     with pytest.raises(ValueError, match="one square token grid, but the visual encoder emits 98"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_a_pixel_decoder_on_a_square_count_of_views_fails_at_build(monkeypatch):
+    """Four pooled views give 4 x 49 = 196 = 14^2 tokens, a square count but four grids."""
+    stub_dino_hub(monkeypatch)
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "+model=jepa_wm",
+                "model/encoder=dino_2view_pool2",
+                "+model.encoder.channels.top=3",
+                "+model.encoder.channels.front=3",
+            ],
+        )
+    with pytest.raises(ValueError, match=r"emits 196 tokens from the parts \['side', 'wrist'"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
