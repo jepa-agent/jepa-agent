@@ -6,13 +6,13 @@ import pytest
 torch = pytest.importorskip("torch")
 from einops import repeat  # noqa: E402
 from hydra import compose, initialize_config_module  # noqa: E402
-from omegaconf import OmegaConf, open_dict  # noqa: E402
 from torch import nn  # noqa: E402
 from training_helpers import stub_dino_hub  # noqa: E402
 
 from jepa_agent.models import Encoder, Fusion, Modality  # noqa: E402
 from jepa_agent.models.build import build_jepa_wm  # noqa: E402
 from jepa_agent.models.encoders import ConcatEncoder, GridPool  # noqa: E402
+from jepa_agent.models.heads.views import ViewsDecoder, tile_views  # noqa: E402
 
 B, T, H, W = 2, 3, 8, 8
 P, D = 6, 8
@@ -154,8 +154,6 @@ def test_broadcast_concatenates_on_the_embedding_axis():
         ({"encoders": {"a": ChannelMean()}, "channels": {"b": 3}}, "name the parts"),
         ({"channels": {"a": 3, "b": 0}, "encoder": ChannelMean()}, "positive"),
         ({"encoders": {"a": ChannelMean(emb_dim=5), "b": ChannelMean(emb_dim=6)}}, "emb_dim"),
-        ({"encoders": {"a": ChannelMean()}, "repeats": {"b": 2}}, "name no part"),
-        ({"encoders": {"a": ChannelMean()}, "repeats": {"a": 2}}, "does not repeat"),
         ({"encoders": {}}, "at least one part"),
     ],
 )
@@ -178,27 +176,22 @@ def test_concat_checks_the_channel_count():
 # -- parts as dict keys: the observation encoder -------------------------------------
 
 
-def legacy(visual, proprio, fusion, repeat_n):
-    """The former VisualProprioEncoder's forward, for comparison."""
+def legacy(visual, proprio, fusion):
+    """The former VisualProprioEncoder's forward (num_proprio_repeat=1), for comparison."""
     if fusion is Fusion.TOKEN:
         return torch.cat([visual, proprio], dim=2)
-    z_p = repeat(proprio, "b t 1 d -> b t p d", p=visual.shape[2]).repeat(1, 1, 1, repeat_n)
-    return torch.cat([visual, z_p], dim=3)
+    return torch.cat([visual, repeat(proprio, "b t 1 d -> b t p d", p=visual.shape[2])], dim=3)
 
 
-@pytest.mark.parametrize(
-    ("fusion", "repeat_n", "d_p"), [("broadcast", 1, 3), ("broadcast", 2, 3), ("token", 1, D)]
-)
-def test_visual_and_proprio_fuse_as_the_former_observation_encoder(fusion, repeat_n, d_p):
+@pytest.mark.parametrize(("fusion", "d_p"), [("broadcast", 3), ("token", D)])
+def test_visual_and_proprio_fuse_as_the_former_observation_encoder(fusion, d_p):
     visual, proprio = torch.randn(B, T, P, D), torch.randn(B, T, 1, d_p)
     enc = ConcatEncoder(
-        {"visual": Fixed(visual), "proprio": Fixed(proprio, Modality.PROPRIO)},
-        fusion=fusion,
-        repeats={"proprio": repeat_n} if fusion == "broadcast" else None,
+        {"visual": Fixed(visual), "proprio": Fixed(proprio, Modality.PROPRIO)}, fusion=fusion
     )
     assert enc.modalities == (Modality.VISUAL, Modality.PROPRIO)
     z = enc(OBS)
-    assert torch.equal(z, legacy(visual, proprio, Fusion(fusion), repeat_n))
+    assert torch.equal(z, legacy(visual, proprio, Fusion(fusion)))
     split = enc.split(z)
     assert tuple(split) == enc.modalities
     assert torch.equal(split[Modality.VISUAL], visual)
@@ -223,14 +216,6 @@ def test_a_nested_two_view_encoder_stays_one_visual_latent():
     assert split[Modality.VISUAL].shape == (B, T, 8, 4)
     assert torch.allclose(views.parts(split[Modality.VISUAL])["wrist"], torch.tensor(0.75))
     assert list(enc.state_dict()) == ["visual.encoder.weight", "proprio.weight"]
-
-
-def test_a_single_repeated_part_reports_its_repeated_width():
-    visual = torch.randn(B, T, P, D)
-    enc = ConcatEncoder({"visual": Fixed(visual)}, fusion="broadcast", repeats={"visual": 2})
-    z = enc({"visual": torch.zeros(1)})
-    assert enc.emb_dim == 2 * D and z.shape == (B, T, P, 2 * D)
-    assert torch.equal(enc.parts(z)["visual"], visual) and torch.equal(z[..., D:], visual)
 
 
 def test_broadcast_refuses_a_part_token_fused_over_modalities():
@@ -310,77 +295,50 @@ def test_the_two_view_model_composes_from_config(monkeypatch):
     assert visual(torch.rand(1, 2, 6, 224, 224)).shape == (1, 2, 98, visual.emb_dim)
 
 
-def test_a_pixel_decoder_on_two_views_fails_at_build(monkeypatch):
-    stub_dino_hub(monkeypatch)
+def two_view_cfg(*overrides: str):
     with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        cfg = compose(
-            config_name="config", overrides=["+model=jepa_wm", "model/encoder=dino_2view_pool2"]
+        return compose(
+            config_name="config",
+            overrides=["+model=jepa_wm", "model/encoder=dino_2view_pool2", *overrides],
         )
-    with pytest.raises(ValueError, match="one square token grid, but the visual encoder emits 98"):
-        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_a_pixel_decoder_decodes_each_view(monkeypatch):
+    stub_dino_hub(monkeypatch)
+    wm = build_jepa_wm(two_view_cfg().model, action_dim=2, proprio_dim=2)
+    decoder = wm.heads["decoder"]
+    assert isinstance(decoder, ViewsDecoder) and decoder.views == 2
+    z = wm.encode({"visual": torch.rand(1, 1, 6, 224, 224), "proprio": torch.zeros(1, 1, 2)})
+    frames = wm.decode(z)
+    assert frames.shape == (1, 1, 6, 224, 224)
+    # moving the wrist tokens (49 onwards, visual features) changes the wrist channels alone
+    assert isinstance(wm.encoder, ConcatEncoder)
+    moved = z.clone()
+    moved[:, :, 49:, wm.encoder.part_slices[Modality.VISUAL]] += 1
+    again = wm.decode(moved)
+    assert torch.equal(again[:, :, :3], frames[:, :, :3])
+    assert not torch.equal(again[:, :, 3:], frames[:, :, 3:])
+
+
+def test_a_pixel_decoder_decodes_any_number_of_views(monkeypatch):
+    """Four pooled views give 4 x 49 = 196 = 14^2 tokens: four grids, decoded one by one."""
+    stub_dino_hub(monkeypatch)
+    cfg = two_view_cfg("+model.encoder.channels.top=3", "+model.encoder.channels.front=3")
+    decoder = build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2).heads["decoder"]
+    assert isinstance(decoder, ViewsDecoder) and decoder.views == 4
 
 
 def test_a_pixel_decoder_on_broadcast_views_fails_at_build(monkeypatch):
-    """Broadcast parts keep one 7x7 grid, but each token carries both parts' features."""
+    """Broadcast views share one 7x7 grid: each token carries both views' features."""
     stub_dino_hub(monkeypatch)
-    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        cfg = compose(
-            config_name="config",
-            overrides=[
-                "+model=jepa_wm",
-                "model/encoder=dino_2view_pool2",
-                "model.encoder.fusion=broadcast",
-            ],
-        )
-    with pytest.raises(ValueError, match=r"emits 49 tokens from the parts \['side', 'wrist'\]"):
+    cfg = two_view_cfg("model.encoder.fusion=broadcast")
+    with pytest.raises(ValueError, match=r"fuses \['side', 'wrist'\] by broadcast"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
 
 
-def test_repeats_in_the_visual_encoder_fail_at_build(monkeypatch):
-    stub_dino_hub(monkeypatch)
-    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        cfg = compose(
-            config_name="config",
-            overrides=[
-                "+model=jepa_wm_2view",
-                "model.encoder.fusion=broadcast",
-                "+model.encoder.repeats={wrist: 2}",
-            ],
-        )
-    with pytest.raises(ValueError, match="keeps one copy of each part"):
-        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
-
-
-def test_nested_repeats_in_the_visual_encoder_fail_at_build(monkeypatch):
-    """Each view through a ConcatEncoder that repeats it: the repeat sits one level down."""
-    stub_dino_hub(monkeypatch)
-    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        cfg = compose(config_name="config", overrides=["+model=jepa_wm_2view"])
-    with open_dict(cfg):
-        pooled = OmegaConf.to_container(cfg.model.encoder.encoder, resolve=True)
-        cfg.model.encoder.encoder = {
-            "_target_": "jepa_agent.models.encoders.ConcatEncoder",
-            "channels": {"view": 3},
-            "fusion": "broadcast",
-            "repeats": {"view": 2},
-            "encoder": pooled,
-        }
-    with pytest.raises(ValueError, match="keeps one copy of each part"):
-        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
-
-
-def test_a_pixel_decoder_on_a_square_count_of_views_fails_at_build(monkeypatch):
-    """Four pooled views give 4 x 49 = 196 = 14^2 tokens, a square count but four grids."""
-    stub_dino_hub(monkeypatch)
-    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
-        cfg = compose(
-            config_name="config",
-            overrides=[
-                "+model=jepa_wm",
-                "model/encoder=dino_2view_pool2",
-                "+model.encoder.channels.top=3",
-                "+model.encoder.channels.front=3",
-            ],
-        )
-    with pytest.raises(ValueError, match=r"emits 196 tokens from the parts \['side', 'wrist'"):
-        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+def test_tile_views_lays_views_side_by_side():
+    side, wrist = torch.zeros(2, 3, 4, 4), torch.ones(2, 3, 4, 4)
+    tiled = tile_views(torch.cat([side, wrist], dim=1))
+    assert tiled.shape == (2, 3, 4, 8)
+    assert torch.equal(tiled[..., :4], side) and torch.equal(tiled[..., 4:], wrist)
+    assert tile_views(side) is side

@@ -1,6 +1,6 @@
 # dino_2view with each view's 14x14 patch grid average-pooled 2x2 to 7x7 before the
 # concatenation: 2 x 49 = 98 tokens per frame, a quarter of dino_2view's.
-# The pixel decoders read one square grid: model=jepa_wm_2view selects it without a decoder.
+# A pixel decoder decodes each view; model=jepa_wm_2view selects it without one.
 _target_: jepa_agent.models.encoders.ConcatEncoder
 channels: {side: 3, wrist: 3} # the views, in their order on the channel axis
 fusion: token # the views' tokens one after the other

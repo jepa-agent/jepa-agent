@@ -98,6 +98,9 @@ results.
 - `model=jepa_wm_2view` is the default model on side and wrist camera views
   through one pooled DINOv2 (`model/encoder=dino_2view_pool2`), without the pixel
   decoder or proprio.
+- A pixel decoder on several camera views decodes each view and stacks the frames
+  on the channel axis (`ViewsDecoder`), and the training and planning plots show
+  the views side by side.
 - The JEPA world model is built from a swappable encoder, predictor, readout
   heads and a weighted sum of loss terms, described in
   `docs/design/world-model.md` and `docs/design/objectives.md`.
@@ -294,6 +297,8 @@ results.
 - `VisualProprioEncoder` is removed, and the model's observation encoder is a
   `ConcatEncoder` with the parts `visual` and `proprio`, whose checkpoints load
   unchanged.
+- `model.num_proprio_repeat` is removed: every config set it to 1, and a config
+  or checkpoint with another value is refused at build time.
 - Model cards name the encoders nested under a `ConcatEncoder` or `GridPool`
   and keep the DINOv2 attribution for a DINOv2 among them.
 - An export's `config.json` keeps the model config's key order instead of

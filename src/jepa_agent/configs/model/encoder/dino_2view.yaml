@@ -1,8 +1,8 @@
 # Two camera views through one frozen DINOv2 (DINO-WM's patch tokens, no projector): frames
 # carry the views on the channel axis (3 + 3, e.g. a side and a wrist camera), each view is
 # encoded separately and the tokens are concatenated, 2 x 196 per frame at 224 px.
-# The pixel decoders read one square grid: select it on model=jepa_wm_2view, which has no
-# decoder (model=jepa_wm_2view model/encoder=dino_2view).
+# A pixel decoder decodes each view; model=jepa_wm_2view model/encoder=dino_2view trains
+# without one.
 _target_: jepa_agent.models.encoders.ConcatEncoder
 channels: {side: 3, wrist: 3} # the views, in their order on the channel axis
 fusion: token # the views' tokens one after the other

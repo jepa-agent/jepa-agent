@@ -17,11 +17,37 @@ from omegaconf import DictConfig
 from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor, freeze
 from jepa_agent.models.encoders.concat import ConcatEncoder
 from jepa_agent.models.heads.inverse_dynamics import InverseDynamicsHead
+from jepa_agent.models.heads.views import ViewsDecoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.models.objectives.base import Objective
 from jepa_agent.models.objectives.inverse_dynamics import InverseDynamicsMSE
 
 log = logging.getLogger(__name__)
+
+
+def decoded_views(visual: Encoder) -> int:
+    """How many camera views a pixel decoder reconstructs from ``visual``'s tokens: the
+    parts of a ``TOKEN`` :class:`ConcatEncoder` over channel slices, else 1. The pixel
+    decoders read one square token grid per view; any other layout is refused."""
+    hint = "drop the decoder with model/head@model.heads.decoder=none model/objective=latent"
+    if not isinstance(visual, ConcatEncoder) or len(visual.part_names) == 1:
+        views, grid = 1, visual.num_tokens
+    elif visual.channels is None or visual.fusion is not Fusion.TOKEN:
+        raise ValueError(
+            f"a pixel decoder reads camera views whose tokens follow one another, but the "
+            f"visual encoder fuses {list(visual.part_names)} by {visual.fusion.value}: {hint}"
+        )
+    elif len(set(visual.counts.values())) > 1 or len(set(visual.channels.values())) > 1:
+        raise ValueError(
+            f"a pixel decoder reads views of one size, got the tokens {visual.counts} "
+            f"and channels {visual.channels}: {hint}"
+        )
+    else:
+        views, grid = len(visual.part_names), next(iter(visual.counts.values()))
+    side = round(grid**0.5)
+    if side * side != grid:
+        raise ValueError(f"a pixel decoder reads a square token grid per view, got {grid}: {hint}")
+    return views
 
 
 def build_head(
@@ -30,6 +56,7 @@ def build_head(
     emb_dim: int,
     encoder_cfg: Mapping[str, Any],
     action_dim: int | None = None,
+    visual: Encoder | None = None,
 ) -> Head:
     """Size decoders and action readouts from the model dimensions.
 
@@ -38,7 +65,8 @@ def build_head(
 
     A decoder that can invert the encoder's projector (``projector_cfg`` in its
     signature, e.g. ``VQVAEDecoder``) receives the projector's conv layers; any
-    other decoder is built from ``emb_dim`` alone.
+    other decoder is built from ``emb_dim`` alone. Given the ``visual`` encoder, a
+    decoder over several camera views (:func:`decoded_views`) decodes each view.
     """
     kwargs: dict[str, Any] = {}
     cls = hydra.utils.get_class(head_cfg["_target_"])
@@ -53,7 +81,9 @@ def build_head(
         if projector_cfg is not None and "conv_layers" in projector_cfg and inverts_projector:
             kwargs["projector_cfg"] = projector_cfg
             log.info("Passing projector_cfg to the decoder")
-    return hydra.utils.instantiate(head_cfg, _recursive_=False, **kwargs)
+    head = hydra.utils.instantiate(head_cfg, _recursive_=False, **kwargs)
+    views = 1 if visual is None or not isinstance(head, Decoder) else decoded_views(visual)
+    return ViewsDecoder(head, views) if views > 1 else head
 
 
 def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPAWorldModel:
@@ -76,18 +106,18 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
             emb_dim=cfg.proprio_emb_dim,
             modality=Modality.PROPRIO,
         )
-    # The observation encoder concatenates the visual and proprio tokens per cfg.fusion;
-    # num_proprio_repeat widens BROADCAST only, and TOKEN appends proprio once.
-    fusion = Fusion(cfg.fusion)
+    # The observation encoder concatenates the visual and proprio tokens per cfg.fusion.
+    # Configs and checkpoints written before the repeat was removed carry
+    # num_proprio_repeat, always 1.
+    if int(cfg.get("num_proprio_repeat", 1)) != 1:
+        raise ValueError(
+            f"model.num_proprio_repeat={cfg.num_proprio_repeat}: the proprio embedding is "
+            "no longer repeated; widen it with model.proprio_emb_dim instead"
+        )
     encoders: dict[str, Encoder] = {Modality.VISUAL: visual}
     if proprio is not None:
         encoders[Modality.PROPRIO] = proprio
-    repeats: dict[str, int] | None = (
-        {Modality.PROPRIO: int(cfg.get("num_proprio_repeat", 1))}
-        if proprio is not None and fusion is Fusion.BROADCAST
-        else None
-    )
-    encoder = ConcatEncoder(encoders, fusion=fusion, repeats=repeats)
+    encoder = ConcatEncoder(encoders, fusion=Fusion(cfg.fusion))
 
     action_encoder: Encoder = hydra.utils.instantiate(
         cfg.action_encoder,
@@ -103,42 +133,17 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
         action_emb_dim=action_encoder.emb_dim,
     )
 
-    # heads are sized from visual.emb_dim, which counts repeated copies that split() drops,
-    # at any depth of the visual encoder
-    repeated = [
-        m.repeats
-        for m in visual.modules()
-        if isinstance(m, ConcatEncoder) and max(m.repeats.values()) > 1
-    ]
-    if repeated:
-        raise ValueError(
-            f"model.encoder repeats parts {repeated[0]}: the visual latent heads read "
-            "keeps one copy of each part, so repeat proprio with model.num_proprio_repeat"
-        )
-
     heads = {
         name: build_head(
-            head_cfg, emb_dim=visual.emb_dim, encoder_cfg=cfg.encoder, action_dim=action_dim
+            head_cfg,
+            emb_dim=visual.emb_dim,
+            encoder_cfg=cfg.encoder,
+            action_dim=action_dim,
+            visual=visual,
         )
         for name, head_cfg in (cfg.get("heads") or {}).items()
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }
-    # The pixel decoders read one square token grid of one RGB image. Several parts are
-    # not one, whatever their token count (4 x 49 = 14^2 on the token axis; RGB and depth
-    # on the embedding axis keep a square grid but not three channels), and a count that
-    # is no square would fail at the first reconstruction.
-    views = visual.part_names if isinstance(visual, ConcatEncoder) else ()
-    side = round(visual.num_tokens**0.5)
-    for name, head in heads.items():
-        if isinstance(head, Decoder) and (len(views) > 1 or side * side != visual.num_tokens):
-            parts = f" from the parts {list(views)}" if len(views) > 1 else ""
-            raise ValueError(
-                f"model.heads.{name} decodes one square token grid, but the visual encoder "
-                f"emits {visual.num_tokens} tokens{parts}: drop it with "
-                f"model/head@model.heads.{name}=none model/objective=latent "
-                "(as model=jepa_wm_2view does)"
-            )
-
     for term_cfg in (cfg.objective.get("losses") or {}).values():
         if (
             isinstance(term_cfg, Mapping)

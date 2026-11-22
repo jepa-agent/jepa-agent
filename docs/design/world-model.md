@@ -45,10 +45,16 @@ encoder can run them all. `GridPool` average-pools an encoder's square token
 grid. `dino_2view` is two views through one DINOv2 (392 tokens), and
 `dino_2view_pool2` pools each view 2x2 first (98 tokens).
 
-The pixel decoders read one square grid, so you select these through
-`model=jepa_wm_2view`, the default model with the pooled two-view encoder, no
-decoder, no proprio and the `latent` objective (add `model/encoder=dino_2view` for
-the unpooled views, or `model/proprio_encoder=proprio` for proprio). A model that pairs them with a pixel decoder fails at build time.
+A pixel decoder on these encoders decodes each view's token grid by itself and
+stacks the frames on the channel axis in view order, as the views stack in the
+observation (`ViewsDecoder`, wrapped around the decoder at build time).
+`model=jepa_wm_2view` is the default model with the pooled two-view encoder, no
+decoder, no proprio and the `latent` objective, as in the ManiSkill side + wrist
+runs (add `model/encoder=dino_2view` for the unpooled views, or
+`model/proprio_encoder=proprio` for proprio). `model=jepa_wm
+model/encoder=dino_2view_pool2` keeps the default decoder. A decoder needs views of
+one size whose tokens follow one another (`fusion: token`); views fused on the
+embedding axis are refused at build time.
 
 `resnet18` starts from ImageNet weights, and the other ResNet encoders and the ViT
 train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and
@@ -70,8 +76,7 @@ encoder and the predictor.
 The observation side is a `ConcatEncoder` with two parts, `visual` (the
 `model/encoder` choice) and `proprio`. Its parts are attributes of those names, such
 as `encoder.visual`, and `encoder.split(z)` returns one latent per modality for the
-heads, losses and planners. `model.num_proprio_repeat` copies the proprio embedding
-that many times under `broadcast`.
+heads, losses and planners.
 
 The latent itself never contains the action. To train without proprio, set
 `model/proprio_encoder=none`. Everything downstream still works without it. A
