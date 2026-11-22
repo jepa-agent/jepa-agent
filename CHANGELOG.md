@@ -31,8 +31,15 @@ results.
   goal poses with a minimum Euclidean distance), manifest-range planner bounds,
   a scale-aware geometry probe and a rollout video tool.
 
+- SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
+  floors, optional slow channels and a gated identity-residual ViT predictor.
+  `projects/svreg` holds the configs and results of the SVReg comparison on PushT,
+  U-maze and Medium.
 - Inverse dynamics predicts actions from consecutive online latents, with an
   optional loss recipe that adds its head and optimizer group.
+- `training.reshuffle_each_epoch` draws a fresh window order every epoch, seeded
+  by `training.seed + training.reshuffle_seed_offset`, and drops the incomplete
+  last batch when enabled (off by default).
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
 - JEPA checkpoints record completed optimizer steps, and a mid-epoch checkpoint resumes at its next batch. `save_every_x_iterations` and `log_every_x_iterations` count completed steps across epochs, so intervals longer than an epoch fire, with their mid-epoch validation probe; logged `global_step` is the number of completed steps, one more than older runs logged for the same step. A resume skips the done batches without loading them.
 
@@ -182,6 +189,10 @@ results.
 
 ### Changed
 
+- Inverse dynamics declares its head under `model.heads`, which now owns
+  `hidden_dim`. The loss no longer takes `hidden_dim`, so a command-line
+  override of `model.objective.losses.inverse_dynamics.hidden_dim` now fails;
+  older checkpoints still load.
 - DM Control envs name their action bounds `action_low` and `action_high`
   (formerly `action_min` and `action_max`), as the rope env does.
 - Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
@@ -252,9 +263,8 @@ results.
 - The JEPA model config is now `model=jepa_wm`, and Python code loads a
   checkpoint with `load_jepa_wm` or `load_model`.
 - In code, `encode(obs)` no longer takes actions and `rollout` returns latents.
-- Predictor attention now uses a fused kernel, so training with attention
-  dropout follows a different random sequence, while planning results and
-  checkpoints are unchanged.
+- Predictor attention uses a fused kernel in evaluation and planning, which is
+  faster and uses less memory; plans and checkpoints are unchanged.
 - Hydra run directories now include the Slurm job id.
 
 #### Cluster and tooling
@@ -347,6 +357,10 @@ results.
 - A frozen decoder now keeps its loss terms.
 - Open-loop evaluation during training no longer loops forever when every
   trajectory is too short.
+- Stop-gradient models trained in bf16 no longer collapse to a near-constant
+  latent: the predictor trains with explicit attention and uses the fused
+  kernel only in evaluation and planning. Check bf16 models trained since
+  2026-10-02 (#135).
 
 #### Planning
 

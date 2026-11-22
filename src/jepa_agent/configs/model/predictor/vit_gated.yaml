@@ -1,0 +1,7 @@
+# Identity copy plus a learned channel gate on the pre-norm transformer residual.
+defaults:
+  - vit
+  - _self_
+skip: identity
+skip_fixed: true
+skip_gate_init: 0.1

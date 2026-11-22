@@ -1,0 +1,19 @@
+# @package _global_
+# Shared recipe, Slow SVReg: lambda 10, slow weight 0.1. Encoder lr 1e-4, the same for every arm.
+defaults:
+  - /paper/umaze/common
+  - override /model/objective: slow_svreg
+  - override /model/predictor: vit_gated
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+model:
+  objective:
+    losses:
+      variance_floor:
+        weight: 10.0
+        slow_weight: 0.1 # 1 / lambda
+training:
+  encoder_lr: 1e-4

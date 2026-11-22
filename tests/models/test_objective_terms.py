@@ -232,7 +232,7 @@ LOSS_FIELDS = {"head", "source", "modality", "target", "detach"}
 TERM_PARAMS = {
     "Covar": set(),
     "Curv": set(),
-    "InverseDynamicsMSE": {"hidden_dim"},
+    "InverseDynamicsMSE": set(),
     "PredMSE": set(),
     "ReconMSE": set(),
     "SigReg": {
@@ -244,6 +244,17 @@ TERM_PARAMS = {
         "per_frame",
     },
     "Var": set(),
+    "VarianceFloor": {
+        "form",
+        "threshold",
+        "std",
+        "epsilon",
+        "num_slices",
+        "slice_seed",
+        "slow_groups",
+        "slow_blocks",
+        "slow_weight",
+    },
 }
 
 

@@ -76,6 +76,21 @@ RECIPES = {
         True,
     ),
     "sigreg": ([*SMOKE, "+model/loss@model.objective.losses.sigreg=sigreg"], True),
+    "svreg": ([*SMOKE, "model/objective=svreg", "model/head@model.heads.decoder=none"], True),
+    "slow_svreg": (
+        [
+            *SMOKE,
+            "model.image_size=224",
+            "model/encoder=small_resnet",
+            "model.encoder.dim=16",
+            "model/proprio_encoder=none",
+            "model/objective=slow_svreg",
+            "model/predictor=vit_gated",
+            "model/head@model.heads.decoder=none",
+        ],
+        False,
+    ),
+    "vicreg": ([*SMOKE, "model/objective=vicreg", "model/head@model.heads.decoder=none"], True),
     "lewm": (LEWM, False),
     "frozen_decoder_attached": (
         [
@@ -145,3 +160,65 @@ def test_every_trainable_parameter_gets_a_gradient(name, monkeypatch):
     torch.manual_seed(0)
     wm = build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
     assert parameters_without_gradient(wm, cfg) == []
+
+
+def slow_model():
+    overrides, smoke = RECIPES["slow_svreg"]
+    cfg = make_cfg(overrides, smoke)
+    return build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2), cfg
+
+
+def test_slow_recipe_optimizer_covers_parameters_and_updates_gate():
+    from jepa_agent.training.train_jepa_wm import build_optimizers
+
+    torch.manual_seed(0)
+    wm, cfg = slow_model()
+    optimizers = build_optimizers(wm, cfg.training)
+    parameter_ids = [
+        id(p)
+        for optimizer in optimizers.values()
+        for group in optimizer.param_groups
+        for p in group["params"]
+    ]
+    assert len(parameter_ids) == len(set(parameter_ids))
+    assert set(parameter_ids) == {id(p) for p in wm.parameters() if p.requires_grad}
+    gate = wm.predictor.skip_gate.detach().clone()
+    identity = wm.predictor.skip.weight.detach().clone()
+    assert parameters_without_gradient(wm, cfg) == []
+    assert wm.predictor.skip_gate.grad.abs().sum() > 0
+    for optimizer in optimizers.values():
+        optimizer.step()
+    assert not torch.equal(wm.predictor.skip_gate, gate)
+    assert torch.equal(wm.predictor.skip.weight, identity)
+    assert wm.predictor.skip.weight.grad is None
+
+
+def test_gate_controls_model_prediction_and_planning_rollout():
+    torch.manual_seed(0)
+    wm, _ = slow_model()
+    wm.eval()
+    z = torch.randn(2, 1, 1, wm.encoder.emb_dim)
+    act = torch.randn(2, 4, 2)
+    with torch.no_grad():
+        wm.predictor.skip_gate.zero_()
+        zero_prediction = wm.predict(z, act[:, :1])
+        zero_rollout = wm.rollout_from_z(z, act)
+        assert torch.equal(zero_prediction, z)
+        assert torch.equal(zero_rollout, z.expand(-1, act.shape[1] + 1, -1, -1))
+        wm.predictor.skip_gate.fill_(0.1)
+        assert not torch.equal(wm.predict(z, act[:, :1]), zero_prediction)
+        assert not torch.equal(wm.rollout_from_z(z, act), zero_rollout)
+
+
+@pytest.mark.parametrize("layout", ["proprio", "multiple_tokens"])
+def test_slow_recipe_rejects_incompatible_latents_at_construction(layout):
+    overrides, smoke = RECIPES["slow_svreg"]
+    cfg = make_cfg(overrides, smoke)
+    with open_dict(cfg):
+        if layout == "proprio":
+            with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+                cfg.model.proprio_encoder = compose(config_name="train").model.proprio_encoder
+        else:
+            cfg.model.encoder = {"_target_": "training_helpers.SmokeEncoder"}
+    with pytest.raises(ValueError, match="slow channels need a single-token visual latent"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)

@@ -1,0 +1,37 @@
+# @package _global_
+# PushT CEM MPC: staged objective, 20 replans of 5 env steps, 30 CEM iterations,
+# actions clamped to the data's range.
+defaults:
+  - /base/plan
+  - override /env: pusht
+  - override /dataset: pusht
+  - override /planner: cem
+  - override /objective: staged
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true # run dir = hydra.run.dir, so logs.json lands next to the run
+  run:
+    dir: outputs/svreg/${hydra:job.config_name}/seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
+objective:
+  alpha: 1
+task_source: dset
+# +-4 in normalized units (mean +- 4 std of the PushT loader's action statistics),
+# written in env units because raw_action_* converts through the dataset's normalization
+raw_action_low: [-0.8163, -0.7940]
+raw_action_high: [0.7989, 0.8076]
+max_replans: 20
+n_evals: 50
+seed: 100
+n_plot_samples: 0
+decode_for_viz: false
+save_latents: false
+agent:
+  n_taken_env_steps: 5
+planner:
+  opt_steps: 30
+wandb:
+  mode: disabled

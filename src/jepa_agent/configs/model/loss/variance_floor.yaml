@@ -1,0 +1,12 @@
+# Squared mean floor over all batch/frame/token samples; statistics use float32.
+_target_: jepa_agent.models.objectives.VarianceFloor
+form: per-dim # per-dim | sliced
+threshold: 1.0 # standard deviation floor
+std: torch-std # centered sample std; sqrt-var adds epsilon before sqrt
+epsilon: 0.0
+num_slices: 128 # unit directions when form=sliced
+slice_seed: 20260915 # CPU generator seed + completed optimizer steps
+slow_groups: 0 # partition channels into equal blocks; 0 disables slow channels
+slow_blocks: 0 # last blocks scored for temporal slowness; single-token latents only
+slow_weight: 0.0 # multiplier inside this term, before weight
+weight: 1.0 # multiplier of the complete floor + slow penalty
