@@ -12,4 +12,5 @@ defaults:
 
 frameskip: 1
 training:
+  reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
   max_steps: 20000

@@ -45,6 +45,12 @@ on a separate planning seed (seed 7). The table lists the selected settings with
 results on hard goals (PointMaze) and on PushT, as the mean ± s.d. over six training
 seeds.
 
+Every paper setting, top-down and first-person, also uses the paper's sampler
+(`training.reshuffle_each_epoch=true`). Each epoch draws a fresh permutation of the
+training windows from the training seed plus 9999 and drops the incomplete last
+batch. The shared recipe keeps `main`'s default order, one fixed permutation with the
+last batch kept.
+
 | task | method | λ | encoder lr | paper success (%) |
 |---|---|---|---|---|
 | U-maze | SVReg | 100 | 1e-4 | 96.4 ± 1.3 |
@@ -98,22 +104,20 @@ seeds 100–102 (50 episodes each), fall within the paper's spread:
 | Slow SVReg | 85.3 | 92.0 | 87.3 | 88.2 ± 3.4 | 87.3 ± 3.8 |
 | VICReg | 50.7 | 63.3 | 60.0 | 58.0 ± 6.6 | 55.0 ± 3.6 |
 
-These runs used `main`'s training order (difference 2 below). The maze paper configs
-have not been rerun, because their data differ (difference 1).
+These runs predate `training.reshuffle_each_epoch` and repeated one window order every
+epoch. The top-down maze paper configs have not been rerun, because their data differ
+(difference 1 below).
 
 ### Differences from the paper
 
 These configs reproduce the paper's model, objective, optimization and planning
-settings. Three parts of the paper's runs are not on `main` yet, so the maze results
+settings. Two parts of the paper's runs are not on `main` yet, so the maze results
 may differ from Table 1.
 
 1. **Maze data.** The paper trains each maze on one uniform-random exploration
    trajectory, 5k frames on U-maze and 20k on Medium. These configs read `main`'s
    PointMaze collections.
-2. **Sampler.** The paper's runs draw a fresh permutation of the training windows each
-   pass, from a sampling seed of the training seed plus 9999, and drop the incomplete
-   last batch. `main` repeats one permutation every epoch and keeps the last batch.
-3. **SIGReg-BN.** The paper's SIGReg baseline adds a BatchNorm MLP projector to the
+2. **SIGReg-BN.** The paper's SIGReg baseline adds a BatchNorm MLP projector to the
    encoder, which `main` does not have, so the paper settings leave this baseline out.
    Its SIGReg term also differs from the shared recipe's: statistics pooled over the
    batch and frames, 256 slices scaled by the latent width and slice seed 20260915,
@@ -175,9 +179,7 @@ done
 
 These runs have not been repeated on `main` yet. The collector reproduces the
 paper's actions and episode lengths exactly; states agree to float32 rounding across
-platforms. As with the top-down configs, `main`'s sampler repeats one permutation of
-the training windows every epoch, where the paper's runs drew a fresh one each pass
-from the training seed plus 9999 and dropped the incomplete last batch.
+platforms.
 
 ## Shared recipe
 

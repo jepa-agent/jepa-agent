@@ -58,6 +58,9 @@ def test_paper_config_carries_selected_setting(task, method):
     assert floor.weight == weight
     assert floor.form == ("per-dim" if method == "vicreg" else "sliced")
     assert (floor.num_slices, floor.std, floor.epsilon) == (128, "torch-std", 0.0)
+    # the paper's sampler: a fresh window order each epoch from seed + 9999
+    assert cfg.training.reshuffle_each_epoch is True
+    assert cfg.training.reshuffle_seed_offset == 9999
     assert floor.slice_seed == 20260915
     assert float(cfg.training.encoder_lr) == lr
     if slow is not None:
@@ -88,6 +91,7 @@ def test_shared_recipe_uses_one_setting_per_task(task, arm):
     else:
         assert losses.variance_floor.weight == 10.0
     assert ("inverse_dynamics" in losses) is (arm == "slow_svreg_id")
+    assert cfg.training.reshuffle_each_epoch is False  # measured with main's default order
 
 
 def plan_protocol(cfg):
@@ -166,6 +170,7 @@ def test_first_person_paper_configs(monkeypatch, maze, goals, method):
     assert cfg.model.encoder._target_.endswith("SmallResNet") and cfg.model.encoder.dim == 128
     assert (cfg.training.batch_size, cfg.training.mixed_precision) == (32, "no")
     assert cfg.training.max_steps == steps
+    assert (cfg.training.reshuffle_each_epoch, cfg.training.reshuffle_seed_offset) == (True, 9999)
     assert float(cfg.training.optimizers.encoder.lr) == lr
     floor = cfg.model.objective.losses.variance_floor
     assert (floor.weight, floor.form, floor.num_slices, floor.slice_seed) == (
