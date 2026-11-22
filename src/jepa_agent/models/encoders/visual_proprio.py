@@ -5,7 +5,7 @@ from collections.abc import Mapping
 import torch
 from einops import repeat
 
-from jepa_agent.models.base import VISUAL_LATENT, Encoder, Fusion, Modality
+from jepa_agent.models.base import FROZEN_FEATURES, Encoder, Fusion, Modality
 
 
 class VisualProprioEncoder(Encoder):
@@ -24,9 +24,10 @@ class VisualProprioEncoder(Encoder):
     :meth:`split` undoes the fusion; the ``PROPRIO`` key is absent when there
     is no proprio encoder.
 
-    An observation may carry a frozen backbone's cached latents under
-    ``visual_latent`` instead of frames (:mod:`jepa_agent.data.latent_cache`); the
-    visual encoder's ``encode_cached`` then runs only its trainable part on them.
+    An observation may carry frozen features, the output of the visual encoder's frozen
+    part, under ``frozen_features`` (:mod:`jepa_agent.data.feature_cache`); the visual
+    encoder's ``encode_frozen`` then runs only its trainable part on them, and frames, when
+    the observation also has them, are left to whatever else reads them.
     """
 
     def __init__(
@@ -69,14 +70,14 @@ class VisualProprioEncoder(Encoder):
         return self.proprio is not None
 
     def forward(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        if VISUAL_LATENT in obs:  # a frozen backbone's cached tokens
-            encode_cached = getattr(self.visual, "encode_cached", None)
-            if encode_cached is None:
+        if FROZEN_FEATURES in obs:  # the frozen part's output, cached
+            encode_frozen = getattr(self.visual, "encode_frozen", None)
+            if encode_frozen is None:
                 raise ValueError(
-                    f"{type(self.visual).__name__} cannot read cached latents: it has no "
-                    "frozen backbone"
+                    f"{type(self.visual).__name__} cannot read frozen features: it has no "
+                    "frozen part"
                 )
-            z = encode_cached(obs[VISUAL_LATENT])
+            z = encode_frozen(obs[FROZEN_FEATURES])
         else:
             z = self.visual(obs[Modality.VISUAL])  # (b, t, p, d_v)
         if self.proprio is None:

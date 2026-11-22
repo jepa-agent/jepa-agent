@@ -18,7 +18,7 @@ from typing import Any
 import torch
 from einops import rearrange
 
-from jepa_agent.data.latent_cache import CachedVisualObs
+from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -54,7 +54,7 @@ class PushTDataset(CachedVisualObs, TrajDataset):
         action_scale: float = 100.0,
         with_velocity: bool = True,  # agent's velocity
         frame_cache: bool = False,
-        latents: str | None = None,
+        frozen_features: str | None = None,
     ) -> None:
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
@@ -63,7 +63,7 @@ class PushTDataset(CachedVisualObs, TrajDataset):
         self.action_scale = action_scale
         self.with_velocity = with_velocity
         self._load(n_rollout)
-        self.attach_caches(frame_cache=frame_cache, latents=latents)
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -165,12 +165,12 @@ def load_pusht_slice_train_val(
     frameskip: int = 1,
     with_velocity: bool = True,
     frame_cache: bool = False,
-    latents: str | None = None,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PushTDataset]]:
     """Build train/val slicer datasets from the ``<data_path>/{train,val}`` split
     datasets. ``n_rollout`` keeps the first n episodes of each split; ``frame_cache``
-    reads each split's frame cache instead of its video, ``latents`` its latent cache of
-    that name instead of frames (:mod:`jepa_agent.data.latent_cache`)."""
+    reads each split's frame cache instead of its video, ``frozen_features`` its feature cache of
+    that name (:mod:`jepa_agent.data.feature_cache`)."""
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
     train_dset = PushTDataset(
         n_rollout=n_rollout,
@@ -179,7 +179,7 @@ def load_pusht_slice_train_val(
         normalize_action=normalize_action,
         with_velocity=with_velocity,
         frame_cache=frame_cache,
-        latents=latents,
+        frozen_features=frozen_features,
     )
     val_dset = PushTDataset(
         n_rollout=n_rollout,
@@ -188,7 +188,7 @@ def load_pusht_slice_train_val(
         normalize_action=normalize_action,
         with_velocity=with_velocity,
         frame_cache=frame_cache,
-        latents=latents,
+        frozen_features=frozen_features,
     )
 
     num_frames = num_hist + num_pred

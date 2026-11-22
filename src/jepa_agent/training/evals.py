@@ -93,7 +93,7 @@ def openloop_rollout(
             )
             obs, act, _state, _info = dset[traj_idx]
             act = act.to(device)
-            n_obs = next(iter(obs.values())).shape[0]  # frames, or cached latents
+            n_obs = next(iter(obs.values())).shape[0]  # frames and/or frozen features
             if rand_start_end:
                 if n_obs > min_horizon * frameskip + 1:
                     start = np.random.randint(  # noqa: NPY002

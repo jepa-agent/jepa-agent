@@ -19,7 +19,7 @@ Build one with ``scripts/build_cache.py frames <split>``; a dataset reads it wit
 :meth:`FrameCache.open` refuses a cache built from other episodes or other videos than the
 split holds.
 
-This module also holds what the latent cache (:mod:`jepa_agent.data.latent_cache`) shares
+This module also holds what the feature cache (:mod:`jepa_agent.data.feature_cache`) shares
 with it: :class:`NpyRows`, which reads rows of a ``.npy`` file with positional reads, and
 :func:`building`, which builds a cache in a private temporary directory.
 """

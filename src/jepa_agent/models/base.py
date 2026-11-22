@@ -47,10 +47,11 @@ class Modality(StrEnum):
     ACTION = "action"
 
 
-#: The observation key under which a frozen visual backbone's cached tokens replace the
-#: ``visual`` frames (:mod:`jepa_agent.data.latent_cache`). An observation key, not a
-#: :class:`Modality`: the encoder turns it into the visual part of ``z``.
-VISUAL_LATENT = "visual_latent"
+#: The observation key of frozen features: the output of the visual encoder's frozen part
+#: (a DINOv2 backbone's tokens), cached by :mod:`jepa_agent.data.feature_cache` and read in
+#: place of encoding ``visual`` frames. An observation key, not a :class:`Modality`: the
+#: encoder turns it into the visual part of ``z``.
+FROZEN_FEATURES = "frozen_features"
 
 
 class Fusion(StrEnum):

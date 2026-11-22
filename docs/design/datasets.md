@@ -34,7 +34,7 @@ With `normalize_action`, actions are normalized with statistics shared by the
 train and val sides. PushT is the exception and normalizes with fixed
 statistics stored in its loader.
 
-## Frame and latent caches
+## Frame and feature caches
 
 A run that decodes video for every sample is often bound by its data loader,
 not the GPU. Two caches, built once beside each split, remove that cost. Every
@@ -55,28 +55,36 @@ python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/
 python projects/temporal-straightening/train.py ... +dataset.frame_cache=true
 ```
 
-### Latent cache
+### Feature cache
 
-A latent cache holds a frozen backbone's tokens for every frame, in float16, in
-`<split>/.latents/<name>/`. Training then skips both the video and the backbone.
-The trainable part of the encoder still runs, so a projector over DINOv2 patch
-tokens trains on the cached tokens. One cache therefore serves every encoder on
-the same backbone, such as `dino` and `dino_channel`. The checkpoint holds the
-whole encoder, so planning reads pixels as before.
+Some encoders begin with a part that never trains, such as the DINOv2 backbone
+under `dino` and `dino_channel`. A feature cache holds that part's output, the
+frozen features, for every frame of a split, in float16, in
+`<split>/.frozen_features/<name>/`. Items then carry the features under the
+`frozen_features` key, and training skips both the video and the backbone. The
+trainable part of the encoder still runs, so a projector trains on the cached
+features, and one cache serves every encoder on the same backbone. The
+checkpoint holds the whole encoder, so planning reads pixels as before.
 
 The build command composes the training config from the overrides you give
 it, as a run would. It encodes the frames under the run's mixed precision and
-writes the tokens in shards of about 4 GB. A cache is shared on the Hub in a
+writes the features in shards of about 4 GB. A cache is shared on the Hub in a
 dataset repo of its own, laid out as in the collection, so a download into the
 collection's root puts it beside the splits.
 
 ```bash
-python scripts/build_cache.py latents --name dinov2_vits14_patch \
+python scripts/build_cache.py features --name dinov2_vits14_patch \
     dataset=point_maze model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
 python projects/temporal-straightening/train.py ... model/encoder=dino_channel \
-    +dataset.latents=dinov2_vits14_patch \
+    +dataset.frozen_features=dinov2_vits14_patch \
     model/head@model.heads.decoder=none model/objective=latent
 ```
+
+With a feature cache alone, items carry the frozen features only. Attach a
+frame cache too and they carry both, the features under `frozen_features` and
+the frames under `visual`, each read from its cache. Anything that needs pixels
+needs that pair: a decoder head, the decoder probe and the TD-MPC2 trainer.
+Each refuses a dataset that serves features without frames.
 
 ### Checks
 
@@ -84,14 +92,9 @@ Each cache records a fingerprint of its split: the split name, every episode's
 source index and length, the image shape and the size of every video file. A
 dataset refuses a cache whose fingerprint differs from its split's, so a
 collection re-rendered in place does not pair with its old caches. A run also
-refuses a latent cache built with another backbone, backbone weights, token
+refuses a feature cache built with another backbone, backbone weights, token
 type, input size or frame transform, and warns when the cache was encoded at
 another precision.
-
-A batch of cached latents carries no pixels, so a run on one refuses a decoder
-head. Drop it together with its loss terms, as in the command above. The decoder
-probe and the TD-MPC2 trainer need frames, so they refuse a latent cache and
-accept a frame cache.
 
 A build writes into a private temporary folder and renames it into place when
 complete. A lock file keeps a second build of the same cache out, and an

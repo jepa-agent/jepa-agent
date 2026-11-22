@@ -193,8 +193,8 @@ class LeRobotV3Reader:
         )
         #: raw frames cached beside the split (data/frame_cache.py); None decodes the video
         self.frame_cache: Any = None
-        #: a frozen encoder's latents cached beside the split (data/latent_cache.py)
-        self.latent_cache: Any = None
+        #: a frozen backbone's features cached beside the split (data/feature_cache.py)
+        self.feature_cache: Any = None
 
     @property
     def num_episodes(self) -> int:
@@ -290,11 +290,11 @@ class LeRobotV3Reader:
             self.root, self.episode_lengths, self.episode_fingerprint()
         )
 
-    def attach_latents(self, name: str) -> None:
-        """Read the split's latent cache ``name`` (data/latent_cache.py) in place of frames."""
-        from jepa_agent.data.latent_cache import LatentCache
+    def attach_feature_cache(self, name: str) -> None:
+        """Read the split's feature cache ``name`` (data/feature_cache.py) in place of frames."""
+        from jepa_agent.data.feature_cache import FeatureCache
 
-        self.latent_cache = LatentCache.open(
+        self.feature_cache = FeatureCache.open(
             self.root, name, self.valid_counts, self.episode_fingerprint()
         )
 

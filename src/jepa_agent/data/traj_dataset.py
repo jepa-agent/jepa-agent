@@ -78,7 +78,8 @@ def read_episode_window(
     episode — the one place slicers read trajectory storage.
 
     Resolves split indices first, then takes the dataset's fastest path:
-    ``load_visual_obs`` (frames, or cached latents under ``visual_latent``) or
+    ``load_visual_obs`` (frames under ``visual``, frozen features under ``frozen_features``,
+    or both) or
     ``load_visual_frames`` + tensor storage, else ``get_frames`` over the
     covering range, else item access. ``frame_idx`` may be non-contiguous
     (a hindsight goal frame appended to a window); ``action_range`` is

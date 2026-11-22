@@ -46,7 +46,7 @@ from torch import nn
 from tqdm import tqdm
 
 import jepa_agent
-from jepa_agent.data.latent_cache import check_latent_meta
+from jepa_agent.data.feature_cache import check_feature_meta
 from jepa_agent.helpers import seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
@@ -241,7 +241,7 @@ class Trainer:
         }
 
         model = build_jepa_wm(cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim)
-        self._check_latent_cache(cfg, model)
+        self._check_feature_cache(cfg, model)
 
         self.epoch = 0
         resume_progress: dict[str, Any] = {}
@@ -317,14 +317,14 @@ class Trainer:
 
     # -- gating -----------------------------------------------------------
 
-    def _check_latent_cache(self, cfg: DictConfig, model: JEPAWorldModel) -> None:
-        """A dataset reading cached latents (``dataset.latents``) must have built them with
-        the run's frozen backbone and frame transform; and with no frames in the batch,
-        nothing may score pixels."""
+    def _check_feature_cache(self, cfg: DictConfig, model: JEPAWorldModel) -> None:
+        """A dataset serving frozen features (``dataset.frozen_features``) must have cached
+        them with the run's frozen backbone and frame transform; and a batch without frames
+        (no frame cache beside the features) has nothing for a decoder to reconstruct."""
         metas = [
             meta
             for dset in (self.train_traj_dset, self.val_traj_dset)
-            for meta in getattr(dset, "latent_metas", [])
+            for meta in getattr(dset, "feature_metas", [])
         ]
         if not metas:
             return
@@ -335,21 +335,25 @@ class Trainer:
         visual = getattr(model.encoder, "visual", model.encoder)
         precision = OmegaConf.select(cfg, "training.mixed_precision", default="no") or "no"
         for meta in metas:  # every split, train and val
-            check_latent_meta(meta, encoder=visual, transform=transform_cfg)
+            check_feature_meta(meta, encoder=visual, transform=transform_cfg)
             if meta.get("mixed_precision") != precision:
                 log.warning(
-                    "the latent cache %s was encoded under %s, the run trains under %s",
+                    "the feature cache %s was encoded under %s, the run trains under %s",
                     meta.get("split"),
                     meta.get("mixed_precision"),
                     precision,
                 )
-        if DECODER in model.heads:
+        serves_frames = all(
+            getattr(d, "serves_frames", True) for d in (self.train_traj_dset, self.val_traj_dset)
+        )
+        if DECODER in model.heads and not serves_frames:
             raise ValueError(
-                "cached latents carry no frames for the decoder to reconstruct; drop it "
-                "(model/head@model.heads.decoder=none model/objective=latent) or train on frames"
+                "the dataset serves frozen features without frames, so the decoder has nothing "
+                "to reconstruct; add a frame cache (+dataset.frame_cache=true) or drop the "
+                "decoder (model/head@model.heads.decoder=none model/objective=latent)"
             )
         log.info(
-            "Training on cached latents of splits %s", ", ".join(str(m.get("split")) for m in metas)
+            "Training on frozen features of splits %s", ", ".join(str(m["split"]) for m in metas)
         )
 
     @property

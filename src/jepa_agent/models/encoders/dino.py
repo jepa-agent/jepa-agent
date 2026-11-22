@@ -23,10 +23,10 @@ class DinoV2Encoder(Encoder):
     forward pass.
 
     A forward pass is two steps: :meth:`frozen_features`, the backbone's tokens, then
-    :meth:`encode_cached`, which runs the trainable part on them (:meth:`project`, the
+    :meth:`encode_frozen`, which runs the trainable part on them (:meth:`project`, the
     identity here; subclasses such as
     :class:`~jepa_agent.models.encoders.dino_projected.ProjectedDinoV2Encoder` override
-    it). A latent cache (:mod:`jepa_agent.data.latent_cache`) stores the first step's
+    it). A feature cache (:mod:`jepa_agent.data.feature_cache`) stores the first step's
     output, so training on it takes the same path as training on frames;
     :meth:`cache_identity` names what such a cache must have been built with.
     """
@@ -50,23 +50,23 @@ class DinoV2Encoder(Encoder):
         self.input_size = self.grid * self.patch_size
         self.resize = transforms.Resize(self.input_size, antialias=True)
         self.num_tokens = self.grid**2 if feature_key == "x_norm_patchtokens" else 1
-        # the backbone's own output, which a latent cache holds
+        # the backbone's own output, which a feature cache holds
         self.frozen_shape = (self.num_tokens, self.emb_dim)
         self._weights_digest: str | None = None  # computed on first use; the backbone never trains
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """(b, t, 3, H, W) -> (b, t, num_tokens, emb_dim)."""
-        return self.encode_cached(self.frozen_features(x))
+        return self.encode_frozen(self.frozen_features(x))
 
     def frozen_features(self, x: torch.Tensor) -> torch.Tensor:
-        """(b, t, 3, H, W) frames -> the backbone's ``(b, t, tokens, dim)``, what a latent
+        """(b, t, 3, H, W) frames -> the backbone's ``(b, t, tokens, dim)``, what a feature
         cache stores."""
         b, t = x.shape[:2]
         emb = self.base_model.forward_features(self.resize(x.flatten(0, 1)))[self.feature_key]
         emb = emb.unsqueeze(1) if emb.dim() == 2 else emb  # CLS -> one token per frame
         return emb.unflatten(0, (b, t))
 
-    def encode_cached(self, z: torch.Tensor) -> torch.Tensor:
+    def encode_frozen(self, z: torch.Tensor) -> torch.Tensor:
         """Backbone tokens ``(b, t, tokens, dim)``, computed or cached ->
         ``(b, t, num_tokens, emb_dim)``."""
         if z.ndim != 4 or tuple(z.shape[2:]) != self.frozen_shape:
@@ -83,7 +83,7 @@ class DinoV2Encoder(Encoder):
         return emb
 
     def cache_identity(self) -> dict[str, object]:
-        """What a latent cache this encoder reads must have been built with: the backbone,
+        """What a feature cache this encoder reads must have been built with: the backbone,
         its token type and input size, and the sha256 of its weights, so a cache does not
         pair with the same backbone name under other weights."""
         return {

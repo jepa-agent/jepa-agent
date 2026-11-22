@@ -35,7 +35,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
-from jepa_agent.data.latent_cache import require_frames
+from jepa_agent.data.feature_cache import require_frames
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
 from jepa_agent.models.base import Modality, WorldModel

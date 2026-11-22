@@ -16,7 +16,7 @@ class ProjectedDinoV2Encoder(DinoV2Encoder):
     or a tiny grid (``model/encoder=dino_global``). The projector fixes
     ``emb_dim`` and ``num_tokens`` at construction through its ``out_dim`` and
     ``grid_size``. The backbone stays frozen; ``train_encoder`` governs the
-    projector (:meth:`project`), which also trains on a latent cache's patch tokens.
+    projector (:meth:`project`), which also trains on a feature cache's patch tokens.
     Extra keyword arguments are the yaml's interpolation anchors
     (``projector_out_dim``, ``hidden_dim``, ...) and are ignored.
     """

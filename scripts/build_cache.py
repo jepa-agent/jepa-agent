@@ -1,4 +1,4 @@
-"""Build frame caches and latent caches beside a dataset's splits.
+"""Build frame caches and feature caches beside a dataset's splits.
 
 ``frames``: decode each split's video once into ``<split>/.frames/``
 (:mod:`jepa_agent.data.frame_cache`); train with ``+dataset.frame_cache=true``. It runs on
@@ -6,14 +6,14 @@ CPU, so build it where you train rather than download it::
 
     python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
 
-``latents``: encode every frame of the dataset's splits once with the frozen backbone of
-``model.encoder`` into ``<split>/.latents/<name>/`` (:mod:`jepa_agent.data.latent_cache`),
-under the run's mixed precision; train with ``+dataset.latents=<name>``. The overrides
+``features``: encode every frame of the dataset's splits once with the frozen backbone of
+``model.encoder`` into ``<split>/.frozen_features/<name>/`` (:mod:`jepa_agent.data.feature_cache`),
+under the run's mixed precision; train with ``+dataset.frozen_features=<name>``. The overrides
 compose the training config as a run would, so the cache matches the run's backbone and
 frame transform. One cache serves every encoder on the same backbone (``dino`` and
 ``dino_channel`` share DINOv2 patch tokens)::
 
-    python scripts/build_cache.py latents --name dinov2_vits14_patch \\
+    python scripts/build_cache.py features --name dinov2_vits14_patch \\
         dataset=point_maze model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
 
 ``--skip-existing`` leaves finished caches alone, so a preempted job can rerun the same
@@ -31,8 +31,8 @@ import torch
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
+from jepa_agent.data.feature_cache import feature_cache_dir, write_feature_cache
 from jepa_agent.data.frame_cache import META, frame_cache_dir, write_frame_cache
-from jepa_agent.data.latent_cache import cache_dir, write_latent_cache
 from jepa_agent.data.lerobot import LeRobotV3Reader
 
 log = logging.getLogger("build_cache")
@@ -70,7 +70,7 @@ def build_frames(args: argparse.Namespace) -> None:
         )
 
 
-def build_latents(args: argparse.Namespace) -> None:
+def build_features(args: argparse.Namespace) -> None:
     with initialize_config_module("jepa_agent.configs", version_base="1.3"):
         cfg = compose(config_name="base/train", overrides=args.overrides)
     precision = cfg.training.get("mixed_precision", "no") or "no"
@@ -88,19 +88,19 @@ def build_latents(args: argparse.Namespace) -> None:
     # the dataset as a run builds it, with every episode of each split (frames from a frame
     # cache when dataset.frame_cache is set): the cache holds the frames it serves
     _slices, trajs = hydra.utils.call(
-        cfg.dataset, num_hist=0, num_pred=1, frameskip=1, n_rollout=None, latents=None
+        cfg.dataset, num_hist=0, num_pred=1, frameskip=1, n_rollout=None, frozen_features=None
     )
     for split, dset in trajs.items():
         if args.splits and split not in args.splits:
             continue
         for reader in dset.readers:
-            out = cache_dir(reader.root, args.name)
+            out = feature_cache_dir(reader.root, args.name)
             if args.skip_existing and (out / "meta.json").is_file():
                 log.info("%s: %s exists, skipped", reader.root, args.name)
                 continue
             start = time.time()
             log.info("%s: %d frames -> %s", reader.root, sum(reader.valid_counts), out)
-            write_latent_cache(
+            write_feature_cache(
                 dset,
                 reader,
                 encoder,
@@ -122,25 +122,27 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="kind", required=True)
     frames = sub.add_parser("frames", help="decode split videos into frame caches")
     frames.add_argument("splits", nargs="+", type=Path, help="split directories to cache")
-    latents = sub.add_parser("latents", help="encode a dataset's frames into latent caches")
-    latents.add_argument("--name", required=True, help="the cache's name, +dataset.latents=<name>")
-    latents.add_argument(
+    features = sub.add_parser("features", help="encode a dataset's frames into feature caches")
+    features.add_argument(
+        "--name", required=True, help="the cache's name, +dataset.frozen_features=<name>"
+    )
+    features.add_argument(
         "--split",
         dest="splits",
         action="append",
         choices=["train", "valid"],
         help="build only this split; repeatable (default: both)",
     )
-    latents.add_argument("--batch-frames", type=int, default=256)
-    latents.add_argument("--num-workers", type=int, default=8, help="video-decoding workers")
-    latents.add_argument("--shard-gb", type=float, default=4.0, help="size of one tokens file")
-    latents.add_argument("overrides", nargs="*", help="Hydra overrides, as for training")
-    for p in (frames, latents):
+    features.add_argument("--batch-frames", type=int, default=256)
+    features.add_argument("--num-workers", type=int, default=8, help="video-decoding workers")
+    features.add_argument("--shard-gb", type=float, default=4.0, help="size of one tokens file")
+    features.add_argument("overrides", nargs="*", help="Hydra overrides, as for training")
+    for p in (frames, features):
         p.add_argument("--skip-existing", action="store_true", help="leave finished caches")
         p.add_argument("--overwrite", action="store_true", help="rebuild existing caches")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    {"frames": build_frames, "latents": build_latents}[args.kind](args)
+    {"frames": build_frames, "features": build_features}[args.kind](args)
 
 
 if __name__ == "__main__":

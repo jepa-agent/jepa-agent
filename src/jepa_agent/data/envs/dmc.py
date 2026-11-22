@@ -16,7 +16,7 @@ from typing import Any
 import torch
 from einops import rearrange
 
-from jepa_agent.data.latent_cache import CachedVisualObs
+from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.envs.dmc.spec import DMCTaskSpec, get_task_spec
@@ -94,13 +94,13 @@ class DMControlDataset(CachedVisualObs, TrajDataset):
         action_repeat: int = 2,
         env_name: str | None = None,
         frame_cache: bool = False,
-        latents: str | None = None,
+        frozen_features: str | None = None,
     ) -> None:
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
         reader = LeRobotV3Reader(self.data_path)
         self.readers = [reader]
-        self.attach_caches(frame_cache=frame_cache, latents=latents)
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
         manifest = reader.sidecar.get("source_manifest")
         if not isinstance(manifest, dict):
             raise ValueError(f"{self.data_path}: its sidecar has no DM Control manifest")
@@ -251,12 +251,12 @@ def load_dmc_slice_train_val(
     num_pred: int = 0,
     frameskip: int = 1,
     frame_cache: bool = False,
-    latents: str | None = None,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """The collection's ``train/`` and ``val/`` datasets, sliced into windows.
 
-    ``frame_cache`` reads each split's frame cache instead of its video, ``latents`` its
-    latent cache of that name instead of frames (:mod:`jepa_agent.data.latent_cache`).
+    ``frame_cache`` reads each split's frame cache instead of its video, ``frozen_features`` its
+    feature cache of that name (:mod:`jepa_agent.data.feature_cache`).
     ``n_rollout`` keeps the first n episodes of each split. With
     ``normalize_action`` both splits share one set of statistics over their
     valid rows together, in collection order, so they equal the statistics over
@@ -271,7 +271,7 @@ def load_dmc_slice_train_val(
             action_repeat=action_repeat,
             env_name=env_name,
             frame_cache=frame_cache,
-            latents=latents,
+            frozen_features=frozen_features,
         )
         for key, folder in (("train", "train"), ("valid", "val"))
     }

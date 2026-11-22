@@ -1,27 +1,30 @@
-"""A frozen visual encoder's latents, cached per split and read in place of the video frames.
+"""Frozen features: the output of an encoder's frozen part, cached per split.
 
-A world model whose visual backbone never trains (DINO-WM's frozen DINOv2, also under a
-trainable projector) spends most of its data loading decoding video and much of its forward
-pass re-encoding the same frames. A cache encodes every frame once; training then reads the
-latents, the backbone is skipped, and a projector still trains on them
-(:meth:`~jepa_agent.models.encoders.DinoV2Encoder.encode_cached`). The checkpoint holds the
+An encoder whose backbone never trains (DINO-WM's frozen DINOv2, also under a trainable
+projector) spends most of a run's data loading decoding video and much of its forward pass
+re-encoding the same frames. A feature cache runs the frozen part once over every frame;
+training then reads its output, the *frozen features*, under the ``frozen_features``
+observation key, skips the backbone, and still trains whatever follows it
+(:meth:`~jepa_agent.models.encoders.DinoV2Encoder.encode_frozen`). The checkpoint holds the
 whole encoder, so planning encodes pixels as before.
 
-A cache sits beside the split it encodes, at ``<split>/.latents/<name>/``, hidden so that
-``ja data verify`` and ``ja data push`` leave it out of the collection; a cache goes to the
-Hub in a dataset repo of its own:
+A cache sits beside the split it encodes, at ``<split>/.frozen_features/<name>/``, hidden so
+that ``ja data verify`` and ``ja data push`` leave it out of the collection; a cache goes to
+the Hub in a dataset repo of its own:
 
-- ``tokens-NNNNN.npy``: every valid frame's latent, the split's episodes in order, split
-  into shards of whole episodes (a few GB each, so a cache uploads to the Hub file by
-  file), ``(frames, tokens, dim)`` float16, read with positional reads
+- ``tokens-NNNNN.npy``: every valid frame's frozen features, the split's episodes in order,
+  in shards of whole episodes (a few GB each, so a cache uploads to the Hub file by file),
+  ``(frames, tokens, dim)`` float16, read with positional reads
   (:class:`~jepa_agent.data.frame_cache.NpyRows`);
 - ``meta.json``: what produced it: the backbone's identity, the frame transform, the
   autocast precision, the episode lengths and fingerprint, and the shards.
 
-Build one with ``scripts/build_cache.py latents``; a dataset reads it with
-``latents=<name>`` (:meth:`~jepa_agent.data.lerobot.LeRobotV3Reader.attach_latents`).
-:meth:`LatentCache.open` refuses a cache built from other episodes than the split holds, and
-:func:`check_latent_meta` one whose backbone or transform differ from the training run's.
+Build one with ``scripts/build_cache.py features``; a dataset reads it with
+``frozen_features=<name>``
+(:meth:`~jepa_agent.data.lerobot.LeRobotV3Reader.attach_feature_cache`), and also serves the
+frames when a frame cache is attached too (``frame_cache=true``).
+:meth:`FeatureCache.open` refuses a cache built from other episodes than the split holds, and
+:func:`check_feature_meta` one whose backbone or transform differ from the training run's.
 """
 
 import json
@@ -36,21 +39,21 @@ import numpy as np
 import torch
 
 from jepa_agent.data.frame_cache import NpyRows, building, episode_rows
-from jepa_agent.models.base import VISUAL_LATENT
+from jepa_agent.models.base import FROZEN_FEATURES
 
-FORMAT = "jepa-agent/latent-cache/v1"
+FORMAT = "jepa-agent/feature-cache/v1"
 META = "meta.json"
 _FP16_MAX = float(np.finfo(np.float16).max)
 _TOKEN_DTYPE = np.dtype(np.float16)
 
 
-def cache_dir(split: str | Path, name: str) -> Path:
+def feature_cache_dir(split: str | Path, name: str) -> Path:
     """Where the cache ``name`` of one split lives."""
-    return Path(split) / ".latents" / name
+    return Path(split) / ".frozen_features" / name
 
 
 @dataclass
-class LatentCache:
+class FeatureCache:
     """One split's cache."""
 
     root: Path
@@ -62,12 +65,13 @@ class LatentCache:
     @classmethod
     def open(
         cls, split: str | Path, name: str, valid_counts: list[int], fingerprint: str
-    ) -> "LatentCache":
-        root = cache_dir(split, name)
+    ) -> "FeatureCache":
+        root = feature_cache_dir(split, name)
         meta_path = root / META
         if not meta_path.is_file():
             raise FileNotFoundError(
-                f"no latent cache {name!r} at {root}; build it with scripts/build_cache.py latents"
+                f"no feature cache {name!r} at {root}; "
+                "build it with scripts/build_cache.py features"
             )
         meta = json.loads(meta_path.read_text())
         if meta.get("format") != FORMAT:
@@ -84,7 +88,7 @@ class LatentCache:
         return cls(root=root, meta=meta, offsets=offsets, shard_first=shard_first, _shards=shards)
 
     def rows(self, episode: int, frames: list[int]) -> torch.Tensor:
-        """The cached latents of ``frames`` of ``episode``: float16 ``(frames, tokens, dim)``."""
+        """The frozen features of ``frames`` of ``episode``: float16 ``(frames, tokens, dim)``."""
         rows = episode_rows(self.offsets, episode, frames)  # in the whole split
         k = int(np.searchsorted(self.shard_first, episode, side="right")) - 1
         first_row = self.offsets[self.shard_first[k]]  # the shard's first row in the split
@@ -93,21 +97,22 @@ class LatentCache:
 
 class CachedVisualObs:
     """Visual observations of a dataset whose episodes live in LeRobot splits
-    (``readers``): decoded frames under ``visual``, or, when the episode's split has a
-    latent cache attached, its cached tokens under ``visual_latent``. A dataset supplies
-    ``readers`` and ``load_visual_frames``; one over several splits also overrides
+    (``readers``). Frames come under ``visual`` and the frozen features of a feature cache
+    under ``frozen_features``: frames only without a feature cache, features only with one,
+    and both with a feature cache and a frame cache, read from the two caches. A dataset
+    supplies ``readers`` and ``load_visual_frames``; one over several splits also overrides
     :meth:`_reader_episode`."""
 
     readers: list[Any]
 
-    def attach_caches(self, *, frame_cache: bool, latents: str | None) -> None:
-        """Read every split's frames from its frame cache, and/or its latent cache
-        ``latents`` in place of frames."""
+    def attach_caches(self, *, frame_cache: bool, frozen_features: str | None) -> None:
+        """Read every split's frames from its frame cache, and/or its feature cache
+        ``frozen_features``."""
         for reader in self.readers:
             if frame_cache:
                 reader.attach_frame_cache()
-            if latents is not None:
-                reader.attach_latents(latents)
+            if frozen_features is not None:
+                reader.attach_feature_cache(frozen_features)
 
     def _reader_episode(self, idx: int) -> tuple[Any, int]:
         """The split and the episode in it that item ``idx`` is: for a dataset over one
@@ -118,16 +123,25 @@ class CachedVisualObs:
         raise NotImplementedError
 
     def load_visual_obs(self, episode_idx: int, frame_indices: Any) -> dict[str, torch.Tensor]:
-        """``{"visual": frames}``, or ``{"visual_latent": cached latents}`` with a cache."""
+        """``{"visual": frames}``, ``{"frozen_features": features}``, or both (see the class)."""
         reader, episode = self._reader_episode(episode_idx)
-        if reader.latent_cache is None:
-            return {"visual": self.load_visual_frames(episode_idx, frame_indices)}
-        return {VISUAL_LATENT: reader.latent_cache.rows(episode, list(frame_indices))}
+        obs = {}
+        if reader.feature_cache is not None:
+            obs[FROZEN_FEATURES] = reader.feature_cache.rows(episode, list(frame_indices))
+        if reader.feature_cache is None or reader.frame_cache is not None:
+            obs["visual"] = self.load_visual_frames(episode_idx, frame_indices)
+        return obs
 
     @property
-    def latent_metas(self) -> list[dict[str, Any]]:
-        """The records of the attached latent caches, one per split; empty without them."""
-        return [r.latent_cache.meta for r in self.readers if r.latent_cache is not None]
+    def feature_metas(self) -> list[dict[str, Any]]:
+        """The records of the attached feature caches, one per split; empty without them."""
+        return [r.feature_cache.meta for r in self.readers if r.feature_cache is not None]
+
+    @property
+    def serves_frames(self) -> bool:
+        """Whether every item carries its frames (``visual``): not when a split serves
+        frozen features without a frame cache."""
+        return all(r.feature_cache is None or r.frame_cache is not None for r in self.readers)
 
 
 class _Episodes(torch.utils.data.Dataset):
@@ -157,7 +171,7 @@ class _Episodes(torch.utils.data.Dataset):
         return self.dataset.load_visual_frames(self.indices[e], range(self.lengths[e]))
 
 
-def write_latent_cache(
+def write_feature_cache(
     dataset: CachedVisualObs,
     reader: Any,
     encoder: Any,
@@ -179,7 +193,7 @@ def write_latent_cache(
     ``encoder`` is the model's visual encoder (a
     :class:`~jepa_agent.models.encoders.DinoV2Encoder` or a subclass): its
     ``frozen_features`` map ``(1, t, C, H, W)`` frames to the backbone's
-    ``(1, t, tokens, dim)`` latents. Frames run under ``autocast_dtype`` on CUDA, the
+    ``(1, t, tokens, dim)`` frozen features. Frames run under ``autocast_dtype`` on CUDA, the
     precision training encodes them at. The cache is built in a private temporary directory
     and renamed into place (:func:`~jepa_agent.data.frame_cache.building`), so an
     interrupted or concurrent build leaves no cache that looks finished.
@@ -255,10 +269,10 @@ def _encode(
                     parts.append(encoder.frozen_features(x)[0].float())  # (t, tokens, dim)
             z = torch.cat(parts)
             if not torch.isfinite(z).all():
-                raise ValueError(f"episode {episode} encodes to non-finite latents")
+                raise ValueError(f"episode {episode} encodes to non-finite features")
             peak = max(peak, float(z.abs().max()))
             if peak > _FP16_MAX:
-                raise ValueError(f"latents reach {peak}, beyond float16's range")
+                raise ValueError(f"features reach {peak}, beyond float16's range")
             buffer.append(z.cpu().numpy().astype(np.float16))
             buffered += z.shape[0]
             if buffered * z[0].numel() * 2 >= shard_bytes:  # float16 rows
@@ -282,40 +296,41 @@ def _encode(
 
 
 def require_frames(datasets: Iterable[Any], trainer: str) -> None:
-    """Refuse datasets that serve cached latents (``dataset.latents``) to ``trainer``,
-    which needs the frames themselves."""
-    if any(getattr(d, "latent_metas", None) for d in datasets):
+    """Refuse datasets whose items lack frames (frozen features without a frame cache) to
+    ``trainer``, which needs the frames themselves."""
+    if not all(getattr(d, "serves_frames", True) for d in datasets):
         raise ValueError(
-            f"the {trainer} trains on frames, but the dataset serves cached latents; "
-            "drop +dataset.latents (a frame cache, +dataset.frame_cache=true, still works)"
+            f"the {trainer} needs frames, but the dataset serves frozen features only; add a "
+            "frame cache (+dataset.frame_cache=true) to serve both, or drop "
+            "+dataset.frozen_features"
         )
 
 
-def check_latent_meta(
+def check_feature_meta(
     meta: Mapping[str, Any], *, encoder: Any, transform: Mapping[str, Any] | None
 ) -> None:
     """Refuse a cache built with another backbone (``encoder.cache_identity()``) or another
     frame transform (resolved config, a plain container) than the training run's."""
     if not hasattr(encoder, "cache_identity"):
         raise ValueError(
-            f"{type(encoder).__name__} has no frozen backbone to replace with cached latents"
+            f"{type(encoder).__name__} has no frozen part whose features a cache could hold"
         )
     expected = {"encoder": encoder.cache_identity(), "transform": transform}
     for key, value in expected.items():
         if meta.get(key) != value:
             raise ValueError(
-                f"the latent cache's {key} differs from the run's:\n"
+                f"the feature cache's {key} differs from the run's:\n"
                 f"  cache: {meta.get(key)}\n  run:   {value}\n"
-                "rebuild the cache with scripts/build_cache.py latents"
+                "rebuild the cache with scripts/build_cache.py features"
             )
 
 
 __all__ = [
     "FORMAT",
     "CachedVisualObs",
-    "LatentCache",
-    "cache_dir",
-    "check_latent_meta",
+    "FeatureCache",
+    "check_feature_meta",
+    "feature_cache_dir",
     "require_frames",
-    "write_latent_cache",
+    "write_feature_cache",
 ]

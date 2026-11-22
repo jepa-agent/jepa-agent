@@ -35,7 +35,7 @@ from typing import Protocol
 import torch
 from einops import rearrange
 
-from jepa_agent.data.latent_cache import CachedVisualObs
+from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -122,13 +122,13 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
         transform: Callable | None = None,
         normalize_action: bool = True,
         frame_cache: bool = False,
-        latents: str | None = None,
+        frozen_features: str | None = None,
     ) -> None:
         self.env_name = env_name
         self.transform = transform
         paths = [data_path] if isinstance(data_path, str | Path) else list(data_path)
         self.readers = [LeRobotV3Reader(resolve_data_path(p)) for p in paths]
-        self.attach_caches(frame_cache=frame_cache, latents=latents)
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
         self.data_path = self.readers[0].root
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:
@@ -263,14 +263,14 @@ def load_collection_slice_train_val(
     num_pred: int = 0,
     frameskip: int = 1,
     frame_cache: bool = False,
-    latents: str | None = None,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
     ``normalize_action`` both sides share one set of statistics over all their
     valid rows, train then val. ``frame_cache`` reads each split's frame cache instead
-    of its video, ``latents`` its latent cache of that name instead of frames
-    (:mod:`jepa_agent.data.latent_cache`)."""
+    of its video, ``frozen_features`` its feature cache of that name
+    (:mod:`jepa_agent.data.feature_cache`)."""
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
@@ -281,7 +281,7 @@ def load_collection_slice_train_val(
             transform,
             normalize_action=False,
             frame_cache=frame_cache,
-            latents=latents,
+            frozen_features=frozen_features,
         )
         for names in (train_splits, val_splits)
     )
