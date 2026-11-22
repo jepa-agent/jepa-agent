@@ -1,7 +1,6 @@
 """Collect the registered rope task through its AgentEnv into LeRobot v3.0 splits."""
 
 import argparse
-import inspect
 import logging
 import time
 from collections.abc import Iterator
@@ -16,6 +15,7 @@ import torch
 
 from jepa_agent.data.collection import CollectionWriter, Episode
 from jepa_agent.envs.isaaclab import require_isaaclab
+from jepa_agent.envs.isaaclab.rope.state import ROPE_SPEC
 from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
 from jepa_agent.envs.registration import make_env
 from jepa_agent.hub import sha256_file, write_checksums
@@ -25,9 +25,11 @@ log = logging.getLogger(__name__)
 
 def _collect_episode(env: RopeAgentEnv, seed: int, pushes: int) -> Episode:
     """Record every push boundary, including the initial frame and terminal zero action."""
-    start = env.sample_random_start_state(seed)
-    obs, state = env.reset(seed=seed, state=start)
-    rng = np.random.default_rng(seed)
+    start_stream, action_stream = np.random.SeedSequence(seed).spawn(2)
+    start_seed = int(start_stream.generate_state(1)[0])
+    start = env.sample_random_start_state(start_seed)
+    obs, state = env.reset(seed=start_seed, state=start)
+    rng = np.random.default_rng(action_stream)
     frames, states, proprios, actions = [], [], [], []
     for t in range(pushes + 1):
         frames.append(np.asarray(obs["visual"]).copy())
@@ -63,15 +65,12 @@ def _collect_episode(env: RopeAgentEnv, seed: int, pushes: int) -> Episode:
 
 def _provenance(env: RopeAgentEnv, seed: int, pushes: int) -> dict:
     """Snapshot generator sources and runtime versions before simulation starts."""
-    rope = Path(inspect.getfile(RopeAgentEnv)).parent
-    sources = [
-        Path(__file__),
-        *[rope / name for name in ("wrapper.py", "scene.py", "state.py", "config.py")],
-        *[rope.parent / name for name in ("scene.py", "franka.py", "config.py")],
-    ]
+    rope = Path(__file__).parents[2] / "envs" / "isaaclab" / "rope"
+    sources = [Path(__file__), *rope.glob("*.py"), *rope.parent.glob("*.py")]
     return {
         "policy": "registered env.sample_random_action, resampled after each push",
         "seed": seed,
+        "random_streams": "SeedSequence(episode_seed).spawn(2): start, actions",
         "pushes_per_episode": pushes,
         "scene_config": asdict(env.scene_config),
         "versions": {
@@ -88,7 +87,13 @@ def _claim_output(out: Path) -> Iterator[None]:
     """Keep another collector from deleting this run's staging or converted files."""
     out.parent.mkdir(parents=True, exist_ok=True)
     claim = out.parent / f".{out.name}.collecting"
-    claim.mkdir()
+    try:
+        claim.mkdir()
+    except FileExistsError:
+        raise FileExistsError(
+            f"{claim} exists: another collector may be active. After confirming none is "
+            "running, preserve interrupted artifacts and remove the empty claim with rmdir."
+        ) from None
     try:
         for path in (out, out.parent / f".{out.name}.raw", out.parent / f".{out.name}.converting"):
             if path.exists() or path.is_symlink():
@@ -99,7 +104,7 @@ def _claim_output(out: Path) -> Iterator[None]:
 
 
 def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> None:
-    """Collect whole episodes, split 80/20, and publish only after staged conversion."""
+    """Collect whole episodes, split 90/10, and publish only after staged conversion."""
     if episodes < 2 or pushes < 1 or seed < 0:
         raise ValueError("episodes must be >= 2, pushes positive and seed non-negative")
     out = Path(out)
@@ -109,15 +114,16 @@ def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> 
         started = time.monotonic()
         try:
             source = _provenance(env, seed, pushes)
-            writer = CollectionWriter(env, "isaaclab_rope", out, fps=1)
+            writer = CollectionWriter(ROPE_SPEC, "isaaclab_rope", out, fps=1)
             order = np.random.default_rng(seed).permutation(episodes).tolist()
-            n_val = max(1, round(episodes * 0.2))
+            n_val = max(1, round(episodes * 0.1))
             for split, ids in (("train", order[n_val:]), ("val", order[:n_val])):
                 writer.add_split(
                     split,
                     (_collect_episode(env, seed + episode, pushes) for episode in ids),
                     {**source, "episode_seeds": [seed + i for i in ids]},
                 )
+            env.close()
             writer.write(task="isaaclab_rope")
             write_checksums(out)
             log.info("wrote %d episodes to %s in %.1fs", episodes, out, time.monotonic() - started)

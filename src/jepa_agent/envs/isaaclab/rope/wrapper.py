@@ -25,9 +25,7 @@ from jepa_agent.envs.isaaclab.rope.config import RopeSceneConfig
 class RopeAgentEnv(AgentEnv):
     """Franka pushing a rope on a table, one push primitive per ``step``."""
 
-    proprio_dim = 1
-
-    action_dim = 4
+    action_dim = rope_state.ROPE_SPEC.action_dim
     """``[x_start, y_start, x_end, y_end]``: where the tool tip enters the table
     plane and where it leaves it. One action is a whole approach-sweep-retract
     primitive, not a per-timestep joint command."""
@@ -66,11 +64,6 @@ class RopeAgentEnv(AgentEnv):
         self.action_high = np.array(
             [WORKSPACE_X[1], WORKSPACE_Y[1], WORKSPACE_X[1], WORKSPACE_Y[1]], dtype=np.float32
         )
-
-    @property
-    def state_dim(self) -> int:
-        """Width of the rest-boundary rope pose vector used by datasets and planning."""
-        return self.scene_config.rope_segments * rope_state.STATE_STRIDE
 
     # -- sim construction (lazy) ------------------------------------------------
 

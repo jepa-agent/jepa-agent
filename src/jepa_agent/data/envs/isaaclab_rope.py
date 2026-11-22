@@ -5,7 +5,7 @@ from typing import Any
 
 from jepa_agent.data.collection import load_collection_slice_train_val
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
-from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
+from jepa_agent.envs.isaaclab.rope.state import ROPE_SPEC
 
 
 def load_isaaclab_rope_slice_train_val(
@@ -13,5 +13,5 @@ def load_isaaclab_rope_slice_train_val(
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Load train/val with the registered task's widths and shared normalization."""
     return load_collection_slice_train_val(
-        RopeAgentEnv(), transform, "isaaclab_rope", data_path, **kwargs
+        ROPE_SPEC, transform, "isaaclab_rope", data_path, **kwargs
     )

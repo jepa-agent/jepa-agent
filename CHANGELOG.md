@@ -172,6 +172,12 @@ results.
 
 ### Changed
 
+- Change the Isaac Lab rope observation camera for collection, planning and
+  evaluation: eye `(1.35, -0.75, 1.0)` → `(1.15, -0.85, 0.9)`, target
+  `(0.5, 0, 0.02)` → `(0.42, 0, 0.18)`, vertical FOV 26° → 45°.
+  Old-camera data and checkpoints require compatible camera overrides or
+  regeneration/retraining; the new view frames the rope workspace and robot arm.
+
 - DM Control envs name their action bounds `action_low` and `action_high`
   (formerly `action_min` and `action_max`), as the rope env does.
 - Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
