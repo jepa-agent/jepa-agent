@@ -39,9 +39,7 @@ def test_ego_group_variants(monkeypatch, tmp_path, maze, style, mode, radius, ba
     monkeypatch.setenv("DATASET_DIR", str(tmp_path))
     group = "point_maze_medium_ego" if maze == "medium" else "point_maze_ego"
     collection_maze = "medium" if maze == "medium" else "umaze"
-    family = "_uni" if mode == "unicycle" else ""
-    suffix = "_r25" if radius == 0.25 else ""
-    stem = f"{tmp_path}/point_maze/{collection_maze}_ego{family}_{style}{suffix}_yolo"
+    root = f"{tmp_path}/point_maze_ego_{collection_maze}_{style}"
     overrides = [
         f"env={group}",
         f"dataset={group}",
@@ -49,8 +47,6 @@ def test_ego_group_variants(monkeypatch, tmp_path, maze, style, mode, radius, ba
         f"env.kwargs.action_mode={mode}",
         f"env.kwargs.agent_radius={radius}",
         f"env.kwargs.ego_cam_back={back}",
-        f"dataset.data_path={stem}_fs5_N1_T5000",
-        f"dataset.valid_data_path={stem}_val_fs5_T5000",
     ]
     train = make_cfg("train_point_maze_ego", overrides)
     plan = make_cfg("plan_point_maze_ego", [*overrides, "ckpt_path=dummy"])
@@ -65,8 +61,7 @@ def test_ego_group_variants(monkeypatch, tmp_path, maze, style, mode, radius, ba
         assert cfg.env.kwargs.ego_cam_height == 0.3
         assert cfg.env.kwargs.n_landmarks is None
         assert cfg.dataset.normalize_action is False
-        assert cfg.dataset.data_path == stem + "_fs5_N1_T5000"
-        assert cfg.dataset.valid_data_path == stem + "_val_fs5_T5000"
+        assert cfg.dataset.data_path == root
     assert train.frameskip == 1
     assert plan.frameskip == 5
     assert plan.task_source == "pointmaze_recorded"
@@ -90,10 +85,8 @@ def test_groups_compose_on_main_roots(monkeypatch, tmp_path, group, maze, root):
     assert cfg.env.kwargs.ego_cam_back == 0.10
     assert cfg.env.kwargs.action_mode == "unicycle"
     assert cfg.env.kwargs.forward_only is False
-    assert (
-        cfg.dataset.data_path == f"{tmp_path}/point_maze/{maze}_ego_sparse_driving_v1_fs5_N1_T5000"
-    )
-    assert cfg.dataset.valid_data_path.endswith("_val_fs5_T5000")
+    assert cfg.env.kwargs.wall_style == "unique"
+    assert cfg.dataset.data_path == f"{tmp_path}/point_maze_ego_{maze}_unique"
     assert cfg.dataset.transform.img_size == 224
 
 

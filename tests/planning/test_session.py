@@ -529,20 +529,25 @@ def test_final_pose_medians_pool_samples_across_episodes():
 
 
 @pytest.mark.parametrize("low", [0, -1])
-def test_session_defaults_planner_bounds_to_the_collection_manifest(env, tmp_path, monkeypatch, low):
+def test_session_defaults_planner_bounds_to_the_manifest(env, tmp_path, monkeypatch, low):
     monkeypatch.chdir(tmp_path)
 
     class ManifestDset(ph.DummyDset):
-        manifest: dict = {}
+        manifest = None  # only its presence matters here
         action_low = np.array([low, -1.0])
         action_high = np.ones(2)
 
     monkeypatch.setattr(
         "jepa_agent.envs.pointmaze.manifest.validate_environment", lambda manifest, env: None
     )
+    monkeypatch.setattr(ph.DummyAgentEnv, "env", None, raising=False)
     session = PlanningSession(
-        make_cfg(), wm=ph.LinearWorldModel(), dset=ManifestDset(traj_len=8), env=env,
-        env_name="dummy", frameskip=1,
+        make_cfg(),
+        wm=ph.LinearWorldModel(),
+        dset=ManifestDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
     )
     low_t, high_t = session.planner.action_bounds
     assert torch.equal(low_t, torch.tensor([float(low), -1.0]))

@@ -4,7 +4,7 @@ defaults:
 
 kwargs:
   view: egocentric
-  wall_style: sparse
+  wall_style: unique
   wall_seed: 0
   n_landmarks: null # environment selects four for U-maze, six otherwise
   agent_radius: 0.25

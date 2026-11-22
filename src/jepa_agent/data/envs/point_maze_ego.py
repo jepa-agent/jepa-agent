@@ -1,126 +1,207 @@
-"""Independent train/validation collections and planning views of egocentric data."""
+"""Egocentric PointMaze collections: one driving trajectory per split.
+
+A collection is a LeRobot v3.0 root (``jepa_agent.data.lerobot``) with a
+``train/`` and a ``val/`` dataset, each holding one independently collected
+driving trajectory. Each stored frame is five env steps apart and its action is
+the five raw 2-D actions of that step, packed into one 10-D row. The collector
+(``scripts/collect_pointmaze.py``) writes each trajectory in the raw tensor
+layout with a ``manifest.json``; :func:`pack` converts a train/val pair into the
+LeRobot root and keeps both manifests in the split sidecars::
+
+    python -m jepa_agent.data.envs.point_maze_ego pack \\
+        --train <train collection> --val <val collection> --out <root>
+
+Training reads raw actions (``normalize_action=false``). Planning re-reads the
+same root at the stored cadence and exposes 2-D raw actions.
+"""
+
+import argparse
+import json
+import shutil
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
 
 from jepa_agent.data.envs.point_maze import PointMazeDataset
+from jepa_agent.data.lerobot import convert_frames, split_root
 from jepa_agent.data.traj_dataset import TrajSlicerDataset
-from jepa_agent.envs.pointmaze.manifest import read_manifest, validate_compatible
+from jepa_agent.envs.pointmaze.manifest import read_manifest, validate_compatible, validate_fields
+
+#: ``source_manifest`` format written by :func:`pack`
+PACK_FORMAT = "point-maze-ego-collection-v1"
 
 
 class PointMazeEgoDataset(PointMazeDataset):
-    """Use main's tensor reader with memory-mapped episode frames."""
+    """One split of an egocentric collection, with its collector manifest."""
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.manifest = read_manifest(self.data_path)
-        self.action_low = np.asarray(self.manifest["action_low"])
-        self.action_high = np.asarray(self.manifest["action_high"])
+    manifest: dict[str, Any]
+    action_low: np.ndarray
+    action_high: np.ndarray
+    stored_frameskip: int | None = None  # set by the planning loader
+
+    def __init__(self, data_path: str | Path, **kwargs: Any) -> None:
+        super().__init__(data_path=data_path, normalize_action=False, **kwargs)
+        sidecar = self._lerobot.sidecar
+        source = sidecar.get("source_manifest") or {}
+        if source.get("format") != PACK_FORMAT:
+            raise ValueError(
+                f"{self.data_path} is not an egocentric collection (no {PACK_FORMAT} source "
+                "manifest); build one with `python -m jepa_agent.data.envs.point_maze_ego pack`"
+            )
+        self.manifest = validate_fields(source["splits"][sidecar["split"]])
+        self.action_low = np.asarray(self.manifest["action_low"], dtype=np.float64)
+        self.action_high = np.asarray(self.manifest["action_high"], dtype=np.float64)
         if self.action_dim != 2 * self.manifest["frameskip"]:
             raise ValueError("manifest frameskip disagrees with action width")
-        packed = self.actions.reshape(-1, 2)
+        if self.state_dim != 7:
+            raise ValueError("expected seven-column egocentric states")
+        packed = torch.cat(
+            [self.actions[i, : int(n)] for i, n in enumerate(self.seq_lengths)]
+        ).reshape(-1, 2)
         if (
             not torch.isfinite(packed).all()
-            or torch.any(packed < torch.as_tensor(self.action_low))
-            or torch.any(packed > torch.as_tensor(self.action_high))
+            or torch.any(packed < torch.as_tensor(self.action_low, dtype=packed.dtype))
+            or torch.any(packed > torch.as_tensor(self.action_high, dtype=packed.dtype))
         ):
             raise ValueError("dataset actions violate manifest bounds")
-        self._episode_cache: dict[int, torch.Tensor] = {}
-
-    def _load_episode_visual_tensor(self, idx):
-        if idx not in self._episode_cache:
-            self._episode_cache[idx] = torch.load(
-                self.data_path / "obses" / f"episode_{idx:03d}.pth",
-                map_location="cpu",
-                weights_only=True,
-                mmap=True,
-            )
-        return self._episode_cache[idx]
 
 
 def load_point_maze_ego_train_val(
-    *,
-    transform=None,
-    data_path,
-    valid_data_path,
-    n_rollout=None,
-    normalize_action=False,
-    split_ratio=0.9,
-    num_hist=0,
-    num_pred=0,
-    frameskip=1,
-    use_preprocessed=False,
-    use_frame_files=False,
-    env_config=None,
-):
-    """Load independent collections with raw packed actions (no episode split).
+    transform: Callable | None = None,
+    data_path: str = "data/point_maze_ego_umaze",
+    n_rollout: int | None = None,
+    normalize_action: bool = False,
+    num_hist: int = 0,
+    num_pred: int = 0,
+    frameskip: int = 1,
+    env_config: Any = None,
+) -> tuple[dict[str, TrajSlicerDataset], dict[str, PointMazeEgoDataset]]:
+    """Train/val slicers over the root's ``train/`` and ``val/`` trajectories.
 
-    ``split_ratio`` is accepted for compatibility with main's dataset config;
-    all selected episodes in each directory belong to that directory's split.
+    Actions stay raw. ``env_config`` (the run's ``env.kwargs``) must agree with
+    the collector manifest on every key both define.
     """
-    from jepa_agent.hub import resolve_data_path
-
     if normalize_action:
         raise ValueError("egocentric datasets require raw actions (normalize_action=false)")
     if frameskip <= 0:
         raise ValueError("frameskip must be positive")
-    if not valid_data_path:
-        raise ValueError("provide an independent valid_data_path")
-    paths = [resolve_data_path(path).resolve() for path in (data_path, valid_data_path)]
-    if paths[0] == paths[1]:
-        raise ValueError("training and validation collections must be independent")
+    root = split_root(data_path)
     datasets = {
         split: PointMazeEgoDataset(
-            data_path=str(path),
-            transform=transform,
-            n_rollout=n_rollout,
-            normalize_action=False,
-            use_preprocessed=use_preprocessed,
-            use_frame_files=use_frame_files,
+            data_path=root / folder, n_rollout=n_rollout, transform=transform
         )
-        for split, path in zip(("train", "valid"), paths, strict=True)
+        for split, folder in (("train", "train"), ("valid", "val"))
     }
     validate_compatible(datasets["train"].manifest, datasets["valid"].manifest)
     if env_config is not None:
+        manifest = datasets["train"].manifest
         for key, value in dict(env_config).items():
-            if (
-                key in datasets["train"].manifest
-                and value is not None
-                and datasets["train"].manifest[key] != value
-            ):
+            if key in manifest and value is not None and manifest[key] != value:
                 raise ValueError(f"egocentric manifest mismatch for env {key}")
-    for dataset in datasets.values():
-        if dataset.state_dim != 7 or dataset.action_dim % 2:
-            raise ValueError("expected packed 2-D actions and seven-column egocentric states")
-    if datasets["train"].action_dim != datasets["valid"].action_dim:
-        raise ValueError("training and validation action widths must match")
-    return (
-        {
-            key: TrajSlicerDataset(dataset, num_hist + num_pred, frameskip)
-            for key, dataset in datasets.items()
-        },
-        datasets,
-    )
+    slicers = {
+        key: TrajSlicerDataset(dataset, num_hist + num_pred, frameskip)
+        for key, dataset in datasets.items()
+    }
+    return slicers, datasets
 
 
-def load_point_maze_ego_planning(*, frameskip=5, normalize_action=False, **kwargs):
-    """Keep recorded states/actions at stored cadence; expose raw action statistics.
+def load_point_maze_ego_planning(
+    *, frameskip: int = 5, normalize_action: bool = False, **kwargs: Any
+) -> tuple[dict[str, TrajSlicerDataset], dict[str, PointMazeEgoDataset]]:
+    """Keep recorded states/actions at the stored cadence; expose raw 2-D actions.
 
-    ``pointmaze_recorded`` consumes the packed actions directly. The planner's
-    ActionSpaceSpec needs the *raw* 2-D width and packs it frameskip times.
+    ``pointmaze_recorded`` reads the packed actions directly. The planner's
+    ActionSpaceSpec needs the raw 2-D width and packs it ``frameskip`` times.
     """
     if frameskip <= 0:
         raise ValueError("frameskip must be positive")
     if normalize_action:
         raise ValueError("egocentric planning requires raw actions (normalize_action=false)")
-    if not kwargs.get("valid_data_path"):
-        raise ValueError("provide an independent valid_data_path for egocentric planning")
-    slices, datasets = load_point_maze_ego_train_val(frameskip=1, normalize_action=False, **kwargs)
+    slices, datasets = load_point_maze_ego_train_val(frameskip=1, **kwargs)
     for dataset in datasets.values():
-        if dataset.action_dim != 2 * frameskip or dataset.state_dim != 7:
-            raise ValueError("expected packed 2-D actions and seven-column egocentric states")
+        if dataset.action_dim != 2 * frameskip:
+            raise ValueError("stored action width disagrees with the planning frameskip")
         dataset.stored_frameskip = frameskip
         dataset.action_dim = 2
         dataset.action_mean = torch.zeros(2)
         dataset.action_std = torch.ones(2)
     return slices, datasets
+
+
+# -- packing ---------------------------------------------------------------------------
+
+
+def pack(train: str | Path, val: str | Path, out: str | Path, *, overwrite: bool = False) -> dict:
+    """Convert two raw collections (train, val) into one LeRobot v3.0 root.
+
+    The two trajectories are staged as episodes 0 and 1 of one raw dataset
+    beside ``out`` (frames linked, not copied), converted losslessly with
+    ``splits={"train": [0], "val": [1]}``, and the staging folder is removed.
+    Both collector manifests go into ``source_manifest`` of each split.
+    """
+    train, val, out = Path(train), Path(val), Path(out)
+    manifests = {"train": read_manifest(train), "val": read_manifest(val)}
+    validate_compatible(manifests["train"], manifests["val"])
+    if train.resolve() == val.resolve():
+        raise ValueError("training and validation collections must be independent")
+    staging = out.parent / f".{out.name}.staging"
+    if staging.exists():
+        shutil.rmtree(staging)
+    (staging / "obses").mkdir(parents=True)
+    try:
+        lengths, states, actions = [], [], []
+        for episode, src in enumerate((train, val)):
+            seq = torch.load(src / "seq_lengths.pth", weights_only=True)
+            if seq.numel() != 1:
+                raise ValueError(f"{src}: expected one trajectory, found {seq.numel()}")
+            lengths.append(int(seq[0]))
+            states.append(torch.load(src / "states.pth", weights_only=True)[0])
+            actions.append(torch.load(src / "actions.pth", weights_only=True)[0])
+            (staging / "obses" / f"episode_{episode:03d}.pth").symlink_to(
+                (src / "obses" / "episode_000.pth").resolve()
+            )
+        torch.save(_pad(states), staging / "states.pth")
+        torch.save(_pad(actions), staging / "actions.pth")
+        torch.save(torch.tensor(lengths, dtype=torch.int64), staging / "seq_lengths.pth")
+        (staging / "manifest.json").write_text(
+            json.dumps({"format": PACK_FORMAT, "splits": manifests}, indent=2) + "\n"
+        )
+        return convert_frames(
+            staging,
+            out,
+            splits={"train": [0], "val": [1]},
+            source=f"egocentric PointMaze driving collection ({manifests['train']['maze']})",
+            overwrite=overwrite,
+        )
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def _pad(rows: list[torch.Tensor]) -> torch.Tensor:
+    """Stack per-trajectory ``(T_i, D)`` tensors into ``(N, T_max, D)``, zero-padded."""
+    out = torch.zeros(
+        len(rows), max(r.shape[0] for r in rows), rows[0].shape[-1], dtype=rows[0].dtype
+    )
+    for i, r in enumerate(rows):
+        out[i, : r.shape[0]] = r
+    return out
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m jepa_agent.data.envs.point_maze_ego")
+    sub = parser.add_subparsers(dest="command", required=True)
+    cmd = sub.add_parser("pack", help="convert a train/val pair of collections to LeRobot v3.0")
+    cmd.add_argument("--train", type=Path, required=True)
+    cmd.add_argument("--val", type=Path, required=True)
+    cmd.add_argument("--out", type=Path, required=True)
+    cmd.add_argument("--overwrite", action="store_true")
+    args = parser.parse_args(argv)
+    summary = pack(args.train, args.val, args.out, overwrite=args.overwrite)
+    print(json.dumps(summary, indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

@@ -12,8 +12,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("einops")
 pytest.importorskip("mujoco")
 
-from jepa_agent.data.envs.point_maze import PointMazeDataset  # noqa: E402
-from jepa_agent.data.envs.point_maze_ego import load_point_maze_ego_planning  # noqa: E402
+from jepa_agent.data.envs.point_maze_ego import load_point_maze_ego_planning, pack  # noqa: E402
 from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv  # noqa: E402
 
 pytestmark = pytest.mark.env
@@ -62,11 +61,11 @@ def test_writer_reader_and_outgoing_actions(
         "obses",
         "manifest.json",
     }
-    dataset = PointMazeDataset(str(path))
-    assert dataset.states.shape == (1, 4, width)
-    assert dataset.actions.shape == (1, 4, 10)
-    assert dataset.seq_lengths.tolist() == [4]
-    torch.testing.assert_close(dataset.proprios, dataset.states)
+    stored_states = torch.load(path / "states.pth", weights_only=True)
+    stored_actions = torch.load(path / "actions.pth", weights_only=True)
+    assert stored_states.shape == (1, 4, width)
+    assert stored_actions.shape == (1, 4, 10)
+    assert torch.load(path / "seq_lengths.pth", weights_only=True).tolist() == [4]
     images = torch.load(path / "obses/episode_000.pth", weights_only=True)
     assert images.shape == (4, 32, 32, 3) and images.dtype == torch.uint8
     manifest = json.loads((path / "manifest.json").read_text())
@@ -90,13 +89,13 @@ def test_writer_reader_and_outgoing_actions(
         view=view, maze=maze, wall_style=wall_style, action_mode=action_mode, render_size=32
     )
     try:
-        obs, _ = env.reset(3, dataset.states[0, 0].numpy())
+        obs, _ = env.reset(3, stored_states[0, 0].numpy())
         np.testing.assert_allclose(obs["visual"], images[0].numpy(), atol=1)
-        _, states = env.step(dataset.actions[0, 0].reshape(5, 2).numpy())
+        _, states = env.step(stored_actions[0, 0].reshape(5, 2).numpy())
         # Unicycle replays from a float32-stored heading that sets the force
         # direction, so rounding enters the dynamics (observed 5.7e-6 over 5 steps).
         atol = 2e-5 if action_mode == "unicycle" else 2e-6
-        np.testing.assert_allclose(states[-1], dataset.states[0, 1].numpy(), atol=atol)
+        np.testing.assert_allclose(states[-1], stored_states[0, 1].numpy(), atol=atol)
     finally:
         env.close()
     with pytest.raises(FileExistsError):
@@ -124,9 +123,9 @@ def test_recorded_goal_heading_and_planning_action_width(
             frames=4,
             render_size=32,
         )
+    pack(tmp_path / "train", tmp_path / "valid", tmp_path / "root")
     _, datasets = load_point_maze_ego_planning(
-        data_path=str(tmp_path / "train"),
-        valid_data_path=str(tmp_path / "valid"),
+        data_path=str(tmp_path / "root"),
         transform=None,
         num_hist=1,
         num_pred=1,

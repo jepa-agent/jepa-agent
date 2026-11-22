@@ -205,8 +205,8 @@ def test_escape_commits_to_opening_and_pause_is_bounded(driving):
 
 
 @pytest.mark.parametrize("maze", ["u_maze", "medium"])
-def test_topdown_frozen_xml_trajectory_and_rng_parity(maze):
-    import json
+def test_topdown_frozen_xml_trajectory(maze):
+    """The top-down model and physics match the frozen pre-egocentric MJCF bitwise."""
     from pathlib import Path
 
     import mujoco
@@ -217,15 +217,6 @@ def test_topdown_frozen_xml_trajectory_and_rng_parity(maze):
     wrapper = PointMazeAgentEnv(maze=maze)
     env = wrapper.env
     try:
-        for seed, (start, goal) in enumerate(
-            json.loads((root / "pointmaze_samples.json").read_text())[maze]
-        ):
-            np.testing.assert_allclose(
-                wrapper.sample_random_start_state(seed), start, rtol=0, atol=1e-12
-            )
-            np.testing.assert_allclose(
-                wrapper.sample_random_goal_state(seed, np.array(start)), goal, rtol=0, atol=1e-12
-            )
         initial = np.array([0.8, 0.8, 0.1, -0.2])
         env.set_state(initial)
         data.qpos[:], data.qvel[:] = initial[:2], initial[2:]

@@ -12,88 +12,21 @@ results.
 
 ### Added
 
-- **Reversible PointMaze collection tools**: egocentric unicycle controls and
-  planner bounds default to signed thrust. Drive restores forward-biased
-  reversals, with optional clearance-released, capped escape and configurable
-  drive/reflex segment mixtures. Physics-only sweeps report contact, stalls,
-  moving-step reverse share, action deciles and sampler shares.
+- **Egocentric PointMaze**: a first-person camera on the point maze with
+  reversible unicycle controls (radius 0.25, camera setback 0.10, maze scale 2,
+  gear 200, damping 20, a pi/10 turn limit per raw step, speed cap 10, success
+  radius 1), deterministic wall styles (`unique` per-face decals by default),
+  and heading and pose metrics; top-down defaults are unchanged.
+  `scripts/collect_pointmaze.py` collects one driving trajectory with a
+  manifest and raw-step diagnostics (`drive`, `reflex_drive` or `mixture`
+  exploration, optional escape); `python -m jepa_agent.data.envs.point_maze_ego
+  pack` turns a train/val pair into a LeRobot v3.0 root, and
+  `scripts/collect_pointmaze_ego.sh` collects and packs the U-maze (5k frames)
+  and Medium (20k frames) collections. Shared `env`/`dataset` groups,
+  train/plan examples, the `pointmaze_recorded` task source (recorded start and
+  goal poses with a minimum Euclidean distance), manifest-range planner bounds,
+  a scale-aware geometry probe and a rollout video tool.
 
-- **Goal-blind PointMaze planning floors**: module CLI for reflex and uniform
-  random policies on saved or exactly regenerated recorded-pose tasks, with
-  multiple policy seeds, any-time/final position and pose metrics, and optional
-  per-task records and renderer-compatible trajectory exports.
-
-- **Egocentric PointMaze driving toolkit**: first-person unicycle defaults with
-  reversible thrust, radius 0.25, camera setback 0.10, native wall friction,
-  gear 200, damping 20, a pi/10 turn limit per raw step and a per-tick Euclidean
-  speed cap of 10. Shared ego
-  configurations use maze scale 2 and success radius 1; top-down defaults are
-  preserved. Walls, extensions, decals and samplers share scaled coordinates.
-  Sequential `reflex_drive` collection combines randomized local avoidance,
-  reflected Student-t noise and uniform action bursts (initiation probability
-  0.01). Deterministic latched recovery, bounded pauses and outward overlap rays
-  prevent no-burst wall stalls; a physics-only sweep reports stall duration and
-  share alongside contact and coverage. Manifests include all
-  driving parameters, bounds and raw-step diagnostics. Ego loaders validate
-  dataset/environment compatibility and pass bounds to CEM/GD. Recorded goals
-  support minimum Euclidean distance; evaluation includes strict position and
-  heading metrics. Includes shared train/plan examples, a scale-aware geometry
-  probe, deterministic wall styles and a dataset/planning rollout video tool.
-
-- **`ja model`** (issue #84): publish and fetch exported models on the Hub.
-  `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;
-  on a cluster it runs in a job — `bin/ja submit -- python -m
-  jepa_agent.models.export ...`, the command `ja model export` itself names
-  when it refuses on a login node) writes the export; `ja model push
-  <out_dir> --name <name> --license <spdx>` copies the export into a staging
-  directory only that push owns, verifies that copy, and uploads
-  `model.safetensors`, the `config.json` it rebuilds and a card generated
-  from that — exactly those three files, so a re-export running meanwhile
-  cannot put files from two exports in one repo, and neither can two
-  pushes of one export — to the model repo
-  `agentic-learning-ai-lab/jepa-agent-<name>` (private by default, like a
-  dataset push; the name follows `<env>-<encoder>-<arm>`, the license is
-  required and must be one of the Hub's license ids, and an
-  encoder built on DINOv2 gets the DINOv2 Apache-2.0 credit in its card).
-  Nothing uploaded names a local filesystem path: the published
-  `config.json` is rebuilt from explicitly listed fields only — the model
-  config, the dims, the digest map, the format version and the provenance
-  (env, epoch, frameskip, git commit, dataset as a Hub repo and commit or a
-  local dataset's basename, package version) — each validated, so a value
-  that is not a plain token (a path, wherever it lives, or Markdown
-  structure the card would quote) refuses the push; a dataset that was
-  local is published as its last path component alone, and a final scan for
-  path-looking words backs the validation up. The fields are also validated
-  by what they hold — the recorded version must parse as a PEP 440 version,
-  an encoder's backbone name must be a Python identifier (like
-  `dinov2_vits14`), a hydra `_target_` a dotted class path inside the
-  `jepa_agent` package, and a results
-  table's metric names `final_eval/<name>` only, quoted in the card as
-  inline code — and that final scan also refuses credential shapes
-  (Hugging Face, OpenAI-style, GitHub and AWS tokens, PEM key blocks, and
-  high-entropy strings that are not the digests the config records), so a
-  secret planted in a model-config field never publishes. `config.json`
-  now records a `sha256` map of the export's own files, which `push`
-  verifies before uploading and
-  `ja model fetch <name>[@<rev>]` — and `load_jepa_wm` on an
-  `hf://<org>/<name>[@<rev>]` model path — after resolving; a local export
-  directory is checked too when its config records the map (an export from
-  before the map existed loads without one). What a config may build is
-  checked the same way on both sides: before anything is built from an
-  export, the model node is validated (`hub.check_model_config`, the one
-  check push and load share) — every `_target_` must be a class inside the
-  `jepa_agent` package and no string may carry a hydra interpolation or
-  resolver (`${...}`) — because the sha256 map covers the weights, not the
-  config, and what the config names is instantiated; a `.pt` checkpoint is
-  a file only our trainer writes and loads without the check. A
-  `ja bench table --format json` output passed with `--results` is quoted
-  in the card only after its checkpoint identity names these weights. A
-  bench spec's `checkpoint.path` may be such an `hf://` path: it is pinned
-  to its immutable commit at submit like a dataset, with the spec's
-  `checkpoint.sha256` naming `model.safetensors` and the manifest, the
-  task's provenance and the record carrying the model's repo and commit.
-  Checkpoints now also record the `env` they trained on, which the card
-  states.
 - Inverse dynamics predicts actions from consecutive online latents, with an
   optional loss recipe that adds its head and optimizer group.
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.

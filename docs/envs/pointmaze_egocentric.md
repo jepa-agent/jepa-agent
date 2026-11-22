@@ -55,8 +55,14 @@ unicycle thrust. `drive` reverses by default; `reflex_drive` generates forward t
 ## Collection and diagnostics
 
 Set `DATASET_DIR` to the collection destination. The site-neutral launcher
-collects independent train/validation seeds 0 and 42 for both mazes, sparse walls
-by default; `WALL_STYLES="uniform sparse dense unique"` selects more appearances.
+collects, for each maze, one training trajectory (seed 0; 5,000 stored frames on
+U-maze, 20,000 on Medium) and one 5,000-frame validation trajectory (seed 42),
+with unique walls, `drive` exploration with the rough-driving overrides
+(`thrust_ar` 0.6, `turn_ar` 0.5, `thrust_noise` 0.5, `turn_noise` 0.6) and
+`--escape`. It packs each pair into a LeRobot v3.0 root,
+`$DATASET_DIR/point_maze_ego_<maze>_unique` (`MAZES` selects mazes, `KEEP_RAW=1`
+keeps the raw collections). These are the first-person maze data of
+`projects/svreg`.
 
 ```bash
 source env.sh
@@ -125,11 +131,19 @@ of overrides), all serialized under
 `reflex_drive`. Rays and policy state are collection-only, never model inputs.
 `exploration=iid` samples independently from the environment's legal box.
 
-The tensor layout is `states.pth`, `actions.pth`, `seq_lengths.pth`, and
-`obses/episode_000.pth`. Each stored action is an outgoing block of five raw
-`(thrust, turn)` pairs; the final endpoint is not stored. The collector generates,
-executes and records each raw action in sequence. Existing destinations are
-never overwritten.
+`scripts/collect_pointmaze.py` writes one trajectory in the raw tensor layout:
+`states.pth`, `actions.pth`, `seq_lengths.pth`, and `obses/episode_000.pth`. Each
+stored action is an outgoing block of five raw `(thrust, turn)` pairs; the final
+endpoint is not stored. The collector generates, executes and records each raw
+action in sequence. Existing destinations are never overwritten. The loaders
+read LeRobot v3.0, so a train/val pair of raw collections is packed into one
+root, losslessly and with both manifests in the split sidecars:
+
+```bash
+python -m jepa_agent.data.envs.point_maze_ego pack \
+  --train "$DATASET_DIR/raw/train" --val "$DATASET_DIR/raw/val" \
+  --out "$DATASET_DIR/point_maze_ego_umaze_custom"
+```
 
 `manifest.json` records geometry, dynamics, camera/appearance, actual action
 bounds, cadence, sampling parameters and `dynamics_version=ego-driving-v1`.
@@ -161,23 +175,24 @@ python projects/temporal-straightening/plan.py \
   ckpt_path=/path/to/checkpoint.pt
 ```
 
-Override both dataset paths for any custom collection. The ego loader requires
-manifests, validates train/validation compatibility and configured environment
-options, and rejects illegal recorded actions. Planning additionally checks the
+`dataset.data_path` names the packed root; its `train/` and `val/` trajectories
+are the two splits, unsplit. The ego loader requires the packed manifests,
+validates train/validation compatibility and configured environment options, and
+rejects illegal recorded actions. Planning additionally checks the
 constructed simulator against the manifest. Appearance seeds may match across
 splits; rollout seeds should differ.
 
 Training uses model frameskip 1 because frames are stored five env steps apart.
 Planning uses frameskip 5 with raw 2-D statistics, tiled into 10-D model blocks
 in thrust/turn order. `ActionSpaceSpec` converts bounds through normalization.
-CEM bounds all candidates before scoring, including its mean candidate and warm
-starts. GD projects initialization, warm starts and every noisy update. Planners
-without bounds retain their unconstrained behavior. The environment rejects
+When `raw_action_low` and `raw_action_high` are null, planning on an egocentric
+collection clamps the planner's actions to the manifest's action range. The environment rejects
 malformed/nonfinite actions and clips finite actions to its authoritative bounds.
 
 The planning example uses `goal_H=50` raw env steps, planner horizon 50 and five
 executed steps per replan. `min_goal_distance=6` filters recorded-pose pairs by
-Euclidean distance at the fixed offset. Sampling attempts are bounded by
+Euclidean distance at the fixed offset (`projects/svreg` uses 4 on U-maze, 6 on
+Medium and 0 for 25-step goals). Sampling attempts are bounded by
 `max(1000, 100 * n_evals)`; the log reports accepted/attempted pairs and raises
 when too few distinct pairs are found. It never lengthens the requested horizon.
 Persist a sampled `task_spec.npz` to reuse identical tasks across planners.
@@ -235,50 +250,3 @@ drive with escape, forward-only mixture, reversing mixture, reversing mixture
 with escape, and reflex reference. All variants emit diagnostics and parameters,
 including action deciles and sampler shares; no renderer is created.
 See [the measured comparison](pointmaze_drive_sweep.md).
-
-## Goal-blind planning floors
-
-Report both the `ReflexDrive` exploration floor and the uniform random-action
-floor beside every world-model planning result, using the identical task poses,
-success radius, and raw env-step budget. These tools do not provide benchmark
-results. Given a planning run with its resolved config and saved tasks:
-
-```bash
-python -m jepa_agent.evaluation.pointmaze_baselines \
-  --run outputs/plan --output outputs/plan/floors.json --per-task
-```
-
-The default reads `task_spec.npz` (`state_0`, `state_g`, JSON `meta`); use
-`--task-spec PATH` for another saved suite. `--regenerate` instead uses the
-planning config's independent `dataset.valid_data_path`, `n_rollout`, `goal_H`,
-`frameskip`, `min_goal_distance`, `seed`, and `n_evals`. It shares the planner's
-recorded-pose sampler, including rejection draws and duplicate filtering.
-Use the resolved **planning** config, not a training config; `--config PATH`
-overrides config discovery (`resolved_config.yaml`, then `.hydra/config.yaml`).
-Regeneration reads CPU tensors and the validation manifest, without images or
-models. Saved-task runs need no torch; optional `--manifest PATH/manifest.json`
-validates the collection's dynamics against the planning env config and fills
-missing kwargs. Otherwise the planning env config determines construction.
-
-Each policy uses `--policy-seeds 0 1 2` by default on every task, independently
-of the planner's per-task simulator reset seeds. A fresh action is selected on
-every raw env step. Budget is `max_replans * agent.n_taken_env_steps`; a null
-step count executes the planner horizon, falling back to `goal_H`. Model
-frameskip groups actions; it does not multiply this budget. Each env step retains
-the simulator's five physics substeps. Both floors always exhaust the budget.
-
-Metrics include the reset pose (step 0) and every post-action pose: any-time
-position success uses distance strictly below the configured radius; strict
-success uses distance below 0.5 world units. Final success uses only the last
-pose. Pose success additionally requires wrapped heading error at most 30° at
-the same step, reported any-time and final. First success is the raw env-step
-index (null on failure); its mean includes successful episodes only. Path length
-sums consecutive XY displacement including the first action. Wall-contact share
-is the fraction of post-action steps with solver particle/wall contact **or**
-surface clearance at most 0.02, matching the driving diagnostics.
-
-JSON includes each policy's task/episode counts, means across task-seed pairs,
-and means for each policy seed; `--per-task` includes individual rows.
-`--rollout-dir PATH` optionally exports every episode as states/actions NPZs
-accepted by `scripts/render_pointmaze_rollout.py` with the matching `--manifest`.
-Rendering is a separate opt-in operation; evaluation never creates a renderer.

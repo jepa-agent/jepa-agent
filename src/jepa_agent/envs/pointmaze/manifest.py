@@ -42,10 +42,15 @@ DATA_KEYS = (
 
 
 def read_manifest(path):
+    """Read and validate a raw collection's ``manifest.json``."""
     path = Path(path) / "manifest.json"
     if not path.exists():
         raise ValueError(f"egocentric collection requires manifest: {path}")
-    manifest = json.loads(path.read_text())
+    return validate_fields(json.loads(path.read_text()))
+
+
+def validate_fields(manifest):
+    """Check a collector manifest's contract fields; return it unchanged."""
     missing = [key for key in (*CONTRACT_KEYS, *DATA_KEYS) if key not in manifest]
     if missing:
         raise ValueError(f"manifest missing contract fields: {missing}")

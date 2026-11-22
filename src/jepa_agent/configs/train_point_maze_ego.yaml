@@ -1,5 +1,5 @@
 # Egocentric driving recipe: shared env/dataset groups select scale 2,
-# reversible controls and validated driving manifests.
+# reversible controls and validated driving manifests. Pixels only (no proprio).
 defaults:
   - base/train
   - override /env: point_maze_ego
@@ -7,7 +7,7 @@ defaults:
   - override /model/encoder: small_resnet
   - override /model/predictor: vit
   - override /model/action_encoder: proprio
-  - override /model/proprio_encoder: proprio
+  - override /model/proprio_encoder: none
   - override /model/head@model.heads.decoder: none
   - override /model/objective: latent
   - _self_
@@ -21,7 +21,6 @@ model:
   encoder:
     dim: 128
   action_emb_dim: 10
-  proprio_emb_dim: 10
   predictor:
     num_hist: 3
     num_pred: 1
@@ -41,13 +40,10 @@ training:
       modules: [encoder.visual]
       optimizer: Adam
       lr: 5e-4
-    proprio_encoder: &pointmaze_optimizer
-      modules: [encoder.proprio]
+    action_encoder: &pointmaze_optimizer
+      modules: [action_encoder]
       optimizer: AdamW
       lr: 5e-4
-    action_encoder:
-      <<: *pointmaze_optimizer
-      modules: [action_encoder]
     predictor:
       <<: *pointmaze_optimizer
       modules: [predictor]
