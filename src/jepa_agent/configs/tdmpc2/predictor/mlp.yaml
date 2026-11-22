@@ -1,0 +1,8 @@
+# The original TD-MPC2 latent dynamics as a repo predictor: a per-step MLP over
+# [z, a] with a SimNorm output. Injected at build time: num_tokens, dim,
+# action_emb_dim.
+_target_: jepa_agent.models.predictors.MLPPredictor
+mlp_dim: 512
+out_act:
+  _target_: jepa_agent.models.tdmpc2.SimNorm
+  dim: ${model.simnorm_dim}

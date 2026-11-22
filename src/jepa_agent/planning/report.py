@@ -21,8 +21,8 @@ from torchvision.utils import make_grid
 
 from jepa_agent.agents.episode import BatchEpisode
 from jepa_agent.data.preprocessor import Preprocessor
-from jepa_agent.data.trajdict import move_to_device
 from jepa_agent.envs.core import ObsDict
+from jepa_agent.helpers import move_to_device
 from jepa_agent.models.base import Modality
 
 log = logging.getLogger(__name__)

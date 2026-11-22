@@ -1,14 +1,14 @@
 """Cross-entropy-method planner: samples action sequences around a running mean,
 refits the mean/std to the top-k under the objective.
 
-Optional action bounds are enforced before model scoring."""
+Action bounds are opt-in to preserve reference parity (docs/tbd.md #2)."""
 
 import numpy as np
 import torch
 from einops import repeat
 from tqdm import tqdm
 
-from jepa_agent.data.trajdict import move_to_device
+from jepa_agent.helpers import move_to_device
 from jepa_agent.planning.planners.base import BasePlanner
 
 
@@ -27,8 +27,18 @@ class CEMPlanner(BasePlanner):
         wandb_run=None,
         precision="fp32",
         compile=False,
+        raw_action_low=None,
+        raw_action_high=None,
     ):
-        super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
+        super().__init__(
+            wm,
+            objective_fn,
+            preprocessor,
+            action_spec,
+            wandb_run,
+            raw_action_low=raw_action_low,
+            raw_action_high=raw_action_high,
+        )
         self.horizon_fs_actions = horizon_fs_actions
         self.topk = topk
         self.num_samples = num_samples
@@ -50,7 +60,7 @@ class CEMPlanner(BasePlanner):
         if remaining_t > 0:
             new_mu = torch.zeros(n_evals, remaining_t, self.action_dim)
             mu = torch.cat([mu, new_mu.to(mu.device)], dim=1)
-        return self.action_spec.project(mu), sigma
+        return mu, sigma
 
     def plan(self, context, goal, warm_start=None, step=None):
         self._refresh_full_cast()
@@ -82,6 +92,7 @@ class CEMPlanner(BasePlanner):
         n_evals = next(iter(obs_0.values())).shape[0]
         mu, sigma = self.init_mu_sigma(n_evals, warm_start)
         mu, sigma = mu.to(self.device), sigma.to(self.device)
+        mu = self._clamp_actions(mu)
 
         for i in tqdm(range(self.opt_steps)):
             # optimize individual instances
@@ -102,7 +113,7 @@ class CEMPlanner(BasePlanner):
                     + mu[traj]
                 )
                 action[0] = mu[traj]  # optional: make the first one mu itself
-                action = self.action_spec.project(action)
+                action = self._clamp_actions(action)
                 with torch.no_grad(), self._amp():
                     i_z_obses = self.wm.encoder.split(
                         self.wm.rollout_from_z(
@@ -121,9 +132,9 @@ class CEMPlanner(BasePlanner):
                 topk_idx = torch.argsort(loss)[: self.topk]
                 topk_action = action[topk_idx]
                 losses.append(loss[topk_idx[0]].item())
-                mu[traj] = topk_action.mean(dim=0)
+                mu[traj] = self._clamp_actions(topk_action.mean(dim=0))
                 sigma[traj] = topk_action.std(dim=0)
 
             self.wandb_run.log({f"{self.logging_prefix}/loss": np.mean(losses), "step": i + 1})
 
-        return self.action_spec.project(mu), np.full(n_evals, np.inf)
+        return mu, np.full(n_evals, np.inf)

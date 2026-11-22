@@ -1,11 +1,20 @@
 """World-model components: contracts, encoders, predictors, heads, and composition."""
 
-from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor
+from jepa_agent.models.base import (
+    Decoder,
+    Encoder,
+    Fusion,
+    Head,
+    Modality,
+    Predictor,
+    WorldModel,
+)
 from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.encoders import ProprioceptiveEmbedding, VisualProprioEncoder
 from jepa_agent.models.heads import (
     AvgPoolHead,
     FlattenPoolHead,
+    InverseDynamicsHead,
     MLPPoolHead,
     TransposedConvDecoder,
     VQVAEDecoder,
@@ -19,6 +28,7 @@ __all__ = [
     "FlattenPoolHead",
     "Fusion",
     "Head",
+    "InverseDynamicsHead",
     "JEPAWorldModel",
     "JEPAWorldModelOutput",
     "MLPPoolHead",
@@ -28,5 +38,6 @@ __all__ = [
     "TransposedConvDecoder",
     "VQVAEDecoder",
     "VisualProprioEncoder",
+    "WorldModel",
     "build_jepa_wm",
 ]

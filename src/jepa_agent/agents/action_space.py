@@ -12,6 +12,7 @@ floor.
 """
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import torch
@@ -34,38 +35,6 @@ class ActionSpaceSpec:
     action_std: np.ndarray
     """(env_action_dim,) normalization std, env stride."""
 
-    action_low: np.ndarray | None = None
-    action_high: np.ndarray | None = None
-
-    def __post_init__(self):
-        if self.action_low is None and self.action_high is None:
-            return
-        if self.action_low is None or self.action_high is None:
-            raise ValueError("both action bounds are required")
-        low, high = np.asarray(self.action_low), np.asarray(self.action_high)
-        if (
-            low.shape != (self.env_action_dim,)
-            or high.shape != low.shape
-            or not np.isfinite([low, high]).all()
-            or np.any(low >= high)
-        ):
-            raise ValueError("action bounds must be finite ordered raw-action vectors")
-        if not np.isfinite(self.action_std).all() or np.any(self.action_std <= 0):
-            raise ValueError("bounded actions require positive finite normalization std")
-
-    def project(self, actions: torch.Tensor) -> torch.Tensor:
-        """Project normalized blocks, preserving legacy behavior without bounds."""
-        if self.action_low is None and self.action_high is None:
-            return actions
-        if self.action_low is None or self.action_high is None:
-            raise ValueError("both action bounds are required")
-        low = np.tile((self.action_low - self.action_mean) / self.action_std, self.frameskip)
-        high = np.tile((self.action_high - self.action_mean) / self.action_std, self.frameskip)
-        return actions.clamp(
-            torch.as_tensor(low, device=actions.device, dtype=actions.dtype),
-            torch.as_tensor(high, device=actions.device, dtype=actions.dtype),
-        )
-
     @property
     def action_dim(self) -> int:
         """Frameskip-action dim (= ``env_action_dim * frameskip``)."""
@@ -77,6 +46,38 @@ class ActionSpaceSpec:
         tiled across the frameskip — ``-mean/std``, not the zero tensor."""
         noop = -torch.as_tensor(self.action_mean) / torch.as_tensor(self.action_std)
         return noop.repeat(self.frameskip).float()
+
+    def model_bounds(self, raw_low: Any, raw_high: Any) -> tuple[torch.Tensor, torch.Tensor]:
+        """Raw env action bounds -> (action_dim,) model-currency bounds, tiled
+        across the frameskip the way ``to_env`` reads them back."""
+        values = []
+        for name, value in (
+            ("raw_action_low", raw_low),
+            ("raw_action_high", raw_high),
+            ("action_mean", self.action_mean),
+            ("action_std", self.action_std),
+        ):
+            try:
+                tensor = torch.as_tensor(value, dtype=torch.float32)
+            except (TypeError, ValueError, RuntimeError) as exc:
+                raise ValueError(f"{name} must be a finite numeric vector") from exc
+            if tensor.shape != (self.env_action_dim,):
+                raise ValueError(f"{name} must have length {self.env_action_dim} (1-D)")
+            if not torch.isfinite(tensor).all():
+                raise ValueError(f"{name} must be finite")
+            values.append(tensor)
+        low, high, mean, std = values
+        if not (low < high).all():
+            raise ValueError("raw_action_low must be strictly less than raw_action_high")
+        if not (std > 0).all():
+            raise ValueError("action_std must be positive")
+        model_low = ((low - mean) / std).repeat(self.frameskip)
+        model_high = ((high - mean) / std).repeat(self.frameskip)
+        if not (torch.isfinite(model_low) & torch.isfinite(model_high)).all():
+            raise ValueError("normalized action bounds must be finite")
+        if not (model_low < model_high).all():
+            raise ValueError("normalized action bounds must be strictly ordered")
+        return model_low, model_high
 
     def to_env(self, actions: torch.Tensor) -> np.ndarray:
         """(B, T_fs, action_dim) normalized fs actions -> (B, T_fs * frameskip,

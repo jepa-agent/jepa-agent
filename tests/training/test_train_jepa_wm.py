@@ -1,0 +1,606 @@
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+torch = pytest.importorskip("torch")
+pytest.importorskip("accelerate")
+pytest.importorskip("torchvision")
+pytest.importorskip("tqdm")
+pytest.importorskip("hydra")
+
+from hydra import compose, initialize_config_module  # noqa: E402
+from omegaconf import open_dict  # noqa: E402
+
+from jepa_agent.models.checkpoint import load_checkpoint, load_jepa_wm  # noqa: E402
+from jepa_agent.models.export import export_weights  # noqa: E402
+from jepa_agent.training import Trainer  # noqa: E402
+from jepa_agent.training.train_jepa_wm import _git_commit, warmup_cosine_factor  # noqa: E402
+
+SMOKE_OVERRIDES = [
+    # a real composed model: the export a run writes must load, and load only
+    # builds classes inside the jepa_agent package, so the encoder is the
+    # from-scratch resnet_spatial — no torch.hub, no pretrained download
+    "model/encoder=resnet_spatial",
+    "model.encoder.dim=8",
+    "model.image_size=32",
+    "model.predictor.num_hist=2",
+    "model.predictor.num_pred=1",
+    "model.action_emb_dim=4",
+    "model.proprio_emb_dim=3",
+    "model.predictor.depth=1",
+    "model.predictor.heads=2",
+    "model.predictor.mlp_dim=16",
+    "frameskip=1",
+    "training.epochs=1",
+    "training.batch_size=4",
+    "training.num_workers=0",
+    "training.mixed_precision=no",
+    "training.save_every_x_iterations=0",
+]
+NO_DECODER = ["model/head@model.heads.decoder=none", "model/objective=latent"]
+
+
+def make_cfg(extra_overrides=(), decoder=False):
+    overrides = [*SMOKE_OVERRIDES, *([] if decoder else NO_DECODER), *extra_overrides]
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(config_name="train", overrides=overrides)
+    with open_dict(cfg):
+        if decoder:
+            # the decoder stays the 32px stub (the real one reconstructs 224px
+            # frames); decoder runs load from checkpoints, never from exports
+            trainable = bool(cfg.model.heads.decoder.get("trainable", True))
+            cfg.model.heads.decoder = {
+                "_target_": "training_helpers.SmokeDecoder",
+                "trainable": trainable,
+            }
+        cfg.dataset = {"_target_": "training_helpers.load_synthetic_dataset"}
+    return cfg
+
+
+def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg())
+    assert trainer.epoch == 0
+    trainer.run()
+
+    ckpt_path = Path("checkpoints/model_1.pt")
+    assert ckpt_path.exists() and Path("checkpoints/model_latest.pt").exists()
+    metrics = [json.loads(line) for line in Path("metrics.train.jsonl").read_text().splitlines()]
+    assert metrics[-1]["epoch"] == 1
+    assert "train_loss" in metrics[-1] and "val_loss" in metrics[-1]
+
+    model, ckpt = load_jepa_wm(ckpt_path)
+    assert ckpt.meta["epoch"] == 1
+    assert ckpt.meta["frameskip"] == 1
+    assert ckpt.action_dim == 2 and ckpt.proprio_dim == 2
+    assert ckpt.optim_state_dicts is not None
+    assert set(ckpt.optim_state_dicts) == {
+        "encoder",
+        "proprio_encoder",
+        "action_encoder",
+        "predictor",
+    }
+    assert "decoder" not in model.heads
+
+    # epoch metrics were flushed (accumulator empty between epochs)
+    assert trainer.metrics.means() == {}
+
+    # resume: a fresh Trainer picks up model_latest.pt; training.epochs is the
+    # TOTAL budget, so epochs=2 trains exactly the missing epoch 2
+    resumed = Trainer(make_cfg(["training.epochs=2"]))
+    assert resumed.epoch == 1
+    resumed.run()
+    assert Path("checkpoints/model_2.pt").exists()
+
+    # a completed budget resumes to a no-op instead of training more
+    completed = Trainer(make_cfg(["training.epochs=2"]))
+    assert completed.epoch == 2
+    completed.run()
+    assert not Path("checkpoints/model_3.pt").exists()
+
+
+def test_mid_epoch_logging_includes_val_probe(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(
+        make_cfg(["training.log_every_x_iterations=2", "training.val_batches_per_log=1"])
+    )
+    records = []
+    trainer.wandb_run = SimpleNamespace(log=lambda d, **k: records.append(d))
+    trainer.run()
+
+    mid_epoch = [r for r in records if "global_step" in r]
+    assert mid_epoch, "expected mid-epoch flushes"
+    assert all("train_loss" in r and "val_loss" in r for r in mid_epoch)
+    assert all("train_pred_mse" in r for r in mid_epoch)
+
+
+def test_trainer_decoder_epoch_gating(tmp_path, monkeypatch):
+    """With decoder_start_epoch beyond the run, the decoder never trains and its
+    terms never enter the loss, but its optimizer state is still checkpointed."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.decoder_start_epoch=5"], decoder=True))
+    decoder_before = [p.detach().clone() for p in trainer.wm.heads["decoder"].parameters()]
+    trainer.run()
+
+    assert not trainer.decoder_active()
+    assert all(
+        torch.equal(p, b)
+        for p, b in zip(trainer.wm.heads["decoder"].parameters(), decoder_before, strict=True)
+    )
+    assert not trainer.wm.objective.losses["recon_mse"].enabled
+    _model, ckpt = load_jepa_wm("checkpoints/model_1.pt")
+    assert ckpt.optim_state_dicts is not None and "decoder" in ckpt.optim_state_dicts
+    assert "heads" in ckpt.state_dicts
+
+
+def test_trainer_with_decoder_trains_it_and_plots(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(decoder=True))
+    decoder_before = [p.detach().clone() for p in trainer.wm.heads["decoder"].parameters()]
+    trainer.run()
+    assert any(
+        not torch.equal(p, b)
+        for p, b in zip(trainer.wm.heads["decoder"].parameters(), decoder_before, strict=True)
+    )
+    assert list(Path("train").glob("*.png")) and list(Path("rollout_plots").glob("*.png"))
+
+
+def test_trainer_export_weights_flag(tmp_path, monkeypatch):
+    """training.export_weights: off by default; when set, the run's end writes
+    export/ — identical to exporting the final checkpoint standalone."""
+    monkeypatch.chdir(tmp_path)
+    Trainer(make_cfg()).run()  # the flag defaults to false
+    assert not Path("export").exists()
+
+    Trainer(make_cfg(["training.epochs=2", "training.export_weights=true"])).run()
+    export = Path("export")
+    assert (export / "model.safetensors").is_file() and (export / "config.json").is_file()
+
+    export_weights("checkpoints/model_latest.pt", tmp_path / "standalone")
+    for name in ("model.safetensors", "config.json"):
+        assert (export / name).read_bytes() == (tmp_path / "standalone" / name).read_bytes()
+
+    _model, ckpt = load_jepa_wm(export)
+    assert ckpt.meta["epoch"] == 2
+    assert "git_commit" in ckpt.meta  # this test runs from a checkout
+    assert "dataset" not in ckpt.meta  # the synthetic loader has no data_path
+
+
+def test_trainer_export_weights_saves_the_final_state_first(tmp_path, monkeypatch):
+    """A save cadence that misses the last epoch still exports the finished
+    model: the final state is checkpointed before the export."""
+    monkeypatch.chdir(tmp_path)
+    # 3 epochs saved every 2 — without saving first, the export would be epoch 2
+    Trainer(
+        make_cfg(
+            ["training.epochs=3", "training.save_every_x_epoch=2", "training.export_weights=true"]
+        )
+    ).run()
+    assert Path("checkpoints/model_3.pt").is_file()
+    _model, ckpt = load_jepa_wm(Path("export"))
+    assert ckpt.meta["epoch"] == 3
+
+    # no checkpoint at all before the end: still the finished model
+    (tmp_path / "fresh").mkdir()
+    monkeypatch.chdir(tmp_path / "fresh")
+    Trainer(
+        make_cfg(
+            ["training.epochs=2", "training.save_every_x_epoch=5", "training.export_weights=true"]
+        )
+    ).run()
+    assert Path("checkpoints/model_2.pt").is_file()
+    _model, ckpt = load_jepa_wm(Path("export"))
+    assert ckpt.meta["epoch"] == 2
+
+
+def test_trainer_export_weights_after_an_intra_epoch_checkpoint(tmp_path, monkeypatch):
+    """Steps taken after an intra-epoch checkpoint are not in it; the export is
+    the finished model, not that checkpoint."""
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg(
+        [
+            "training.epochs=1",
+            "training.save_every_x_epoch=5",  # no epoch-end save
+            "training.save_every_x_iterations=2",  # a checkpoint mid-epoch
+            "training.export_weights=true",
+        ]
+    )
+    with open_dict(cfg):
+        cfg.dataset.n_traj = 16  # 4 iterations per epoch; the checkpoint lands at i=2
+    trainer = Trainer(cfg)
+    trainer.run()
+
+    model, _ckpt = load_jepa_wm(Path("export"))
+    final, exported = trainer.wm.state_dict(), model.state_dict()  # device differs on GPU hosts
+    assert set(final) == set(exported)
+    assert all(torch.equal(final[key].cpu(), exported[key]) for key in final)
+
+
+def test_a_failed_run_exports_nothing(tmp_path, monkeypatch):
+    """The export is end-of-success only: an exception in the epoch loop skips it."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.epochs=2", "training.export_weights=true"]))
+
+    def explode():
+        raise RuntimeError("training failed")
+
+    monkeypatch.setattr(trainer, "train_epoch", explode)
+    with pytest.raises(RuntimeError, match="training failed"):
+        trainer.run()
+    assert not Path("export").exists()
+
+
+def test_trainer_records_the_commit_of_the_hub_data_it_trained_on(tmp_path, monkeypatch):
+    """An hf:// data_path: the loaders read the snapshot it resolves to (once,
+    up front), and the checkpoint records that snapshot's commit, not just the
+    requested tag."""
+    monkeypatch.chdir(tmp_path)
+    import huggingface_hub
+
+    snapshot = tmp_path / "cache" / "datasets--org--coll" / "snapshots" / "deadbeef"
+    calls = []
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision):
+        calls.append((repo_id, repo_type, revision))
+        return str(snapshot)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    cfg = make_cfg(["training.epochs=1"])
+    with open_dict(cfg):
+        cfg.dataset.data_path = "hf://org/coll@v1"
+    trainer = Trainer(cfg)
+
+    # the tag is pinned to its commit, then that commit is read (not once per loader)
+    assert calls == [("org/coll", "dataset", "v1"), ("org/coll", "dataset", "deadbeef")]
+    assert str(trainer.train_traj_dset.data_path) == str(snapshot)  # loaders read the snapshot
+    trainer.run()
+
+    provenance = {
+        "path": "hf://org/coll@v1",
+        "repo": "org/coll",
+        "revision": "v1",
+        "commit": "deadbeef",
+    }
+    assert trainer.dataset_prov == provenance
+    assert load_checkpoint("checkpoints/model_latest.pt").meta["dataset"] == provenance
+
+
+def test_git_commit_names_the_checkout_only_when_the_import_is_its_source(tmp_path, monkeypatch):
+    """A wheel installed in <repo>/.venv lets git walk up to the enclosing repo;
+    the commit recorded is then none, not that repo's."""
+    import subprocess
+
+    import jepa_agent
+
+    repo = tmp_path / "repo"
+    (repo / "src" / "jepa_agent").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.name", "t"], cwd=repo, check=True)
+    subprocess.run(["git", "config", "user.email", "t@t"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m", "x"], cwd=repo, check=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+    monkeypatch.setattr(jepa_agent, "__file__", str(repo / "src" / "jepa_agent" / "__init__.py"))
+    assert _git_commit() == head  # a source-layout import names its checkout
+
+    wheel = repo / ".venv" / "lib" / "python3.12" / "site-packages" / "jepa_agent" / "__init__.py"
+    wheel.parent.mkdir(parents=True)  # git -C needs a real directory to walk up from
+    monkeypatch.setattr(jepa_agent, "__file__", str(wheel))
+    assert _git_commit() is None  # a wheel inside the repo is not the repo's code
+
+
+def test_trainer_steps_change_trainable_params(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg())
+    pred_before = [p.detach().clone() for p in trainer.wm.predictor.parameters()]
+    enc_before = [p.detach().clone() for p in trainer.wm.encoder.parameters()]
+    trainer.run()
+    assert any(
+        not torch.equal(p, b)
+        for p, b in zip(trainer.wm.predictor.parameters(), pred_before, strict=True)
+    )
+    assert any(
+        not torch.equal(p, b)
+        for p, b in zip(trainer.wm.encoder.parameters(), enc_before, strict=True)
+    )
+
+
+def test_decoder_terms_follow_the_schedule_not_the_trainable_flag(tmp_path, monkeypatch):
+    """A frozen decoder keeps its terms (an attached term trains the representation
+    through it); before decoder_start_epoch the terms are off for any decoder."""
+    monkeypatch.chdir(tmp_path)
+    frozen = Trainer(
+        make_cfg(
+            [
+                "model.heads.decoder.trainable=false",
+                "model.objective.losses.recon_mse.detach=false",
+            ],
+            decoder=True,
+        )
+    )
+    assert "decoder" not in frozen.optimizers  # nothing to step
+    frozen.run()  # one epoch, decoder_start_epoch=1
+    assert frozen.decoder_active()
+    assert frozen.wm.objective.term("recon_mse").enabled
+    assert "decoder" not in frozen._active_optimizers(frozen.decoder_active())
+    assert Path("checkpoints/model_1.pt").exists()
+
+    (tmp_path / "later").mkdir()
+    monkeypatch.chdir(tmp_path / "later")
+    later = Trainer(make_cfg(["training.decoder_start_epoch=2"], decoder=True))
+    later.epoch = 1
+    later._gate_decoder_terms(later.decoder_active())
+    assert not later.wm.objective.term("recon_mse").enabled
+    later.epoch = 2
+    later._gate_decoder_terms(later.decoder_active())
+    assert later.wm.objective.term("recon_mse").enabled
+    assert "decoder" in later._active_optimizers(later.decoder_active())
+
+
+def test_frozen_components_get_no_optimizer(tmp_path, monkeypatch):
+    """requires_grad decides: a frozen predictor has no optimizer and its weights hold."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["model.train_predictor=false"]))
+    assert set(trainer.optimizers) == {"encoder", "proprio_encoder", "action_encoder"}
+    before = [p.detach().clone() for p in trainer.wm.predictor.parameters()]
+    trainer.run()
+    assert all(
+        torch.equal(p, b) for p, b in zip(trainer.wm.predictor.parameters(), before, strict=True)
+    )
+
+
+# --- grad clipping, weight decay, and the LR schedule ------------------------------
+
+
+def test_warmup_cosine_factor_matches_the_reference_schedule():
+    """stable-pretraining's LinearWarmupCosineAnnealingLR: linear warmup, then cosine."""
+    factor = lambda c: warmup_cosine_factor(c, warmup_steps=10, max_steps=100)
+    assert factor(0) == 0.0
+    assert factor(5) == 0.5
+    assert factor(9) == 0.9
+    assert factor(10) == pytest.approx(1.0)
+    assert factor(55) == pytest.approx(0.5)  # the cosine's midpoint
+    assert factor(99) == pytest.approx(0.5 * (1 + math.cos(math.pi * 89 / 90)))
+
+
+def make_schedule_cfg(overrides=(), *, warmup_fraction=0.5):
+    cfg = make_cfg([*overrides, "training.batch_size=2", "training.epochs=2"])
+    with open_dict(cfg):
+        # the synthetic train set holds 40 windows, so batch 2 gives 20
+        # steps/epoch: 2 epochs x 20 steps, warmup_fraction 0.5 -> 20 warmup steps
+        cfg.training.lr_schedule = {"type": "warmup_cosine", "warmup_fraction": warmup_fraction}
+    return cfg
+
+
+def test_lr_schedule_advances_per_optimizer_step(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_schedule_cfg())
+    base = trainer.base_lrs["predictor"]
+    # (epoch, step) -> the lr factor at global steps 0, 1, 20, 21
+    expected = [
+        (1, 0, 0.0),
+        (1, 1, 0.05),
+        (2, 0, 1.0),
+        (2, 1, 0.5 * (1 + math.cos(math.pi / 20))),
+    ]
+    for epoch, step, factor in expected:
+        trainer._apply_lr(epoch, step)
+        assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * factor)
+
+
+def test_lr_schedule_resume_keeps_the_configured_base_lr(tmp_path, monkeypatch):
+    """The checkpoint's optimizer state holds the last scheduled lr; a resumed run
+    must still scale the configured lr, not that one."""
+    monkeypatch.chdir(tmp_path)
+    Trainer(make_schedule_cfg()).run()  # ends near lr 0, the cosine's end
+    resumed = Trainer(make_schedule_cfg())
+    assert resumed.epoch == 2
+    configured = float(resumed.cfg.training.optimizers.predictor.lr)
+    assert resumed.base_lrs["predictor"] == pytest.approx(configured)
+
+
+def test_grad_clip_bounds_the_norm(tmp_path, monkeypatch):
+    """training.grad_clip caps the global grad norm; the logged value is the pre-clip one."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.grad_clip=1e-8"]))
+    obs, act, _state = next(iter(trainer.dataloaders["train"]))
+    loss = trainer.model(obs, act).loss
+    pre_clip = trainer._step_optimizers(loss, trainer.decoder_active())
+    assert pre_clip is not None and pre_clip.item() > 1e-8  # the clip bit
+    grads = [p.grad.cpu().double() for p in trainer.model.parameters() if p.grad is not None]
+    clipped = torch.sqrt(sum(g.pow(2).sum() for g in grads))
+    assert clipped.item() == pytest.approx(1e-8, rel=1e-3)
+
+
+def test_optimizer_weight_decay_reaches_the_optimizer(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg()
+    with open_dict(cfg):
+        cfg.training.optimizers.predictor.weight_decay = 1e-3
+    trainer = Trainer(cfg)
+    groups = {name: opt.param_groups[0] for name, opt in trainer.optimizers.items()}
+    assert groups["predictor"]["weight_decay"] == pytest.approx(1e-3)
+
+
+@pytest.mark.parametrize("budget, expected", [(3, 3), (10, 10), (13, 13), (25, 20), (None, 20)])
+def test_max_steps_budget_and_final_checkpoint(tmp_path, monkeypatch, budget, expected):
+    monkeypatch.chdir(tmp_path)
+    value = "null" if budget is None else str(budget)
+    trainer = Trainer(
+        make_cfg(
+            ["training.epochs=2", f"training.max_steps={value}", "training.save_every_x_epoch=5"]
+        )
+    )
+    assert trainer.steps_per_epoch == 10
+    steps = []
+    original = trainer._step_optimizers
+
+    def step(loss, decoder_active):
+        steps.append((trainer.epoch, trainer.step_in_epoch))
+        return original(loss, decoder_active)
+
+    monkeypatch.setattr(trainer, "_step_optimizers", step)
+    trainer.run()
+    assert len(steps) == trainer.global_step == expected
+    if budget is None:
+        # The default still follows the save cadence without a forced final save.
+        assert not Path("checkpoints/model_latest.pt").exists()
+        return
+    saved_model, ckpt = load_jepa_wm("checkpoints/model_latest.pt")
+    assert ckpt.meta["global_step"] == expected
+    assert ckpt.meta["epoch"] == math.ceil(expected / trainer.steps_per_epoch)
+    assert ckpt.meta["step_in_epoch"] == (expected - 1) % trainer.steps_per_epoch + 1
+    assert all(
+        torch.equal(value.cpu(), saved_model.state_dict()[key])
+        for key, value in trainer.wm.state_dict().items()
+    )
+    records = [json.loads(line) for line in Path("metrics.train.jsonl").read_text().splitlines()]
+    assert records[-1]["global_step"] == expected
+    assert "val_loss" in records[-1]
+    completed = Trainer(trainer.cfg)
+    monkeypatch.setattr(completed, "_step_optimizers", lambda *_: pytest.fail("budget exceeded"))
+    completed.run()
+
+
+@pytest.mark.parametrize("budget, horizon", [(None, 40), (7, 7), (50, 40)])
+def test_max_steps_lr_horizon(tmp_path, monkeypatch, budget, horizon):
+    monkeypatch.chdir(tmp_path)
+    value = "null" if budget is None else str(budget)
+    trainer = Trainer(make_schedule_cfg([f"training.max_steps={value}"]))
+    assert trainer.total_optimizer_steps == horizon
+    assert trainer.warmup_steps == max(1, int(horizon * 0.5))
+    trainer._apply_lr(1, horizon - 1)
+    expected = warmup_cosine_factor(
+        horizon - 1, warmup_steps=trainer.warmup_steps, max_steps=horizon
+    )
+    assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(
+        trainer.base_lrs["predictor"] * expected
+    )
+
+
+def test_max_steps_resume_from_iteration_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg(["training.max_steps=23", "training.save_every_x_iterations=2"])
+    trainer = Trainer(cfg)
+    save = trainer.save_ckpt
+
+    def interrupt_after_save():
+        save()
+        raise RuntimeError("interrupted after checkpoint")
+
+    monkeypatch.setattr(trainer, "save_ckpt", interrupt_after_save)
+    with pytest.raises(RuntimeError, match="interrupted after checkpoint"):
+        trainer.run()
+    assert load_checkpoint("checkpoints/model_latest.pt").meta["global_step"] == 2
+
+    resumed = Trainer(cfg)
+    assert resumed.global_step == resumed.step_in_epoch == 2
+    assert resumed.epoch == 1
+    steps = []
+    apply_lr = resumed._apply_lr
+
+    def record_lr(epoch, step):
+        steps.append((epoch, step))
+        return apply_lr(epoch, step)
+
+    monkeypatch.setattr(resumed, "_apply_lr", record_lr)
+    resumed.run()
+    assert len(steps) == 21
+    assert steps[0] == (1, 2) and steps[-1] == (2, 2)
+    assert resumed.total_optimizer_steps == 23
+    saved_model, ckpt = load_jepa_wm("checkpoints/model_latest.pt")
+    assert ckpt.meta["global_step"] == 23
+    assert ckpt.meta["epoch"] == 2 and ckpt.meta["step_in_epoch"] == 3
+    assert all(
+        torch.equal(value.cpu(), saved_model.state_dict()[key])
+        for key, value in resumed.wm.state_dict().items()
+    )
+
+
+def test_null_max_steps_matches_legacy_config(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    legacy_cfg = make_cfg()
+    with open_dict(legacy_cfg):
+        del legacy_cfg.training.max_steps
+    legacy = Trainer(legacy_cfg)
+    legacy.run()
+    (tmp_path / "explicit_null").mkdir()
+    monkeypatch.chdir(tmp_path / "explicit_null")
+    explicit = Trainer(make_cfg(["training.max_steps=null"]))
+    explicit.run()
+    assert legacy.global_step == explicit.global_step == 10
+    assert all(
+        torch.equal(value, explicit.wm.state_dict()[key])
+        for key, value in legacy.wm.state_dict().items()
+    )
+    assert load_checkpoint("checkpoints/model_latest.pt").meta["global_step"] == 10
+
+
+def test_iteration_cadences_count_steps_across_epochs(tmp_path, monkeypatch):
+    """With 20 steps per epoch, intervals of 25 and 40 fire at those global
+    steps; the 40-step interval equals the whole run."""
+    from types import SimpleNamespace
+
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg(
+        ["training.save_every_x_iterations=25", "training.log_every_x_iterations=40"]
+    )
+    trainer = Trainer(cfg)
+    assert trainer.steps_per_epoch == 20
+    saved, records = [], []
+    save = trainer.save_ckpt
+
+    def record_save():
+        saved.append(trainer.global_step)
+        return save()
+
+    monkeypatch.setattr(trainer, "save_ckpt", record_save)
+    trainer.wandb_run = SimpleNamespace(log=lambda d, **k: records.append(d))
+    trainer.run()
+    assert 25 in saved
+    assert [r["global_step"] for r in records if "iter" in r] == [40]
+
+
+def test_null_budget_resumes_mid_epoch_checkpoint(tmp_path, monkeypatch):
+    """Without max_steps, a mid-epoch checkpoint resumes at its next batch
+    instead of skipping the rest of its epoch."""
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg(
+        ["training.save_every_x_iterations=25", "training.save_every_x_epoch=5"]
+    )
+    trainer = Trainer(cfg)
+    save = trainer.save_ckpt
+
+    def interrupt_after_save():
+        save()
+        raise RuntimeError("interrupted after checkpoint")
+
+    monkeypatch.setattr(trainer, "save_ckpt", interrupt_after_save)
+    with pytest.raises(RuntimeError, match="interrupted after checkpoint"):
+        trainer.run()
+
+    resumed = Trainer(cfg)
+    assert (resumed.epoch, resumed.global_step, resumed.step_in_epoch) == (2, 25, 5)
+    steps = []
+    apply_lr = resumed._apply_lr
+
+    def record_lr(epoch, step):
+        steps.append((epoch, step))
+        return apply_lr(epoch, step)
+
+    monkeypatch.setattr(resumed, "_apply_lr", record_lr)
+    resumed.run()
+    assert steps[0] == (2, 5) and len(steps) == 15
+    assert resumed.global_step == 40
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "1.5", "true"])
+def test_max_steps_rejects_invalid_budget(value):
+    with pytest.raises(ValueError, match=r"training\.max_steps"):
+        Trainer(make_cfg([f"training.max_steps={value}"]))

@@ -1,0 +1,3 @@
+# LeWM's action embedder: Conv1d over time + SiLU MLP. in_chans (passed by the
+# factory) is the concatenated frameskip action vector, frameskip * action_dim.
+_target_: jepa_agent.models.encoders.ActionEmbedder

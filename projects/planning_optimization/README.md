@@ -1,9 +1,10 @@
 # Planning optimization
 
-Engineering changes to the planning loop (`jepa_agent.agents`) that make
-evaluation cheaper without changing the protocol. Each change gets one
-write-up with the design, the benchmark that motivated it, and how to re-run
-that benchmark. Status: internal; the library changes ship in `src/jepa_agent/`.
+This project collects engineering changes to the planning loop (`jepa_agent.agents`)
+that make evaluation cheaper without changing the evaluation protocol. The library
+changes ship in `src/jepa_agent/`, and this folder holds one write-up per change. Each
+write-up gives the design, the benchmark behind it and the commands to re-run that
+benchmark. These are internal engineering notes.
 
 | change | write-up |
 |---|---|
@@ -14,5 +15,7 @@ that benchmark. Status: internal; the library changes ship in `src/jepa_agent/`.
 | Reduced-precision planning, autocast (opt-in) | [reduced_precision.md](reduced_precision.md) |
 | Reduced-precision planning, whole-model cast (opt-in) | [full_cast_precision.md](full_cast_precision.md) |
 
-`plot_time_per_replan.py` renders the per-replan timing figure from the
-`per_iter_logs.json` files a benchmark run leaves behind.
+[measurement_protocol.md](measurement_protocol.md) describes the baseline, the timing
+metric and the noise floor that the write-ups share. `plot_time_per_replan.py` draws
+the per-replan timing figure from the `per_iter_logs.json` files that a benchmark run
+leaves behind.

@@ -1,0 +1,4 @@
+# Direct-use alias of the decoder-probe base (projects extend base/train_decoder instead).
+defaults:
+  - base/train_decoder
+  - _self_

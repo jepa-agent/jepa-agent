@@ -36,7 +36,7 @@ driver is a module-level function.
 """
 
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -372,6 +372,7 @@ def run_episode(
     max_env_steps: int | None = None,
     keep_env_stride_frames: bool = False,
     success_check: SuccessCheck = SuccessCheck.BLOCK_END,
+    on_replan: Callable[[BatchEpisode], None] | None = None,
 ) -> BatchEpisode:
     """Drive a batch of goal-reaching episodes: reset, then alternate
     act -> step -> adapt until every episode has succeeded, the agent stops
@@ -388,8 +389,10 @@ def run_episode(
     and they must agree exactly. ``success_check`` is the protocol's notion
     of reached — the state each executed block ends in (the DINO-WM default)
     or any env step of it. ``keep_env_stride_frames`` retains every
-    simulator frame for videos and latent dumps. Returns the final episode;
-    the evaluation layer summarizes it (:mod:`jepa_agent.planning.report`).
+    simulator frame for videos and latent dumps. ``on_replan`` is called with
+    the episode after every executed replan has been logged, so a caller can
+    report progress while the episode runs. Returns the final episode; the
+    evaluation layer summarizes it (:mod:`jepa_agent.planning.report`).
     """
     env_steps_per_replan = agent.n_taken_fs_actions * action_spec.frameskip
     if max_env_steps is not None:
@@ -429,4 +432,6 @@ def run_episode(
         # decision took and how many episodes were live (= planned for)
         n_active = len(view.episode_idx)
         episode.log({"t_act_s": t_act, "n_active": n_active, **(agent.adapt(feedback) or {})})
+        if on_replan is not None:
+            on_replan(episode)
     return episode

@@ -14,7 +14,8 @@ from torch import nn
 ObjectiveFn = Callable[..., torch.Tensor]
 """(z_obs_pred, z_obs_tgt, step=None) -> per-sample loss (B,).
 
-Both arguments are trajectory dicts {"visual": (B, T, *D), "proprio": (B, T, *D) | None}.
+Both arguments are trajectory dicts {"visual": (B, T, *D), "proprio": (B, T, *D)}; "proprio"
+is absent (or None) for a model without a proprio encoder.
 """
 
 _metric = nn.MSELoss(reduction="none")
@@ -26,8 +27,8 @@ def _proprio_or_zero(
     z_obs_tgt: dict[str, torch.Tensor | None],
     slicer: Callable[[torch.Tensor, torch.Tensor], torch.Tensor],
 ) -> torch.Tensor:
-    """Proprio term of an objective; zero when proprio is ablated."""
-    pred, tgt = z_obs_pred["proprio"], z_obs_tgt["proprio"]
+    """Proprio term of an objective; zero when proprio is ablated (key absent or None)."""
+    pred, tgt = z_obs_pred.get("proprio"), z_obs_tgt.get("proprio")
     if pred is None or tgt is None:
         return torch.zeros_like(loss_visual)
     return slicer(pred, tgt)

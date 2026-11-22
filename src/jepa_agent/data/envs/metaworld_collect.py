@@ -1,13 +1,13 @@
-"""Collect Meta-World scripted-expert demos into the on-disk dataset layout.
+"""Collect Meta-World scripted-expert demos into a LeRobot v3.0 collection.
 
 Any MT50 task; the scripted oracle is looked up from ``metaworld.policies.ENV_POLICY_MAP``.
 Drives the raw sim behind :class:`~jepa_agent.envs.metaworld.wrapper.MetaworldAgentEnv` (so the
-state vector + rendering match the env exactly) and writes, under ``<out_dir>/``, the layout
-:class:`~jepa_agent.data.envs.metaworld.MetaworldDataset` reads:
-
-    manifest.json      conventions + per-episode labels (success / seed / variation / split)
-    states.pth (N,Tmax,S)  actions.pth (N,Tmax,4)  proprios.pth (N,Tmax,4)
-    seq_lengths.pth (N,)   obses/episode_XXX.pth (seq_len,H,W,3) uint8
+state vector + rendering match the env exactly). Episodes go to a raw staging folder beside
+``<out_dir>`` (``states.pth``, ``actions.pth``, ``proprios.pth``, ``seq_lengths.pth``,
+``obses/episode_XXX.pth`` and a ``manifest.json`` of conventions and per-episode labels:
+success / seed / variation), which the frames-kind converter (:mod:`jepa_agent.data.lerobot`)
+turns into ``<out_dir>/{train,val}`` (a seeded 0.9 split) for
+:mod:`jepa_agent.data.envs.metaworld`; the manifest rides in the sidecar.
 
 Actions are OUTGOING (``action[t]`` is taken from frame ``t``; a trailing zero action pads the
 last frame). Wheel-safe (absolute imports); run inside the jepa-agent venv with ``MUJOCO_GL=egl``.
@@ -19,6 +19,7 @@ Multi-camera / depth are intentionally not collected here (one goal camera, matc
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,7 @@ os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
 import numpy as np
 import torch
 
+from jepa_agent.data.lerobot import convert_staged
 from jepa_agent.envs.metaworld.state import MT50_TASKS, OBS_DIM, STATE_HEAD, SUCCESS_IDX, slug
 from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
 
@@ -41,7 +43,6 @@ def collect(
     seed: int = 0,
     action_noise: float = 0.0,
     stop_on_success: bool = True,
-    val_fraction: float = 0.0,
 ) -> float:
     """Collect ``n_episodes`` scripted demos for ``task`` -> ``out_dir``; returns success rate."""
     from metaworld.policies import ENV_POLICY_MAP
@@ -51,8 +52,13 @@ def collect(
     if task not in ENV_POLICY_MAP:
         raise ValueError(f"no scripted oracle for {task!r} in metaworld.policies.ENV_POLICY_MAP")
 
-    out = Path(out_dir)
-    (out / "obses").mkdir(parents=True, exist_ok=True)
+    final = Path(out_dir)
+    if final.exists():
+        raise FileExistsError(f"{final} exists")
+    out = final.parent / f".{final.name}.raw"
+    if out.exists():  # left by an interrupted run
+        shutil.rmtree(out)
+    (out / "obses").mkdir(parents=True)
     env = MetaworldAgentEnv(
         task=slug(task), image_size=image_size, max_episode_steps=max_steps, seed=seed
     )
@@ -128,9 +134,6 @@ def collect(
         torch.save(pad(actions_l, env.action_dim), out / "actions.pth")
         torch.save(torch.tensor(seq_lengths, dtype=torch.long), out / "seq_lengths.pth")
 
-        # per-episode split: held-out tail for eval goal selection
-        n_val = round(n_episodes * val_fraction)
-        ep_split = ["train"] * (n_episodes - n_val) + ["val"] * n_val
         manifest = {
             "env_name": slug(task),
             "task": task,
@@ -161,11 +164,19 @@ def collect(
             "episode_success": ep_success,
             "episode_seed": ep_seed,
             "episode_variation": ep_variation,
-            "episode_split": ep_split,
         }
         (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
+        convert_staged(
+            out,
+            final,
+            fps=round(1 / float(sim.dt)),  # one sim step (frame_skip physics steps) per frame
+            task=task,
+            robot_type=slug(task),
+            source=f"jepa_agent.data.envs.metaworld_collect: {task}, {n_episodes} scripted "
+            f"episodes, seed {seed}, action noise {action_noise}",
+        )
         sr = n_success / n_episodes
-        print(f"[collect] {task}: {n_episodes} eps -> {out}  sr={sr:.2f} state_dim={state_dim}")
+        print(f"[collect] {task}: {n_episodes} eps -> {final}  sr={sr:.2f} state_dim={state_dim}")
         return sr
     finally:
         env.close()
@@ -180,7 +191,6 @@ def main() -> None:
     ap.add_argument("--max_steps", type=int, default=200)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--action_noise", type=float, default=0.0)
-    ap.add_argument("--val_fraction", type=float, default=0.0)
     ap.add_argument("--no_stop_on_success", action="store_true")
     a = ap.parse_args()
     collect(
@@ -192,7 +202,6 @@ def main() -> None:
         seed=a.seed,
         action_noise=a.action_noise,
         stop_on_success=not a.no_stop_on_success,
-        val_fraction=a.val_fraction,
     )
 
 

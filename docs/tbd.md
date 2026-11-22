@@ -28,18 +28,24 @@ so even the "corrected" sum would not be textbook-exact.)
 Revisit when: the pushobj datasets are regenerated — fix the inertia and the
 data together, then retrain.
 
-## 2. Planners do not clamp actions (`planning/planners/gd.py`, `cem.py`)
+## 2. Planners default to unbounded actions (`planning/planners/gd.py`, `cem.py`)
 
-GD and CEM optimize action sequences without clamping to the env's bounds, so
-imagined rollouts can use actions the env would saturate.
+By default, GD and CEM optimize action sequences without clamping to the env's
+bounds, so imagined rollouts can use actions the env would saturate.
 
 Why preserved: neither the released adajepa planners nor the dino_wm planners
 clamp; adding one changes planning behavior and success rates away from the
 reference. Verified against both reference codebases.
 
-Revisit when: benchmarking beyond reproduction — clamping (or a squashing
-parameterization) is likely a strict improvement once parity no longer
-matters, but it must land as an explicit, config-gated protocol change.
+An explicit, config-gated option now exists: set both top-level plan keys
+`raw_action_low` and `raw_action_high` to per-dimension vectors in raw
+env-action units. Both default to `null` (off); dataset bounds never enable
+clamping implicitly. The planner normalizes these vectors with the dataset
+mean/std and tiles them across the frameskip block. CEM clamps candidates and
+elite means; GD projects initialization, optimizer updates, and added noise;
+MPPI applies the box to sampled and policy actions, accounting for its internal
+action scale. Use this protocol change for benchmarks beyond reproduction;
+keep it off when comparing with the reference planners.
 
 ## 3. Two-room env: keep it at all? (`envs/tworoom/`)
 
@@ -129,7 +135,7 @@ it would surface.
 
 Revisit when: item 7 is built.
 
-## 9. Logging: the Objective composes, the trainer aggregates (`training/trainer.py`)
+## 9. Logging: the Objective composes, the trainer aggregates (`training/train_jepa_wm.py`)
 
 > The `Objective`'s job is composition: config-driven named losses + weights +
 > the head/source/detach wiring, summed for backprop, not logging. It returns

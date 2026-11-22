@@ -1,0 +1,24 @@
+# Closed-loop MPC with GD, replanning every 5 executed env steps (the v0.1
+# PushT protocol: staged objective).
+defaults:
+  - base/plan
+  - override /objective: staged
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+  run:
+    dir: outputs/plan_mpc/${env.name}_${task_source}_gH${goal_H}_seed${seed}/${now:%Y-%m-%d_%H-%M-%S}-${oc.env:SLURM_JOB_ID,local}
+  sweep:
+    dir: outputs/plan_mpc/${env.name}_${task_source}_gH${goal_H}_seed${seed}
+    subdir: ${hydra.job.num}
+
+max_replans: 20
+agent:
+  n_taken_env_steps: 5
+
+wandb:
+  project: lewm-plan

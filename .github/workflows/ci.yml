@@ -1,5 +1,7 @@
 # Job names (lint, types, test, test-extras, lock, gitleaks) are required-check contexts
 # in branch protection — renaming a job requires updating scripts/setup_branch_protection.sh.
+# `wheel` runs on every PR but is not in the required list yet; add it to both
+# places (with {"context": "wheel"}) once it has some green history.
 name: ci
 
 on:
@@ -37,7 +39,7 @@ jobs:
       # degrade to Any/object, which flips warn_unused_ignores and breaks
       # arithmetic on env attributes. Shares the uv cache with test-extras.
       #
-      # Twice, because envs-metaworld and envs-rope cannot share a resolution
+      # Twice, because envs-metaworld and envs-isaaclab cannot share a resolution
       # (mujoco==3.3.0 vs >=3.12; see [tool.uv] conflicts). `warn_unused_ignores`
       # makes that a type-checking problem and not just an install one: each
       # side's `# type: ignore` comments are only correct with that side
@@ -45,7 +47,7 @@ jobs:
       # run alone covers the repo.
       - run: uv sync --locked --all-extras --no-extra envs-metaworld
       - run: uv run --no-sync mypy
-      - run: uv sync --locked --all-extras --no-extra envs-rope
+      - run: uv sync --locked --all-extras --no-extra envs-isaaclab
       - run: uv run --no-sync mypy
 
   test:
@@ -71,17 +73,31 @@ jobs:
       # torchcodec loads FFmpeg shared libraries at import time; mujoco renders
       # headless through OSMesa.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libosmesa6
-      # envs-rope is dropped rather than envs-metaworld (they cannot coexist, see
+      # envs-isaaclab is dropped rather than envs-metaworld (they cannot coexist, see
       # [tool.uv] conflicts): the rope env's sim tests are gpu-marked and never
       # run here anyway, while its pure tier needs no extra at all and is already
       # covered by the base `test` job. Dropping metaworld instead would lose
       # real coverage.
-      - run: uv sync --locked --all-extras --no-extra envs-rope
+      - run: uv sync --locked --all-extras --no-extra envs-isaaclab
       - run: uv run pytest
         env:
           SDL_VIDEODRIVER: dummy
           MUJOCO_GL: osmesa
           PYOPENGL_PLATFORM: osmesa
+
+  # The wheel is the artifact a stranger installs (issue #66): build it and
+  # prove it without the checkout — a fresh venv (core, then the train extra on
+  # CPU torch) with no repo path on sys.path, import, config composition through
+  # pkg://jepa_agent.configs, and a tiny CPU model step. Also runs nightly.
+  wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv build
+      - run: uv run --no-project python scripts/ci/wheel_smoke.py dist/jepa_agent-*.whl
 
   lock:
     runs-on: ubuntu-latest
@@ -89,6 +105,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv lock --check
+
+  # Docs site (mkdocs.yml). Not a required check; --strict fails on broken
+  # internal links and anchors.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: bash scripts/docs/build.sh
 
   gitleaks:
     runs-on: ubuntu-latest

@@ -16,6 +16,9 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
 - [x] Port PushT/PushObj (pymunk — no MuJoCo, physics reproduces exactly);
       `[envs-pusht]` extra
       [also: sensor-level `CorruptionWrapper` installed at the env boundary]
+- [x] `jepa_agent.make`: the gymnasium view of any `AgentEnv` (`GymEnv`, one
+      episode at a time, tasks from the env's samplers or a `TaskSpec`), with
+      the public names reachable from `import jepa_agent` (#112)
 - [ ] Port point_maze / point_maze_medium / diverse_maze from `mujoco_py`+`d4rl` to
       Gymnasium + `mujoco>=3.2`; runtime MJCF generation via `mujoco.MjSpec`;
       `[envs-maze]` extra
@@ -44,10 +47,10 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
       [as `VectorAgentEnv` Protocol: `SyncVectorAgentEnv` with per-sample
       `sub_env` views + `AsyncVectorAgentEnv` over gymnasium with an
       index-slicing worker shim]
-- [ ] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
+- [x] `env`-tier tests in CI (`MUJOCO_GL=osmesa`, apt `libosmesa6-dev`); nightly
       `schedule:` workflow for the `slow` tier
-      [env tier runs in the `test-extras` CI job; the nightly `slow` workflow
-      is still open]
+      [env tier runs in the `test-extras` CI job; the nightly `slow` workflow is
+      `.github/workflows/nightly.yml`]
 - [ ] Port validation: run released adajepa checkpoints, compare planning success
       rates old vs. new envs
       [checkpoint converter was descoped, so released-checkpoint parity is
@@ -65,21 +68,22 @@ recover from PLDM only when someone needs it) and the deformable/FleX env
 paper need).
 [update: the wall (two-room) env was since recovered complete from DINO-WM
 upstream and ported — `envs-tworoom` extra]
-[update: the deformable rope env was since ported onto NVIDIA Newton instead of
-FleX, which removes the custom-build blocker entirely — Newton is
-pip-installable and ships both a Cosserat rod model and the Franka asset.
-Franka FR3 + stick tool, `envs-rope` extra, docs/envs/rope.md, registry name
-`newton_rope`. The engine, arm, IK and cameras live in `envs/newton/` and the
+[update: the deformable rope env was since ported onto Isaac Lab 3.0 with Newton instead of
+FleX, which removes the custom-build blocker entirely — the kit-less stack is
+pip-installable and uses a planar capsule chain with a Franka asset.
+Franka FR3 + stick tool, `envs-isaaclab` extra, docs/envs/rope.md, registry name
+`isaaclab_rope`. The engine, arm, IK and cameras live in `envs/isaaclab/` and the
 rope is one object plugged into them, so the next scene on this arm reuses the
 plumbing. **Next: the granular env (#37)** — per-step arm actions with the arm
-in the state, built on the same `NewtonScene`. The cloth FleX scene remains
+in the state, built on the same `IsaacLabScene`. The cloth FleX scene remains
 unported.]
 
 ## Phase 2 — Models and data
 
 - [x] Encoders (DINOv2 hub, ResNet variants, ViT), ViTPredictor, decoders
       (VQVAE, transposed-conv), world-model composition, proprio/action tokenizers
-      [done except the standalone ViT encoder — dead code in adajepa, dropped;
+      [done except adajepa's standalone ViT encoder — dead code, dropped (LeWM's
+      `ViTEncoder` came later);
       composition is one Encoder/Predictor/Head contract each plus a
       weighted-sum objective of loss terms,
       see [docs/design/world-model.md](design/world-model.md); proprio fully
@@ -88,12 +92,24 @@ unported.]
       (unmaintained) with maintained video IO
       [torchcodec behind `data/video_io.py`; per-env loaders under
       `data/envs/`]
-- [ ] One collection layout and one loader for every env, one memory-mapped
-      file per collection, and publishing on the Hugging Face Hub
-      ([docs/design/datasets.md](design/datasets.md); the ManiSkill manifest
-      from #16 is the starting point)
+- [x] One collection layout for every env: LeRobot v3.0, one dataset per
+      split (#114) — every loader reads it and nothing else, the collectors
+      write it, and the legacy readers are gone
+      [`jepa_agent/data/lerobot.py`, [docs/design/datasets.md](design/datasets.md)
+      "What exists now"; one memory-mapped file per collection is not built]
 - [x] Checkpoint policy: **state_dicts + config only — never pickled modules**
       [format v1 in `jepa_agent/models/checkpoint.py`]
+- [x] A second world-model family on the same contracts: TD-MPC2
+      (`models/tdmpc2`, `train_tdmpc2`, `planner=mppi`), checkpoint kinds, and
+      the decoder probe for any `WorldModel`
+      [`projects/tdmpc2/README.md`; the MPPI model surface becomes a Protocol
+      next to `WorldModel`, and `objective_fn` leaves `BasePlanner`, when a
+      second value-based family arrives — see "Consumer contracts" in
+      [docs/design/world-model.md](design/world-model.md)]
+- [x] LeWM support (#116): `model=lewm` / `training=lewm` — a from-scratch ViT
+      encoder, the AdaLN-zero predictor and per-frame SIGReg, trained on our
+      PushT, two-room and point-maze data
+      [`projects/lewm/README.md`, results in `projects/lewm/reproduction.md`]
 - [x] Replace vendored `transformations.py` with `scipy.spatial.transform` and
       vendored lpipsPyTorch with pip `lpips`; drop or isolate vendored R3M
       [`transformations.py` became moot (deformable env descoped) and R3M was
@@ -146,11 +162,11 @@ unported.]
       duplicate and non-finite runs and each metric's gaps — the seeds whose
       record lacks the metric — listed, never averaged; baselines give deltas
       and regression flags)
-      [the second suite's pins, clean snapshots for runs and weekly scheduling
-      are the follow-up]
+      [the v0.1 suites (point-maze, two-room, PushT; GD, MPC and CEM) are
+      pinned; clean snapshots for runs and weekly scheduling are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
-      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "The image")
+      (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "Container image")
 - [ ] Per-run code snapshotting (`git archive HEAD` → project space, jobs run from
       the snapshot) — enforces "don't edit code after launching"
 
@@ -160,8 +176,9 @@ unported.]
       Drive links
       [loaders resolve `hf://<org>/<name>@<rev>` paths, and
       `scripts/fetch_data.py` fetches or publishes a collection with a checksum
-      file (`jepa_agent/hub.py`); the collections themselves are
-      still to publish — #66]
+      file (`jepa_agent/hub.py`); the LeRobot v3.0 collections the configs
+      read are uploaded privately and the v0.1 suites pin them; public
+      release is #66]
 - [x] Trained models on the Hub (#84): `model.safetensors` + `config.json`
       exports (`jepa_agent/models/export.py`, trainer `training.export_weights`)
       publish to model repos — `ja model push` uploads the export's two files
@@ -171,7 +188,6 @@ unported.]
 
 ## Ongoing
 
-- Consolidate other ongoing lab research onto `proj/<name>` branches of the `-dev`
-  mirror as it matures toward release.
+- Bring other lab research into `projects/` as its papers are published.
 - Robot deployment: a real-robot interface implements the same `AgentEnv` Protocol;
   no code until hardware plans are concrete.

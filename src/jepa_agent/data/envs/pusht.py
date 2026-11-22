@@ -1,4 +1,8 @@
-"""PushT/PushObj trajectory dataset: tensor states/actions + per-episode mp4s.
+"""PushT/PushObj trajectory dataset over a LeRobot v3.0 collection.
+
+The collection root holds one dataset per split (``train/``, ``val/``, and for
+PushObj its held-out shape subsets), read through
+:class:`jepa_agent.data.lerobot.LeRobotV3Reader`.
 
 The module-level normalization statistics are public API: goal preparation from
 pre-sampled segments builds a stats-only preprocessor from them without loading
@@ -6,7 +10,6 @@ the full dataset.
 """
 
 import logging
-import pickle
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,8 +18,8 @@ from typing import Any
 import torch
 from einops import rearrange
 
+from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
-from jepa_agent.data.video_io import read_frames
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
@@ -31,6 +34,15 @@ PROPRIO_STD = torch.tensor([101.1202, 87.0112, 74.84556075, 74.14009094])
 
 
 class PushTDataset(TrajDataset):
+    states: torch.Tensor
+    actions: torch.Tensor
+    proprios: torch.Tensor
+    velocities: torch.Tensor
+    seq_lengths: list[int]
+    shapes: list[str]
+    n_rollout: int | None
+    _lerobot: LeRobotV3Reader
+
     def __init__(
         self,
         n_rollout: int | None = None,
@@ -45,37 +57,9 @@ class PushTDataset(TrajDataset):
         self.transform = transform
         self.relative = relative
         self.normalize_action = normalize_action
-        self.states = torch.load(self.data_path / "states.pth", weights_only=True).float()
-        actions_file = "rel_actions.pth" if relative else "abs_actions.pth"
-        self.actions = torch.load(self.data_path / actions_file, weights_only=True).float()
-        self.actions = self.actions / action_scale  # scaled back up in env
-
-        with open(self.data_path / "seq_lengths.pkl", "rb") as f:
-            self.seq_lengths = pickle.load(f)
-
-        # per-episode block shapes; assume all "T" if the file is absent
-        shapes_file = self.data_path / "shapes.pkl"
-        if shapes_file.exists():
-            with open(shapes_file, "rb") as f:
-                self.shapes = pickle.load(f)
-        else:
-            self.shapes = ["T"] * len(self.states)
-
-        self.n_rollout = n_rollout
-        n = self.n_rollout if self.n_rollout else len(self.states)
-
-        self.states = self.states[:n]
-        self.actions = self.actions[:n]
-        self.seq_lengths = self.seq_lengths[:n]
-        # for pusht, the first 2 dims of state are the agent position (proprio)
-        self.proprios = self.states[..., :2].clone()
+        self.action_scale = action_scale
         self.with_velocity = with_velocity
-        if with_velocity:
-            velocities = torch.load(self.data_path / "velocities.pth", weights_only=True)
-            self.velocities = velocities[:n].float()
-            self.states = torch.cat([self.states, self.velocities], dim=-1)
-            self.proprios = torch.cat([self.proprios, self.velocities], dim=-1)
-        log.info("Loaded %d rollouts from %s", n, data_path)
+        self._load(n_rollout)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -99,6 +83,37 @@ class PushTDataset(TrajDataset):
         self.actions = (self.actions - self.action_mean) / self.action_std
         self.proprios = (self.proprios - self.proprio_mean) / self.proprio_std
 
+    def _load(self, n_rollout: int | None) -> None:
+        """This folder is one complete dataset (one split). ``n_rollout`` keeps
+        the first n episodes of the split."""
+        reader = LeRobotV3Reader(self.data_path)
+        self.n_rollout = n_rollout
+        n = self.n_rollout if self.n_rollout else reader.num_episodes
+        episodes = list(range(reader.num_episodes))[:n]
+        self._lerobot = reader
+
+        states = reader.column("observation.state")[episodes].float()
+        action_column = "action" if self.relative else "action.absolute"
+        self.actions = reader.column(action_column)[episodes] / self.action_scale
+        # the valid row count is the episode length; padded rows never enter
+        # slicing, get_all_actions or the normalization statistics
+        valid_counts = reader.valid_counts
+        self.seq_lengths = [valid_counts[e] for e in episodes]
+        shapes = reader.episode_field("shape")
+        self.shapes = (
+            shapes[:n]
+            if len(shapes) == reader.num_episodes and None not in shapes
+            else ["T"] * len(episodes)
+        )
+        # for pusht, the first 2 dims of state are the agent position (proprio)
+        self.proprios = states[..., :2].clone()
+        if self.with_velocity:
+            self.velocities = reader.column("observation.velocity")[episodes].float()
+            states = torch.cat([states, self.velocities], dim=-1)
+            self.proprios = torch.cat([self.proprios, self.velocities], dim=-1)
+        self.states = states
+        log.info("Loaded %d rollouts from %s", len(episodes), self.data_path)
+
     def get_seq_length(self, idx: int) -> int:
         return self.seq_lengths[idx]
 
@@ -113,8 +128,7 @@ class PushTDataset(TrajDataset):
         """Decode only the requested frames (the slicer's frameskip-subsampled
         indices) — decoding the full window and discarding 4/5 of it starves
         the GPU during training."""
-        video = self.data_path / "obses" / f"episode_{episode_idx:03d}.mp4"
-        image = read_frames(video, list(frame_indices))  # (T, H, W, C) uint8
+        image = self._lerobot.frames(episode_idx, frame_indices)  # (T, H, W, C) uint8
         image = image / 255.0
         image = rearrange(image, "T H W C -> T C H W")
         if self.transform:
@@ -147,8 +161,9 @@ def load_pusht_slice_train_val(
     frameskip: int = 1,
     with_velocity: bool = True,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PushTDataset]]:
-    """Build train/val slicer datasets from the ``<data_path>/{train,val}`` split."""
-    root = resolve_data_path(data_path)  # once, so an hf:// root resolves before the split joins
+    """Build train/val slicer datasets from the ``<data_path>/{train,val}`` split
+    datasets. ``n_rollout`` keeps the first n episodes of each split."""
+    root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
     train_dset = PushTDataset(
         n_rollout=n_rollout,
         transform=transform,

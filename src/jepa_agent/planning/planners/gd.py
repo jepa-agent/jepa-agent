@@ -1,13 +1,13 @@
 """Gradient-descent planner: optimizes an action sequence through the frozen
 world model with backprop, from noise or a warm start.
 
-Optional action bounds are enforced before model scoring."""
+Action bounds are opt-in to preserve reference parity (docs/tbd.md #2)."""
 
 import numpy as np
 import torch
 from tqdm import tqdm
 
-from jepa_agent.data.trajdict import move_to_device
+from jepa_agent.helpers import move_to_device
 from jepa_agent.planning.planners.base import BasePlanner
 
 
@@ -30,8 +30,18 @@ class GDPlanner(BasePlanner):
         adamw_weight_decay=0.01,
         precision="fp32",
         compile=False,
+        raw_action_low=None,
+        raw_action_high=None,
     ):
-        super().__init__(wm, objective_fn, preprocessor, action_spec, wandb_run)
+        super().__init__(
+            wm,
+            objective_fn,
+            preprocessor,
+            action_spec,
+            wandb_run,
+            raw_action_low=raw_action_low,
+            raw_action_high=raw_action_high,
+        )
         self.horizon_fs_actions = horizon_fs_actions
         self.action_noise = action_noise
         self.sample_type = sample_type
@@ -63,7 +73,7 @@ class GDPlanner(BasePlanner):
                     f"Invalid sample_type: {self.sample_type!r}. Expected 'zero' or 'randn'."
                 )
             actions = torch.cat([actions, new_actions.to(actions.device)], dim=1)
-        return self.action_spec.project(actions).detach()
+        return actions
 
     def get_action_optimizer(self, actions):
         if self.optimizer_name == "sgd":
@@ -109,6 +119,7 @@ class GDPlanner(BasePlanner):
 
         n_evals = next(iter(obs_0.values())).shape[0]
         actions = self.init_actions(n_evals, warm_start).to(self.device)
+        actions = self._clamp_actions(actions)
         actions.requires_grad = True
         optimizer = self.get_action_optimizer(actions)
         scheduler = self.get_scheduler(optimizer)
@@ -136,11 +147,15 @@ class GDPlanner(BasePlanner):
             total_loss = loss.mean() * n_evals  # loss for each eval is independent
             total_loss.backward()
             optimizer.step()
+            if self.action_bounds is not None:
+                with torch.no_grad():
+                    actions.copy_(self._clamp_actions(actions))
             if scheduler is not None:
                 scheduler.step()
             with torch.no_grad():
                 actions += torch.randn_like(actions) * self.action_noise  # Add Gaussian noise
-                actions.copy_(self.action_spec.project(actions))
+                if self.action_bounds is not None:
+                    actions.copy_(self._clamp_actions(actions))
 
             self.wandb_run.log({f"{self.logging_prefix}/loss": total_loss.item(), "step": i + 1})
         return actions, np.full(n_evals, np.inf)

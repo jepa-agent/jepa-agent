@@ -1,0 +1,26 @@
+# v0.1 planning benchmark (issue #76): PushT, open-loop GD (plan_gd). The
+# checkpoint is the temporal-straightening dino_channel baseline (encoder lr
+# 1e-6, seed 0, 2 epochs, main at f633a29); the task file is the
+# task_spec.npz that plan.py with task_source=dset seed=100 saved, the same for
+# GD, MPC and CEM.
+# PushT uses the paper repo's PushT settings: objective.alpha=1 open-loop,
+# objective=staged for MPC.
+suite: pusht-gd
+entry: projects/temporal-straightening/plan.py
+config: plan_gd
+overrides:
+  - env=pusht
+  - dataset=pusht
+  - objective.alpha=1
+  - n_evals=50
+dataset:
+  data_path: hf://agentic-learning-ai-lab/jepa-agent-pusht_noise
+  revision: cbdc21908eccfcfef17f1806654abc6aa73f4195
+tasks:
+  file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pusht/task_spec.npz
+  sha256: "8cae6dc01264cf61bde3f04526f042561750d8fdbcad2d1feb941715923eebde"
+checkpoint:
+  path: hf://agentic-learning-ai-lab/jepa-agent-pusht-dino_channel-base@8c2731c714f2ad481ac5843c4d3cb0b0d7f53de8
+  sha256: "8a3864c3c0e2f9d56c7df0832be332d45ddfe1cd24831746a288c560e1c09eda"
+eval_seeds: [100, 101, 102]
+sbatch: [--gres=gpu:1, "-t", "4:00:00"]

@@ -41,7 +41,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -104,6 +104,36 @@ def resolve_data_path(path: str | Path) -> Path:
     if not is_hub_path(path):
         return Path(path)
     return _download_snapshot(HubRef.parse(str(path)), "dataset")
+
+
+def resolve_hub_file(path: str | Path) -> Path:
+    """A local file for ``path``: itself, or ``hf://<org>/<name>[@<revision>]/<file>``,
+    one file of a dataset repo, fetched on its own rather than with the whole
+    snapshot. The revision is a commit, tag or branch name without ``/``; the file
+    part is a relative path inside the repo."""
+    text = str(path)
+    if not is_hub_path(text):
+        return Path(path)
+    body = text[len(HF_PREFIX) :]
+    parts = body.split("/", 2)
+    if len(parts) < 3 or not parts[2]:
+        raise ValueError(f"expected hf://<org>/<name>[@<revision>]/<file>, got {path!r}")
+    ref = HubRef.parse(HF_PREFIX + parts[0] + "/" + parts[1])
+    if ref.revision == "refs":  # `@refs/pr/1/<file>` split at the revision's own slash
+        raise ValueError(
+            f"a revision with a slash (refs/..., refs/pr/N) is not supported in {path!r}; "
+            "name its commit instead"
+        )
+    file = PurePosixPath(parts[2])
+    if file.is_absolute() or ".." in file.parts:
+        raise ValueError(f"the file part must be a relative path inside the repo, got {parts[2]!r}")
+    from huggingface_hub import hf_hub_download
+
+    local = Path(
+        hf_hub_download(ref.repo_id, filename=str(file), repo_type="dataset", revision=ref.revision)
+    )
+    log.info("Resolved %s to %s", path, local)
+    return local
 
 
 def resolve_model_path(path: str | Path) -> Path:
@@ -331,6 +361,31 @@ def commit_of(rid: str, revision: str | None, repo_type: str = "dataset") -> str
     else:
         info = api.model_info(rid, revision=revision)
     return str(info.sha)
+
+
+def lfs_sha256(rid: str, revision: str | None, filename: str) -> str:
+    """The sha256 the Hub records for ``filename`` in the model repo ``rid``
+    at ``revision``: the digest of its LFS object, read from the repo's file
+    metadata, with nothing downloaded. Raises when the Hub cannot be asked,
+    when this user cannot download from the repo (e.g. a gated repo whose
+    terms were not accepted), when the repo holds no ``filename``, or when that
+    file is not LFS-tracked (a file outside LFS has no digest to name)."""
+    from huggingface_hub import HfApi
+
+    api = HfApi()
+    # a gated repo shows its metadata to anyone, so the digest alone does not
+    # prove the tasks will be able to download the weights
+    api.auth_check(rid, repo_type="model")
+    info: Any = api.model_info(rid, revision=revision, files_metadata=True)
+    for sibling in info.siblings or []:
+        if sibling.rfilename == filename:
+            if sibling.lfs is None:
+                raise ValueError(
+                    f"{filename} in {rid}@{revision} is not LFS-tracked, "
+                    "so the Hub records no sha256 for it"
+                )
+            return str(sibling.lfs.sha256).lower()
+    raise ValueError(f"{rid}@{revision} holds no {filename}")
 
 
 def fetch(
@@ -924,7 +979,7 @@ _SECRET_SHAPES = (
 _HIGH_ENTROPY = re.compile(r"[A-Za-z0-9+/=]{40,}")
 
 
-def _refuse_secrets(files: dict[str, str], config: dict) -> None:
+def _refuse_secrets(files: dict[str, str], config: dict, data_commit: str | None = None) -> None:
     """Nothing uploaded may carry a credential. Every published field is
     validated before this runs, so this is the backstop over the bytes about
     to leave the machine: a credential shape — a token prefix, a PEM header,
@@ -937,7 +992,12 @@ def _refuse_secrets(files: dict[str, str], config: dict) -> None:
     known = {str(value) for value in (config.get("sha256") or {}).values()}
     known |= {
         str(value)
-        for value in (prov.get("sha256"), prov.get("git_commit"), dataset.get("commit"))
+        for value in (
+            prov.get("sha256"),
+            prov.get("git_commit"),
+            dataset.get("commit"),
+            data_commit,
+        )
         if value is not None
     }
     for name, text in files.items():
@@ -969,27 +1029,57 @@ def _check_results_identity(results: dict, config: dict) -> None:
         raise ValueError(f"the results table is for checkpoint sha256 {sha256}, not this export")
 
 
+def _training_data_ref(ref: str) -> HubRef:
+    """The ``hf://<org>/<name>@<commit>`` dataset a card names as the training
+    data, pinned to a 40-hex commit: the card quotes it, so it is validated
+    like the provenance it stands in for."""
+    parsed = HubRef.parse(ref)
+    _check_repo_id(parsed.repo_id)
+    _check_hex(parsed.revision, "the training data's commit", 40)
+    return parsed
+
+
 def model_card(
-    name: str, license_id: str, rid: str, config: dict, results: dict | None = None
+    name: str,
+    license_id: str,
+    rid: str,
+    config: dict,
+    results: dict | None = None,
+    training_data: str | None = None,
 ) -> str:
     """The card the Hub shows for an exported model: front matter it indexes,
     then what a reader needs. ``config`` is the published one — the allowlist
     :func:`_published_config` validated — so every value the card states is a
     token that cannot carry a path or Markdown structure; a field the config
     does not record is omitted, a results table appears only when one is
-    given, never invented."""
+    given, never invented. ``training_data``, an ``hf://`` dataset pinned to
+    its commit, names the Hub dataset the weights trained on when the
+    provenance records only a local copy; that dataset's card carries the
+    data's license and credit. Provenance that already names a Hub dataset
+    refuses it, so the card cannot contradict ``config.json``."""
     _check_license(license_id)
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
     repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
     model_cfg = config.get("model") or {}
     prov = config.get("checkpoint") or {}
     dataset = prov.get("dataset") or {}
+    data_ref = None if training_data is None else _training_data_ref(training_data)
+    if data_ref is not None and dataset.get("repo"):
+        raise ValueError(
+            f"the provenance already names the training data ({dataset['repo']}); "
+            "--training-data is for a run on a local copy"
+        )
     body = [f"# {name}", "", f"A [jepa-agent]({repo_url}) JEPA world model."]
     if prov.get("env"):
         body.append(f"- Environment: `{prov['env']}`.")
     if encoder := _encoder_line(model_cfg):
         body.append(f"- Encoder: {encoder}.")
-    if dataset.get("repo"):
+    if data_ref is not None:
+        body.append(
+            f"- Training data: `{data_ref.repo_id}` at commit `{data_ref.revision}` "
+            "(its card gives the data's license and credit)."
+        )
+    elif dataset.get("repo"):
         data = f"`{dataset['repo']}`"
         if dataset.get("commit"):
             data += f" at commit `{dataset['commit']}`"
@@ -1023,13 +1113,15 @@ def push_model(
     private: bool = True,
     message: str | None = None,
     results: dict | None = None,
+    training_data: str | None = None,
 ) -> str:
     """Card and upload the export directory ``export_dir`` as the model
     ``name``; returns the commit.
 
-    The export is copied into a staging directory only this push owns
-    (``tempfile.mkdtemp`` next to it), and that copy is what is verified,
-    carded and uploaded — so a re-export running while the push runs cannot
+    The export is copied into a staging directory only this push owns — in
+    the default temp location, which the push can always write even when the
+    export sits under a read-only folder — and that copy is what is verified,
+    carded and uploaded, so a re-export running while the push runs cannot
     put files from two exports in one repo, and neither can another push of
     the same export. Exactly three files are uploaded: ``model.safetensors``,
     the ``config.json`` rebuilt from the allowlist of validated fields
@@ -1041,7 +1133,9 @@ def push_model(
     ``results`` — a ``ja bench table --format json``
     output — is quoted in the card only after its checkpoint identity names
     these weights. A repo that already exists keeps its visibility, so a
-    public one is refused unless ``private=False`` says that is intended."""
+    public one is refused unless ``private=False`` says that is intended.
+    ``training_data``, an ``hf://`` dataset pinned to its commit, is named in
+    the card as the training data."""
     _check_name(name)  # what fetch will accept later
     _check_license(license_id)  # before any upload, card or not
     from huggingface_hub import HfApi
@@ -1052,8 +1146,9 @@ def push_model(
         raise FileNotFoundError(src)
     # the staging copy: what is verified, carded and uploaded is one snapshot
     # of the export, not the live directory a re-export may be replacing — in
-    # a directory only this push owns
-    stage = Path(tempfile.mkdtemp(prefix=f".{src.name}.", dir=src.parent))
+    # a directory only this push owns, in the default temp location so a
+    # read-only export folder is no obstacle
+    stage = Path(tempfile.mkdtemp(prefix=f".{src.name}."))
     try:
         for file_name in (WEIGHTS_FILE, CONFIG_FILE):
             source = src / file_name
@@ -1071,7 +1166,7 @@ def push_model(
         if results is not None:
             _check_results_identity(results, config)
         rid = repo_id(name)
-        (stage / CARD).write_text(model_card(name, license_id, rid, config, results))
+        (stage / CARD).write_text(model_card(name, license_id, rid, config, results, training_data))
         # the backstop over the exact bytes about to leave: every published
         # field is validated before this, so what is left to catch is a word
         # that names a path or a credential shape the fields missed
@@ -1080,7 +1175,8 @@ def push_model(
             CONFIG_FILE: (stage / CONFIG_FILE).read_text(),
         }
         _refuse_local_paths(files)
-        _refuse_secrets(files, config)
+        data_commit = None if training_data is None else HubRef.parse(training_data).revision
+        _refuse_secrets(files, config, data_commit)
         api = HfApi()
         try:
             existing = api.model_info(rid)
@@ -1168,6 +1264,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="a bench table --format json output, quoted in the card",
     )
+    p.add_argument(
+        "--training-data",
+        default=None,
+        help="hf://<org>/<name>@<commit>: the Hub dataset the card names as the training data",
+    )
     p = msub.add_parser("fetch", help="download a model repo into the Hub cache, verified")
     p.add_argument("name", help="<name>[@<revision>] or an hf:// model path")
 
@@ -1204,7 +1305,13 @@ def main(argv: list[str] | None = None) -> int:
             results = None if args.results is None else json.loads(args.results.read_text())
             print(
                 push_model(
-                    args.dir, args.name, args.license_id, not args.public, args.message, results
+                    args.dir,
+                    args.name,
+                    args.license_id,
+                    not args.public,
+                    args.message,
+                    results,
+                    args.training_data,
                 )
             )
         else:

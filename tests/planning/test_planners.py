@@ -500,7 +500,7 @@ def test_compile_leaves_the_shared_world_model_alone(monkeypatch):
     kept.
     """
     wm = ph.LinearWorldModel()
-    wm.predictor = nn.Linear(2, 2)
+    monkeypatch.setattr(wm, "predictor", nn.Linear(2, 2), raising=False)
     eager = wm.predictor
     marker = nn.Linear(2, 2)
     monkeypatch.setattr(torch, "compile", lambda module, **kwargs: marker)
@@ -515,7 +515,7 @@ def test_a_planner_that_did_not_ask_for_compile_runs_eager(monkeypatch):
     """The leak this guards against: two planners, one world model, one asked
     for compile and the other did not. The second must still run eager."""
     wm = ph.LinearWorldModel()
-    wm.predictor = nn.Linear(2, 2)
+    monkeypatch.setattr(wm, "predictor", nn.Linear(2, 2), raising=False)
     monkeypatch.setattr(torch, "compile", lambda module, **kwargs: nn.Linear(2, 2))
 
     compiled = make_gd(wm=wm, compile=True)
@@ -544,7 +544,7 @@ def test_the_planner_hands_its_own_predictor_to_every_rollout(monkeypatch):
     would be a no-op that still reported itself as enabled.
     """
     wm = ph.LinearWorldModel()
-    wm.predictor = nn.Linear(2, 2)
+    monkeypatch.setattr(wm, "predictor", nn.Linear(2, 2), raising=False)
     marker = nn.Linear(2, 2)
     monkeypatch.setattr(torch, "compile", lambda module, **kwargs: marker)
 

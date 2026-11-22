@@ -7,16 +7,21 @@
 
 [![ci](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml)
 
-JEPA world models, planners, and environments for embodied agents.
-[Agentic Learning AI Lab](https://agenticlearning.ai), New York University.
+jepa-agent is a Python package of JEPA world models, planners and environments
+for embodied agents, from the
+[Agentic Learning AI Lab](https://agenticlearning.ai) at New York University.
+This README is for lab members setting it up: install, cluster jobs, the
+repository layout and how to contribute.
 
-> **Private — unpublished research.** This repo is confidential until its first public
-> release (lab policy: research is confidential until published). Do not share code,
-> results, or ideas outside the lab.
+> **Private, unpublished research.** This repo is confidential until its first
+> public release, under the lab policy that research stays confidential until
+> published. Do not share code, results or ideas outside the lab.
 
 ## Quickstart
 
-On a laptop or workstation:
+You need [uv](https://docs.astral.sh/uv/), which provisions Python 3.12
+automatically. To set up a laptop or workstation, clone the repo, sync the
+environment and run the unit tests.
 
 ```bash
 git clone git@github.com:agentic-learning-ai-lab/jepa-agent.git
@@ -26,23 +31,11 @@ uv run pre-commit install    # local gates: ruff, gitleaks, large-file blocker
 uv run pytest                # unit tests (slow/gpu tiers excluded by default)
 ```
 
-Requires [uv](https://docs.astral.sh/uv/); Python 3.12 is provisioned automatically.
+## Cluster jobs
 
-## Layout
-
-| Path | Purpose |
-| --- | --- |
-| `src/jepa_agent/` | The installable library: envs, models, planning, training ([roadmap](docs/roadmap.md)) |
-| `src/jepa_agent/configs/` | Packaged hydra configs (`pkg://jepa_agent.configs`) — entry points never require running from the repo root |
-| `projects/` | One directory per paper: thin entry points + configs composing on the library ([conventions](projects/README.md)) |
-| `tests/` | Tiered tests: unit (default), `env`, `slow`, `gpu` markers |
-| `bin/` | `ja`, the one entry point: `ja submit`, `ja data`, `ja doctor` |
-| `scripts/` | Committed operational scripts and cluster launchers |
-| `docs/` | Roadmap and design notes |
-
-## Running on a cluster
-
-Clone under `/scratch/$USER`, then:
+On a cluster, clone the repo under `/scratch/$USER`. Create `env.sh` once with
+your account, partitions, image and dataset directories, then submit jobs with
+`bin/ja submit`.
 
 ```bash
 cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once
@@ -51,19 +44,36 @@ source env.sh
 bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 ```
 
-`submit` pulls the image and builds the `.venv` in a short CPU job when they are
-missing or stale. `bin/ja` works without PATH changes and finds the checkout
-itself; symlink it into `~/.local/bin` to type just `ja`. Setup, sweeps and
-troubleshooting: [docs/cluster.md](docs/cluster.md).
+`submit` pulls the image and builds the `.venv` in a short CPU job when either
+is missing or stale. Jobs read LeRobot v3.0 collections from `DATASET_DIR`:
+use your lab's converted copy, or download a published one with
+`bin/ja data fetch <name>` once the first `submit` has built the venv.
+`bin/ja` finds the checkout itself and works without PATH changes, and you can
+symlink it into `~/.local/bin` to call it as plain `ja`.
+[docs/cluster.md](docs/cluster.md) covers setup, sweeps and troubleshooting.
 
-## Lifecycle
+## Repository layout
 
-Private now → **public at first release, with full git history** (so: public-repo hygiene
-from day 1, enforced by gitleaks and pre-commit). After the flip, unpublished research
-continues on branches of the private `jepa-agent-dev` mirror and merges here at paper
-release. Details and exact workflow: [RELEASING.md](RELEASING.md).
+| Path | Purpose |
+| --- | --- |
+| `src/jepa_agent/` | The installable library: envs, models, planning, training ([roadmap](docs/roadmap.md)) |
+| `src/jepa_agent/configs/` | Packaged hydra configs (`pkg://jepa_agent.configs`) — entry points never require running from the repo root |
+| `projects/` | One directory per paper: thin entry points + configs composing on the library ([conventions](projects/README.md)) |
+| `tests/` | Tiered tests: unit (default), `env`, `slow`, `gpu` markers |
+| `bin/` | `ja`, the one entry point: `ja submit`, `ja data`, `ja model`, `ja bench`, `ja doctor` |
+| `scripts/` | Committed operational scripts and cluster launchers |
+| `docs/` | The documentation site: guides, environments, design notes, roadmap |
+
+## Release status
+
+The repo stays private until its first release, when it goes public with
+`main`'s full git history. Every commit therefore follows public-repo
+hygiene from the start, and gitleaks and pre-commit enforce it. The private
+`jepa-agent-ops` repo holds the release procedure and says where unpublished
+work lives after the release.
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) (branching, gates, style, tests) and
-[SECURITY.md](SECURITY.md) (what must never be committed) before your first PR.
+Before your first PR, read [CONTRIBUTING.md](CONTRIBUTING.md) for branching,
+gates, style and tests, and [SECURITY.md](SECURITY.md) for what must never be
+committed.

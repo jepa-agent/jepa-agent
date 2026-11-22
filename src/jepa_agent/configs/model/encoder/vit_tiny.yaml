@@ -1,0 +1,4 @@
+# LeWM's visual tokenizer: from-scratch ViT-tiny (patch 14, width 192, depth 12)
+# plus its BatchNorm projector; the CLS token per frame, ImageNet-normalized input.
+_target_: jepa_agent.models.encoders.ViTEncoder
+image_size: ${model.image_size} # H/W must match: the pos embed is never interpolated

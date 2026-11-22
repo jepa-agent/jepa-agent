@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -25,6 +25,29 @@ class EvalResult:
 
     success: bool
     metrics: dict[str, float]
+
+
+@dataclass(frozen=True)
+class Task:
+    """One goal-reaching task: start state, per-episode env knobs, goal state,
+    and the goal frame as stored (a re-render need not match it). The row form
+    of a ``TaskSpec``, and what ``GymEnv`` runs one episode of. ``state_g`` is
+    privileged; ``None`` means no goal to judge.
+    """
+
+    state_0: np.ndarray
+    state_g: np.ndarray | None = None
+    params: Mapping[str, Any] = field(default_factory=dict)
+    goal_obs: ObsDict | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "state_0", np.asarray(self.state_0))
+        if self.state_g is not None:
+            state_g = np.asarray(self.state_g)
+            if state_g.shape != self.state_0.shape:
+                raise ValueError(f"state_g {state_g.shape} must match state_0 {self.state_0.shape}")
+            object.__setattr__(self, "state_g", state_g)
+        object.__setattr__(self, "params", dict(self.params))
 
 
 @dataclass
@@ -94,6 +117,23 @@ class AgentEnv(ABC):
         this env judges against, the privileged twin of the agent-side
         ``Goal``: a goal state for the envs here, an instruction or image for a
         future task env. A goal-state env raises ``TypeError`` on ``None``."""
+
+    def measure(self, state: np.ndarray, task: Any) -> dict[str, np.ndarray]:
+        """This env's named measures of ``(*, S)`` states against ``task``, each
+        ``(*)``, in the env's own units. Opt-in; the default raises. Every env
+        that opts in reports ``"goal_distance"``, how far the state is from the
+        task's goal (a maze answers with the path around its walls). It is a
+        measure, not the success test, and need not agree with :meth:`evaluate`
+        at its threshold: PointMaze judges success by the straight line, and
+        PushT's success also needs the block's rotation. The other keys are the
+        env's own (PushT: the block's distance and rotation to its goal pose, and
+        whether the agent touches the block). A measure may depend on the
+        episode's knobs as the last :meth:`reset` left them (PushT's contact uses
+        the block shape), so a caller judging recorded segments resets to each
+        segment's start and params first. Measures serve task construction
+        (hard-goal margins) and dataset reports, not the per-step success test,
+        so they may cost more than :meth:`evaluate`."""
+        raise NotImplementedError(f"{type(self).__name__} has no measures")
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A random start state, drawn from ``seed``; opt-in — envs without a

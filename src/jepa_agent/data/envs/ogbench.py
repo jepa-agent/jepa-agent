@@ -1,6 +1,7 @@
 """OGBench collections: the shared loader bound to the OGBench task table.
 
-Layout and loader: :mod:`jepa_agent.data.collection`. The point mazes come from
+Layout and loader: :mod:`jepa_agent.data.collection` (one LeRobot v3.0 dataset per
+split). The point mazes come from
 mmbench2 (padded 128 / 16 widths, zeros(1) proprio); the cube collection from LeWM's
 ``cube_single_expert`` file at its real widths with the arm's 19-dim proprio. Both
 are sliced to the widths in :data:`jepa_agent.envs.ogbench.state.TASKS`.
@@ -15,7 +16,7 @@ from jepa_agent.envs.ogbench.state import TASKS
 
 
 class OGBenchDataset(CollectionDataset):
-    def __init__(self, env_name: str, data_path: str, **kwargs: Any) -> None:
+    def __init__(self, env_name: str, data_path: Any, **kwargs: Any) -> None:
         super().__init__(TASKS[env_name], env_name, data_path, **kwargs)
 
 

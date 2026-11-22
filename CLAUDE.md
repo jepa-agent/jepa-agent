@@ -33,10 +33,10 @@ build the venv or pull the image by hand on the cluster; `submit` does both
 
 ## Hard rules
 
-- **Merge commits only** — never rebase, squash, or force-push. History must stay
-  identical with the private `-dev` mirror (RELEASING.md).
+- **Merge commits only** — never rebase, squash, or force-push. History is never
+  rewritten.
 - Never commit secrets, personal cluster paths, or files >500 KB (SECURITY.md has
-  the full list). This private repo's history goes public at first release.
+  the full list). `main`'s history goes public at first release.
 - Imports are absolute (`from jepa_agent...`); code must work from an installed
   wheel — no repo-root-relative paths.
 - Dependency changes: add to the owning extra / dev group in `pyproject.toml`,
@@ -48,4 +48,4 @@ build the venv or pull the image by hand on the cluster; `submit` does both
 - W&B settings are config-driven (`wandb.*` keys); never hardcode project names.
 - On the cluster, nothing goes under `$HOME`: put checkouts, venvs and job output on
   `/scratch/$USER`; `env.sh` points every cache and the container's home there
-  (`docs/cluster.md`, "Nothing on $HOME").
+  (`docs/cluster.md`, "Storage outside $HOME").

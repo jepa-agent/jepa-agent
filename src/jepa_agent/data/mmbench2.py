@@ -10,10 +10,10 @@ Row ``t`` of an episode is frame ``t``; ``action[t]`` / ``reward[t]`` belong to 
 transition *into* frame ``t`` (NaN at ``t = 0``). A held-out tree with the same
 regimes may sit under a second root (``val_root``); its regimes are appended as
 ``val-<regime>`` splits so a single collection carries train and validation
-episodes with the manifest telling them apart.
+episodes, one split dataset per regime.
 
-:func:`convert_mmbench2` writes the collection layout
-(:mod:`jepa_agent.data.collection`) with actions flipped to *outgoing*; the
+:func:`convert_mmbench2` writes a collection (:mod:`jepa_agent.data.collection`,
+LeRobot v3.0 split datasets) with actions flipped to *outgoing*; the
 per-env converters add the task-name mapping and the CLI. The task's real widths
 come from the env's task table, and a width the data contradicts fails here,
 before anything is written. ``tensordict`` is needed to unpickle the raw files

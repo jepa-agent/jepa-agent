@@ -1,0 +1,21 @@
+# v0.1 planning benchmark: pointmaze-mpc (same entry, config, task file and eval seeds)
+# with the LeWM checkpoint in place of the DINO-WM one: model=lewm,
+# training=lewm, seed 0, 10 epochs (projects/lewm, issue #116).
+suite: pointmaze-mpc-lewm
+entry: projects/temporal-straightening/plan.py
+config: plan_mpc
+overrides:
+  - env=point_maze
+  - dataset=point_maze
+  - n_evals=50
+dataset:
+  data_path: hf://agentic-learning-ai-lab/jepa-agent-point_maze
+  revision: e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29
+tasks:
+  file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz
+  sha256: "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
+checkpoint:
+  path: hf://agentic-learning-ai-lab/jepa-agent-pointmaze-umaze-vit-lewm@5f1ce75d544d73244857aef0bfab66850924104f
+  sha256: "8b9e537c17c6f5214a35ed7d3a984d62bcb4f3471f1d774c2ce188c28c8bacdc"
+eval_seeds: [100, 101, 102]
+sbatch: [--gres=gpu:1, "-t", "8:00:00"]

@@ -1,0 +1,47 @@
+# The nightly tier (issue #66): the `slow` tests, which never run on PRs, plus
+# the wheel smoke — on CPU, against main. `schedule` only fires on the default
+# branch, and the jobs are gated on main so a manual dispatch from a branch
+# cannot run as the nightly; the same steps run on PRs through ci.yml
+# (test-extras, wheel). No secrets, nothing published.
+name: nightly
+
+on:
+  schedule:
+    - cron: "27 6 * * *" # daily; off the busy top of the hour
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The slow tier with the same extras and env as ci.yml's test-extras job
+  # (see there for why envs-isaaclab is dropped and what the apt packages are for).
+  slow:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg libosmesa6
+      - run: uv sync --locked --all-extras --no-extra envs-isaaclab
+      # addopts in pyproject.toml deselects the slow/gpu tiers; this CLI -m
+      # replaces it: the slow tier, minus anything that also needs a GPU.
+      - run: uv run pytest -m "slow and not gpu"
+        env:
+          SDL_VIDEODRIVER: dummy
+          MUJOCO_GL: osmesa
+          PYOPENGL_PLATFORM: osmesa
+
+  # The same job as ci.yml's `wheel`, run against last night's main.
+  wheel:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv build
+      - run: uv run --no-project python scripts/ci/wheel_smoke.py dist/jepa_agent-*.whl

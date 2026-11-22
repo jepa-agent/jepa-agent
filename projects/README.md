@@ -1,25 +1,21 @@
 # projects/
 
-One directory per paper or release. The library (`src/jepa_agent/`) holds everything
-reusable; a project directory holds only what is specific to that paper.
+This directory holds one subdirectory per paper or release, and each project's paper is public. The library in `src/jepa_agent/` holds everything reusable, and a project
+directory holds only what is specific to its paper.
 
-## Conventions
+## Project layout
 
-- `projects/<short-name>/` contains: `README.md` (title, authors, venue/status),
-  `configs/` composing on the packaged tree, and thin entry-point scripts. No
-  library code; cluster launchers stay in `scripts/slurm/`.
-- Projects import from `jepa_agent` only — **never from another project**. When two
-  projects need the same code, promote it into `src/jepa_agent/` via a normal PR.
-- Project configs reach the packaged base via:
+A project lives in `projects/<short-name>/`. It contains a `README.md` with the title,
+authors and venue or status, a `configs/` directory that composes on the packaged
+config tree, and thin entry-point scripts. It holds no library code, and cluster launchers stay in `scripts/slurm/`.
 
-  ```yaml
-  hydra:
-    searchpath:
-      - pkg://jepa_agent.configs
-  ```
+A project imports from `jepa_agent` only, **never from another project**. When two
+projects need the same code, move it into `src/jepa_agent/` with a normal PR.
 
-## Unpublished work
+A project config reaches the packaged base configs through the Hydra search path.
 
-Unpublished projects live on `proj/<name>` branches pushed **only to the private
-`-dev` mirror** (see RELEASING.md). On public `main`, this directory contains
-released projects only.
+```yaml
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+```

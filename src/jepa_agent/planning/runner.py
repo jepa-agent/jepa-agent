@@ -15,8 +15,9 @@ from jepa_agent.data.transforms import default_transform
 from jepa_agent.envs.registration import make_env
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.envs.vector_async import AsyncVectorAgentEnv
+from jepa_agent.helpers import seed_everything
 from jepa_agent.logging import init_wandb
-from jepa_agent.models.checkpoint import load_jepa_wm
+from jepa_agent.models.checkpoint import load_model
 from jepa_agent.planning.session import PlanningSession
 
 log = logging.getLogger(__name__)
@@ -28,6 +29,12 @@ def build_vector_env(cfg: DictConfig, use_sync: bool) -> VectorAgentEnv:
     kwargs = OmegaConf.to_container(cfg.env.kwargs, resolve=True) if cfg.env.get("kwargs") else {}
     corruption = cfg.get("corruption")
 
+    if cfg.env.get("vector_cls"):
+        if cfg.agent.get("per_sample", False):
+            raise ValueError("Native batched environments require agent.per_sample=false")
+        vector_cls = hydra.utils.get_class(cfg.env.vector_cls)
+        return vector_cls(num_envs=cfg.n_evals, corruption=corruption, **kwargs)  # type: ignore[arg-type]
+
     def env_fn():
         return make_env(cfg.env.name, corruption=corruption, **kwargs)  # type: ignore[arg-type]
 
@@ -38,15 +45,24 @@ def build_vector_env(cfg: DictConfig, use_sync: bool) -> VectorAgentEnv:
     return SyncVectorAgentEnv(env_fns) if use_sync else AsyncVectorAgentEnv(env_fns)
 
 
+def fill_planner_discount(planner_cfg: DictConfig, meta: dict) -> None:
+    """A planner config with ``discount: null`` (MPPI) plans with the discount the
+    checkpoint's value heads were trained under (``meta["discount"]``, recorded by the
+    TD-MPC2 trainer), else 0.99; a number in the config overrides. Planners without a
+    discount are left alone."""
+    if "discount" in planner_cfg and planner_cfg.discount is None:
+        planner_cfg.discount = float(meta.get("discount", 0.99))
+        log.info("Planner discount from the checkpoint: %s", planner_cfg.discount)
+
+
 def run_planning(cfg: DictConfig) -> dict:
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    model, ckpt = load_jepa_wm(cfg.ckpt_path, device=device)
+    model, ckpt = load_model(cfg.ckpt_path, device=device)
     frameskip = cfg.frameskip or ckpt.meta.get("frameskip")
     if not frameskip:
         raise ValueError("frameskip not in checkpoint meta; pass frameskip=<int> explicitly")
     log.info("Loaded %s (epoch %s), frameskip=%s", cfg.ckpt_path, ckpt.meta.get("epoch"), frameskip)
-
-    from jepa_agent.training import seed_everything
+    fill_planner_discount(cfg.planner, ckpt.meta)
 
     seed_everything(cfg.seed)
     if cfg.task_source == "segments":

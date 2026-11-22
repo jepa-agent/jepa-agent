@@ -3,6 +3,8 @@ import os
 import numpy as np
 import pytest
 
+from jepa_agent.envs.pointmaze.wrapper import QPOS_CELL_OFFSET, SUCCESS_DIST, TASK_WALL_MARGIN
+
 pytest.importorskip("mujoco")
 
 from jepa_agent.envs import AgentEnv
@@ -145,30 +147,86 @@ def test_maze_presets():
     assert env.env.str_maze_spec == MEDIUM_MAZE
 
 
-def test_start_and_goal_samplers_umaze():
+def test_umaze_measures_geodesic_and_straight_line():
     env = PointMazeAgentEnv(maze="u_maze")
+    a = np.array([0.8, 0.8, 0.0, 0.0])  # bottom of the left arm
+    # Same cell or line of sight: both distances are the straight line.
+    near = env.measure(a, np.array([1.1, 0.6, 0, 0]))
+    assert near["goal_distance"] == pytest.approx(np.hypot(0.3, 0.2))
+    assert near["straight_distance"] == pytest.approx(np.hypot(0.3, 0.2))
+    assert env.measure(a, np.array([0.8, 2.8, 0, 0]))["goal_distance"] == pytest.approx(2.0)
+    # The other arm tip: two units apart in space, but the path bends around the
+    # two top corners of the wall block, (1.3, 2.3) and (2.3, 2.3).
+    b = np.array([2.8, 0.8, 0.0, 0.0])
+    expected = 2 * np.hypot(0.5, 1.5) + 1.0
+    across = env.measure(a, b)
+    assert across["goal_distance"] == pytest.approx(expected)
+    assert across["straight_distance"] == pytest.approx(2.0)
+    assert env.measure(b, a)["goal_distance"] == pytest.approx(expected)
+    # A batch of states against one goal, and a goal reachable around one corner.
+    batch = np.stack([a, b, np.array([1.8, 2.8, 0, 0])])
+    out = env.measure(batch, b)
+    assert out["goal_distance"].shape == out["straight_distance"].shape == (3,)
+    assert out["goal_distance"][1] == 0.0 and out["goal_distance"][0] == pytest.approx(expected)
+    assert out["goal_distance"][2] == pytest.approx(np.hypot(0.5, 0.5) + np.hypot(0.5, 1.5))
+    with pytest.raises(ValueError, match="inside a wall"):
+        env.measure(np.array([1.8, 0.8, 0, 0]), b)
+    env.close()
+
+
+def test_medium_geodesic_does_not_pass_a_diagonal_wall_pinch():
+    # Walls at cells (5, 5) and (6, 4) touch only at their corner (5.3, 4.3), which
+    # the two free cells (5, 4) and (6, 5) share. The straight line runs through
+    # that zero-width point; the particle has to go around wall (5, 5) through
+    # its corners (4.3, 4.3), (4.3, 5.3) and (5.3, 5.3).
+    env = PointMazeAgentEnv(maze="medium")
+    a, b = np.array([4.8, 3.8, 0.0, 0.0]), np.array([5.8, 4.8, 0.0, 0.0])
+    for start, goal in ((a, b), (b, a)):
+        out = env.measure(start, goal)
+        assert out["straight_distance"] == pytest.approx(np.sqrt(2))
+        assert out["goal_distance"] == pytest.approx(2 + np.sqrt(2))
+    env.close()
+
+
+def test_measure_needs_a_goal():
+    env = PointMazeAgentEnv(maze="u_maze")
+    with pytest.raises(TypeError, match="got None"):
+        env.measure(np.array([0.8, 0.8, 0.0, 0.0]), None)
+    env.close()
+
+
+def _clear_of_walls(env, xy):
+    walls = env._wall_boxes
+    dx = np.maximum(np.maximum(walls[:, 0] - xy[0], xy[0] - walls[:, 2]), 0.0)
+    dy = np.maximum(np.maximum(walls[:, 1] - xy[1], xy[1] - walls[:, 3]), 0.0)
+    return env._in_free_space(xy) and float(np.min(np.hypot(dx, dy))) >= TASK_WALL_MARGIN - 1e-9
+
+
+@pytest.mark.parametrize("maze", ["u_maze", "medium"])
+def test_start_and_goal_samplers_cover_the_free_space(maze):
+    env = PointMazeAgentEnv(maze=maze)
     init = env.sample_random_start_state(seed=3)
     goal = env.sample_random_goal_state(3, init)
     for state in (init, goal):
-        x, y = state[0], state[1]
-        assert ((0.5 <= x <= 1.1 or 2.5 <= x <= 3.1) and (0.5 <= y <= 3.1)) or (
-            (1.1 < x < 2.5) and (2.5 <= y <= 3.1)
-        )
+        assert _clear_of_walls(env, state[:2])
         assert np.all(np.abs(state[2:]) <= 5.3)
     assert np.array_equal(init, env.sample_random_start_state(seed=3))
-    assert not np.array_equal(init, goal)
+    assert np.linalg.norm(goal[:2] - init[:2]) >= SUCCESS_DIST
+    # draws reach the whole cell width minus the wall margin, not one band of it
+    xy = np.array([env.sample_random_start_state(seed=k)[:2] for k in range(300)])
+    offsets = (xy + QPOS_CELL_OFFSET) - np.round(xy + QPOS_CELL_OFFSET)
+    assert offsets.min() < -0.35 and offsets.max() > 0.35
+    env.close()
 
 
-def test_start_and_goal_samplers_medium_use_cells():
-    env = PointMazeAgentEnv(maze="medium")
-    init = env.sample_random_start_state(seed=3)
-    goal = env.sample_random_goal_state(3, init)
-    # positions are cell centers +- 0.25
-    for state in (init, goal):
-        cell = np.round(state[:2])
-        assert np.all(np.abs(state[:2] - cell) <= 0.25 + 1e-9)
-        assert tuple(cell) in {tuple(map(float, c)) for c in env.env.empty_and_goal_locations}
-    assert tuple(np.round(goal[:2])) != tuple(np.round(init[:2]))  # the goal is another cell
+def test_task_velocity_zero():
+    env = PointMazeAgentEnv(maze="medium", task_velocity="zero")
+    init = env.sample_random_start_state(seed=5)
+    goal = env.sample_random_goal_state(5, init)
+    assert np.all(init[2:] == 0) and np.all(goal[2:] == 0)
+    with pytest.raises(ValueError, match="task_velocity"):
+        PointMazeAgentEnv(maze="medium", task_velocity="slow")
+    env.close()
 
 
 class TestSuccessCriterion:

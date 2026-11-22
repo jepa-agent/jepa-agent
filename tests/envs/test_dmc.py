@@ -1,4 +1,3 @@
-import json
 import os
 import subprocess
 import sys
@@ -31,8 +30,8 @@ def test_reacher_identity_and_target_are_explicit() -> None:
     try:
         assert isinstance(env, AgentEnv)
         assert env.action_dim == 2
-        np.testing.assert_array_equal(env.action_min, [-1.0, -1.0])
-        np.testing.assert_array_equal(env.action_max, [1.0, 1.0])
+        np.testing.assert_array_equal(env.action_low, [-1.0, -1.0])
+        np.testing.assert_array_equal(env.action_high, [1.0, 1.0])
         target_id = env.env.physics.model.name2id("target", "geom")
         np.testing.assert_array_equal(env.env.physics.model.geom_rgba[target_id], [0, 0, 0, 0])
     finally:
@@ -68,8 +67,8 @@ def test_new_task_identity_and_random_states(env_cls, state_dim, action_dim) -> 
     try:
         assert env.state_dim == state_dim
         assert env.action_dim == action_dim
-        np.testing.assert_array_equal(env.action_min, np.full(action_dim, -1.0))
-        np.testing.assert_array_equal(env.action_max, np.full(action_dim, 1.0))
+        np.testing.assert_array_equal(env.action_low, np.full(action_dim, -1.0))
+        np.testing.assert_array_equal(env.action_high, np.full(action_dim, 1.0))
         init = env.sample_random_start_state(seed=7)
         goal = env.sample_random_goal_state(seed=7, start_state=init)
         init_again = env.sample_random_start_state(seed=7)
@@ -282,8 +281,11 @@ def test_collector_keeps_float64_replay_master(tmp_path) -> None:
         env=os.environ,
     )
 
-    states = torch.load(output / "states.pth", weights_only=True)
-    manifest = json.loads((output / "manifest.json").read_text())
+    from jepa_agent.data.lerobot import LeRobotV3Reader
+
+    reader = LeRobotV3Reader(output / "train")
+    states = reader.column("observation.state")
+    manifest = reader.sidecar["source_manifest"]
     assert states.dtype == torch.float64
     assert not torch.equal(states, states.float().double())
     assert manifest["states"] == {"shape": [4], "dtype": "float64"}

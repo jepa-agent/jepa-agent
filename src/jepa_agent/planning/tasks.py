@@ -20,8 +20,8 @@ corrupted from the env-boundary wrapper.
 import json
 import pickle
 import random
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,8 +31,10 @@ from einops import rearrange
 
 from jepa_agent.agents.base import Goal, ObsGoal, TextGoal
 from jepa_agent.data.preprocessor import Preprocessor
-from jepa_agent.data.traj_dataset import TrajDataset
+from jepa_agent.data.traj_dataset import TrajDataset, resolve_episode
+from jepa_agent.envs.core import Task
 from jepa_agent.envs.vector import VectorAgentEnv
+from jepa_agent.hub import resolve_hub_file
 
 _GOAL_PREFIX = "goal."  # npz keys of an ObsGoal's arrays
 
@@ -75,7 +77,8 @@ class TaskSpec:
     target."""
 
     goal_H: int
-    """Env-step horizon; sources loading pre-sampled tasks override the config value."""
+    """Env-step horizon. ``segments`` sets it to the segment length; ``file`` takes
+    the run's config value, so one task file serves every horizon."""
 
     gt_actions: torch.Tensor | None
     """(B, t, frameskip * action_dim) normalized actions that reach the goal,
@@ -106,8 +109,29 @@ class TaskSpec:
         """B, the number of tasks."""
         return len(self.state_0)
 
+    def rows(self) -> list[Task]:
+        """One :class:`~jepa_agent.envs.core.Task` per episode, for the gym
+        env; the stored ``(1, ...)`` goal frames become single frames."""
+        # A TextGoal's text is not carried yet: the gym view shows the frame
+        # rendered at state_g and judges state_g, and a text task without
+        # state_g runs as free play. Text goals in the gym view are future work.
+        goal = self.goal if isinstance(self.goal, ObsGoal) else None
+        return [
+            Task(
+                state_0=self.state_0[i],
+                state_g=self.state_g[i] if self.state_g is not None else None,
+                params=self.params[i],
+                goal_obs=(
+                    {key: np.asarray(val)[i, 0] for key, val in goal.obs.items()}
+                    if goal is not None
+                    else None
+                ),
+            )
+            for i in range(len(self))
+        ]
+
     def save(self, path: str | Path) -> None:
-        """Write an ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""
+        """Write a compressed ``.npz`` (arrays plus a JSON ``meta`` entry); no pickle."""
         meta = {"env_name": self.env_name, "goal_H": self.goal_H, "params": self.params}
         arrays: dict[str, Any] = {
             "meta": json.dumps(meta),  # params are plain values (see __post_init__)
@@ -123,7 +147,7 @@ class TaskSpec:
             raise TypeError(f"TaskSpec.save() has no format for {type(self.goal).__name__}")
         if self.gt_actions is not None:
             arrays["gt_actions"] = self.gt_actions.detach().cpu().numpy()
-        np.savez(path, **arrays)
+        np.savez_compressed(path, **arrays)
 
     @classmethod
     def load(cls, path: str | Path, env_name: str) -> "TaskSpec":
@@ -194,39 +218,151 @@ class TaskContext:
     task_spec_path: str | None = None
     segments_path: str | None = None
     env_kwargs_override: Mapping[str, Any] = field(default_factory=dict)
+    #: ``dset`` / ``random_action`` segment filters, judged by the env's
+    #: :meth:`AgentEnv.measure` of a candidate segment against its own goal frame:
+    #: every named measure of the start state at least its value
+    #: (``{"goal_distance": 0.5}``), and every named measure's mean over the
+    #: segment's frames at least its value (``{"contact": 0.2}``). With any filter
+    #: set, a start the env already calls successful is rejected too. Both empty:
+    #: unfiltered. ``random_action`` keeps the filtered segments and their starts
+    #: but replays random actions, so its goals are not the recorded ones the
+    #: filters judged.
+    min_start_measures: Mapping[str, float] = field(default_factory=dict)
+    min_mean_measures: Mapping[str, float] = field(default_factory=dict)
+
+
+_MAX_SEGMENT_DRAWS = 10_000
+
+
+def _named(measures: Mapping[str, np.ndarray], name: str) -> np.ndarray:
+    if name not in measures:
+        raise ValueError(f"the env has no measure {name!r}; it reports {sorted(measures)}")
+    return np.asarray(measures[name], dtype=np.float64)
+
+
+def _passes_filters(
+    ctx: TaskContext, segments: np.ndarray, params: Sequence[Mapping[str, Any]]
+) -> np.ndarray:
+    """Which ``(n, T, S)`` candidate segments pass the context's filters: a start
+    not already a success under the segment's goal (its last frame), every
+    ``min_start_measures`` measure of the start at least its value, every
+    ``min_mean_measures`` measure averaged over the frames at least its value.
+    The env judges in groups of ``num_envs`` (one segment per member), the last
+    group padded by repetition; before measuring, each member is reset to its
+    segment's start and ``params`` (a PushT segment's block shape), since a
+    measure may depend on the episode's knobs."""
+    n, b = len(segments), ctx.env.num_envs
+    keep = np.ones(n, dtype=bool)
+    for lo in range(0, n, b):
+        idx = np.arange(lo, min(lo + b, n))
+        pad = np.concatenate([idx, np.full(b - len(idx), idx[-1])])
+        group, goals = segments[pad], segments[pad, -1]
+        keep[idx] &= ~ctx.env.evaluate(group[:, 0], goals)["success"][: len(idx)]
+        if not (ctx.min_start_measures or ctx.min_mean_measures):
+            continue
+        ctx.env.reset(ctx.eval_seed, group[:, 0], [params[i] for i in pad])
+        measures = ctx.env.measure(group, goals)  # {name: (b, T)}
+        for name, floor in ctx.min_start_measures.items():
+            keep[idx] &= _named(measures, name)[: len(idx), 0] >= floor
+        for name, floor in ctx.min_mean_measures.items():
+            keep[idx] &= _named(measures, name)[: len(idx)].mean(axis=1) >= floor
+    return keep
+
+
+def _read_segment(
+    dset: TrajDataset, traj_id: int, offset: int, traj_len: int
+) -> tuple[dict, torch.Tensor, torch.Tensor, dict]:
+    """``(obs, actions, states, params)`` of one segment. Datasets with
+    ``get_frames`` decode only the segment's frames, so memory follows the
+    segments in use, not whole trajectories; the episode's params are read at
+    its frame 0. Others index the whole trajectory and slice it."""
+    ds: Any
+    ds, i = resolve_episode(dset, traj_id)  # a split would not forward get_frames
+    if not hasattr(ds, "get_frames"):
+        obs, act, state, params = ds[i]
+        window = slice(offset, offset + traj_len)
+        return {k: v[window] for k, v in obs.items()}, act[window], state[window], params
+    obs, act, state, params = ds.get_frames(i, range(offset, offset + traj_len))
+    if offset:
+        params = ds.get_frames(i, range(1))[3]
+    return obs, act, state, params
 
 
 def _sample_traj_segment_from_dset(
     ctx: TaskContext, traj_len: int
 ) -> tuple[list[dict], list[np.ndarray], list[torch.Tensor], list[dict]]:
-    """Sample ``n_evals`` segments of ``traj_len`` frames via the global RNG."""
-    if ctx.dset is None:
+    """Sample ``n_evals`` segments of ``traj_len`` frames via the global RNG.
+
+    Segments are drawn without replacement, so no two tasks share a segment
+    (a long trajectory may still lend several). With
+    ``min_start_measures`` or ``min_mean_measures`` set, each candidate is judged
+    against its own last frame as the goal (:func:`_passes_filters`); draws
+    happen in rounds, one per still unfilled task, each task getting at most
+    ``_MAX_SEGMENT_DRAWS`` draws.
+    """
+    dset = ctx.dset
+    if dset is None:
         raise ValueError("this task source samples a trajectory dataset; the run has none")
-    states = []
-    actions = []
-    observations = []
-    params = []
-
-    # Check if any trajectory is long enough (get_seq_length answers without
-    # loading — indexing the dataset decodes every episode's video, twice)
-    if not any(ctx.dset.get_seq_length(i) >= traj_len for i in range(len(ctx.dset))):
+    # Every (trajectory, offset) segment, from get_seq_length (it answers
+    # without loading — indexing the dataset decodes every episode's video, twice)
+    segment_ids = [
+        (traj_id, offset)
+        for traj_id in range(len(dset))
+        for offset in range(dset.get_seq_length(traj_id) - traj_len + 1)
+    ]
+    if not segment_ids:
         raise ValueError("No trajectory in the dataset is long enough.")
+    filtered = bool(ctx.min_start_measures or ctx.min_mean_measures)
 
-    # sample init_states from dset
-    for _ in range(ctx.n_evals):
-        max_offset = -1
-        while max_offset < 0:  # filter out traj that are not long enough
-            traj_id = random.randint(0, len(ctx.dset) - 1)
-            obs, act, state, traj_params = ctx.dset[traj_id]
-            max_offset = obs["visual"].shape[0] - traj_len
-        state_np = state.numpy()
-        offset = random.randint(0, max_offset)
-        obs = {key: arr[offset : offset + traj_len] for key, arr in obs.items()}
-        state_np = state_np[offset : offset + traj_len]
-        act = act[offset : offset + ctx.goal_H]
-        actions.append(act)
-        states.append(state_np)
+    # Without replacement: one seeded permutation of the segments, each drawn at
+    # most once, so no two tasks share a segment.
+    order = iter(random.sample(segment_ids, len(segment_ids)))
+
+    def draw() -> tuple[dict, torch.Tensor, torch.Tensor, dict]:
+        try:
+            traj_id, offset = next(order)
+        except StopIteration:
+            raise ValueError(
+                f"{ctx.n_evals} tasks need as many distinct segments of {traj_len} frames "
+                f"passing the filters (min_start_measures={dict(ctx.min_start_measures)}, "
+                f"min_mean_measures={dict(ctx.min_mean_measures)}); the dataset's "
+                f"{len(segment_ids)} segments ran out: ask for fewer tasks or relax them"
+            ) from None
+        return _read_segment(dset, traj_id, offset, traj_len)
+
+    segments: list[tuple | None] = [None] * ctx.n_evals
+    pending = list(range(ctx.n_evals))
+    for _round in range(_MAX_SEGMENT_DRAWS):
+        candidates = [draw() for _ in pending]
+        if filtered:
+            windows = np.stack([c[2].numpy() for c in candidates])
+            keep = _passes_filters(ctx, windows, [dict(c[3]) for c in candidates])
+        else:
+            keep = np.ones(len(candidates), dtype=bool)
+        still = []
+        for slot, candidate, ok in zip(pending, candidates, keep, strict=True):
+            if ok:
+                segments[slot] = candidate
+            else:
+                still.append(slot)
+        pending = still
+        if not pending:
+            break
+    else:
+        raise ValueError(
+            f"no segment of {traj_len} frames passes the filters (start not already at the "
+            f"goal, min_start_measures={dict(ctx.min_start_measures)}, "
+            f"min_mean_measures={dict(ctx.min_mean_measures)}) in {_MAX_SEGMENT_DRAWS} draws "
+            "per task; relax them"
+        )
+
+    states, actions, observations, params = [], [], [], []
+    for segment in segments:
+        assert segment is not None
+        obs, act, state, traj_params = segment
         observations.append(obs)
+        states.append(state.numpy())
+        actions.append(act[: ctx.goal_H])
         params.append(dict(traj_params))
     return observations, states, actions, params
 
@@ -338,8 +474,12 @@ def from_random_state(ctx: TaskContext) -> TaskSpec:
     """Random start states from the env's start distribution and goals from its
     task distribution, both under the sampled trajectories' per-episode params
     (the dataset's only contribution here: a two-room task crosses the
-    episode's wall, not the constructor's)."""
-    _observations, _states, _actions, params = _sample_traj_segment_from_dset(ctx, traj_len=2)
+    episode's wall, not the constructor's). The segment filters do not apply:
+    the drawn segment only lends its params."""
+    unfiltered = replace(ctx, min_start_measures={}, min_mean_measures={})
+    _observations, _states, _actions, params = _sample_traj_segment_from_dset(
+        unfiltered, traj_len=2
+    )
 
     state_0 = ctx.env.sample_random_start_state(ctx.eval_seed, params)
     state_g = ctx.env.sample_random_goal_state(ctx.eval_seed, state_0, params)
@@ -357,10 +497,14 @@ def from_random_state(ctx: TaskContext) -> TaskSpec:
 
 
 def from_file(ctx: TaskContext) -> TaskSpec:
-    """Reload the spec an earlier run saved with :meth:`TaskSpec.save`."""
+    """Reload the spec an earlier run saved with :meth:`TaskSpec.save`: a local
+    path, or ``hf://<org>/<name>[@<revision>]/<file>`` for a file in a dataset
+    repo. The run's ``goal_H`` replaces the file's, so the same tasks can be
+    planned at any horizon."""
     if ctx.task_spec_path is None:
         raise ValueError("task_source='file' requires task_spec_path")
-    return TaskSpec.load(ctx.task_spec_path, ctx.env_name)
+    spec = TaskSpec.load(resolve_hub_file(ctx.task_spec_path), ctx.env_name)
+    return replace(spec, goal_H=ctx.goal_H)
 
 
 def _apply_color_overrides(params: list[dict[str, Any]], overrides: Mapping[str, Any]) -> None:
