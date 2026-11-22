@@ -80,7 +80,6 @@ def build_features(args: argparse.Namespace) -> None:
     transform = cfg.dataset.get("transform")
     meta = {
         "transform": None if transform is None else OmegaConf.to_container(transform, resolve=True),
-        "mixed_precision": precision,
         # the overrides that name the configuration, not where the data sits on this machine
         "overrides": [o for o in args.overrides if "/" not in o.partition("=")[2]],
         "git_commit": _git_commit(),

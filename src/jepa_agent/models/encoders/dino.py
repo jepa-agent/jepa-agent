@@ -52,7 +52,6 @@ class DinoV2Encoder(Encoder):
         self.num_tokens = self.grid**2 if feature_key == "x_norm_patchtokens" else 1
         # the backbone's own output, which a feature cache holds
         self.frozen_shape = (self.num_tokens, self.emb_dim)
-        self._weights_digest: str | None = None  # computed on first use; the backbone never trains
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """(b, t, 3, H, W) -> (b, t, num_tokens, emb_dim)."""
@@ -94,10 +93,9 @@ class DinoV2Encoder(Encoder):
         }
 
     def _weights_sha256(self) -> str:
-        if self._weights_digest is None:
-            digest = hashlib.sha256()
-            for key, value in sorted(self.base_model.state_dict().items()):
-                digest.update(key.encode())
-                digest.update(value.detach().cpu().contiguous().numpy().tobytes())
-            self._weights_digest = digest.hexdigest()
-        return self._weights_digest
+        """Computed each time: a checkpoint may load other weights after construction."""
+        digest = hashlib.sha256()
+        for key, value in sorted(self.base_model.state_dict().items()):
+            digest.update(key.encode())
+            digest.update(value.detach().cpu().contiguous().numpy().tobytes())
+        return digest.hexdigest()

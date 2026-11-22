@@ -28,6 +28,7 @@ frames when a frame cache is attached too (``frame_cache=true``).
 """
 
 import json
+import logging
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -37,6 +38,7 @@ from typing import Any
 
 import numpy as np
 import torch
+from omegaconf import OmegaConf
 
 from jepa_agent.data.frame_cache import NpyRows, building, episode_rows
 from jepa_agent.models.base import FROZEN_FEATURES
@@ -44,6 +46,7 @@ from jepa_agent.models.base import FROZEN_FEATURES
 FORMAT = "jepa-agent/feature-cache/v1"
 META = "meta.json"
 _FP16_MAX = float(np.finfo(np.float16).max)
+log = logging.getLogger(__name__)
 _TOKEN_DTYPE = np.dtype(np.float16)
 
 
@@ -290,9 +293,42 @@ def _encode(
         "max_abs": peak,
         "shards": shards,
         "autocast": str(autocast_dtype).removeprefix("torch.") if use_autocast else None,
+        # the precision the features were encoded at, as a run names it: a CPU build runs
+        # in float32 whatever the config asks
+        "mixed_precision": (
+            {torch.bfloat16: "bf16", torch.float16: "fp16"}[autocast_dtype]
+            if use_autocast and autocast_dtype is not None
+            else "no"
+        ),
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     (tmp / META).write_text(json.dumps(record, indent=1))
+
+
+def check_feature_caches(datasets: Iterable[Any], cfg: Any, encoder: Any) -> list[dict[str, Any]]:
+    """Check every feature cache ``datasets`` read against the run whose config is ``cfg``
+    and whose observation encoder is ``encoder`` (its ``visual`` part, or itself): the
+    backbone identity and the frame transform must match (:func:`check_feature_meta`), and a
+    precision other than ``training.mixed_precision`` is logged. Returns the caches' records
+    (empty without feature caches). Call it once the encoder holds the weights it will
+    train or probe with, after any checkpoint is loaded."""
+    metas = [m for d in datasets for m in getattr(d, "feature_metas", [])]
+    transform = OmegaConf.select(cfg, "dataset.transform")
+    transform_cfg: Any = (
+        None if transform is None else OmegaConf.to_container(transform, resolve=True)
+    )
+    precision = OmegaConf.select(cfg, "training.mixed_precision", default="no") or "no"
+    visual = getattr(encoder, "visual", encoder)
+    for meta in metas:
+        check_feature_meta(meta, encoder=visual, transform=transform_cfg)
+        if meta.get("mixed_precision") != precision:
+            log.warning(
+                "the feature cache of split %s was encoded under %s, the run uses %s",
+                meta.get("split"),
+                meta.get("mixed_precision"),
+                precision,
+            )
+    return metas
 
 
 def require_frames(datasets: Iterable[Any], trainer: str) -> None:
@@ -329,6 +365,7 @@ __all__ = [
     "FORMAT",
     "CachedVisualObs",
     "FeatureCache",
+    "check_feature_caches",
     "check_feature_meta",
     "feature_cache_dir",
     "require_frames",

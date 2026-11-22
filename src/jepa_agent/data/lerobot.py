@@ -268,17 +268,19 @@ class LeRobotV3Reader:
 
     def episode_fingerprint(self) -> str:
         """sha256 of what the split holds: its split name, each episode's source index (when
-        the sidecar records them) and row count in order, the image shape, and the size of
-        every video file. A cache built from the split records it, and is refused by a split
-        with another fingerprint, so a collection re-rendered or re-converted in place, whose
-        episodes keep their numbering, does not pair with its old caches. Sizes rather than
-        modification times, which a copy resets."""
+        the sidecar records them) and row count in order, the image shape, and every video
+        file's size and the sha256 of its first and last 64 KiB. A cache built from the split
+        records it, and is refused by a split with another fingerprint, so a collection
+        re-rendered or re-converted in place, whose episodes keep their numbering, does not
+        pair with its old caches. A re-encode rewrites a video's container header and index,
+        which sit at its ends, so the ends stand in for hashing whole videos; modification
+        times, which a copy resets, are left out."""
         record = {
             "split": self.sidecar.get("split", self.root.name),
             "source_episodes": self.episode_field("source_episode"),
             "lengths": self.episode_lengths,
             "image_shape": self.info["features"][VIDEO_KEY]["shape"],
-            "videos": {f: (self.root / f).stat().st_size for f in self.video_files()},
+            "videos": {f: _file_ends(self.root / f) for f in self.video_files()},
         }
         return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
@@ -297,6 +299,16 @@ class LeRobotV3Reader:
         self.feature_cache = FeatureCache.open(
             self.root, name, self.valid_counts, self.episode_fingerprint()
         )
+
+
+def _file_ends(path: Path, span: int = 1 << 16) -> list[Any]:
+    """A file's size and the sha256 of its first and last ``span`` bytes."""
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        head = f.read(span)
+        f.seek(max(size - span, 0))
+        tail = f.read(span)
+    return [size, hashlib.sha256(head + tail).hexdigest()]
 
 
 def _read_tables(root: Path, pattern: str) -> pa.Table:

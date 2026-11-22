@@ -7,6 +7,8 @@ run."""
 import json
 import pickle
 import shutil
+import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,12 +37,19 @@ from jepa_agent.data.envs.point_maze import load_point_maze_slice_train_val  # n
 from jepa_agent.data.envs.tworoom import load_tworoom_slice_train_val  # noqa: E402
 from jepa_agent.data.feature_cache import (  # noqa: E402
     FeatureCache,
+    check_feature_caches,
     check_feature_meta,
     feature_cache_dir,
     require_frames,
     write_feature_cache,
 )
-from jepa_agent.data.frame_cache import FrameCache, frame_cache_dir, write_frame_cache  # noqa: E402
+from jepa_agent.data.frame_cache import (  # noqa: E402
+    FrameCache,
+    _swap_in,
+    building,
+    frame_cache_dir,
+    write_frame_cache,
+)
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_frames  # noqa: E402
 from jepa_agent.data.transforms import default_transform  # noqa: E402
 from jepa_agent.models.base import FROZEN_FEATURES, Encoder  # noqa: E402
@@ -490,7 +499,8 @@ def test_non_finite_features_fail_the_build(collection, tmp_path, bad):
             device="cpu",
             num_workers=0,
         )
-    assert list(tmp_path.iterdir()) == []  # no cache, no temporary directory, no lock
+    # no cache and no temporary directory; only the (released) lock file stays
+    assert [p.name for p in tmp_path.iterdir()] == [".toy.lock"]
 
 
 def test_a_failed_rebuild_keeps_the_old_cache_and_a_second_build_is_locked_out(collection):
@@ -510,14 +520,52 @@ def test_a_failed_rebuild_keeps_the_old_cache_and_a_second_build_is_locked_out(c
             overwrite=True,
         )
     assert sorted(p.name for p in out.iterdir()) == before  # the old cache, untouched
-    assert sorted(p.name for p in out.parent.iterdir()) == ["toy", "toy_shard"]
+    # no temporary directory left; the lock files of the finished builds stay, unheld
+    assert [p.name for p in out.parent.iterdir() if ".tmp-" in p.name or ".old-" in p.name] == []
     lock = out.with_name(".toy.lock")
-    lock.touch()  # a build of this cache in progress
+    assert lock.exists()  # a stale lock file: no process holds it, so it blocks nothing
+    holder = subprocess.Popen(  # another process building this cache, holding its lock
+        [sys.executable, "-c", HOLD_LOCK, str(lock)], stdout=subprocess.PIPE, text=True
+    )
     try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "locked"
         with pytest.raises(FileExistsError, match="another build"):
             write_feature_cache(dset, dset.readers[0], dino(), out, meta={}, overwrite=True)
     finally:
-        lock.unlink()
+        holder.kill()
+        holder.wait()
+    # the holder is gone (killed, as a preempted job would be): the next build proceeds
+    with building(out, overwrite=True) as tmp:
+        shutil.copytree(out, tmp, dirs_exist_ok=True)
+
+
+HOLD_LOCK = """
+import fcntl, os, sys, time
+fd = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR)
+fcntl.lockf(fd, fcntl.LOCK_EX)
+print("locked", flush=True)
+time.sleep(60)
+"""
+
+
+def test_a_failed_swap_puts_the_old_cache_back(tmp_path, monkeypatch):
+    out, new = tmp_path / "cache", tmp_path / "new"
+    out.mkdir()
+    (out / "meta.json").write_text("old")
+    new.mkdir()
+    (new / "meta.json").write_text("new")
+    real = Path.rename
+
+    def rename(self, target):
+        if self == new:
+            raise OSError("rename failed")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    with pytest.raises(OSError, match="rename failed"):
+        _swap_in(new, out)
+    assert (out / "meta.json").read_text() == "old"  # restored at its path
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["cache", "new"]  # no stray old copy
 
 
 def test_caches_are_hidden_from_the_collection_and_refused_after_a_re_render(collection, tmp_path):
@@ -529,8 +577,12 @@ def test_caches_are_hidden_from_the_collection_and_refused_after_a_re_render(col
     shutil.copytree(collection.root, copy)
     LeRobotV3Reader(copy / "train").attach_frame_cache()  # a copy keeps its caches valid
     video = copy / "train" / LeRobotV3Reader(copy / "train").video_files()[0]
-    with open(video, "ab") as f:  # re-rendered in place: same episodes, other video bytes
-        f.write(b"\0")
+    size = video.stat().st_size
+    with open(video, "r+b") as f:  # re-rendered in place: same episodes and file size,
+        head = f.read(64)  # other bytes in the container header
+        f.seek(0)
+        f.write(bytes(255 - b for b in head))
+    assert video.stat().st_size == size
     reader = LeRobotV3Reader(copy / "train")
     with pytest.raises(ValueError, match="other episodes"):
         reader.attach_frame_cache()
@@ -564,3 +616,34 @@ def test_features_with_a_frame_cache_serve_both_keys(collection):
             with torch.no_grad():
                 want = dino().frozen_features(obs_a["visual"][None])[0]
             torch.testing.assert_close(obs_b[FROZEN_FEATURES].float(), want, atol=2e-3, rtol=2e-3)
+
+
+def test_a_cpu_build_records_the_precision_it_ran_at(collection, tmp_path):
+    _, trajs = collection.load()
+    dset = trajs["valid"]
+    out = write_feature_cache(
+        dset,
+        dset.readers[0],
+        dino(),
+        tmp_path / "toy",
+        meta={"mixed_precision": "bf16"},
+        device="cpu",
+        num_workers=0,
+        autocast_dtype=torch.bfloat16,
+    )
+    meta = json.loads((out / "meta.json").read_text())
+    assert meta["mixed_precision"] == "no" and meta["autocast"] is None  # float32 on CPU
+
+
+def test_the_decoder_probe_check_refuses_a_cache_of_another_backbone(collection, monkeypatch):
+    _, trajs = collection.load(frozen_features="toy", frame_cache=True)
+    cfg = OmegaConf.create({"dataset": {"transform": TRANSFORM}, "training": {}})
+    encoder = VisualProprioEncoder(visual=projected())
+    assert len(check_feature_caches(trajs.values(), cfg, encoder)) == 2  # train and val
+    torch.manual_seed(1)
+    other = FrameBackbone()
+    with monkeypatch.context() as m:
+        m.setattr(torch.hub, "load", lambda *args, **kwargs: other)
+        retrained = VisualProprioEncoder(visual=projected())
+    with pytest.raises(ValueError, match="encoder differs"):
+        check_feature_caches(trajs.values(), cfg, retrained)

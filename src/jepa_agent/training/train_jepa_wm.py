@@ -47,7 +47,7 @@ from torch.utils.data import Sampler
 from tqdm import tqdm
 
 import jepa_agent
-from jepa_agent.data.feature_cache import check_feature_meta
+from jepa_agent.data.feature_cache import check_feature_caches
 from jepa_agent.helpers import seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
@@ -313,7 +313,6 @@ class Trainer:
             )
 
         model = build_jepa_wm(cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim)
-        self._check_feature_cache(cfg, model)
 
         self.epoch = 0
         resume_progress: dict[str, Any] = {}
@@ -349,6 +348,7 @@ class Trainer:
                     "resume with the same setting"
                 )
             log.info("Resuming from epoch %s: %s", self.epoch, LATEST_CKPT)
+        self._check_feature_cache(cfg, model)  # against the encoder as resumed
         # whether the weights have moved since the last save_ckpt (identically
         # on every rank); the end-of-run export checkpoints first when set
         self._unsaved = False
@@ -402,35 +402,15 @@ class Trainer:
     # -- gating -----------------------------------------------------------
 
     def _check_feature_cache(self, cfg: DictConfig, model: JEPAWorldModel) -> None:
-        """A dataset serving frozen features (``dataset.frozen_features``) must have cached
-        them with the run's frozen backbone and frame transform; and a batch without frames
-        (no frame cache beside the features) has nothing for a decoder to reconstruct."""
-        metas = [
-            meta
-            for dset in (self.train_traj_dset, self.val_traj_dset)
-            for meta in getattr(dset, "feature_metas", [])
-        ]
+        """The feature caches of every split must match the run's encoder, as resumed
+        (:func:`~jepa_agent.data.feature_cache.check_feature_caches`); and a batch without
+        frames (no frame cache beside the features) has nothing for a decoder to
+        reconstruct."""
+        dsets = (self.train_traj_dset, self.val_traj_dset)
+        metas = check_feature_caches(dsets, cfg, model.encoder)
         if not metas:
             return
-        transform = cfg.dataset.get("transform")
-        transform_cfg: Any = (
-            None if transform is None else OmegaConf.to_container(transform, resolve=True)
-        )
-        visual = getattr(model.encoder, "visual", model.encoder)
-        precision = OmegaConf.select(cfg, "training.mixed_precision", default="no") or "no"
-        for meta in metas:  # every split, train and val
-            check_feature_meta(meta, encoder=visual, transform=transform_cfg)
-            if meta.get("mixed_precision") != precision:
-                log.warning(
-                    "the feature cache %s was encoded under %s, the run trains under %s",
-                    meta.get("split"),
-                    meta.get("mixed_precision"),
-                    precision,
-                )
-        serves_frames = all(
-            getattr(d, "serves_frames", True) for d in (self.train_traj_dset, self.val_traj_dset)
-        )
-        if DECODER in model.heads and not serves_frames:
+        if DECODER in model.heads and not all(getattr(d, "serves_frames", True) for d in dsets):
             raise ValueError(
                 "the dataset serves frozen features without frames, so the decoder has nothing "
                 "to reconstruct; add a frame cache (+dataset.frame_cache=true) or drop the "

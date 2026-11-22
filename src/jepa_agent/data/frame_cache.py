@@ -24,6 +24,7 @@ with it: :class:`NpyRows`, which reads rows of a ``.npy`` file with positional r
 :func:`building`, which builds a cache in a private temporary directory.
 """
 
+import fcntl
 import json
 import os
 import shutil
@@ -117,36 +118,46 @@ def episode_rows(offsets: np.ndarray, episode: int, frames: list[int]) -> np.nda
 @contextmanager
 def building(out: Path, *, overwrite: bool) -> Iterator[Path]:
     """A private temporary directory beside ``out`` to build a cache in, renamed to ``out``
-    when the block completes and removed if it fails. A lock file beside ``out`` keeps a
-    second build of the same cache out; an overwrite replaces the old cache only once the
-    new one is complete."""
+    when the block completes and removed if it fails. An exclusive lock on a file beside
+    ``out`` keeps a second build of the same cache out; the system releases it when its
+    process ends, even when killed, so a preempted build never blocks a rerun. An overwrite
+    swaps the old cache out only once the new one is complete, and puts it back if the swap
+    fails."""
     out.parent.mkdir(parents=True, exist_ok=True)
-    lock = out.with_name(f".{out.name}.lock")
+    lock = os.open(out.with_name(f".{out.name}.lock"), os.O_CREAT | os.O_RDWR, 0o644)
     try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except FileExistsError:
-        raise FileExistsError(
-            f"another build of {out} holds {lock}; delete it if that build is gone"
-        ) from None
-    try:
+        try:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise FileExistsError(f"another build of {out} is running") from None
         if out.exists() and not overwrite:
             raise FileExistsError(f"{out} exists; pass overwrite to rebuild it")
         tmp = Path(tempfile.mkdtemp(prefix=f".{out.name}.tmp-", dir=out.parent))
         try:
             yield tmp
-            if out.exists():
-                old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent))
-                out.rename(old / out.name)
-                tmp.rename(out)
-                shutil.rmtree(old)
-            else:
-                tmp.rename(out)
-        except BaseException:
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise
+            _swap_in(tmp, out)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)  # gone after the swap; left on failure
     finally:
-        os.close(fd)
-        lock.unlink(missing_ok=True)
+        os.close(lock)  # releases the lock
+
+
+def _swap_in(new: Path, out: Path) -> None:
+    """Rename ``new`` to ``out``, replacing an existing ``out`` only once ``new`` is in
+    place, and restoring it if the rename fails."""
+    if not out.exists():
+        new.rename(out)
+        return
+    old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent)) / out.name
+    out.rename(old)
+    try:
+        new.rename(out)
+    except BaseException:
+        old.rename(out)
+        raise
+    finally:
+        if out.exists():
+            shutil.rmtree(old.parent, ignore_errors=True)
 
 
 @dataclass
