@@ -18,7 +18,8 @@ A cache sits beside the split it caches, at ``<split>/frames/``:
 
 Build one with ``scripts/build_cache.py frames <split>``; a dataset reads it with
 ``frame_cache=true`` (:meth:`~jepa_agent.data.lerobot.LeRobotV3Reader.attach_frame_cache`).
-:meth:`FrameCache.open` refuses a cache whose episode lengths differ from the split's.
+:meth:`FrameCache.open` refuses a cache built from other episodes than the split holds
+(:meth:`~jepa_agent.data.lerobot.LeRobotV3Reader.episode_fingerprint`).
 """
 
 import json
@@ -54,7 +55,7 @@ class FrameCache:
     _data_offset: int = field(default=0, repr=False)
 
     @classmethod
-    def open(cls, split: str | Path, episode_lengths: list[int]) -> "FrameCache":
+    def open(cls, split: str | Path, episode_lengths: list[int], fingerprint: str) -> "FrameCache":
         root = frame_cache_dir(split)
         meta_path = root / META
         if not meta_path.is_file():
@@ -64,10 +65,21 @@ class FrameCache:
         meta = json.loads(meta_path.read_text())
         if meta.get("format") != FORMAT:
             raise ValueError(f"{root}: format {meta.get('format')!r}, expected {FORMAT!r}")
-        if list(meta["episode_lengths"]) != [int(n) for n in episode_lengths]:
+        if (
+            list(meta["episode_lengths"]) != [int(n) for n in episode_lengths]
+            or meta.get("episodes_sha256") != fingerprint
+        ):
             raise ValueError(f"{root} was built from other episodes than {split} holds")
         offsets = np.concatenate([[0], np.cumsum(meta["episode_lengths"])]).astype(np.int64)
         return cls(root=root, meta=meta, offsets=offsets)
+
+    def close(self) -> None:
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
+
+    def __del__(self) -> None:
+        self.close()
 
     def _open(self) -> int:
         if self._fd is None:
@@ -117,6 +129,8 @@ class _Decodable(Protocol):
 
     def video_files(self) -> list[str]: ...
 
+    def episode_fingerprint(self) -> str: ...
+
 
 def write_frame_cache(reader: _Decodable, *, chunk: int = 256, overwrite: bool = False) -> Path:
     """Decode every episode of ``reader``'s split once, in order, into its frame cache.
@@ -155,6 +169,7 @@ def write_frame_cache(reader: _Decodable, *, chunk: int = 256, overwrite: bool =
     meta = {
         "format": FORMAT,
         "episode_lengths": lengths,
+        "episodes_sha256": reader.episode_fingerprint(),
         "shape": shape,
         "dtype": "uint8",
         "videos": reader.video_files(),

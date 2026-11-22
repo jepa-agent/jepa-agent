@@ -321,23 +321,30 @@ class Trainer:
         """A dataset reading cached latents (``dataset.latents``) must have built them with
         the run's frozen backbone and frame transform; and with no frames in the batch,
         nothing may score pixels."""
-        meta = getattr(self.train_traj_dset, "latent_meta", None)
-        if meta is None:
+        metas = [
+            meta
+            for dset in (self.train_traj_dset, self.val_traj_dset)
+            for meta in getattr(dset, "latent_metas", [])
+        ]
+        if not metas:
             return
         transform = cfg.dataset.get("transform")
-        check_latent_meta(
-            meta,
-            encoder=getattr(model.encoder, "visual", model.encoder),
-            transform=(
-                None if transform is None else OmegaConf.to_container(transform, resolve=True)  # type: ignore[arg-type]
-            ),
-        )
+        for meta in metas:  # every split, train and val
+            check_latent_meta(
+                meta,
+                encoder=getattr(model.encoder, "visual", model.encoder),
+                transform=(
+                    None if transform is None else OmegaConf.to_container(transform, resolve=True)  # type: ignore[arg-type]
+                ),
+            )
         if DECODER in model.heads:
             raise ValueError(
                 "cached latents carry no frames for the decoder to reconstruct; drop it "
                 "(model/head@model.heads.decoder=none model/objective=latent) or train on frames"
             )
-        log.info("Training on cached latents from %s", meta.get("source"))
+        log.info(
+            "Training on cached latents from %s", ", ".join(str(m.get("source")) for m in metas)
+        )
 
     @property
     def has_decoder(self) -> bool:

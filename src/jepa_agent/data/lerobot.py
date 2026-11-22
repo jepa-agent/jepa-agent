@@ -266,17 +266,32 @@ class LeRobotV3Reader:
         )
         return list(seen)
 
+    def episode_fingerprint(self) -> str:
+        """sha256 of which episodes the split holds: its split name, each episode's source
+        index (when the sidecar records them) and row count, in order. A cache built from
+        the split records it, and is refused by a split with another fingerprint."""
+        record = {
+            "split": self.sidecar.get("split", self.root.name),
+            "source_episodes": self.episode_field("source_episode"),
+            "lengths": self.episode_lengths,
+        }
+        return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+
     def attach_frame_cache(self) -> None:
         """Read frames from the split's frame cache (data/frame_cache.py) from now on."""
         from jepa_agent.data.frame_cache import FrameCache
 
-        self.frame_cache = FrameCache.open(self.root, self.episode_lengths)
+        self.frame_cache = FrameCache.open(
+            self.root, self.episode_lengths, self.episode_fingerprint()
+        )
 
     def attach_latents(self, name: str) -> None:
         """Read the split's latent cache ``name`` (data/latent_cache.py) in place of frames."""
         from jepa_agent.data.latent_cache import LatentCache
 
-        self.latent_cache = LatentCache.open(self.root, name, self.valid_counts)
+        self.latent_cache = LatentCache.open(
+            self.root, name, self.valid_counts, self.episode_fingerprint()
+        )
 
 
 def _read_tables(root: Path, pattern: str) -> pa.Table:

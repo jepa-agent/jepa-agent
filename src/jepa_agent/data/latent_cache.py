@@ -17,7 +17,7 @@ A cache sits beside the split it encodes, at ``<split>/latents/<name>/``:
 
 Build one with ``scripts/build_cache.py latents``; a dataset reads it with
 ``latents=<name>`` (:meth:`~jepa_agent.data.lerobot.LeRobotV3Reader.attach_latents`).
-:meth:`LatentCache.open` refuses a cache whose episode lengths differ from the split's, and
+:meth:`LatentCache.open` refuses a cache built from other episodes than the split holds, and
 :func:`check_latent_meta` one whose backbone or transform differ from the training run's.
 """
 
@@ -57,7 +57,9 @@ class LatentCache:
     _shards: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
 
     @classmethod
-    def open(cls, split: str | Path, name: str, valid_counts: list[int]) -> "LatentCache":
+    def open(
+        cls, split: str | Path, name: str, valid_counts: list[int], fingerprint: str
+    ) -> "LatentCache":
         root = cache_dir(split, name)
         meta_path = root / META
         if not meta_path.is_file():
@@ -67,7 +69,10 @@ class LatentCache:
         meta = json.loads(meta_path.read_text())
         if meta.get("format") != FORMAT:
             raise ValueError(f"{root}: format {meta.get('format')!r}, expected {FORMAT!r}")
-        if list(meta["episode_lengths"]) != [int(n) for n in valid_counts]:
+        if (
+            list(meta["episode_lengths"]) != [int(n) for n in valid_counts]
+            or meta.get("episodes_sha256") != fingerprint
+        ):
             raise ValueError(f"{root} was built from other episodes than {split} holds")
         offsets = np.concatenate([[0], np.cumsum(meta["episode_lengths"])]).astype(np.int64)
         shard_first = np.asarray([s["episodes"][0] for s in meta["shards"]], dtype=np.int64)
@@ -110,10 +115,10 @@ class CachedVisualObs:
         return {latent_key(Modality.VISUAL): rows}
 
     @property
-    def latent_meta(self) -> dict[str, Any] | None:
-        """The attached latent cache's record (the first split's), or None."""
-        cache = self.readers[0].latent_cache  # type: ignore[attr-defined]
-        return None if cache is None else cache.meta
+    def latent_metas(self) -> list[dict[str, Any]]:
+        """The records of the attached latent caches, one per split; empty without them."""
+        readers = self.readers  # type: ignore[attr-defined]
+        return [r.latent_cache.meta for r in readers if r.latent_cache is not None]
 
 
 def attach_caches(readers: list[Any], *, frame_cache: bool, latents: str | None) -> None:
@@ -178,10 +183,8 @@ def write_latent_cache(
     precision training encodes them at. The cache is built in ``<out>.tmp`` and renamed into
     place, so an interrupted run leaves no cache that looks finished.
     """
-    if out.exists():
-        if not overwrite:
-            raise FileExistsError(f"{out} exists; pass overwrite to replace it")
-        shutil.rmtree(out)
+    if out.exists() and not overwrite:
+        raise FileExistsError(f"{out} exists; pass overwrite to replace it")
     episodes = _Episodes(dataset, reader)
     lengths = episodes.lengths
     tmp = out.with_name(out.name + ".tmp")
@@ -241,12 +244,15 @@ def write_latent_cache(
         "dtype": "float16",
         "max_abs": peak,
         "episode_lengths": lengths,
+        "episodes_sha256": reader.episode_fingerprint(),
         "shards": shards,
         "autocast": str(autocast_dtype).removeprefix("torch.") if use_autocast else None,
         "source": str(reader.root),
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     (tmp / META).write_text(json.dumps(record, indent=1))
+    if out.exists():  # an overwrite replaces the old cache only once the new one is complete
+        shutil.rmtree(out)
     tmp.rename(out)
     return out
 

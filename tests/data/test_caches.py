@@ -195,14 +195,15 @@ def test_a_dataset_on_the_frame_cache_serves_the_same_windows(collection):
 
 
 def test_a_frame_cache_pickles_without_its_descriptor_and_refuses_other_episodes(collection):
-    cache = FrameCache.open(
-        collection.root / "train", LeRobotV3Reader(collection.root / "train").episode_lengths
-    )
+    reader = LeRobotV3Reader(collection.root / "train")
+    cache = FrameCache.open(reader.root, reader.episode_lengths, reader.episode_fingerprint())
     first = cache.rows(0, [0])
     clone = pickle.loads(pickle.dumps(cache))  # into a data-loader worker
     assert clone._fd is None and torch.equal(clone.rows(0, [0]), first)
     with pytest.raises(ValueError, match="other episodes"):
-        FrameCache.open(collection.root / "train", [1, 2])
+        FrameCache.open(reader.root, [1, 2], reader.episode_fingerprint())
+    with pytest.raises(ValueError, match="other episodes"):  # same lengths, other episodes
+        FrameCache.open(reader.root, reader.episode_lengths, "0" * 64)
 
 
 # -- latent caches --------------------------------------------------------------------
@@ -213,8 +214,9 @@ def test_the_latent_cache_holds_the_backbone_tokens_of_the_served_frames(collect
     enc = dino()
     for split, name in (("train", "train"), ("valid", "val")):
         dset = trajs[split]
+        reader = LeRobotV3Reader(collection.root / name)
         cache = LatentCache.open(
-            collection.root / name, "toy", LeRobotV3Reader(collection.root / name).valid_counts
+            reader.root, "toy", reader.valid_counts, reader.episode_fingerprint()
         )
         assert len(cache.meta["shards"]) == len(dset) > 1  # one shard per episode, read across
         for e in range(len(dset)):
@@ -231,7 +233,7 @@ def test_the_latent_cache_holds_the_backbone_tokens_of_the_served_frames(collect
 
 def test_a_dataset_on_latents_serves_them_in_place_of_frames(collection):
     (plain, _), (cached, trajs) = collection.load(), collection.load(latents="toy")
-    assert trajs["train"].latent_meta["encoder"] == dino().cache_identity()
+    assert trajs["valid"].latent_metas[0]["encoder"] == dino().cache_identity()
     for split in ("train", "valid"):
         for i in range(len(plain[split])):
             (obs_a, act_a, _), (obs_b, act_b, _) = plain[split][i], cached[split][i]
@@ -253,9 +255,9 @@ def test_the_encoder_maps_cached_tokens_to_what_it_computes_from_frames(collecti
 
 
 def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(collection):
-    meta = LatentCache.open(
-        collection.root / "train", "toy", LeRobotV3Reader(collection.root / "train").valid_counts
-    ).meta
+    reader = LeRobotV3Reader(collection.root / "train")
+    fingerprint = reader.episode_fingerprint()
+    meta = LatentCache.open(reader.root, "toy", reader.valid_counts, fingerprint).meta
     check_latent_meta(meta, encoder=projected(), transform=TRANSFORM)  # same backbone
     with pytest.raises(ValueError, match="encoder differs"):
         check_latent_meta(meta, encoder=dino("x_norm_clstoken"), transform=TRANSFORM)
@@ -266,7 +268,9 @@ def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(col
     with pytest.raises(ValueError, match="no frozen backbone"):
         VisualProprioEncoder(visual=_Scratch())({CACHED: torch.zeros(1, 1, 4, WIDTH)})
     with pytest.raises(ValueError, match="other episodes"):
-        LatentCache.open(collection.root / "train", "toy", [1, 2])
+        LatentCache.open(reader.root, "toy", [1, 2], fingerprint)
+    with pytest.raises(ValueError, match="other episodes"):  # same lengths, other episodes
+        LatentCache.open(reader.root, "toy", reader.valid_counts, "0" * 64)
 
 
 class _Scratch(Encoder):
@@ -281,7 +285,7 @@ class _Scratch(Encoder):
 
 def test_a_run_on_latents_checks_the_cache_and_refuses_a_decoder(collection):
     _, trajs = collection.load(latents="toy")
-    trainer: Any = SimpleNamespace(train_traj_dset=trajs["train"])
+    trainer: Any = SimpleNamespace(train_traj_dset=trajs["train"], val_traj_dset=trajs["valid"])
     cfg = OmegaConf.create({"dataset": {"transform": TRANSFORM}})
     encoder = VisualProprioEncoder(visual=projected())
     model: Any = SimpleNamespace(encoder=encoder, heads={})
@@ -292,6 +296,14 @@ def test_a_run_on_latents_checks_the_cache_and_refuses_a_decoder(collection):
     with pytest.raises(ValueError, match="transform differs"):
         no_transform = OmegaConf.create({"dataset": {"transform": None}})
         Trainer._check_latent_cache(trainer, no_transform, model)
+    # every split is checked: a validation cache built with another transform is refused
+    val_meta = trajs["valid"].readers[0].latent_cache.meta
+    trajs["valid"].readers[0].latent_cache.meta = {**val_meta, "transform": None}
+    try:
+        with pytest.raises(ValueError, match="transform differs"):
+            Trainer._check_latent_cache(trainer, cfg, model)
+    finally:
+        trajs["valid"].readers[0].latent_cache.meta = val_meta
 
 
 def test_a_latent_cache_is_built_from_whole_splits_only(collection, tmp_path):

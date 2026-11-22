@@ -123,7 +123,13 @@ def main(argv: list[str] | None = None) -> None:
     frames.add_argument("splits", nargs="+", type=Path, help="split directories to cache")
     latents = sub.add_parser("latents", help="encode a dataset's frames into latent caches")
     latents.add_argument("--name", required=True, help="the cache's name, dataset.latents=<name>")
-    latents.add_argument("--splits", nargs="*", help="train and/or valid (default: both)")
+    latents.add_argument(
+        "--split",
+        dest="splits",
+        action="append",
+        choices=["train", "valid"],
+        help="build only this split; repeatable (default: both)",
+    )
     latents.add_argument("--batch-frames", type=int, default=256)
     latents.add_argument("--num-workers", type=int, default=8, help="video-decoding workers")
     latents.add_argument("--shard-gb", type=float, default=4.0, help="size of one tokens file")
