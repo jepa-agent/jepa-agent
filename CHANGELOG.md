@@ -319,8 +319,6 @@ results.
   from the start. `task_velocity: zero` gives tasks at rest.
 #### Data and environments
 
-- Training no longer leaks memory when it reads more than 8 videos, because the
-  video reader keeps up to 32 decoders open (`JEPA_VIDEO_DECODER_CACHE`).
 - Two-room planning with `task_source=dset` no longer crashes at reset on the
   released `wall_single` data.
 - A failed Cube conversion now reports its real error instead of
@@ -341,7 +339,9 @@ results.
 - `jepa-agent[envs-maze]` installs can now build `point_maze` without `cv2`.
 - Dataloader workers no longer grow without bound when a dataset reads more
   video files than the decoder cache holds: freed decoder memory is now
-  returned to the OS on Linux.
+  returned to the OS on Linux. The cache also holds 32 decoders instead of 8
+  (`JEPA_VIDEO_DECODER_CACHE`), so a run reading up to 32 videos no longer
+  reopens them.
 - Loading a dataset in the older DINO-WM layout now says so and names
   `ja data fetch` and `ja data convert`, and the cluster guide, the `env.sh`
   template and the README say what `DATASET_DIR` must hold (#147).

@@ -15,11 +15,10 @@ from typing import Any
 #: a forked dataloader worker inherits the parent's entries, but their FFmpeg
 #: state is dead there — a fresh key misses and the stale entries are dropped.
 _DECODERS: OrderedDict[tuple[int, str], Any] = OrderedDict()
-#: Room for every video a run reads (one per split and camera view): a run that reads
-#: more files than this reopens decoders on most samples, and each reopen leaks native
-#: memory (about 0.2 MB per sample with 22 files and 8 slots, enough to exhaust 100 GB
-#: within an hour of training). A resident decoder costs about 4 MB.
-#: ``JEPA_VIDEO_DECODER_CACHE`` overrides the size.
+#: Room for every video a run reads (one per split and camera view), so no decoder is
+#: reopened after its first use: a run that reads more files than this reopens one on
+#: most samples. Evicted decoders' memory goes back to the OS (``_malloc_trim``). A
+#: resident decoder costs about 4 MB. ``JEPA_VIDEO_DECODER_CACHE`` overrides the size.
 _DECODER_CACHE_SIZE = int(os.environ.get("JEPA_VIDEO_DECODER_CACHE", "32"))
 
 #: glibc's ``malloc_trim``, looked up on first use; False where there is none
