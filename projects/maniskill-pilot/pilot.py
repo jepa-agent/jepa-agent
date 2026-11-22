@@ -13,6 +13,7 @@ Vulkan refuses another. This entry point never submits jobs.
 """
 
 import argparse
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -96,8 +97,9 @@ def collect_command(args: argparse.Namespace) -> None:
 
 
 def manifests_command(args: argparse.Namespace) -> None:
-    python, me = sys.executable, Path(__file__).resolve()
-    paths = f"--root {args.root}"
+    # quoted, so a manifest line runs as written when a path holds a space
+    python, me = shlex.quote(sys.executable), shlex.quote(str(Path(__file__).resolve()))
+    paths = f"--root {shlex.quote(str(args.root))}"
     collect_lines, render_lines = [], []
     for task in args.tasks:
         cfg = task_config(task)
@@ -107,7 +109,8 @@ def manifests_command(args: argparse.Namespace) -> None:
                 hide = " --hide-goal" if spec.get("hide_goal", False) else ""
                 render_lines.append(
                     f"{python} -m jepa_agent.data.envs.maniskill.render "
-                    f"--collection-dir {args.root / task / str(name)} --task {cfg.env}{hide}"
+                    f"--collection-dir {shlex.quote(str(args.root / task / str(name)))} "
+                    f"--task {cfg.env}{hide}"
                 )
     args.out.mkdir(parents=True, exist_ok=True)
     for name, lines in (("collect", collect_lines), ("render", render_lines)):

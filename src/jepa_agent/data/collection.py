@@ -130,6 +130,20 @@ def view_path(split_path: str | Path, view: str) -> Path:
     return split_path.parent.with_name(f"{split_path.parent.name}-{view}") / split_path.name
 
 
+def staging_path(out: str | Path) -> Path:
+    """The raw staging folder :class:`CollectionWriter` fills beside ``out`` and removes
+    (an existing one, left by an interrupted run, is removed first)."""
+    out = Path(out)
+    return out.parent / f".{out.name}.raw"
+
+
+def _same_states(own: LeRobotV3Reader, other: LeRobotV3Reader) -> bool:
+    """Whether ``other`` holds ``own``'s states episode by episode, over the valid rows a
+    render copies (the two already agree on their valid counts)."""
+    mine, theirs = own.column("observation.state"), other.column("observation.state")
+    return all(torch.equal(mine[e, :n], theirs[e, :n]) for e, n in enumerate(own.valid_counts))
+
+
 def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
     """The reader of ``view``'s frames for ``reader``'s split: itself for the view it
     records, else the sibling collection's, which must record ``view``."""
@@ -183,10 +197,7 @@ class CollectionDataset(TrajDataset):
         for readers in self.view_readers:
             for own, other in zip(self.readers, readers, strict=True):
                 if other is not own and (
-                    other.valid_counts != own.valid_counts
-                    or not torch.equal(
-                        other.column("observation.state"), own.column("observation.state")
-                    )
+                    other.valid_counts != own.valid_counts or not _same_states(own, other)
                 ):
                     raise ValueError(f"{other.root} does not match {own.root} episode by episode")
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
@@ -408,7 +419,7 @@ class CollectionWriter:
         knows which view is the collection's own)."""
         self.spec, self.env_name, self.final, self.fps = spec, env_name, Path(out), fps
         self.view = view
-        self.out = self.final.parent / f".{self.final.name}.raw"
+        self.out = staging_path(self.final)
         if self.out.exists():  # left by an interrupted run
             shutil.rmtree(self.out)
         self.states: list[torch.Tensor] = []

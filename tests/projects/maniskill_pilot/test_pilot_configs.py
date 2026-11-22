@@ -3,6 +3,7 @@ collector configuration, scene seeds never overlap, and the manifests name one c
 line per collection and one wrist render per collection that asks for it."""
 
 import importlib.util
+import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -97,6 +98,17 @@ def test_manifests_collect_every_collection_and_render_the_wrist_views(
         f"--collection-dir {tmp_path}/data/pickcube/officialtf-val "
         "--task maniskill_pickcube_pose --hide-goal"
     )
+
+
+def test_manifest_lines_quote_paths_with_spaces(tmp_path: Path, monkeypatch) -> None:
+    root, out = tmp_path / "my data", tmp_path / "manifests"
+    argv = ["pilot.py", "manifests", "--root", str(root), "--tasks", "pushcube"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--out", str(out)])
+    pilot.main()
+    collect = shlex.split((out / "collect.txt").read_text().splitlines()[0])
+    render = shlex.split((out / "render.txt").read_text().splitlines()[0])
+    assert collect[collect.index("--root") + 1] == str(root)
+    assert render[render.index("--collection-dir") + 1] == str(root / "pushcube" / "officialtf-0")
 
 
 def test_collect_skips_finished_shards_and_restarts_interrupted_ones(

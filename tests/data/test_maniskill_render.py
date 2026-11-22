@@ -32,6 +32,11 @@ def test_the_output_is_never_the_source_or_an_unasked_replacement(tmp_path: Path
     for out in (collection, collection / "wrist", tmp_path):  # is, inside, contains
         with pytest.raises(ValueError, match="source collection"):
             render(collection, TASK, out=out, overwrite=True)
+    # the writer's staging folder for out is the source
+    staged = tmp_path / ".policy-copy.raw"
+    staged.mkdir()
+    with pytest.raises(ValueError, match="source collection"):
+        render(staged, TASK, out=tmp_path / "policy-copy", overwrite=True)
     (tmp_path / "policy-wrist").mkdir()  # the default output exists: an earlier render
     with pytest.raises(FileExistsError, match="--overwrite"):
         render(collection, TASK)

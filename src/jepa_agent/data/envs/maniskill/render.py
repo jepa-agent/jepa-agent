@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from jepa_agent.data.collection import CollectionWriter, Episode, view_path
+from jepa_agent.data.collection import CollectionWriter, Episode, staging_path, view_path
 from jepa_agent.data.lerobot import LeRobotV3Reader
 from jepa_agent.envs.maniskill.state import TASKS
 from jepa_agent.envs.maniskill.wrapper import VIEWS, WRIST_CAMERA, ManiSkillAgentEnv
@@ -121,12 +121,14 @@ def render(
         raise ValueError("Re-rendering the side view writes a new collection: pass out")
     out_hide_goal = hide_goal if out_hide_goal is None else out_hide_goal
     out = out or view_path(collection_dir / "_", view).parent
-    source, target = collection_dir.resolve(), out.resolve()
-    if target.is_relative_to(source) or source.is_relative_to(target):
-        raise ValueError(
-            f"{out} is, contains or sits inside the source collection {collection_dir}; a "
-            "render never writes over its source"
-        )
+    source = collection_dir.resolve()
+    # the writer removes its staging folder as well as the output it replaces
+    for target in (out.resolve(), staging_path(out).resolve()):
+        if target.is_relative_to(source) or source.is_relative_to(target):
+            raise ValueError(
+                f"{target} is, contains or sits inside the source collection "
+                f"{collection_dir}; a render never writes over its source"
+            )
     if out.exists() and not overwrite:
         raise FileExistsError(
             f"{out} exists; pass --overwrite to replace it (every split not rendered in this "

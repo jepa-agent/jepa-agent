@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -11,6 +13,7 @@ from jepa_agent.data.collection import (  # noqa: E402
     CollectionDataset,
     CollectionWriter,
     Episode,
+    _same_states,
     view_path,
 )
 from jepa_agent.data.transforms import default_transform  # noqa: E402
@@ -81,6 +84,21 @@ def test_a_sibling_of_the_same_lengths_with_other_states_is_refused(tmp_path):
         CollectionDataset(
             Spec(), "toy", tmp_path / "task" / "play" / "train", views=["side", "wrist"]
         )
+
+
+def test_padded_rows_of_the_source_do_not_break_the_pairing():
+    """A render copies the valid rows only, so rows past an episode's valid count, which
+    a padded source holds and its render does not, are not compared."""
+
+    def reader(states: Any, valid_counts: list[int]) -> Any:
+        return SimpleNamespace(column=lambda name: states, valid_counts=valid_counts)
+
+    source = torch.arange(2 * 5 * 3, dtype=torch.float32).view(2, 5, 3)
+    render = source.clone()
+    render[0, 4] = 0  # the source's padded row 4 of episode 0
+    assert _same_states(reader(source, [4, 5]), reader(render, [4, 5]))
+    render[1, 4] = 0  # a valid row
+    assert not _same_states(reader(source, [4, 5]), reader(render, [4, 5]))
 
 
 def test_a_sibling_that_records_another_view_is_refused(tmp_path):
