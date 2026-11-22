@@ -11,7 +11,8 @@ its ID arm), and its results were measured with `main`.
 
 Run everything from the repo root. `$DATASET_DIR` must hold `pusht_noise/`,
 `point_maze/` and `point_maze_medium/`, each with `train/` and `val/` splits (see
-[datasets](../../docs/design/datasets.md)). On SLURM, run `source env.sh` and wrap
+[datasets](../../docs/design/datasets.md)), and for the first-person mazes
+`point_maze_ego_umaze_unique/` and `point_maze_ego_medium_unique/`. On SLURM, run `source env.sh` and wrap
 any command with `bin/ja submit --`, as described in
 [docs/cluster.md](../../docs/cluster.md).
 
@@ -117,6 +118,66 @@ may differ from Table 1.
    Its SIGReg term also differs from the shared recipe's: statistics pooled over the
    batch and frames, 256 slices scaled by the latent width and slice seed 20260915,
    against LeWM's per-frame form with 1,024 unscaled slices and seed 0.
+
+## First-person mazes
+
+The configs in `configs/paper/ego_umaze/` and `configs/paper/ego_medium/` train SVReg
+and Slow SVReg for the paper's first-person maze table, and
+`configs/paper/plan_ego_{umaze,medium}_{easy,hard}.yaml` plan with them.
+
+**Data.** `scripts/collect_pointmaze_ego.sh` collects each maze as one training
+trajectory of smooth random driving (seed 0; 5k frames on U-maze, 20k on Medium) and
+one 5k-frame validation trajectory (seed 42), and packs the pair into
+`$DATASET_DIR/point_maze_ego_{umaze,medium}_unique`. The agent drives a unicycle
+(thrust and turn) with a forward camera in a maze of two-unit cells, with unique wall
+decals. Each stored frame is five env steps apart and its action holds those five raw
+actions ([docs/envs/pointmaze_egocentric.md](../../docs/envs/pointmaze_egocentric.md)).
+
+**Model and training.** As for the top-down mazes (BatchNorm `small_resnet`, ViT
+predictor, raw actions, batch 32, fp32, 10k steps on U-maze and 20k on Medium), with
+model frameskip 1 because the stored frames are already five env steps apart. Both
+methods use λ 10, and Slow SVReg uses slow weight 0.1.
+
+**Planning.** CEM with 200 samples, 30 elites and 30 iterations, 20 replans of 5 env
+steps, the `all` objective, and actions clamped to ±1. Start and goal poses come from
+the validation trajectory (`task_source=pointmaze_recorded`), and the goal frame is
+rendered at the recorded pose. Easy goals are 25 env steps ahead with no distance
+filter. Hard goals are 50 steps ahead and at least 4 world units (two cells) apart on
+U-maze and 6 (three cells) on Medium. Success means ending a replan block within 1
+world unit (half a cell) of the goal.
+
+The paper selected the encoder learning rate per goal set, so each method has one
+config per goal set. The table lists them with the paper's results, mean ± s.d. over
+six training seeds.
+
+| maze | method | goals | encoder lr | paper success (%) |
+|---|---|---|---|---|
+| U-maze | SVReg | easy | 1e-4 | 98.2 ± 0.8 |
+| U-maze | SVReg | hard | 5e-4 | 90.4 ± 1.6 |
+| U-maze | Slow SVReg | easy | 1e-4 | 99.7 ± 0.6 |
+| U-maze | Slow SVReg | hard | 5e-4 | 95.6 ± 1.4 |
+| Medium | SVReg | easy | 1e-4 | 97.0 ± 0.7 |
+| Medium | SVReg | hard | 5e-4 | 75.3 ± 5.5 |
+| Medium | Slow SVReg | easy | 1e-4 | 99.4 ± 0.5 |
+| Medium | Slow SVReg | hard | 5e-4 | 92.9 ± 3.2 |
+
+```bash
+MAZES="umaze medium" bash scripts/collect_pointmaze_ego.sh
+for s in 0 1 2 3 4 5; do
+  python projects/svreg/train.py --config-name=paper/ego_medium/slow_svreg_hard training.seed=$s
+done
+run=outputs/svreg/paper/ego_medium/slow_svreg_hard/seed0
+for seed in 100 101 102; do
+  python projects/svreg/plan.py --config-name=paper/plan_ego_medium_hard seed=$seed \
+      ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan_hard/seed$seed
+done
+```
+
+These runs have not been repeated on `main` yet. The collector reproduces the
+paper's actions and episode lengths exactly; states agree to float32 rounding across
+platforms. As with the top-down configs, `main`'s sampler repeats one permutation of
+the training windows every epoch, where the paper's runs drew a fresh one each pass
+from the training seed plus 9999 and dropped the incomplete last batch.
 
 ## Shared recipe
 

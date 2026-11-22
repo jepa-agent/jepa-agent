@@ -1,0 +1,15 @@
+# @package _global_
+# First-person PointMaze Medium: one 20k-frame driving trajectory, SmallResNet
+# (BatchNorm, flatten readout), raw actions, 20k steps. Stored frames are five env
+# steps apart and each stored action packs those five raw actions, so the model
+# frameskip is 1.
+defaults:
+  - /common
+  - override /env: point_maze_medium_ego
+  - override /dataset: point_maze_medium_ego
+  - override /model/encoder: small_resnet
+  - _self_
+
+frameskip: 1
+training:
+  max_steps: 20000
