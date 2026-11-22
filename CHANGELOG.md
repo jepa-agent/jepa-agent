@@ -12,10 +12,10 @@ results.
 
 ### Added
 
-- Experimental Isaac Lab native-cable preview collection with aligned RGB/action
-  trajectories from one fixed scene camera framing the rope workspace and robot arm,
-  calibrated drag and offline batch validation
-  (`scripts/collect_isaaclab_rope.py`, `rope-preview` extra).
+- Isaac Lab rope training collection through the registered FR3 planar-chain env,
+  with LeRobot v3 train/val splits, standard checksums and a training loader
+  (`scripts/collect_isaaclab_rope.py`, `dataset=isaaclab_rope`). Collection and
+  planning share one fixed camera framing the rope workspace and robot arm.
 
 - Inverse dynamics predicts actions from consecutive online latents, with an
   optional loss recipe that adds its head and optimizer group.

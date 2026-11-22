@@ -68,12 +68,6 @@ envs-isaaclab = [
     "isaaclab==3.0.0; python_version == '3.12'",
     "imageio[ffmpeg]>=2.34",
 ]
-# Collection IO and offline validation for the experimental native-cable collector.
-# Generation runs in an existing Isaac Lab development runtime (see docs/envs/rope-preview.md).
-rope-preview = [
-    "imageio[ffmpeg]>=2.34",
-    "pillow>=10",
-]
 # OGBench point-maze tasks on modern MuJoCo (goal-conditioned locomaze).
 # ogbench pulls mujoco / dm_control / gymnasium[mujoco]; render needs a
 # GL/EGL-capable node (like the maze/maniskill sims).

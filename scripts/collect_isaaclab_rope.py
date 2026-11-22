@@ -1,6 +1,6 @@
-"""Collect a native-cable preview using the separate Isaac Lab development runtime."""
+"""Collect registered Isaac Lab rope trajectories into LeRobot train/val splits."""
 
-from jepa_agent.envs.isaaclab.cable_preview.collect import main
+from jepa_agent.data.envs.isaaclab_rope_collect import main
 
 if __name__ == "__main__":
     main()

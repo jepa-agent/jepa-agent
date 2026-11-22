@@ -143,8 +143,7 @@ The task, goal construction, Chamfer metric and action sampler follow DINO-WM
 follow Newton's Franka cable examples (Apache-2.0, The Newton Developers).
 Runtime integration uses Isaac Lab 3.0's native Newton backend and renderer.
 
-## Native-cable collection preview
+## Training data collection
 
-For the separately calibrated native-cable data collector and offline validator,
-see [Native-cable data preview](rope-preview.md). It uses a different
-rope model and state schema from this planar-chain environment.
+[Collect LeRobot training data](rope-data.md) with the registered environment,
+state-conditioned push sampler and fixed workspace camera shared with planning.

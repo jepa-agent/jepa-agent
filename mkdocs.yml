@@ -117,7 +117,7 @@ nav:
     - Meta-World: envs/metaworld.md
     - OGBench: envs/ogbench.md
     - Rope: envs/rope.md
-    - Native-cable data preview: envs/rope-preview.md
+    - Rope training data: envs/rope-data.md
   - Concepts:
     - World model: design/world-model.md
     - Objectives: design/objectives.md
