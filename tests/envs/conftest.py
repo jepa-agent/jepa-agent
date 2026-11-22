@@ -19,5 +19,6 @@ def rope_sim():
     """
     wp = pytest.importorskip("warp")
     pytest.importorskip("newton")
+    pytest.importorskip("isaaclab")
     if wp.get_cuda_device_count() == 0:
         pytest.skip("Newton rope sim needs a CUDA device")

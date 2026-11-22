@@ -163,6 +163,13 @@ class Trainer:
     def __init__(self, cfg: DictConfig) -> None:
         self.cfg = cfg
         training = cfg.training
+        self.max_steps = training.get("max_steps")
+        if self.max_steps is not None and (
+            isinstance(self.max_steps, bool)
+            or not isinstance(self.max_steps, int)
+            or self.max_steps < 1
+        ):
+            raise ValueError("training.max_steps must be a positive integer or null")
         self.decoder_start_epoch = int(training.get("decoder_start_epoch", 1))
         if self.decoder_start_epoch < 1:
             log.warning(
@@ -235,6 +242,7 @@ class Trainer:
         model = build_jepa_wm(cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim)
 
         self.epoch = 0
+        resume_progress: dict[str, Any] = {}
         self.total_epochs = int(training.epochs)
         self.grad_clip = training.get("grad_clip", None)
         # optional warmup-cosine LR schedule (training.lr_schedule); None = the
@@ -256,6 +264,7 @@ class Trainer:
                 load_component_state(getattr(model, name), state_dict)
             optim_states = ckpt.optim_state_dicts
             self.epoch = int(ckpt.meta.get("epoch", 0))
+            resume_progress = ckpt.meta
             wandb_run_id = ckpt.meta.get("wandb_run_id")
             log.info("Resuming from epoch %s: %s", self.epoch, LATEST_CKPT)
         # whether the weights have moved since the last save_ckpt (identically
@@ -281,6 +290,10 @@ class Trainer:
             split: self.accelerator.prepare(loader) for split, loader in dataloaders.items()
         }
         self.steps_per_epoch = len(self.dataloaders["train"])
+        self.global_step = int(
+            resume_progress.get("global_step", self.epoch * self.steps_per_epoch)
+        )
+        self.step_in_epoch = int(resume_progress.get("step_in_epoch", self.steps_per_epoch))
         if self.lr_schedule_cfg is not None:
             self._init_lr_schedule()
         if self.accelerator.is_main_process:
@@ -331,6 +344,7 @@ class Trainer:
             "frameskip": int(self.cfg.frameskip),
             "wandb_run_id": getattr(self.wandb_run, "id", None),
         }
+        meta.update(global_step=self.global_step, step_in_epoch=self.step_in_epoch)
         if env_name := self.cfg.get("env", {}).get("name"):
             meta["env"] = str(env_name)  # the environment the run trained on
         if self.git_commit:
@@ -356,9 +370,15 @@ class Trainer:
 
     def run(self) -> None:
         init_epoch = self.epoch + 1  # epoch starts from 1
+        if self.step_in_epoch < self.steps_per_epoch:
+            init_epoch = max(1, self.epoch)  # finish the checkpoint's partial epoch
         # training.epochs is the TOTAL budget: a resumed run completes it
         # rather than training that many more epochs.
         for epoch in range(init_epoch, self.total_epochs + 1):
+            if self.max_steps is not None and self.global_step >= self.max_steps:
+                break
+            if epoch != self.epoch:
+                self.step_in_epoch = 0
             self.epoch = epoch
             if self.accelerator.is_main_process:
                 log.info(
@@ -374,6 +394,7 @@ class Trainer:
 
             epoch_log = self.metrics.flush()
             epoch_log["epoch"] = epoch
+            epoch_log["global_step"] = self.global_step
             log.info(
                 "Epoch %s  train loss: %.4f  val loss: %.4f",
                 epoch,
@@ -386,6 +407,8 @@ class Trainer:
             if epoch % self.save_every_x_epoch == 0:
                 self.save_ckpt()
 
+        if self.max_steps is not None and self._unsaved:
+            self.save_ckpt()
         self._export_weights()
 
     def _export_weights(self) -> None:
@@ -421,6 +444,8 @@ class Trainer:
         if str(schedule.type) != "warmup_cosine":
             raise ValueError(f"unsupported lr_schedule.type {schedule.type!r}: warmup_cosine")
         self.total_optimizer_steps = self.total_epochs * self.steps_per_epoch
+        if self.max_steps is not None:
+            self.total_optimizer_steps = min(self.total_optimizer_steps, self.max_steps)
         self.warmup_steps = max(
             1, int(float(schedule.warmup_fraction) * self.total_optimizer_steps)
         )
@@ -457,15 +482,24 @@ class Trainer:
         return grad_norm
 
     def train_epoch(self) -> None:
+        # a mid-epoch checkpoint resumes at its next batch, without loading the skipped ones
+        start_step = self.step_in_epoch
+        loader = self.dataloaders["train"]
+        if start_step:
+            loader = self.accelerator.skip_first_batches(loader, start_step)
         for i, (obs, act, _state) in enumerate(
-            tqdm(self.dataloaders["train"], desc=f"Epoch {self.epoch} Train")
+            tqdm(loader, desc=f"Epoch {self.epoch} Train"), start=start_step
         ):
+            if self.max_steps is not None and self.global_step >= self.max_steps:
+                break
             decoder_active = self.decoder_active()
             self._gate_decoder_terms(decoder_active)
             self.model.train()
             lr_logs = self._apply_lr(self.epoch, i) if self.lr_schedule_cfg is not None else {}
-            out = self.model(obs, act)
+            out = self.model(obs, act, optimizer_step=self.global_step)
             grad_norm = self._step_optimizers(out.loss, decoder_active)
+            self.global_step += 1
+            self.step_in_epoch = i + 1
 
             logs = self._gathered_means(out.logs)
             self.metrics.update({f"train_{k}": [v] for k, v in logs.items()})
@@ -476,21 +510,30 @@ class Trainer:
             if i == 0 and decoder_active:
                 self._plot_batch(out, obs, phase="train", batch=i)
 
-            if self.log_every_x_iterations > 0 and i > 0 and i % self.log_every_x_iterations == 0:
+            # iteration cadences count completed optimizer steps across epochs,
+            # so an interval longer than an epoch still fires
+            if (
+                self.log_every_x_iterations > 0
+                and self.global_step % self.log_every_x_iterations == 0
+            ):
                 val_probe = self._val_probe()
                 if self.accelerator.is_main_process:
-                    global_step = (self.epoch - 1) * self.steps_per_epoch + i
                     self._log_metrics(
                         {
                             **self.metrics.means(),
                             **val_probe,
                             "iter": i,
-                            "global_step": global_step,
+                            "global_step": self.global_step,
                             "epoch": self.epoch,
                         }
                     )
-            if self.save_every_x_iterations > 0 and i > 0 and i % self.save_every_x_iterations == 0:
+            if (
+                self.save_every_x_iterations > 0
+                and self.global_step % self.save_every_x_iterations == 0
+            ):
                 self.save_ckpt()
+            if self.max_steps is not None and self.global_step >= self.max_steps:
+                break
 
     @torch.no_grad()
     def _val_probe(self) -> dict[str, float]:
@@ -506,7 +549,7 @@ class Trainer:
         for batch_idx, (obs, act, _state) in enumerate(self.dataloaders["valid"]):
             if batch_idx >= n_batches:
                 break
-            out = self.model(obs, act)
+            out = self.model(obs, act, optimizer_step=self.global_step)
             for k, v in self._gathered_means(out.logs).items():
                 sums[k] = sums.get(k, 0.0) + v
         self.model.train()
@@ -536,7 +579,7 @@ class Trainer:
         for i, (obs, act, _state) in enumerate(
             tqdm(self.dataloaders["valid"], desc=f"Epoch {self.epoch} Valid")
         ):
-            out = self.model(obs, act)
+            out = self.model(obs, act, optimizer_step=self.global_step)
             logs = self._gathered_means(out.logs)
             self.metrics.update({f"val_{k}": [v] for k, v in logs.items()})
             if i == 0 and decoder_active:

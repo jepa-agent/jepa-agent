@@ -185,6 +185,30 @@ adapts the visual backbone. [agents.md](agents.md) describes acting and
 adaptation, and [envs.md](envs.md) describes the environments. The model code
 never imports a concrete env.
 
+## Training budget
+
+`training.epochs` sets the total epoch limit, including epochs completed before
+resume. `training.max_steps` optionally caps the total optimizer steps across
+all epochs. It defaults to `null`, which keeps epoch-based training unchanged.
+Set it to a positive integer, for example `training.max_steps=50000`.
+Training stops at whichever limit comes first. One step updates all active
+optimizer groups; the decoder group still follows `training.decoder_start_epoch`.
+
+A step budget can end training partway through an epoch. The trainer then runs
+the usual validation and rollout plots, logs the epoch metrics, and saves the
+final weights to `checkpoints/model_latest.pt`, even when export is disabled.
+Validation also runs after each completed epoch. The optional warmup-cosine
+schedule uses the smaller of the step budget and epochs × batches per epoch
+as its horizon, including when computing the warmup length.
+
+Checkpoints record completed steps and the position within the epoch, with or
+without a step budget. `save_every_x_iterations` and `log_every_x_iterations`
+count completed steps across epochs. Resume with the same budget and data layout
+to continue toward the same total, skipping batches already processed. Older
+checkpoints without step progress retain the completed-epoch interpretation. Checkpoints do not restore random
+number generator state, so resumed stochastic operations can differ from an
+uninterrupted run.
+
 ## W&B logging
 
 Logging is set by the `wandb.*` config keys `entity`, `project` and `mode`, and

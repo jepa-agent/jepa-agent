@@ -54,6 +54,8 @@ class LossContext:
     heads: Mapping[str, nn.Module]  # the model's heads by name; each is a Head
     split: Callable[[torch.Tensor], dict[Modality, torch.Tensor]]  # encoder.split
 
+    optimizer_step: int = 0  # completed optimizer steps; seeds variance-floor slices
+
     @cached_property
     def z_split(self) -> dict[Modality, torch.Tensor]:
         return self.split(self.z)

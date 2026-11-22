@@ -4,6 +4,7 @@
 # never applies.
 seed: 0
 epochs: 10 # the paper's setting; the reference config's max_epochs is 100
+max_steps: null # optional total optimizer-step cap; epochs remains an upper bound
 batch_size: 128 # global; must be divisible by the number of processes
 num_workers: 8
 save_every_x_epoch: 1
@@ -22,5 +23,5 @@ optimizers:
 grad_clip: 1.0 # clip the global grad norm before stepping; log it as grad_norm
 lr_schedule:
   type: warmup_cosine
-  warmup_fraction: 0.01 # of epochs * steps_per_epoch optimizer steps
+  warmup_fraction: 0.01 # of the total optimizer-step horizon (capped by max_steps)
 mixed_precision: bf16 # accelerate mixed-precision mode; 'no' on CPU

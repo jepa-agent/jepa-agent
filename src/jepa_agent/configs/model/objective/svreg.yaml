@@ -1,0 +1,13 @@
+# Online prediction with a sliced squared mean variance floor (lambda = 10).
+defaults:
+  - /model/loss@losses.variance_floor: variance_floor
+  - _self_
+_target_: jepa_agent.models.objectives.Objective
+losses:
+  pred_mse:
+    _target_: jepa_agent.models.objectives.PredMSE
+    target: online
+    weight: 1.0
+  variance_floor:
+    form: sliced
+    weight: 10.0

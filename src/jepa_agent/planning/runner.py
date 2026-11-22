@@ -29,6 +29,12 @@ def build_vector_env(cfg: DictConfig, use_sync: bool) -> VectorAgentEnv:
     kwargs = OmegaConf.to_container(cfg.env.kwargs, resolve=True) if cfg.env.get("kwargs") else {}
     corruption = cfg.get("corruption")
 
+    if cfg.env.get("vector_cls"):
+        if cfg.agent.get("per_sample", False):
+            raise ValueError("Native batched environments require agent.per_sample=false")
+        vector_cls = hydra.utils.get_class(cfg.env.vector_cls)
+        return vector_cls(num_envs=cfg.n_evals, corruption=corruption, **kwargs)  # type: ignore[arg-type]
+
     def env_fn():
         return make_env(cfg.env.name, corruption=corruption, **kwargs)  # type: ignore[arg-type]
 

@@ -1,0 +1,20 @@
+"""SVReg world-model training entry point.
+
+Paper setting:  python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
+                --config-name=paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>
+Shared recipe:  --config-name=shared_recipe/<task>/<sigreg|vicreg|svreg|slow_svreg|slow_svreg_id>
+"""
+
+import hydra
+from omegaconf import DictConfig
+
+from jepa_agent.training import Trainer
+
+
+@hydra.main(config_path="configs", config_name="paper/pusht/slow_svreg", version_base="1.3")
+def main(cfg: DictConfig) -> None:
+    Trainer(cfg).run()
+
+
+if __name__ == "__main__":
+    main()

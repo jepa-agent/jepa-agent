@@ -12,6 +12,15 @@ results.
 
 ### Added
 
+- SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
+  floors, optional slow channels and a gated identity-residual ViT predictor.
+  `projects/svreg` holds the configs and results of the SVReg comparison on PushT,
+  U-maze and Medium.
+- Inverse dynamics predicts actions from consecutive online latents, with an
+  optional loss recipe that adds its head and optimizer group.
+- `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
+- JEPA checkpoints record completed optimizer steps, and a mid-epoch checkpoint resumes at its next batch. `save_every_x_iterations` and `log_every_x_iterations` count completed steps across epochs, so intervals longer than an epoch fire, with their mid-epoch validation probe; logged `global_step` is the number of completed steps, one more than older runs logged for the same step. A resume skips the done batches without loading them.
+
 - PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
   hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
   `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
@@ -29,9 +38,20 @@ results.
 - The ManiSkill env takes `views`, which stacks the side camera and a wrist
   camera on the channel axis, and `hide_goal`, which stops rendering the goal
   marker.
+- `jepa_agent.make(name, ...)` returns a gymnasium view of any environment,
+  `GymEnv`: `reset(seed)` samples a task and returns the first frame with the
+  goal frame in `info["goal"]`, `step(action)` runs one env action and returns
+  the gymnasium five-tuple, with success as the reward and the per-step
+  verdict as `terminated`. `tasks=` takes the env's random tasks (the default),
+  a list of `Task` rows (a planning run's `TaskSpec.rows()`), or `None` for
+  free play; `max_env_steps=` truncates after that many env actions, and
+  `env.world` is the `AgentEnv`. `make`,
+  `GymEnv`, `Task`, `AgentEnv`, `EvalResult` and `register_env` are reachable
+  from `import jepa_agent`, which still needs neither torch nor gymnasium;
+  the `envs-tworoom` extra now installs gymnasium for it (#112).
 - PushT and PushObj (`env=pusht`, `env=pushobj`) are available with shape and
   visual shifts in the `envs-pusht` extra, also as the gymnasium ids
-  `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0`.
+  `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1` (the `GymEnv` view).
 - Image corruption (blur, salt-and-pepper, darken) can be applied to any
   environment with the plan-level `corruption:` key.
 - The DINO-WM two-room environment is available in the `envs-tworoom` extra,
@@ -48,8 +68,8 @@ results.
   `envs-ogbench` extra, with the cube rendered as in LeWM's dataset.
 - All 50 Meta-World MT50 tasks are available as `metaworld_<slug>` in the
   `envs-metaworld` extra, scored by Meta-World's own success flag.
-- A Franka arm pushing a deformable rope in Newton (`env=newton_rope`) is
-  available in the `envs-rope` extra, with three rope models and batched worlds,
+- A Franka arm pushing a planar rope in Isaac Lab (`env=isaaclab_rope`) is
+  available in the `envs-isaaclab` extra, with Newton physics and batched worlds,
   described in `docs/envs/rope.md`.
 - `scripts/render_rope_rollout.py` renders a random-push rope rollout to mp4.
 - Environments can now report a distance to the goal, and the `dset` and
@@ -168,6 +188,16 @@ results.
 
 ### Changed
 
+- DM Control envs name their action bounds `action_low` and `action_high`
+  (formerly `action_min` and `action_max`), as the rope env does.
+- Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
+  renderer. Rename the extra to `envs-isaaclab`, package to `envs/isaaclab`, and
+  registry/config to `isaaclab_rope`; retain only the planar MuJoCo chain model.
+  Planning uses a native batch with per-world completion snapshots, so longer
+  neighbouring pushes do not add relaxation time; `agent.per_sample=true` is
+  unsupported. Unsupported Python versions fail with a Python 3.12 requirement
+  before importing the simulator; pure rope evaluation remains available.
+
 - `task_source=file` now plans at the run's `goal_H` instead of the task file's,
   so one task file serves every horizon.
 - `TaskSpec.save` writes a compressed `.npz` (goal frames shrink about 40×);
@@ -231,9 +261,8 @@ results.
 - The JEPA model config is now `model=jepa_wm`, and Python code loads a
   checkpoint with `load_jepa_wm` or `load_model`.
 - In code, `encode(obs)` no longer takes actions and `rollout` returns latents.
-- Predictor attention now uses a fused kernel, so training with attention
-  dropout follows a different random sequence, while planning results and
-  checkpoints are unchanged.
+- Predictor attention uses a fused kernel in evaluation and planning, which is
+  faster and uses less memory; plans and checkpoints are unchanged.
 - Hydra run directories now include the Slurm job id.
 
 #### Cluster and tooling
@@ -249,8 +278,14 @@ results.
 - `ja model push` now works on an export in a read-only folder.
 - `ja bench run` now checks a Hub checkpoint's digest before submitting, and
   refuses a gated or missing model.
-- `envs-metaworld` and `envs-rope` can't be installed together, so
+- `envs-metaworld` and `envs-isaaclab` can't be installed together, so
   `uv sync --all-extras` must leave one out, and `all` includes neither.
+
+### Deprecated
+
+- The gymnasium ids `jepa_agent/PushT-v0` and `jepa_agent/PushObj-v0`, which
+  expose the raw PushT sim with its own reward and no goal. They stay
+  registered for now; gymnasium warns on use and points at `-v1`.
 
 ### Removed
 
@@ -269,6 +304,12 @@ results.
   and `model/predictor=none` config groups and the `dummy` encoders are removed.
 
 ### Fixed
+
+- The dataset task sources (`task_source=dset`, `random_action`,
+  `random_state`) read only each task's segment from datasets that support
+  windowed reads. They used to decode the whole trajectory for every task, so
+  memory grew with `n_evals` times the trajectory length (two 25k-frame
+  episodes and 50 tasks exceeded 160 GB).
 
 - `PointMazeAgentEnv` random start and goal states are now uniform over the
   maze's free space, 0.1 maze units from every wall, on every maze; the Medium
@@ -298,6 +339,9 @@ results.
   losses on point_maze and tworoom may rise.
 - Episodes too short for one training window are now skipped with a warning.
 - `jepa-agent[envs-maze]` installs can now build `point_maze` without `cv2`.
+- Dataloader workers no longer grow without bound when a dataset reads more
+  video files than the decoder cache holds: freed decoder memory is now
+  returned to the OS on Linux.
 - Loading a dataset in the older DINO-WM layout now says so and names
   `ja data fetch` and `ja data convert`, and the cluster guide, the `env.sh`
   template and the README say what `DATASET_DIR` must hold (#147).
@@ -313,6 +357,10 @@ results.
 - A frozen decoder now keeps its loss terms.
 - Open-loop evaluation during training no longer loops forever when every
   trajectory is too short.
+- Stop-gradient models trained in bf16 no longer collapse to a near-constant
+  latent: the predictor trains with explicit attention and uses the fused
+  kernel only in evaluation and planning. Check bf16 models trained since
+  2026-10-02 (#135).
 
 #### Planning
 
