@@ -57,7 +57,9 @@ def test_skips_existing_roots(tmp_path):
 
 def test_mazes_selects_and_keep_raw_keeps_collections(tmp_path):
     (tmp_path / "point_maze_ego_medium_unique.raw/train").mkdir(parents=True)
+    (tmp_path / "point_maze_ego_medium_unique.raw/train/manifest.json").write_text("{}")
+    (tmp_path / "point_maze_ego_medium_unique.raw/val").mkdir()  # incomplete: recollected
     calls, _ = run(tmp_path, MAZES="medium", KEEP_RAW="1")
-    assert len(calls) == 2  # the existing raw train collection is reused
+    assert len(calls) == 2  # the complete raw train collection is reused
     assert "--seed 42" in calls[0]
     assert (tmp_path / "point_maze_ego_medium_unique.raw/train").is_dir()

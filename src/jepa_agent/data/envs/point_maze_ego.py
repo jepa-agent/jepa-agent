@@ -139,7 +139,8 @@ def pack(train: str | Path, val: str | Path, out: str | Path, *, overwrite: bool
 
     The two trajectories are staged as episodes 0 and 1 of one raw dataset
     beside ``out`` (frames linked, not copied), converted losslessly with
-    ``splits={"train": [0], "val": [1]}``, and the staging folder is removed.
+    ``splits={"train": [0], "val": [1]}`` into a folder beside ``out`` that is
+    moved into place only once complete, and the staging folders are removed.
     Both collector manifests go into ``source_manifest`` of each split.
     """
     train, val, out = Path(train), Path(val), Path(out)
@@ -147,7 +148,13 @@ def pack(train: str | Path, val: str | Path, out: str | Path, *, overwrite: bool
     validate_compatible(manifests["train"], manifests["val"])
     if train.resolve() == val.resolve():
         raise ValueError("training and validation collections must be independent")
+    for src in (train, val):
+        if out.resolve() == src.resolve() or out.resolve() in src.resolve().parents:
+            raise ValueError(f"--out {out} would contain its own source {src}")
+    if out.exists() and not overwrite:
+        raise FileExistsError(f"{out} exists; pass overwrite=True to replace it")
     staging = out.parent / f".{out.name}.staging"
+    building = out.parent / f".{out.name}.building"  # published only once complete
     if staging.exists():
         shutil.rmtree(staging)
     (staging / "obses").mkdir(parents=True)
@@ -169,15 +176,20 @@ def pack(train: str | Path, val: str | Path, out: str | Path, *, overwrite: bool
         (staging / "manifest.json").write_text(
             json.dumps({"format": PACK_FORMAT, "splits": manifests}, indent=2) + "\n"
         )
-        return convert_frames(
+        summary = convert_frames(
             staging,
-            out,
+            building,
             splits={"train": [0], "val": [1]},
             source=f"egocentric PointMaze driving collection ({manifests['train']['maze']})",
-            overwrite=overwrite,
+            overwrite=True,
         )
+        if out.exists():
+            shutil.rmtree(out)
+        building.rename(out)
+        return summary
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(building, ignore_errors=True)
 
 
 def _pad(rows: list[torch.Tensor]) -> torch.Tensor:

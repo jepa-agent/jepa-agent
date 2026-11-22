@@ -2,6 +2,7 @@ import copy
 import csv
 import json
 import random
+from typing import ClassVar
 
 import pytest
 
@@ -533,7 +534,7 @@ def test_session_defaults_planner_bounds_to_the_manifest(env, tmp_path, monkeypa
     monkeypatch.chdir(tmp_path)
 
     class ManifestDset(ph.DummyDset):
-        manifest = None  # only its presence matters here
+        manifest: ClassVar[dict] = {"view": "egocentric"}
         action_low = np.array([low, -1.0])
         action_high = np.ones(2)
 
@@ -552,6 +553,26 @@ def test_session_defaults_planner_bounds_to_the_manifest(env, tmp_path, monkeypa
     low_t, high_t = session.planner.action_bounds
     assert torch.equal(low_t, torch.tensor([float(low), -1.0]))
     assert torch.equal(high_t, torch.ones(2))
+
+
+def test_session_ignores_other_collection_manifests(env, tmp_path, monkeypatch):
+    """A DMC-style manifest (no egocentric view) neither validates a maze nor bounds the planner."""
+    monkeypatch.chdir(tmp_path)
+
+    class OtherDset(ph.DummyDset):
+        manifest: ClassVar[dict] = {"task": "reacher"}
+        action_low = np.array([-1.0, -1.0])
+        action_high = np.ones(2)
+
+    session = PlanningSession(
+        make_cfg(),
+        wm=ph.LinearWorldModel(),
+        dset=OtherDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    assert session.planner.action_bounds is None
 
 
 @pytest.mark.parametrize("explicit", [False, True])

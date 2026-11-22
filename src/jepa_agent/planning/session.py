@@ -110,13 +110,16 @@ class PlanningSession:
 
         # The single model <-> env action converter; also owns the exact
         # env-step -> fs-action count conversions for the config keys below.
+        # an egocentric PointMaze collection records its env contract and action range
+        manifest = getattr(self.dset, "manifest", None)
+        ego_collection = isinstance(manifest, dict) and manifest.get("view") == "egocentric"
         self.action_spec = ActionSpaceSpec(
             frameskip=frameskip,
             env_action_dim=int(self.dset.action_dim),
             action_mean=np.asarray(self.dset.action_mean),
             action_std=np.asarray(self.dset.action_std),
         )
-        if hasattr(self.dset, "manifest"):
+        if ego_collection:
             from jepa_agent.envs.pointmaze.manifest import validate_environment
 
             for index in range(self.env.num_envs):
@@ -184,7 +187,7 @@ class PlanningSession:
             int(horizon_env_steps), "planner.horizon_env_steps"
         )
         raw_low, raw_high = self.cfg.get("raw_action_low"), self.cfg.get("raw_action_high")
-        if raw_low is None and raw_high is None and hasattr(self.dset, "manifest"):
+        if raw_low is None and raw_high is None and ego_collection:
             # an egocentric collection records its action range: plan inside it
             raw_low, raw_high = self.dset.action_low.tolist(), self.dset.action_high.tolist()
         if raw_low is not None or raw_high is not None:

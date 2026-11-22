@@ -179,3 +179,16 @@ def test_plain_point_maze_root_is_not_an_egocentric_collection(tmp_path):
     convert_frames(src, tmp_path / "root", splits={"train": [0], "val": [1]})
     with pytest.raises(ValueError, match="not an egocentric collection"):
         load_point_maze_ego_train_val(data_path=str(tmp_path / "root"))
+
+
+def test_pack_refuses_an_output_holding_its_sources_and_keeps_existing_roots(tmp_path):
+    write_collection(tmp_path / "ego/train", 6, 0, seed=0)
+    write_collection(tmp_path / "ego/val", 6, 100, seed=42)
+    with pytest.raises(ValueError, match="its own source"):
+        pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "ego", overwrite=True)
+    assert (tmp_path / "ego/train/states.pth").exists()
+    pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "root")
+    with pytest.raises(FileExistsError):
+        pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "root")
+    pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "root", overwrite=True)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["ego", "root"]

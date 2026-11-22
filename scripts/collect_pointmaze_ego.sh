@@ -35,7 +35,9 @@ for maze in ${MAZES:-umaze medium}; do
   for split in train val; do
     seed=0 frames=$train_frames
     if [[ "$split" == val ]]; then seed=42 frames=5000; fi
-    [[ -e "$raw/$split" ]] && continue
+    # the collector writes manifest.json last: without it the collection is incomplete
+    [[ -e "$raw/$split/manifest.json" ]] && continue
+    rm -rf "${raw:?}/$split"
     python scripts/collect_pointmaze.py \
       --maze "$preset" --view egocentric --wall-style unique --wall-seed 0 \
       --maze-scale 2.0 --exploration drive --escape --drive-config "$DRIVE" \
