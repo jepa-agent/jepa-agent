@@ -124,9 +124,9 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
                 raise ValueError("inverse dynamics requires predictor.num_pred=1")
             if term.head not in heads:
                 raise ValueError(
-                    f"inverse dynamics head {term.head!r} is missing; add "
-                    "+model/loss=inverse_dynamics or declare an InverseDynamicsHead "
-                    f"under model.heads.{term.head}"
+                    f"inverse dynamics head {term.head!r} is missing; declare an "
+                    f"InverseDynamicsHead under model.heads.{term.head} (the "
+                    "+model/loss=inverse_dynamics recipe declares the default one)"
                 )
             if not isinstance(heads[term.head], InverseDynamicsHead):
                 raise ValueError(

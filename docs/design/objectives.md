@@ -132,7 +132,8 @@ construction. The recipe declares an `InverseDynamicsHead` under
 `model.heads.inverse_dynamics.hidden_dim` to change its width. The loss's `head`
 selects this head; a missing head or a different head type fails during construction.
 Renaming requires changing both the `model.heads` key and the loss's `head`.
-Passing `hidden_dim` to the loss raises an error directing you to the head.
+A `hidden_dim` on the loss in a YAML or saved config raises an error directing
+you to the head; a command-line override of the old key fails in Hydra.
 
 Older checkpoints and exports receive the head declaration when loaded, preserving
 their weights and dimensions.

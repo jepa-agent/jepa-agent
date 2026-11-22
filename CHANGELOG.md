@@ -164,7 +164,9 @@ results.
 ### Changed
 
 - Inverse dynamics declares its head under `model.heads`, which now owns
-  `hidden_dim`; older checkpoints still load.
+  `hidden_dim`. The loss no longer takes `hidden_dim`, so a command-line
+  override of `model.objective.losses.inverse_dynamics.hidden_dim` now fails;
+  older checkpoints still load.
 - DM Control envs name their action bounds `action_low` and `action_high`
   (formerly `action_min` and `action_max`), as the rope env does.
 - Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight
