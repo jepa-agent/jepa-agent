@@ -37,7 +37,11 @@ statistics stored in its loader.
 ## Frame and latent caches
 
 A run that decodes video for every sample is often bound by its data loader,
-not the GPU. Two caches, built once beside each split, remove that cost.
+not the GPU. Two caches, built once beside each split, remove that cost. Every
+dataset config reads them: PointMaze, PushT, TwoRoom, DM Control, and the
+collections of OGBench, Meta-World and ManiSkill.
+
+### Frame cache
 
 A frame cache holds every frame of a split as raw uint8 pixels in
 `<split>/frames/`. The model sees exactly the pixels the video decodes to, so it
@@ -49,6 +53,8 @@ machine you train on.
 python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
 python projects/temporal-straightening/train.py ... +dataset.frame_cache=true
 ```
+
+### Latent cache
 
 A latent cache holds a frozen backbone's tokens for every frame, in float16, in
 `<split>/latents/<name>/`. Training then skips both the video and the backbone.
@@ -69,6 +75,8 @@ python projects/temporal-straightening/train.py ... model/encoder=dino_channel \
     +dataset.latents=dinov2_vits14_patch \
     model/head@model.heads.decoder=none model/objective=latent
 ```
+
+### Checks
 
 A run refuses a latent cache built with another backbone, token type, input
 size or frame transform, and a cache built from other episodes than the split

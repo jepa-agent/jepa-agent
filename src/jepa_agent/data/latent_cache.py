@@ -28,13 +28,12 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import numpy as np
 import torch
-from einops import rearrange
 
-from jepa_agent.models.base import VISUAL_LATENT
+from jepa_agent.models.base import Modality, latent_key
 
 FORMAT = "jepa-agent/latent-cache/v1"
 META = "meta.json"
@@ -107,7 +106,8 @@ class CachedVisualObs:
         reader, episode = self._reader_episode(episode_idx)
         if reader.latent_cache is None:
             return {"visual": self.load_visual_frames(episode_idx, frame_indices)}
-        return {VISUAL_LATENT: reader.latent_cache.rows(episode, list(frame_indices))}
+        rows = reader.latent_cache.rows(episode, list(frame_indices))
+        return {latent_key(Modality.VISUAL): rows}
 
     @property
     def latent_meta(self) -> dict[str, Any] | None:
@@ -125,39 +125,39 @@ def attach_caches(readers: list[Any], *, frame_cache: bool, latents: str | None)
             reader.attach_latents(latents)
 
 
-class _Split(Protocol):
-    root: Path
-
-    @property
-    def valid_counts(self) -> list[int]: ...
-
-    def frames(self, episode: int, indices: list[int]) -> torch.Tensor: ...
-
-
 class _Episodes(torch.utils.data.Dataset):
-    """Whole episodes' frames, preprocessed as the datasets do (``/255``, channels first,
-    the dataset transform), so a DataLoader decodes video in parallel workers."""
+    """Every episode of one split ``reader`` of ``dataset``, whole and in the split's
+    order, as the dataset serves its frames (``load_visual_frames``: decoded, scaled,
+    transformed), so a DataLoader prepares them in parallel workers."""
 
-    def __init__(self, split: _Split, transform: Callable | None) -> None:
-        self.split = split
-        self.transform = transform
-        self.lengths = [int(n) for n in split.valid_counts]
+    def __init__(self, dataset: CachedVisualObs, reader: Any) -> None:
+        self.dataset = dataset
+        by_episode = {}
+        for idx in range(len(dataset)):  # type: ignore[arg-type]
+            owner, episode = dataset._reader_episode(idx)
+            if owner is reader:
+                by_episode[episode] = idx
+        if sorted(by_episode) != list(range(reader.num_episodes)):
+            raise ValueError(
+                f"the dataset holds {len(by_episode)} of {reader.num_episodes} episodes of "
+                f"{reader.root}; build a cache from the whole split (n_rollout=null)"
+            )
+        self.indices = [by_episode[e] for e in range(reader.num_episodes)]
+        self.lengths = [int(n) for n in reader.valid_counts]
 
     def __len__(self) -> int:
-        return len(self.lengths)
+        return len(self.indices)
 
-    def __getitem__(self, i: int) -> torch.Tensor:
-        frames = self.split.frames(i, list(range(self.lengths[i]))) / 255.0
-        frames = rearrange(frames, "T H W C -> T C H W")
-        return self.transform(frames) if self.transform else frames
+    def __getitem__(self, e: int) -> torch.Tensor:
+        return self.dataset.load_visual_frames(self.indices[e], range(self.lengths[e]))
 
 
 def write_latent_cache(
-    split: _Split,
+    dataset: CachedVisualObs,
+    reader: Any,
     encoder: Any,
     out: Path,
     *,
-    transform: Callable | None,
     meta: Mapping[str, Any],
     device: str | torch.device = "cuda",
     autocast_dtype: torch.dtype | None = torch.bfloat16,
@@ -167,8 +167,9 @@ def write_latent_cache(
     overwrite: bool = False,
     log: Callable[[str], None] = print,
 ) -> Path:
-    """Encode every valid frame of ``split`` with the frozen backbone of ``encoder`` and
-    write the cache to ``out``.
+    """Encode every valid frame of the split ``reader`` (one of ``dataset.readers``), as
+    ``dataset`` serves it, with the frozen backbone of ``encoder`` and write the cache to
+    ``out``.
 
     ``encoder`` is the model's visual encoder (a
     :class:`~jepa_agent.models.encoders.DinoV2Encoder` or a subclass): its
@@ -181,7 +182,7 @@ def write_latent_cache(
         if not overwrite:
             raise FileExistsError(f"{out} exists; pass overwrite to replace it")
         shutil.rmtree(out)
-    episodes = _Episodes(split, transform)
+    episodes = _Episodes(dataset, reader)
     lengths = episodes.lengths
     tmp = out.with_name(out.name + ".tmp")
     if tmp.exists():
@@ -242,7 +243,7 @@ def write_latent_cache(
         "episode_lengths": lengths,
         "shards": shards,
         "autocast": str(autocast_dtype).removeprefix("torch.") if use_autocast else None,
-        "source": str(split.root),
+        "source": str(reader.root),
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     (tmp / META).write_text(json.dumps(record, indent=1))

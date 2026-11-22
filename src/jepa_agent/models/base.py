@@ -47,9 +47,12 @@ class Modality(StrEnum):
     ACTION = "action"
 
 
-#: The observation key a frozen visual backbone's cached latents travel under in place of
-#: ``visual`` frames (:mod:`jepa_agent.data.latent_cache`).
-VISUAL_LATENT = "visual_latent"
+def latent_key(modality: Modality | str) -> str:
+    """The observation key under which a stream's cached encoder latents replace its raw
+    input: ``<modality>_latent``, e.g. ``visual_latent`` for a frozen visual backbone's
+    tokens (:mod:`jepa_agent.data.latent_cache`). It is an observation key, not a
+    modality: the encoder turns it into that modality's part of ``z``."""
+    return f"{Modality(modality).value}_latent"
 
 
 class Fusion(StrEnum):

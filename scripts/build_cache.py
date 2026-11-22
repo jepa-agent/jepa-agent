@@ -84,10 +84,10 @@ def build_latents(args: argparse.Namespace) -> None:
         "overrides": list(args.overrides),
         "git_commit": _git_commit(),
     }
-    # the dataset as a run builds it (frames from a frame cache when dataset.frame_cache is
-    # set); its splits' readers and its transform are what the cache encodes
+    # the dataset as a run builds it, with every episode of each split (frames from a frame
+    # cache when dataset.frame_cache is set): the cache holds the frames it serves
     _slices, trajs = hydra.utils.call(
-        cfg.dataset, num_hist=0, num_pred=1, frameskip=1, latents=None
+        cfg.dataset, num_hist=0, num_pred=1, frameskip=1, n_rollout=None, latents=None
     )
     for split, dset in trajs.items():
         if args.splits and split not in args.splits:
@@ -100,10 +100,10 @@ def build_latents(args: argparse.Namespace) -> None:
             start = time.time()
             log.info("%s: %d frames -> %s", reader.root, sum(reader.valid_counts), out)
             write_latent_cache(
+                dset,
                 reader,
                 encoder,
                 out,
-                transform=dset.transform,
                 meta=meta,
                 device=device,
                 autocast_dtype=autocast,

@@ -13,6 +13,7 @@ from pathlib import Path
 import torch
 from einops import rearrange
 
+from jepa_agent.data.latent_cache import CachedVisualObs, attach_caches
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -20,7 +21,7 @@ from jepa_agent.hub import resolve_data_path
 log = logging.getLogger(__name__)
 
 
-class TwoRoomDataset(TrajDataset):
+class TwoRoomDataset(CachedVisualObs, TrajDataset):
     states: torch.Tensor
     actions: torch.Tensor
     proprios: torch.Tensor
@@ -37,6 +38,8 @@ class TwoRoomDataset(TrajDataset):
         transform: Callable | None = None,
         normalize_action: bool = False,
         action_scale: float = 1.0,
+        frame_cache: bool = False,
+        latents: str | None = None,
     ) -> None:
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
@@ -44,6 +47,7 @@ class TwoRoomDataset(TrajDataset):
         self.n_rollout = n_rollout
         log.info("Loading two-room dataset from %s ...", self.data_path)
         self._load()
+        attach_caches(self.readers, frame_cache=frame_cache, latents=latents)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -127,17 +131,25 @@ class TwoRoomDataset(TrajDataset):
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
 
-    def get_frames(self, idx: int, frames):
-        image = self._lerobot.frames(idx, frames)  # uint8 HWC
+    @property
+    def readers(self) -> list[LeRobotV3Reader]:
+        return [self._lerobot]
+
+    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
+        return self._lerobot, idx
+
+    def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+        image = self._lerobot.frames(episode_idx, list(frame_indices))  # uint8 HWC
         image = rearrange(image / 255.0, "T H W C -> T C H W")
+        return self.transform(image) if self.transform else image
+
+    def get_frames(self, idx: int, frames):
         act = self.actions[idx, frames]
         state = self.states[idx, frames]
         proprio = self.proprios[idx, frames]
         door_location = self.door_locations[idx, frames]
         wall_location = self.wall_locations[idx, frames]
-        if self.transform:
-            image = self.transform(image)
-        obs = {"visual": image, "proprio": proprio}
+        obs = {**self.load_visual_obs(idx, frames), "proprio": proprio}
         return (
             obs,
             act,
@@ -164,16 +176,28 @@ def load_tworoom_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    frame_cache: bool = False,
+    latents: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Build train/val slicer datasets from the collection's ``train/`` and ``val/``.
 
     ``n_rollout`` keeps the first n episodes of each split. With
     ``normalize_action``, both splits share one set of statistics over their
-    rows together, the statistics of the whole collection.
+    rows together, the statistics of the whole collection. ``frame_cache`` reads each
+    split's frame cache instead of its video, ``latents`` its latent cache of that name
+    instead of frames (:mod:`jepa_agent.data.latent_cache`).
     """
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
-    dset_train = TwoRoomDataset(n_rollout=n_rollout, transform=transform, data_path=root / "train")
-    dset_val = TwoRoomDataset(n_rollout=n_rollout, transform=transform, data_path=root / "val")
+    dset_train, dset_val = (
+        TwoRoomDataset(
+            n_rollout=n_rollout,
+            transform=transform,
+            data_path=root / split,
+            frame_cache=frame_cache,
+            latents=latents,
+        )
+        for split in ("train", "val")
+    )
     if normalize_action:
         stats = _combined_stats((dset_train, dset_val))
         dset_train.set_normalization_stats(**stats)
