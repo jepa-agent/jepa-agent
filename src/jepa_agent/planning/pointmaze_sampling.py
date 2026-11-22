@@ -8,6 +8,10 @@ import logging
 
 import numpy as np
 
+#: draws allowed per accepted pair, as in the research sampler (a far-goal filter on a
+#: Medium validation trajectory accepts about 1% of draws)
+MAX_DRAWS_PER_PAIR = 10_000
+
 
 def recorded_pairs(states, lengths, *, goal_H, frameskip, min_goal_distance, n_evals, rng):
     if frameskip <= 0 or goal_H <= 0 or goal_H % frameskip:
@@ -23,16 +27,21 @@ def recorded_pairs(states, lengths, *, goal_H, frameskip, min_goal_distance, n_e
     pairs: list[tuple[int, int]] = []
     attempts = 0
     selected = set()
-    while len(pairs) < n_evals and attempts < max(1000, 100 * n_evals):
-        attempts += 1
-        episode = rng.choice(eligible)
-        start = rng.randint(0, int(lengths[episode]) - steps - 1)
-        initial = np.asarray(states[episode, start])
-        goal = np.asarray(states[episode, start + steps])
-        if np.linalg.norm(goal[:2] - initial[:2]) < min_goal_distance:
-            continue
-        if min_goal_distance and (episode, start) in selected:
-            continue
+    for _ in range(n_evals):
+        for _draw in range(MAX_DRAWS_PER_PAIR):
+            attempts += 1
+            episode = rng.choice(eligible)
+            start = rng.randint(0, int(lengths[episode]) - steps - 1)
+            initial = np.asarray(states[episode, start])
+            goal = np.asarray(states[episode, start + steps])
+            if min_goal_distance and (
+                np.linalg.norm(goal[:2] - initial[:2]) < min_goal_distance
+                or (episode, start) in selected
+            ):
+                continue
+            break
+        else:
+            break  # no pair passes the filter within the draw budget
         selected.add((episode, start))
         pairs.append((episode, start))
     logging.getLogger(__name__).info(
