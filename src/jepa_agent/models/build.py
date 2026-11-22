@@ -25,10 +25,16 @@ log = logging.getLogger(__name__)
 
 
 def build_head(
-    head_cfg: Mapping[str, Any], *, emb_dim: int, encoder_cfg: Mapping[str, Any]
+    head_cfg: Mapping[str, Any],
+    *,
+    emb_dim: int,
+    encoder_cfg: Mapping[str, Any],
+    action_dim: int | None = None,
 ) -> Head:
-    """Decoders are sized from the encoder's token width; every other head sizes
-    itself from config. Shared by every model family that carries heads.
+    """Size decoders and action readouts from the model dimensions.
+
+    Heads accepting ``action_dim`` receive the predictor action block width
+    and the visual latent width. Other heads use their configured dimensions.
 
     A decoder that can invert the encoder's projector (``projector_cfg`` in its
     signature, e.g. ``VQVAEDecoder``) receives the projector's conv layers; any
@@ -36,6 +42,10 @@ def build_head(
     """
     kwargs: dict[str, Any] = {}
     cls = hydra.utils.get_class(head_cfg["_target_"])
+    if "action_dim" in inspect.signature(cls).parameters:
+        if action_dim is None:
+            raise ValueError("an action readout head requires action_dim")
+        kwargs.update(emb_dim=emb_dim, action_dim=action_dim)
     if issubclass(cls, Decoder):
         kwargs["emb_dim"] = emb_dim
         projector_cfg = encoder_cfg.get("projector")
@@ -52,7 +62,7 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
     Args:
         cfg: the resolved ``model`` node (encoder / proprio_encoder / action_encoder /
             predictor / heads / objective plus scalar dims and flags).
-        action_dim: raw action dimensionality from the dataset/env.
+        action_dim: processed dataset action block width, including frameskip concatenation.
         proprio_dim: raw proprio dimensionality (ignored when the proprio
             encoder is disabled via ``model/proprio_encoder=none``).
     """
@@ -94,7 +104,9 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
     )
 
     heads = {
-        name: build_head(head_cfg, emb_dim=visual.emb_dim, encoder_cfg=cfg.encoder)
+        name: build_head(
+            head_cfg, emb_dim=visual.emb_dim, encoder_cfg=cfg.encoder, action_dim=action_dim
+        )
         for name, head_cfg in (cfg.get("heads") or {}).items()
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }
@@ -117,6 +129,17 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
                 "(as model=jepa_wm_2view does)"
             )
 
+    for term_cfg in (cfg.objective.get("losses") or {}).values():
+        if (
+            isinstance(term_cfg, Mapping)
+            and "hidden_dim" in term_cfg
+            and "_target_" in term_cfg
+            and issubclass(hydra.utils.get_class(term_cfg["_target_"]), InverseDynamicsMSE)
+        ):
+            raise ValueError(
+                "InverseDynamicsMSE.hidden_dim was removed; move hidden_dim to "
+                f"model.heads.{term_cfg.get('head', 'inverse_dynamics')}.hidden_dim"
+            )
     objective: Objective = hydra.utils.instantiate(cfg.objective, _convert_="all")
 
     for _, term in objective.terms():
@@ -124,8 +147,16 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
             if predictor.num_pred != 1:
                 raise ValueError("inverse dynamics requires predictor.num_pred=1")
             if term.head not in heads:
-                heads[term.head] = InverseDynamicsHead(
-                    visual.emb_dim, action_dim, hidden_dim=term.hidden_dim
+                raise ValueError(
+                    f"inverse dynamics head {term.head!r} is missing; declare an "
+                    f"InverseDynamicsHead under model.heads.{term.head} (the "
+                    "+model/loss=inverse_dynamics recipe declares the default one)"
+                )
+            if not isinstance(heads[term.head], InverseDynamicsHead):
+                raise ValueError(
+                    f"inverse dynamics head {term.head!r} must be an InverseDynamicsHead; "
+                    "+model/loss=inverse_dynamics declares the default head, or declare "
+                    f"an InverseDynamicsHead under model.heads.{term.head}"
                 )
 
     # The train_* flags become requires_grad here, where the encoder's layout is
