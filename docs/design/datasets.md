@@ -39,12 +39,13 @@ statistics stored in its loader.
 A run that decodes video for every sample is often bound by its data loader,
 not the GPU. Two caches, built once beside each split, remove that cost. Every
 dataset config reads them: PointMaze, PushT, TwoRoom, DM Control, and the
-collections of OGBench, Meta-World and ManiSkill.
+collections of OGBench, Meta-World and ManiSkill. The cache folders are hidden,
+so `ja data verify` and `ja data push` leave them out of the collection.
 
 ### Frame cache
 
 A frame cache holds every frame of a split as raw uint8 pixels in
-`<split>/frames/`. The model sees exactly the pixels the video decodes to, so it
+`<split>/.frames/`. The model sees exactly the pixels the video decodes to, so it
 suits any encoder, including ones trained from scratch. It is large, about
 150 KB per 224 px frame, and building it takes only CPU, so build it on the
 machine you train on.
@@ -57,7 +58,7 @@ python projects/temporal-straightening/train.py ... +dataset.frame_cache=true
 ### Latent cache
 
 A latent cache holds a frozen backbone's tokens for every frame, in float16, in
-`<split>/latents/<name>/`. Training then skips both the video and the backbone.
+`<split>/.latents/<name>/`. Training then skips both the video and the backbone.
 The trainable part of the encoder still runs, so a projector over DINOv2 patch
 tokens trains on the cached tokens. One cache therefore serves every encoder on
 the same backbone, such as `dino` and `dino_channel`. The checkpoint holds the
@@ -65,8 +66,9 @@ whole encoder, so planning reads pixels as before.
 
 The build command composes the training config from the overrides you give
 it, as a run would. It encodes the frames under the run's mixed precision and
-writes the tokens in shards of about 4 GB, so a cache uploads to the Hub file
-by file.
+writes the tokens in shards of about 4 GB. A cache is shared on the Hub in a
+dataset repo of its own, laid out as in the collection, so a download into the
+collection's root puts it beside the splits.
 
 ```bash
 python scripts/build_cache.py latents --name dinov2_vits14_patch \
@@ -78,11 +80,19 @@ python projects/temporal-straightening/train.py ... model/encoder=dino_channel \
 
 ### Checks
 
-A run refuses a latent cache built with another backbone, token type, input
-size or frame transform, and a cache built from other episodes than the split
-holds. A batch of cached latents carries no pixels, so the run also refuses a
-decoder head, so drop it together with its loss terms as above. A frame cache with different episode lengths is refused the same
-way. Both builds write to a temporary folder and rename it when complete, and
+Each cache records a fingerprint of its split: the split name, every episode's
+source index and length, the image shape and the size of every video file. A
+dataset refuses a cache whose fingerprint differs from its split's, so a
+collection re-rendered in place does not pair with its old caches. A run also
+refuses a latent cache built with another backbone, token type, input size or
+frame transform, and warns when the cache was encoded at another precision.
+
+A batch of cached latents carries no pixels, so a run on one refuses a decoder
+head. Drop it together with its loss terms, as in the command above.
+
+A build writes into a private temporary folder and renames it into place when
+complete. A lock file keeps a second build of the same cache out, and an
+overwrite replaces the old cache only once the new one is done.
 `--skip-existing` lets a preempted job rerun the same command.
 
 ## Hugging Face Hub

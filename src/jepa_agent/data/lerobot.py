@@ -267,13 +267,18 @@ class LeRobotV3Reader:
         return list(seen)
 
     def episode_fingerprint(self) -> str:
-        """sha256 of which episodes the split holds: its split name, each episode's source
-        index (when the sidecar records them) and row count, in order. A cache built from
-        the split records it, and is refused by a split with another fingerprint."""
+        """sha256 of what the split holds: its split name, each episode's source index (when
+        the sidecar records them) and row count in order, the image shape, and the size of
+        every video file. A cache built from the split records it, and is refused by a split
+        with another fingerprint, so a collection re-rendered or re-converted in place, whose
+        episodes keep their numbering, does not pair with its old caches. Sizes rather than
+        modification times, which a copy resets."""
         record = {
             "split": self.sidecar.get("split", self.root.name),
             "source_episodes": self.episode_field("source_episode"),
             "lengths": self.episode_lengths,
+            "image_shape": self.info["features"][VIDEO_KEY]["shape"],
+            "videos": {f: (self.root / f).stat().st_size for f in self.video_files()},
         }
         return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 

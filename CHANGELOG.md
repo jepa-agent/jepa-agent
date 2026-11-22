@@ -12,8 +12,8 @@ results.
 
 ### Added
 
-- `dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
-- `dataset.latents=<name>` trains on a frozen DINOv2 backbone's cached tokens, skipping video and backbone.
+- `+dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
+- `+dataset.latents=<name>` trains on a frozen DINOv2 backbone's cached tokens, skipping video and backbone.
 - `scripts/build_cache.py` builds frame caches and sharded float16 latent caches beside a dataset's splits.
 - SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
   floors, optional slow channels and a gated identity-residual ViT predictor.

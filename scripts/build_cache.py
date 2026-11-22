@@ -1,14 +1,14 @@
 """Build frame caches and latent caches beside a dataset's splits.
 
-``frames``: decode each split's video once into ``<split>/frames/``
-(:mod:`jepa_agent.data.frame_cache`); train with ``dataset.frame_cache=true``. It runs on
+``frames``: decode each split's video once into ``<split>/.frames/``
+(:mod:`jepa_agent.data.frame_cache`); train with ``+dataset.frame_cache=true``. It runs on
 CPU, so build it where you train rather than download it::
 
     python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
 
 ``latents``: encode every frame of the dataset's splits once with the frozen backbone of
-``model.encoder`` into ``<split>/latents/<name>/`` (:mod:`jepa_agent.data.latent_cache`),
-under the run's mixed precision; train with ``dataset.latents=<name>``. The overrides
+``model.encoder`` into ``<split>/.latents/<name>/`` (:mod:`jepa_agent.data.latent_cache`),
+under the run's mixed precision; train with ``+dataset.latents=<name>``. The overrides
 compose the training config as a run would, so the cache matches the run's backbone and
 frame transform. One cache serves every encoder on the same backbone (``dino`` and
 ``dino_channel`` share DINOv2 patch tokens)::
@@ -81,7 +81,8 @@ def build_latents(args: argparse.Namespace) -> None:
     meta = {
         "transform": None if transform is None else OmegaConf.to_container(transform, resolve=True),
         "mixed_precision": precision,
-        "overrides": list(args.overrides),
+        # the overrides that name the configuration, not where the data sits on this machine
+        "overrides": [o for o in args.overrides if "/" not in o.partition("=")[2]],
         "git_commit": _git_commit(),
     }
     # the dataset as a run builds it, with every episode of each split (frames from a frame
@@ -122,7 +123,7 @@ def main(argv: list[str] | None = None) -> None:
     frames = sub.add_parser("frames", help="decode split videos into frame caches")
     frames.add_argument("splits", nargs="+", type=Path, help="split directories to cache")
     latents = sub.add_parser("latents", help="encode a dataset's frames into latent caches")
-    latents.add_argument("--name", required=True, help="the cache's name, dataset.latents=<name>")
+    latents.add_argument("--name", required=True, help="the cache's name, +dataset.latents=<name>")
     latents.add_argument(
         "--split",
         dest="splits",

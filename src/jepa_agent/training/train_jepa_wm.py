@@ -333,15 +333,23 @@ class Trainer:
             None if transform is None else OmegaConf.to_container(transform, resolve=True)
         )
         visual = getattr(model.encoder, "visual", model.encoder)
+        precision = OmegaConf.select(cfg, "training.mixed_precision", default="no") or "no"
         for meta in metas:  # every split, train and val
             check_latent_meta(meta, encoder=visual, transform=transform_cfg)
+            if meta.get("mixed_precision") != precision:
+                log.warning(
+                    "the latent cache %s was encoded under %s, the run trains under %s",
+                    meta.get("split"),
+                    meta.get("mixed_precision"),
+                    precision,
+                )
         if DECODER in model.heads:
             raise ValueError(
                 "cached latents carry no frames for the decoder to reconstruct; drop it "
                 "(model/head@model.heads.decoder=none model/objective=latent) or train on frames"
             )
         log.info(
-            "Training on cached latents from %s", ", ".join(str(m.get("source")) for m in metas)
+            "Training on cached latents of splits %s", ", ".join(str(m.get("split")) for m in metas)
         )
 
     @property

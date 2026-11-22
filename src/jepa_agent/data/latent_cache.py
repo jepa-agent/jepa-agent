@@ -7,13 +7,16 @@ latents, the backbone is skipped, and a projector still trains on them
 (:meth:`~jepa_agent.models.encoders.DinoV2Encoder.encode_cached`). The checkpoint holds the
 whole encoder, so planning encodes pixels as before.
 
-A cache sits beside the split it encodes, at ``<split>/latents/<name>/``:
+A cache sits beside the split it encodes, at ``<split>/.latents/<name>/``, hidden so that
+``ja data verify`` and ``ja data push`` leave it out of the collection; a cache goes to the
+Hub in a dataset repo of its own:
 
 - ``tokens-NNNNN.npy``: every valid frame's latent, the split's episodes in order, split
   into shards of whole episodes (a few GB each, so a cache uploads to the Hub file by
-  file), ``(frames, tokens, dim)`` float16, read memory-mapped;
+  file), ``(frames, tokens, dim)`` float16, read with positional reads
+  (:class:`~jepa_agent.data.frame_cache.NpyRows`);
 - ``meta.json``: what produced it: the backbone's identity, the frame transform, the
-  autocast precision, the episode lengths and the shards.
+  autocast precision, the episode lengths and fingerprint, and the shards.
 
 Build one with ``scripts/build_cache.py latents``; a dataset reads it with
 ``latents=<name>`` (:meth:`~jepa_agent.data.lerobot.LeRobotV3Reader.attach_latents`).
@@ -22,7 +25,6 @@ Build one with ``scripts/build_cache.py latents``; a dataset reads it with
 """
 
 import json
-import shutil
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -33,28 +35,29 @@ from typing import Any
 import numpy as np
 import torch
 
+from jepa_agent.data.frame_cache import NpyRows, building, episode_rows
 from jepa_agent.models.base import VISUAL_LATENT
 
 FORMAT = "jepa-agent/latent-cache/v1"
 META = "meta.json"
 _FP16_MAX = float(np.finfo(np.float16).max)
+_TOKEN_DTYPE = np.dtype(np.float16)
 
 
 def cache_dir(split: str | Path, name: str) -> Path:
     """Where the cache ``name`` of one split lives."""
-    return Path(split) / "latents" / name
+    return Path(split) / ".latents" / name
 
 
 @dataclass
 class LatentCache:
-    """One split's cache, opened lazily so a dataset can be pickled into its workers
-    without copying the memory maps."""
+    """One split's cache."""
 
     root: Path
     meta: dict[str, Any]
     offsets: np.ndarray  # first row of every episode, then the total
     shard_first: np.ndarray  # first episode of every shard
-    _shards: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
+    _shards: list[NpyRows] = field(repr=False)
 
     @classmethod
     def open(
@@ -76,32 +79,16 @@ class LatentCache:
             raise ValueError(f"{root} was built from other episodes than {split} holds")
         offsets = np.concatenate([[0], np.cumsum(meta["episode_lengths"])]).astype(np.int64)
         shard_first = np.asarray([s["episodes"][0] for s in meta["shards"]], dtype=np.int64)
-        return cls(root=root, meta=meta, offsets=offsets, shard_first=shard_first)
-
-    def _shard(self, k: int) -> np.ndarray:
-        if k not in self._shards:
-            self._shards[k] = np.load(self.root / self.meta["shards"][k]["file"], mmap_mode="r")
-        return self._shards[k]
+        token_shape = tuple(meta["shape"][1:])
+        shards = [NpyRows(root / s["file"], token_shape, _TOKEN_DTYPE) for s in meta["shards"]]
+        return cls(root=root, meta=meta, offsets=offsets, shard_first=shard_first, _shards=shards)
 
     def rows(self, episode: int, frames: list[int]) -> torch.Tensor:
         """The cached latents of ``frames`` of ``episode``: float16 ``(frames, tokens, dim)``."""
-        positions = _positions(frames, int(self.offsets[episode + 1] - self.offsets[episode]))
+        rows = episode_rows(self.offsets, episode, frames)  # in the whole split
         k = int(np.searchsorted(self.shard_first, episode, side="right")) - 1
-        first_row = self.offsets[self.shard_first[k]]
-        index = self.offsets[episode] - first_row + positions
-        return torch.from_numpy(np.ascontiguousarray(self._shard(k)[index]))
-
-    def __getstate__(self) -> dict[str, Any]:
-        return {**self.__dict__, "_shards": {}}
-
-
-def _positions(frames: list[int], length: int) -> np.ndarray:
-    """``frames`` as an index array, refused unless each lies in an episode of ``length``
-    rows (one past it would read the next episode's row)."""
-    positions = np.asarray(frames, dtype=np.int64)
-    if positions.size and (positions.min() < 0 or positions.max() >= length):
-        raise IndexError(f"frames {frames} outside an episode of {length} cached rows")
-    return positions
+        first_row = self.offsets[self.shard_first[k]]  # the shard's first row in the split
+        return torch.from_numpy(self._shards[k].read(rows - first_row))
 
 
 class CachedVisualObs:
@@ -193,18 +180,51 @@ def write_latent_cache(
     :class:`~jepa_agent.models.encoders.DinoV2Encoder` or a subclass): its
     ``frozen_features`` map ``(1, t, C, H, W)`` frames to the backbone's
     ``(1, t, tokens, dim)`` latents. Frames run under ``autocast_dtype`` on CUDA, the
-    precision training encodes them at. The cache is built in ``<out>.tmp`` and renamed into
-    place, so an interrupted run leaves no cache that looks finished.
+    precision training encodes them at. The cache is built in a private temporary directory
+    and renamed into place (:func:`~jepa_agent.data.frame_cache.building`), so an
+    interrupted or concurrent build leaves no cache that looks finished.
     """
-    if out.exists() and not overwrite:
-        raise FileExistsError(f"{out} exists; pass overwrite to replace it")
     identity = encoder.cache_identity()  # an encoder without a frozen backbone fails here
     episodes = _Episodes(dataset, reader)
     lengths = episodes.lengths
-    tmp = out.with_name(out.name + ".tmp")
-    if tmp.exists():
-        shutil.rmtree(tmp)
-    tmp.mkdir(parents=True)
+    with building(out, overwrite=overwrite) as tmp:
+        _encode(
+            episodes,
+            encoder,
+            tmp,
+            device,
+            autocast_dtype,
+            batch_frames,
+            num_workers,
+            shard_bytes,
+            log,
+            record={
+                **meta,
+                "format": FORMAT,
+                "encoder": identity,
+                "dtype": "float16",
+                "episode_lengths": lengths,
+                "episodes_sha256": reader.episode_fingerprint(),
+                "split": reader.sidecar.get("split", reader.root.name),
+            },
+        )
+    return out
+
+
+def _encode(
+    episodes: _Episodes,
+    encoder: Any,
+    tmp: Path,
+    device: str | torch.device,
+    autocast_dtype: torch.dtype | None,
+    batch_frames: int,
+    num_workers: int,
+    shard_bytes: float,
+    log: Callable[[str], None],
+    record: dict[str, Any],
+) -> None:
+    """Encode ``episodes`` into token shards and ``meta.json`` in ``tmp``."""
+    lengths = episodes.lengths
     encoder = encoder.to(device).eval()
     on_cuda = torch.device(device).type == "cuda"
     loader = torch.utils.data.DataLoader(
@@ -234,6 +254,8 @@ def write_latent_cache(
                 with cast:
                     parts.append(encoder.frozen_features(x)[0].float())  # (t, tokens, dim)
             z = torch.cat(parts)
+            if not torch.isfinite(z).all():
+                raise ValueError(f"episode {episode} encodes to non-finite latents")
             peak = max(peak, float(z.abs().max()))
             if peak > _FP16_MAX:
                 raise ValueError(f"latents reach {peak}, beyond float16's range")
@@ -249,24 +271,14 @@ def write_latent_cache(
     if rows != sum(lengths):
         raise RuntimeError(f"encoded {rows} frames, expected {sum(lengths)}")
     record = {
-        **meta,
-        "format": FORMAT,
-        "encoder": identity,
+        **record,
         "shape": [rows, *np.load(tmp / shards[0]["file"], mmap_mode="r").shape[1:]],
-        "dtype": "float16",
         "max_abs": peak,
-        "episode_lengths": lengths,
-        "episodes_sha256": reader.episode_fingerprint(),
         "shards": shards,
         "autocast": str(autocast_dtype).removeprefix("torch.") if use_autocast else None,
-        "source": str(reader.root),
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     (tmp / META).write_text(json.dumps(record, indent=1))
-    if out.exists():  # an overwrite replaces the old cache only once the new one is complete
-        shutil.rmtree(out)
-    tmp.rename(out)
-    return out
 
 
 def check_latent_meta(

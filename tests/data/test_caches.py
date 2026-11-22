@@ -5,6 +5,7 @@ are refused when they no longer match the split or the run."""
 
 import json
 import pickle
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,16 +153,18 @@ def collection(request, tmp_path_factory) -> Collection:
         for dset in trajs.values():
             reader = dset.readers[0]
             write_frame_cache(reader)
-            write_latent_cache(
-                dset,
-                reader,
-                dino(),
-                cache_dir(reader.root, "toy"),
-                meta={"transform": TRANSFORM},
-                device="cpu",
-                num_workers=0,
-                shard_bytes=1,  # every episode its own shard
-            )
+            # "toy": every episode its own shard; "toy_shard": all episodes in one shard
+            for name, shard_bytes in (("toy", 1), ("toy_shard", 4e9)):
+                write_latent_cache(
+                    dset,
+                    reader,
+                    dino(),
+                    cache_dir(reader.root, name),
+                    meta={"transform": TRANSFORM, "mixed_precision": "no"},
+                    device="cpu",
+                    num_workers=0,
+                    shard_bytes=shard_bytes,
+                )
     finally:
         torch.hub.load = saved
     return c
@@ -204,7 +207,7 @@ def test_a_frame_cache_pickles_without_its_descriptor_and_refuses_other_episodes
     cache = FrameCache.open(reader.root, reader.episode_lengths, reader.episode_fingerprint())
     first = cache.rows(0, [0])
     clone = pickle.loads(pickle.dumps(cache))  # into a data-loader worker
-    assert clone._fd is None and torch.equal(clone.rows(0, [0]), first)
+    assert clone._frames._fd is None and torch.equal(clone.rows(0, [0]), first)
     with pytest.raises(ValueError, match="other episodes"):
         FrameCache.open(reader.root, [1, 2], reader.episode_fingerprint())
     with pytest.raises(ValueError, match="other episodes"):  # same lengths, other episodes
@@ -254,9 +257,13 @@ def assert_same_items(plain: Any, cached: Any) -> None:
         assert torch.equal(obs_a["proprio"], obs_b["proprio"])
 
 
-def test_a_dataset_on_latents_serves_the_tokens_of_its_own_frames(collection):
-    (plain, plain_trajs), (cached, trajs) = collection.load(), collection.load(latents="toy")
-    assert trajs["valid"].latent_metas[0]["encoder"] == dino().cache_identity()
+@pytest.mark.parametrize("name", ["toy", "toy_shard"], ids=["shard_per_episode", "one_shard"])
+def test_a_dataset_on_latents_serves_the_tokens_of_its_own_frames(collection, name):
+    (plain, plain_trajs), (cached, trajs) = collection.load(), collection.load(latents=name)
+    meta = trajs["valid"].latent_metas[0]
+    assert meta["encoder"] == dino().cache_identity() and meta["split"] == "val"
+    assert len(meta["shards"]) == (1 if name == "toy_shard" else len(trajs["valid"]))
+    assert "source" not in meta  # no machine paths in a cache meant for the Hub
     for split in ("train", "valid"):
         assert_same_items(plain[split], cached[split])  # every window
         assert_same_items(plain_trajs[split], trajs[split])  # every whole episode
@@ -427,3 +434,85 @@ def test_a_collection_over_two_splits_maps_each_item_to_its_split(tmp_path):
     for split in ("train", "valid"):
         assert_same_items(plain[split], cached[split])
         assert_same_items(plain_trajs[split], trajs[split])
+
+
+# -- building ---------------------------------------------------------------------------
+
+
+class _Failing(DinoV2Encoder):
+    """A backbone that encodes the first ``ok`` frames' batches, then gives ``bad``."""
+
+    def __init__(self, ok: int, bad: Any) -> None:
+        super().__init__(name="toy", feature_key="x_norm_patchtokens", image_size=IMG)
+        self.calls, self.ok, self.bad = 0, ok, bad
+
+    def frozen_features(self, x):
+        self.calls += 1
+        z = super().frozen_features(x)
+        if self.calls <= self.ok:
+            return z
+        if isinstance(self.bad, Exception):
+            raise self.bad
+        return z * self.bad  # nan or inf
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf")], ids=["nan", "inf"])
+def test_non_finite_latents_fail_the_build(collection, tmp_path, bad):
+    _, trajs = collection.load()
+    dset = trajs["train"]
+    with pytest.raises(ValueError, match="non-finite"):
+        write_latent_cache(
+            dset,
+            dset.readers[0],
+            _Failing(1, bad),
+            tmp_path / "toy",
+            meta={},
+            device="cpu",
+            num_workers=0,
+        )
+    assert list(tmp_path.iterdir()) == []  # no cache, no temporary directory, no lock
+
+
+def test_a_failed_rebuild_keeps_the_old_cache_and_a_second_build_is_locked_out(collection):
+    _, trajs = collection.load()
+    dset = trajs["train"]
+    out = cache_dir(dset.readers[0].root, "toy")
+    before = sorted(p.name for p in out.iterdir())
+    with pytest.raises(RuntimeError, match="boom"):
+        write_latent_cache(
+            dset,
+            dset.readers[0],
+            _Failing(1, RuntimeError("boom")),
+            out,
+            meta={},
+            device="cpu",
+            num_workers=0,
+            overwrite=True,
+        )
+    assert sorted(p.name for p in out.iterdir()) == before  # the old cache, untouched
+    assert sorted(p.name for p in out.parent.iterdir()) == ["toy", "toy_shard"]
+    lock = out.with_name(".toy.lock")
+    lock.touch()  # a build of this cache in progress
+    try:
+        with pytest.raises(FileExistsError, match="another build"):
+            write_latent_cache(dset, dset.readers[0], dino(), out, meta={}, overwrite=True)
+    finally:
+        lock.unlink()
+
+
+def test_caches_are_hidden_from_the_collection_and_refused_after_a_re_render(collection, tmp_path):
+    from jepa_agent.hub import _listed_files
+
+    listed = [p.as_posix() for p in _listed_files(collection.root)]
+    assert listed and not [p for p in listed if "frames" in p or "latents" in p or ".tmp" in p]
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    LeRobotV3Reader(copy / "train").attach_frame_cache()  # a copy keeps its caches valid
+    video = copy / "train" / LeRobotV3Reader(copy / "train").video_files()[0]
+    with open(video, "ab") as f:  # re-rendered in place: same episodes, other video bytes
+        f.write(b"\0")
+    reader = LeRobotV3Reader(copy / "train")
+    with pytest.raises(ValueError, match="other episodes"):
+        reader.attach_frame_cache()
+    with pytest.raises(ValueError, match="other episodes"):
+        reader.attach_latents("toy")
