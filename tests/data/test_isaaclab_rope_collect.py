@@ -4,10 +4,12 @@ from importlib.metadata import PackageNotFoundError
 
 import numpy as np
 import pytest
-import torch
 
-from jepa_agent.data.envs import isaaclab_rope_collect as collector
-from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
+torch = pytest.importorskip("torch")
+pytest.importorskip("pyarrow")
+
+from jepa_agent.data.envs import isaaclab_rope_collect as collector  # noqa: E402
+from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv  # noqa: E402
 
 
 class FakeRope(RopeAgentEnv):
