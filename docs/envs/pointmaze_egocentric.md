@@ -203,7 +203,8 @@ Evaluation reports primary position success, `strict_position_success` at radius
 The sparse simulator reward uses the configurable position radius.
 
 `python -m jepa_agent.evaluation.pointmaze_cost_geometry` accepts a Hydra run
-config and uses its scale and radius. `MazeGrid` also accepts explicit
+config and uses its scale and radius. It reads frames from a raw collection, so
+pass `--valid-data` with the validation collection (`KEEP_RAW=1` keeps it). `MazeGrid` also accepts explicit
 `maze_scale`, `offset`, and `agent_radius`; distances are physical units and
 wall erosion prevents diagonal corner cutting. CLI overrides are `--maze-scale`,
 `--coordinate-offset`, and `--agent-radius`.
