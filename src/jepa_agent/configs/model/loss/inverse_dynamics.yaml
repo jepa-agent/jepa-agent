@@ -1,12 +1,15 @@
 # @package _global_
 # Add the ID term and its optimizer together: +model/loss=inverse_dynamics.
 model:
+  heads:
+    inverse_dynamics: # Renaming requires changing this key and the loss's head together.
+      _target_: jepa_agent.models.heads.InverseDynamicsHead
+      hidden_dim: 512
   objective:
     losses:
       inverse_dynamics:
         _target_: jepa_agent.models.objectives.InverseDynamicsMSE
         weight: 1.0 # multiplier in the objective; the term is only present when this recipe is added
-        hidden_dim: 512 # hidden width of the automatically constructed two-layer head
         head: inverse_dynamics # head name; requires predictor.num_pred=1
 training:
   optimizers:
