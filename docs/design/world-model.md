@@ -202,9 +202,11 @@ schedule uses the smaller of the step budget and epochs × batches per epoch
 as its horizon, including when computing the warmup length.
 
 By default every epoch reads the training windows in the order the dataset
-shuffled them once at build time, and the last batch keeps whatever windows
-remain. Set `training.reshuffle_each_epoch=true` to draw a fresh permutation
-each epoch and drop the incomplete last batch. The permutation's seed is
+shuffled them once at build time. In a single-process run the last batch keeps
+whatever windows remain; distributed loading may pad batches with repeated
+windows under accelerate. Set `training.reshuffle_each_epoch=true` to draw a
+fresh permutation each epoch and drop the incomplete last batch. This option
+requires a sized map-style dataset. The permutation's seed is
 `training.seed + training.reshuffle_seed_offset` (default offset 9999), and
 epoch *e* uses the *e*-th permutation of that generator.
 

@@ -659,6 +659,7 @@ def test_default_sampler_keeps_the_fixed_order_and_the_last_batch(tmp_path, monk
     legacy.run()
     n = len(legacy.datasets["train"])
     assert n == 40 and legacy.train_batch_sampler is None
+    assert legacy.dataloaders["train"]._drop_last is False
     assert legacy.steps_per_epoch == 7
     in_order = [list(range(start, min(start + 6, n))) for start in range(0, n, 6)]
     assert legacy_seen == [(epoch, batch) for epoch in (1, 2) for batch in in_order]
@@ -750,19 +751,111 @@ def test_reshuffle_resume_sees_the_remaining_batches(tmp_path, monkeypatch):
     assert first_seen + resumed_seen == whole_seen
 
 
-def test_reshuffle_shards_global_batches_across_processes():
+@pytest.mark.parametrize("num_windows", [50, 14, 16])
+def test_reshuffle_shards_global_batches_across_processes(num_windows):
     """Under accelerate's batch sharding, the processes' chunks of each step
     make up the single-process global batch, and every process gets as many."""
     from accelerate.data_loader import BatchSamplerShard
 
-    single = EpochPermutationBatchSampler(50, batch_size=8, num_processes=1, seed=7)
-    sharded = EpochPermutationBatchSampler(50, batch_size=8, num_processes=2, seed=7)
+    single = EpochPermutationBatchSampler(num_windows, batch_size=8, num_processes=1, seed=7)
+    sharded = EpochPermutationBatchSampler(num_windows, batch_size=8, num_processes=2, seed=7)
     shards = [BatchSamplerShard(sharded, num_processes=2, process_index=rank) for rank in (0, 1)]
+    steps = num_windows // 8
+    assert len(sharded) == steps * 2
     for epoch in (1, 2, 3):
         single.epoch = sharded.epoch = epoch
         per_rank = [list(shard) for shard in shards]
-        assert [len(batches) for batches in per_rank] == [6, 6] == [len(s) for s in shards]
+        assert [len(batches) for batches in per_rank] == [steps, steps] == [len(s) for s in shards]
         assert [a + b for a, b in zip(*per_rank, strict=True)] == list(single)
+        if num_windows % 8 == 0:
+            assert sorted(i for batch in single for i in batch) == list(range(num_windows))
+
+
+@pytest.mark.parametrize("epoch", [0, -1])
+def test_reshuffle_rejects_epochs_before_one(epoch):
+    sampler = EpochPermutationBatchSampler(16, batch_size=8, num_processes=2, seed=7)
+    with pytest.raises(ValueError, match="epochs count from 1"):
+        sampler.permutation(epoch)
+
+
+def test_reshuffle_with_persistent_workers(tmp_path, monkeypatch):
+    try:
+        torch.empty(1).share_memory_()
+    except RuntimeError as exc:
+        if "Operation not permitted" in str(exc):
+            pytest.skip("PyTorch worker shared memory is denied by the sandbox")
+        raise
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(
+        make_cfg(
+            [*RESHUFFLE, "training.epochs=2", "training.batch_size=6", "training.num_workers=1"]
+        )
+    )
+    assert trainer.dataloaders["train"].persistent_workers
+    seen = record_train_batches(trainer, monkeypatch)
+    trainer.run()
+    expected = research_iid_batches(40, 6, seed=9999, num_batches=12)
+    assert seen == [(1 if i < 6 else 2, batch) for i, batch in enumerate(expected)]
+
+
+@pytest.mark.parametrize("rank", [0, 1])
+@pytest.mark.parametrize("start_step", [0, 2])
+def test_reshuffle_prepared_loader_keeps_all_rank_metrics(tmp_path, monkeypatch, rank, start_step):
+    from accelerate import Accelerator
+    from accelerate.data_loader import prepare_data_loader
+
+    monkeypatch.chdir(tmp_path)
+    # Exercise real two-rank loader sharding without a process group. Only the
+    # collective is simulated; gather_for_metrics still reads the active loader.
+    prepare = Accelerator.prepare
+
+    def prepare_with_sharded_loaders(accelerator, obj):
+        if isinstance(obj, torch.utils.data.DataLoader):
+            return prepare_data_loader(
+                obj,
+                device=accelerator.device,
+                num_processes=2,
+                process_index=rank,
+                put_on_device=True,
+            )
+        return prepare(accelerator, obj)
+
+    monkeypatch.setattr(Accelerator, "num_processes", property(lambda self: 2))
+    monkeypatch.setattr(Accelerator, "prepare", prepare_with_sharded_loaders)
+    cfg = make_cfg([*RESHUFFLE, "training.batch_size=8"])
+    with open_dict(cfg):
+        cfg.dataset.n_traj = 1
+        cfg.dataset.traj_len = 43  # 41 windows: 0 < 41 % 8 < 2
+    trainer = Trainer(cfg)
+    assert len(trainer.datasets["train"]) == 41
+    assert trainer.steps_per_epoch == 5
+    assert trainer.dataloaders["train"]._drop_last is True
+    assert trainer.dataloaders["valid"]._drop_last is False
+    trainer.epoch = 1
+    trainer.step_in_epoch = trainer.global_step = start_step
+    monkeypatch.setattr(
+        trainer.accelerator,
+        "gather",
+        lambda tensors: {key: torch.tensor([10.0, 20.0]) for key in tensors},
+    )
+    gather = trainer.accelerator.gather_for_metrics
+    last_steps = []
+
+    def check_gather(tensors):
+        state = trainer.accelerator.gradient_state
+        loader = state.active_dataloader
+        assert loader._drop_last is True  # also required on the resumed wrapper
+        assert state.remainder == -1
+        gathered = gather(tensors)
+        assert all(value.tolist() == [10.0, 20.0] for value in gathered.values())
+        last_steps.append(state.end_of_dataloader)
+        return gathered
+
+    monkeypatch.setattr(trainer.accelerator, "gather_for_metrics", check_gather)
+    trainer.train_epoch()
+    assert last_steps == [False] * (4 - start_step) + [True]
+    assert trainer.global_step == 5
+    assert trainer.metrics.means()["train_loss"] == 15.0
 
 
 def test_reshuffle_needs_one_full_batch():
