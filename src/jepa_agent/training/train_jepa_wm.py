@@ -338,6 +338,14 @@ class Trainer:
             self.epoch = int(ckpt.meta.get("epoch", 0))
             resume_progress = ckpt.meta
             wandb_run_id = ckpt.meta.get("wandb_run_id")
+            # the option changes steps per epoch, so the saved position means
+            # something else under the other order
+            saved = bool(ckpt.meta.get("reshuffle_each_epoch", False))
+            if saved != bool(training.get("reshuffle_each_epoch", False)):
+                raise ValueError(
+                    f"{LATEST_CKPT} was saved with training.reshuffle_each_epoch={saved}; "
+                    "resume with the same setting"
+                )
             log.info("Resuming from epoch %s: %s", self.epoch, LATEST_CKPT)
         # whether the weights have moved since the last save_ckpt (identically
         # on every rank); the end-of-run export checkpoints first when set
@@ -421,6 +429,7 @@ class Trainer:
             "wandb_run_id": getattr(self.wandb_run, "id", None),
         }
         meta.update(global_step=self.global_step, step_in_epoch=self.step_in_epoch)
+        meta["reshuffle_each_epoch"] = self.train_batch_sampler is not None
         if env_name := self.cfg.get("env", {}).get("name"):
             meta["env"] = str(env_name)  # the environment the run trained on
         if self.git_commit:

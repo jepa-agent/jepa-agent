@@ -751,6 +751,18 @@ def test_reshuffle_resume_sees_the_remaining_batches(tmp_path, monkeypatch):
     assert first_seen + resumed_seen == whole_seen
 
 
+@pytest.mark.parametrize("first_on", [False, True])
+def test_resume_refuses_a_flipped_reshuffle(tmp_path, monkeypatch, first_on):
+    """The option changes steps per epoch, so a checkpoint's position only holds
+    under the setting it was saved with."""
+    monkeypatch.chdir(tmp_path)
+    first = ["training.epochs=1", "training.save_every_x_epoch=1"]
+    flip = [*first, *RESHUFFLE]
+    Trainer(make_cfg(flip if first_on else first)).run()
+    with pytest.raises(ValueError, match="reshuffle_each_epoch"):
+        Trainer(make_cfg(first if first_on else flip))
+
+
 @pytest.mark.parametrize("num_windows", [50, 14, 16])
 def test_reshuffle_shards_global_batches_across_processes(num_windows):
     """Under accelerate's batch sharding, the processes' chunks of each step
