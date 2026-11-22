@@ -873,3 +873,15 @@ def test_reshuffle_prepared_loader_keeps_all_rank_metrics(tmp_path, monkeypatch,
 def test_reshuffle_needs_one_full_batch():
     with pytest.raises(ValueError, match="full batch"):
         EpochPermutationBatchSampler(5, batch_size=6, num_processes=1, seed=0)
+
+
+@pytest.mark.parametrize(("every", "expected"), [(1, [1, 2, 3, 4]), (2, [2, 4]), (0, [])])
+def test_validate_every_x_epoch_gates_the_epoch_end_validation(
+    tmp_path, monkeypatch, every, expected
+):
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.epochs=4", f"training.validate_every_x_epoch={every}"]))
+    seen: list[int] = []
+    monkeypatch.setattr(trainer, "val_epoch", lambda: seen.append(trainer.epoch))
+    trainer.run()
+    assert seen == expected

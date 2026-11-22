@@ -170,6 +170,8 @@ def test_first_person_paper_configs(monkeypatch, maze, goals, method):
     assert cfg.model.encoder._target_.endswith("SmallResNet") and cfg.model.encoder.dim == 128
     assert (cfg.training.batch_size, cfg.training.mixed_precision) == (32, "no")
     assert cfg.training.max_steps == steps
+    assert cfg.training.reshuffle_each_epoch is True
+    assert cfg.training.validate_every_x_epoch == 0
     assert (cfg.training.reshuffle_each_epoch, cfg.training.reshuffle_seed_offset) == (True, 9999)
     assert float(cfg.training.optimizers.encoder.lr) == lr
     floor = cfg.model.objective.losses.variance_floor

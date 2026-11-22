@@ -13,4 +13,7 @@ defaults:
 frameskip: 1
 training:
   reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
+  # The paper's runs skipped the epoch-end validation; on one long trajectory its open-loop
+  # rollouts decode the whole episode. Mid-epoch val probes still log val_loss.
+  validate_every_x_epoch: 0
   max_steps: 20000
