@@ -269,6 +269,18 @@ def test_grid_pool_needs_a_divisible_square_grid():
         GridPool(IndexGrid(grid=4), pool=3)
 
 
+def test_grid_pool_pools_one_modality():
+    fused = ConcatEncoder(
+        {
+            "visual": IndexGrid(grid=4),
+            "proprio": Fixed(torch.zeros(B, T, 1, 2), modality=Modality.PROPRIO),
+        },
+        fusion="broadcast",
+    )
+    with pytest.raises(ValueError, match="one modality"):
+        GridPool(fused, pool=2)
+
+
 # -- from config -----------------------------------------------------------------------
 
 
@@ -292,6 +304,37 @@ def test_a_pixel_decoder_on_two_views_fails_at_build(monkeypatch):
             config_name="config", overrides=["+model=jepa_wm", "model/encoder=dino_2view_pool2"]
         )
     with pytest.raises(ValueError, match="one square token grid, but the visual encoder emits 98"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_a_pixel_decoder_on_broadcast_views_fails_at_build(monkeypatch):
+    """Broadcast parts keep one 7x7 grid, but each token carries both parts' features."""
+    stub_dino_hub(monkeypatch)
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "+model=jepa_wm",
+                "model/encoder=dino_2view_pool2",
+                "model.encoder.fusion=broadcast",
+            ],
+        )
+    with pytest.raises(ValueError, match=r"emits 49 tokens from the parts \['side', 'wrist'\]"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_repeats_in_the_visual_encoder_fail_at_build(monkeypatch):
+    stub_dino_hub(monkeypatch)
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "+model=jepa_wm_2view",
+                "model.encoder.fusion=broadcast",
+                "+model.encoder.repeats={wrist: 2}",
+            ],
+        )
+    with pytest.raises(ValueError, match="keeps one copy of each part"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
 
 

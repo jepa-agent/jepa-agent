@@ -17,6 +17,9 @@ class GridPool(Encoder):
         grid = round(encoder.num_tokens**0.5)
         if grid * grid != encoder.num_tokens:
             raise ValueError(f"GridPool needs a square token grid, got {encoder.num_tokens} tokens")
+        if len(encoder.modalities) != 1:
+            # pooled tokens mix the modalities a fused encoder's split() would take apart
+            raise ValueError(f"GridPool pools one modality, got {encoder.modalities}")
         if pool < 1 or grid % pool:
             raise ValueError(f"pool {pool} does not divide the {grid}x{grid} token grid")
         self.encoder = encoder

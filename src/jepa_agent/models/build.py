@@ -103,6 +103,13 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
         action_emb_dim=action_encoder.emb_dim,
     )
 
+    # heads are sized from visual.emb_dim, which counts repeated copies that split() drops
+    if isinstance(visual, ConcatEncoder) and max(visual.repeats.values()) > 1:
+        raise ValueError(
+            f"model.encoder repeats parts {visual.repeats}: the visual latent heads read "
+            "keeps one copy of each part, so repeat proprio with model.num_proprio_repeat"
+        )
+
     heads = {
         name: build_head(
             head_cfg, emb_dim=visual.emb_dim, encoder_cfg=cfg.encoder, action_dim=action_dim
@@ -110,14 +117,11 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
         for name, head_cfg in (cfg.get("heads") or {}).items()
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }
-    # The pixel decoders read one square token grid. Parts concatenated on the token axis
-    # (several views) are not one even when their count is a square (4 x 49 = 14^2), and a
-    # count that is no square would fail at the first reconstruction.
-    views = (
-        visual.part_names
-        if isinstance(visual, ConcatEncoder) and visual.fusion is Fusion.TOKEN
-        else ()
-    )
+    # The pixel decoders read one square token grid of one RGB image. Several parts are
+    # not one, whatever their token count (4 x 49 = 14^2 on the token axis; RGB and depth
+    # on the embedding axis keep a square grid but not three channels), and a count that
+    # is no square would fail at the first reconstruction.
+    views = visual.part_names if isinstance(visual, ConcatEncoder) else ()
     side = round(visual.num_tokens**0.5)
     for name, head in heads.items():
         if isinstance(head, Decoder) and (len(views) > 1 or side * side != visual.num_tokens):
