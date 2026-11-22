@@ -53,9 +53,11 @@ define the time base. Changing the batch size can change trajectories.
 
 The 0.26 m rope has 12 segments. Contact sweeps run at 0.04 m/s; the tool tip
 returns home before each boundary observation. Exact robot positions and
-velocities are retained as proprioception. Diagnostic video samples both the
-robot and overhead view at 10 fps, plus boundary snapshots. The dataset's
-224×224 RGB frames have a forced refresh at each recorded boundary.
+velocities are retained as proprioception. Diagnostic video samples the
+single fixed scene view at 10 fps, plus boundary snapshots. This camera shows
+both the robot and rope. The overhead sensor is disabled; observations, PNGs and
+224×224 video frames all come from the fixed scene camera, with a forced refresh
+at each recorded boundary.
 
 ## Preview physics and limitations
 
@@ -86,6 +88,10 @@ boundary frame. NumPy loads these arrays with `allow_pickle=False`:
 | `states` | `(21,174)` float32 | Segment poses (84), segment velocities (72), robot joint positions (9) and velocities (9) |
 | `proprio` | `(21,18)` float32 | Actual robot joint positions and velocities |
 | `timestamps_s` | `(21,)` | Increasing simulated seconds, starting at zero |
+
+`isaaclab-rope-preview-v2` identifies the fixed-scene-only camera contract. The
+validator rejects older overhead/two-view batches rather than treating those
+images as fixed-scene observations.
 
 Segment poses use `(x,y,z,qx,qy,qz,qw)` and environment-local positions;
 velocities are linear XYZ followed by angular XYZ in world axes. `manifest.json`

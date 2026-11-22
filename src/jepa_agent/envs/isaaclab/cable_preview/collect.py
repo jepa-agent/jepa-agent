@@ -5,7 +5,6 @@ planar-chain ``isaaclab_rope`` AgentEnv and does not promise replay equivalence.
 """
 
 import argparse
-import copy
 import hashlib
 import inspect
 import math
@@ -18,6 +17,7 @@ import numpy as np
 
 from jepa_agent.envs.isaaclab import require_isaaclab
 from jepa_agent.envs.isaaclab.cable_preview.contract import (
+    FORMAT,
     make_outgoing,
     sample_push,
     source_hashes,
@@ -56,7 +56,7 @@ def main():
         FrankaCableCameraEnvCfg,
     )
     from isaaclab_tasks.utils.hydra import resolve_presets
-    from PIL import Image, ImageDraw
+    from PIL import Image
     from pxr import Gf, UsdGeom, UsdPhysics
 
     def spawn_robot(prim_path, cfg, **kwargs):
@@ -131,18 +131,12 @@ def main():
     base.actions.arm_action.body_offset.pos = [0, 0, 0.208]
     base.actions.arm_action.controller.ik_params = {"lambda_val": 0.1}
     base.actions.gripper_action.close_command_expr = {"panda_finger_joint1": 0.0}
-    scene.scene_camera = copy.deepcopy(scene.base_camera)
+    scene.scene_camera = scene.base_camera
+    scene.base_camera = None
     scene.scene_camera.prim_path = "{ENV_REGEX_NS}/SceneCamera"
-    scene.scene_camera.width = 336
-    scene.scene_camera.height = 336
+    scene.scene_camera.width = 224
+    scene.scene_camera.height = 224
     scene.scene_camera.update_period = 0.1
-    scene.base_camera.width = 224
-    scene.base_camera.height = 224
-    scene.base_camera.update_period = 0.1
-    scene.base_camera.offset.pos = (0.53, 0, 0.70)
-    scene.base_camera.offset.rot = (0, 0, 0, 1)
-    scene.base_camera.offset.convention = "opengl"
-    scene.base_camera.spawn.focal_length = 30.0
     cfg = ManagerBasedEnvCfg(
         scene=scene,
         actions=base.actions,
@@ -271,7 +265,7 @@ def main():
             if idle_drift.max() >= 0.002:
                 raise RuntimeError(f"excessive idle drift over 5 seconds: {idle_drift} m")
             print("max idle drift (mm):", float(idle_drift.max()) * 1000, flush=True)
-            frame_rows = [rgb("base_camera", force=True)]
+            frame_rows = [rgb("scene_camera", force=True)]
             state_rows = [initial]
             all_actions = []
             metrics = []
@@ -292,24 +286,11 @@ def main():
                 cleanup.callback(writers[-1].close)
                 Image.fromarray(frame_rows[0][i]).save(path / "initial.png")
             ticks = 0
-            video_push = 0
-            phase = "settled"
             contact_mask = np.zeros(n, bool)
 
             def capture():
-                obs = rgb("base_camera")
-                wide = rgb("scene_camera")
-                for i, w in enumerate(writers):
-                    canvas = Image.new("RGB", (672, 366), (17, 24, 39))
-                    canvas.paste(Image.fromarray(wide[i]), (0, 30))
-                    canvas.paste(Image.fromarray(obs[i]).resize((336, 336)), (336, 30))
-                    ImageDraw.Draw(canvas).text(
-                        (10, 9),
-                        f"Episode {i:02d} | push {video_push:02d}/{args.pushes} | "
-                        f"{phase} | collision: {bool(contact_mask[i])}",
-                        fill="white",
-                    )
-                    w.append_data(np.asarray(canvas))
+                for i, (writer, frame) in enumerate(zip(writers, rgb("scene_camera"), strict=True)):
+                    writer.append_data(frame)
                     video_counts[i] += 1
 
             def check_contacts():
@@ -346,30 +327,23 @@ def main():
 
             capture()
             for t in range(args.pushes):
-                video_push = t + 1
                 before = cable_local()[:, :, :3]
                 actions = np.stack([sample_push(rng, before[i]) for i, rng in enumerate(rngs)])
                 contact_mask[:] = False
                 xy = torch.tensor(actions.reshape(n, 2, 2), device=env.device)
                 target = home.clone()
                 target[:, :2] = xy[:, 0]
-                phase = "approach"
                 move(target, 0.3)
                 target = target.clone()
                 target[:, 2] = 0.005
-                phase = "descend"
                 move(target, 0.18, hold=12, monitor=True)
                 target = target.clone()
                 target[:, :2] = xy[:, 1]
-                phase = "sweep"
                 move(target, 0.04, hold=12, monitor=True)
                 target = target.clone()
                 target[:, 2] = 0.26
-                phase = "retract"
                 move(target, 0.25, monitor=True)
-                phase = "return home"
                 move(home, 0.3, hold=60)
-                phase = "settled"
                 env.sim.render()
                 env.scene.update(0)
                 current = state()
@@ -389,7 +363,7 @@ def main():
                 metrics.append(row)
                 all_actions.append(actions)
                 state_rows.append(current)
-                frame_rows.append(rgb("base_camera", force=True))
+                frame_rows.append(rgb("scene_camera", force=True))
                 capture()
                 print(
                     "PUSH",
@@ -455,7 +429,8 @@ def main():
                 write_json(path / "metadata.json", entry)
                 entries.append(entry)
             manifest = {
-                "format": "isaaclab-rope-preview-v1",
+                "format": FORMAT,
+                "camera": "fixed_scene",
                 "backend": "Isaac Lab Newton MJWarp + VBD proxy coupled native cable",
                 "versions": {
                     name: version(name)

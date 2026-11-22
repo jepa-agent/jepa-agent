@@ -13,7 +13,7 @@ results.
 ### Added
 
 - Experimental Isaac Lab native-cable preview collection with aligned RGB/action
-  trajectories, calibrated drag and offline batch validation
+  trajectories from one fixed scene camera, calibrated drag and offline batch validation
   (`scripts/collect_isaaclab_rope.py`, `rope-preview` extra).
 
 - Inverse dynamics predicts actions from consecutive online latents, with an

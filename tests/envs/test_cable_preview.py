@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from jepa_agent.envs.isaaclab.cable_preview.contract import (
+    FORMAT,
     make_outgoing,
     sample_push,
     validate_trajectory,
@@ -96,7 +97,8 @@ def test_bad_manifest_cannot_write_outside_collection(tmp_path):
     (tmp_path / "manifest.json").write_text(
         json.dumps(
             {
-                "format": "isaaclab-rope-preview-v1",
+                "format": FORMAT,
+                "camera": "fixed_scene",
                 "episodes": [{"id": "../elsewhere", "pushes": 2}],
             }
         )
@@ -167,7 +169,8 @@ def batch(tmp_path, trajectory, monkeypatch):
         ],
     )
     manifest = dict(
-        format="isaaclab-rope-preview-v1",
+        format=FORMAT,
+        camera="fixed_scene",
         episodes=[entry],
         idle_drift_m_over_5s=[0.0],
         limitations=[],
@@ -181,7 +184,7 @@ def batch(tmp_path, trajectory, monkeypatch):
         "check_output",
         lambda args: json.dumps(
             {
-                "streams": [dict(width=672, height=366, nb_read_frames="3")],
+                "streams": [dict(width=224, height=224, nb_read_frames="3")],
             }
         ).encode(),
     )
@@ -258,3 +261,27 @@ def test_provenance_tracks_sampler_and_drag_changes(tmp_path, monkeypatch):
         assert after[name] != before[name]
         assert after[name] == hashlib.sha256(b"changed").hexdigest()
         assert after["collector"] == before["collector"]
+
+
+@pytest.mark.parametrize("case", ["overhead", "two_panel_video"])
+def test_batch_rejects_other_camera_contracts(batch, monkeypatch, case):
+    import json
+
+    from jepa_agent.envs.isaaclab.cable_preview import validate
+
+    root, manifest, _ = batch
+    if case == "overhead":
+        manifest["camera"] = "overhead"
+        (root / "manifest.json").write_text(json.dumps(manifest))
+    else:
+        monkeypatch.setattr(
+            validate.subprocess,
+            "check_output",
+            lambda args: json.dumps(
+                {
+                    "streams": [dict(width=672, height=366, nb_read_frames="3")],
+                }
+            ).encode(),
+        )
+    with pytest.raises(ValueError, match=r"camera|video"):
+        validate.validate_batch(root)

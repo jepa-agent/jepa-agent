@@ -10,7 +10,7 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
-from jepa_agent.envs.isaaclab.cable_preview.contract import validate_trajectory, write_json
+from jepa_agent.envs.isaaclab.cable_preview.contract import FORMAT, validate_trajectory, write_json
 
 
 def _file(root: Path, path: Path) -> Path:
@@ -22,8 +22,10 @@ def _file(root: Path, path: Path) -> Path:
 def _manifest(root: Path) -> dict:
     manifest = json.loads(_file(root, root / "manifest.json").read_text())
     entries = manifest.get("episodes", [])
-    if manifest.get("format") != "isaaclab-rope-preview-v1" or not 1 <= len(entries) <= 32:
+    if manifest.get("format") != FORMAT or not 1 <= len(entries) <= 32:
         raise ValueError("expected a native-cable preview with 1..32 episodes")
+    if manifest.get("camera") != "fixed_scene":
+        raise ValueError("expected the fixed scene camera observation contract")
     for i, entry in enumerate(entries):
         if type(entry.get("id")) is not int or entry["id"] != i:
             raise ValueError("episode IDs must be contiguous integers starting at zero")
@@ -133,7 +135,7 @@ def validate_batch(data: Path) -> dict:
                 ]
             )
         )["streams"][0]
-        if (probe["width"], probe["height"]) != (672, 366) or int(probe["nb_read_frames"]) != e[
+        if (probe["width"], probe["height"]) != (224, 224) or int(probe["nb_read_frames"]) != e[
             "video_frames"
         ]:
             raise ValueError(f"episode {i}: unexpected video dimensions/frame count")

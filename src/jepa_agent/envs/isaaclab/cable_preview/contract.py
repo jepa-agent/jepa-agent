@@ -7,6 +7,8 @@ from tempfile import NamedTemporaryFile
 
 import numpy as np
 
+FORMAT = "isaaclab-rope-preview-v2"
+
 
 def make_outgoing(actions):
     actions = np.asarray(actions, dtype=np.float32)
