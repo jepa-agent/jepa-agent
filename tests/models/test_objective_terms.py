@@ -244,6 +244,17 @@ TERM_PARAMS = {
         "per_frame",
     },
     "Var": set(),
+    "VarianceFloor": {
+        "form",
+        "threshold",
+        "std",
+        "epsilon",
+        "num_slices",
+        "slice_seed",
+        "slow_groups",
+        "slow_blocks",
+        "slow_weight",
+    },
 }
 
 
