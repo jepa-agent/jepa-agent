@@ -6,6 +6,7 @@ import pytest
 torch = pytest.importorskip("torch")
 from einops import repeat  # noqa: E402
 from hydra import compose, initialize_config_module  # noqa: E402
+from omegaconf import OmegaConf, open_dict  # noqa: E402
 from torch import nn  # noqa: E402
 from training_helpers import stub_dino_hub  # noqa: E402
 
@@ -232,6 +233,18 @@ def test_a_single_repeated_part_reports_its_repeated_width():
     assert torch.equal(enc.parts(z)["visual"], visual) and torch.equal(z[..., D:], visual)
 
 
+def test_broadcast_refuses_a_part_token_fused_over_modalities():
+    mixed = ConcatEncoder(
+        {
+            "visual": Fixed(torch.zeros(B, T, 4, 2)),
+            "proprio": Fixed(torch.zeros(B, T, 1, 2), modality=Modality.PROPRIO),
+        },
+        fusion="token",
+    )
+    with pytest.raises(ValueError, match="cannot take part 'robot'"):
+        ConcatEncoder({"robot": mixed, "scene": Fixed(torch.zeros(B, T, 5, 2))}, fusion="broadcast")
+
+
 def test_parts_of_one_modality_join_in_split():
     enc = ConcatEncoder(
         {"left": Fixed(torch.ones(B, T, 4, 2)), "right": Fixed(torch.zeros(B, T, 4, 3))},
@@ -334,6 +347,24 @@ def test_repeats_in_the_visual_encoder_fail_at_build(monkeypatch):
                 "+model.encoder.repeats={wrist: 2}",
             ],
         )
+    with pytest.raises(ValueError, match="keeps one copy of each part"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_nested_repeats_in_the_visual_encoder_fail_at_build(monkeypatch):
+    """Each view through a ConcatEncoder that repeats it: the repeat sits one level down."""
+    stub_dino_hub(monkeypatch)
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(config_name="config", overrides=["+model=jepa_wm_2view"])
+    with open_dict(cfg):
+        pooled = OmegaConf.to_container(cfg.model.encoder.encoder, resolve=True)
+        cfg.model.encoder.encoder = {
+            "_target_": "jepa_agent.models.encoders.ConcatEncoder",
+            "channels": {"view": 3},
+            "fusion": "broadcast",
+            "repeats": {"view": 2},
+            "encoder": pooled,
+        }
     with pytest.raises(ValueError, match="keeps one copy of each part"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
 

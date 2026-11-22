@@ -83,6 +83,18 @@ class ConcatEncoder(Encoder):
             self.emb_dim, self.num_tokens = parts[0].emb_dim, sum(self.counts.values())
             sizes = list(self.counts.values())
         else:
+            # a part that fuses modalities on the token axis splits into fewer tokens per
+            # modality, which no longer line up with the other parts' tokens
+            for n, p in zip(self.part_names, parts, strict=True):
+                if (
+                    isinstance(p, ConcatEncoder)
+                    and p.fusion is Fusion.TOKEN
+                    and len(p.modalities) > 1
+                ):
+                    raise ValueError(
+                        f"BROADCAST fusion cannot take part {n!r}, which fuses {p.modalities} "
+                        "on the token axis"
+                    )
             grids = set(self.counts.values()) - {1}
             if len(grids) > 1:
                 raise ValueError(f"BROADCAST fusion needs one token count, got {self.counts}")

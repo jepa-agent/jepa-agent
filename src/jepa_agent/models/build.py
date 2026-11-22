@@ -103,10 +103,16 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
         action_emb_dim=action_encoder.emb_dim,
     )
 
-    # heads are sized from visual.emb_dim, which counts repeated copies that split() drops
-    if isinstance(visual, ConcatEncoder) and max(visual.repeats.values()) > 1:
+    # heads are sized from visual.emb_dim, which counts repeated copies that split() drops,
+    # at any depth of the visual encoder
+    repeated = [
+        m.repeats
+        for m in visual.modules()
+        if isinstance(m, ConcatEncoder) and max(m.repeats.values()) > 1
+    ]
+    if repeated:
         raise ValueError(
-            f"model.encoder repeats parts {visual.repeats}: the visual latent heads read "
+            f"model.encoder repeats parts {repeated[0]}: the visual latent heads read "
             "keeps one copy of each part, so repeat proprio with model.num_proprio_repeat"
         )
 
