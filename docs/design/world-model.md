@@ -201,6 +201,21 @@ Validation also runs after each completed epoch. The optional warmup-cosine
 schedule uses the smaller of the step budget and epochs × batches per epoch
 as its horizon, including when computing the warmup length.
 
+By default every epoch reads the training windows in the order the dataset
+shuffled them once at build time. In a single-process run the last batch keeps
+whatever windows remain; distributed loading may pad batches with repeated
+windows under accelerate. Set `training.reshuffle_each_epoch=true` to draw a
+fresh permutation each epoch and drop the incomplete last batch. This option
+requires a sized map-style dataset. The permutation's seed is
+`training.seed + training.reshuffle_seed_offset` (default offset 9999), and
+epoch *e* uses the *e*-th permutation of that generator.
+
+A resumed run rebuilds the same order and continues it at the next batch.
+Batches per epoch become the number of full batches, which also sets the
+schedule horizon and the resume position, so resume a run with the setting it
+started with. With several processes each global batch holds the same windows
+as in a single-process run.
+
 Checkpoints record completed steps and the position within the epoch, with or
 without a step budget. `save_every_x_iterations` and `log_every_x_iterations`
 count completed steps across epochs. Resume with the same budget and data layout
