@@ -336,6 +336,13 @@ def test_a_pixel_decoder_on_broadcast_views_fails_at_build(monkeypatch):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
 
 
+def test_a_pixel_decoder_on_views_other_than_rgb_fails_at_build(monkeypatch):
+    stub_dino_hub(monkeypatch)
+    cfg = two_view_cfg("model.encoder.channels.side=1", "model.encoder.channels.wrist=1")
+    with pytest.raises(ValueError, match="reconstructs RGB views"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
 def test_tile_views_lays_views_side_by_side():
     side, wrist = torch.zeros(2, 3, 4, 4), torch.ones(2, 3, 4, 4)
     tiled = tile_views(torch.cat([side, wrist], dim=1))

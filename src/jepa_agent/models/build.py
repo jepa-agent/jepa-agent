@@ -37,10 +37,10 @@ def decoded_views(visual: Encoder) -> int:
             f"a pixel decoder reads camera views whose tokens follow one another, but the "
             f"visual encoder fuses {list(visual.part_names)} by {visual.fusion.value}: {hint}"
         )
-    elif len(set(visual.counts.values())) > 1 or len(set(visual.channels.values())) > 1:
+    elif len(set(visual.counts.values())) > 1 or set(visual.channels.values()) != {3}:
         raise ValueError(
-            f"a pixel decoder reads views of one size, got the tokens {visual.counts} "
-            f"and channels {visual.channels}: {hint}"
+            f"a pixel decoder reconstructs RGB views of one size, got the tokens "
+            f"{visual.counts} and channels {visual.channels}: {hint}"
         )
     else:
         views, grid = len(visual.part_names), next(iter(visual.counts.values()))
