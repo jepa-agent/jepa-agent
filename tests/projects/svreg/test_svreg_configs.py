@@ -101,6 +101,7 @@ def plan_protocol(cfg):
 
 
 def test_pusht_planning_protocol_and_bounds():
+    pytest.importorskip("torch")  # the action-space and PushT imports need torch
     from jepa_agent.agents.action_space import ActionSpaceSpec
     from jepa_agent.data.envs.pusht import ACTION_MEAN, ACTION_STD
 
