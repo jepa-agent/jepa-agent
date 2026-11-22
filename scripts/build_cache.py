@@ -16,14 +16,18 @@ frame transform. One cache serves every encoder on the same backbone (``dino`` a
     python scripts/build_cache.py features --name dinov2_vits14_patch \\
         dataset=point_maze model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
 
-``--skip-existing`` leaves finished caches alone, so a preempted job can rerun the same
-command; a cache is built in a ``.tmp`` directory and renamed into place only when complete.
+``--skip-existing`` leaves caches that still pass the checks a run makes (episodes, video,
+backbone, transform) alone and rebuilds stale ones, so a preempted job can rerun the same
+command; a cache is built in a private temporary directory and renamed into place only when
+complete.
 """
 
 import argparse
 import logging
 import subprocess
 import time
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import hydra
@@ -31,8 +35,13 @@ import torch
 from hydra import compose, initialize_config_module
 from omegaconf import OmegaConf
 
-from jepa_agent.data.feature_cache import feature_cache_dir, write_feature_cache
-from jepa_agent.data.frame_cache import META, frame_cache_dir, write_frame_cache
+from jepa_agent.data.feature_cache import (
+    FeatureCache,
+    check_feature_meta,
+    feature_cache_dir,
+    write_feature_cache,
+)
+from jepa_agent.data.frame_cache import FrameCache, frame_cache_dir, write_frame_cache
 from jepa_agent.data.lerobot import LeRobotV3Reader
 
 log = logging.getLogger("build_cache")
@@ -52,14 +61,31 @@ def _size_gb(root: Path) -> float:
     return sum(f.stat().st_size for f in root.iterdir()) / 1e9
 
 
+def _still_valid(where: Path, check: Callable[[], object]) -> bool:
+    """Whether the cache at ``where`` passes ``check`` (the checks a run makes when it opens
+    it); a cache that exists but fails them is logged, to be rebuilt."""
+    try:
+        check()
+    except FileNotFoundError:
+        return False
+    except ValueError as err:
+        log.info("%s fails its checks, rebuilding: %s", where, err)
+        return False
+    return True
+
+
 def build_frames(args: argparse.Namespace) -> None:
     for split in args.splits:
-        if args.skip_existing and (frame_cache_dir(split) / META).is_file():
+        reader = LeRobotV3Reader(split)
+        root = frame_cache_dir(split)
+        fingerprint = reader.episode_fingerprint()
+        check = partial(FrameCache.open, split, reader.episode_lengths, fingerprint)
+        if args.skip_existing and _still_valid(root, check):
             log.info("%s: cached already, skipped", split)
             continue
         start = time.time()
-        reader = LeRobotV3Reader(split)
-        root = write_frame_cache(reader, overwrite=args.overwrite)
+        overwrite = args.overwrite or args.skip_existing  # a stale cache is rebuilt
+        root = write_frame_cache(reader, overwrite=overwrite)
         log.info(
             "%s: %d episodes, %d frames, %.1f GB in %.0f s",
             split,
@@ -94,7 +120,13 @@ def build_features(args: argparse.Namespace) -> None:
             continue
         for reader in dset.readers:
             out = feature_cache_dir(reader.root, args.name)
-            if args.skip_existing and (out / "meta.json").is_file():
+            fingerprint = reader.episode_fingerprint()
+
+            def check(reader=reader, fingerprint=fingerprint) -> None:
+                cache = FeatureCache.open(reader.root, args.name, reader.valid_counts, fingerprint)
+                check_feature_meta(cache.meta, encoder=encoder, transform=meta["transform"])
+
+            if args.skip_existing and _still_valid(out, check):
                 log.info("%s: %s exists, skipped", reader.root, args.name)
                 continue
             start = time.time()
@@ -110,7 +142,7 @@ def build_features(args: argparse.Namespace) -> None:
                 batch_frames=args.batch_frames,
                 num_workers=args.num_workers,
                 shard_bytes=args.shard_gb * 1e9,
-                overwrite=args.overwrite,
+                overwrite=args.overwrite or args.skip_existing,  # a stale cache is rebuilt
                 log=log.info,
             )
             log.info("%s: %.1f GB in %.0f s", out, _size_gb(out), time.time() - start)

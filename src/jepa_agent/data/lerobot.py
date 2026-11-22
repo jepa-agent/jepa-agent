@@ -195,6 +195,7 @@ class LeRobotV3Reader:
         self.frame_cache: Any = None
         #: a frozen backbone's features cached beside the split (data/feature_cache.py)
         self.feature_cache: Any = None
+        self._fingerprint: str | None = None  # episode_fingerprint, computed once
 
     @property
     def num_episodes(self) -> int:
@@ -268,21 +269,28 @@ class LeRobotV3Reader:
 
     def episode_fingerprint(self) -> str:
         """sha256 of what the split holds: its split name, each episode's source index (when
-        the sidecar records them) and row count in order, the image shape, and every video
+        the sidecar records them) and row count in order, the image shape, where each
+        episode's frames sit in its video (file, first timestamp, fps), and every video
         file's size and the sha256 of its first and last 64 KiB. A cache built from the split
         records it, and is refused by a split with another fingerprint, so a collection
         re-rendered or re-converted in place, whose episodes keep their numbering, does not
         pair with its old caches. A re-encode rewrites a video's container header and index,
         which sit at its ends, so the ends stand in for hashing whole videos; modification
         times, which a copy resets, are left out."""
+        if self._fingerprint is not None:  # the split's files do not change under a reader
+            return self._fingerprint
         record = {
             "split": self.sidecar.get("split", self.root.name),
             "source_episodes": self.episode_field("source_episode"),
             "lengths": self.episode_lengths,
             "image_shape": self.info["features"][VIDEO_KEY]["shape"],
+            # where each episode's frames sit: its video file and first timestamp, and the fps
+            "fps": self.fps,
+            "video_positions": [list(v) for v in self._video],
             "videos": {f: _file_ends(self.root / f) for f in self.video_files()},
         }
-        return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+        self._fingerprint = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+        return self._fingerprint
 
     def attach_frame_cache(self) -> None:
         """Read frames from the split's frame cache (data/frame_cache.py) from now on."""

@@ -89,9 +89,11 @@ Each refuses a dataset that serves features without frames.
 ### Checks
 
 Each cache records a fingerprint of its split: the split name, every episode's
-source index and length, the image shape, and each video file's size and the
-hash of its first and last 64 KB, where a video keeps its container header and
-index. A dataset refuses a cache whose fingerprint differs from its split's, so
+source index and length, the image shape, where each episode's frames sit in
+its video (file, first timestamp, frame rate), and each video file's size and
+the hash of its first and last 64 KB, where a video keeps its container header
+and index. Computing it takes about a second per split, once, when a run opens
+its caches. A dataset refuses a cache whose fingerprint differs from its split's, so
 a collection re-rendered in place does not pair with its old caches. A run, and the
 decoder probe, also refuse a feature cache built with another backbone, backbone
 weights, token type, input size or frame transform, checked against the encoder
@@ -102,8 +104,10 @@ A build writes into a private temporary folder and renames it into place when
 complete. A lock keeps a second build of the same cache out; the system
 releases it when its process ends, so a killed build never blocks a rerun. An
 overwrite replaces the old cache only once the new one is done, and puts it
-back if the swap fails.
-`--skip-existing` lets a preempted job rerun the same command.
+back if the swap fails. A run that finds its cache rebuilt while in use stops
+rather than mix files of two builds. `--skip-existing` keeps caches that still
+pass these checks and rebuilds stale ones, so a preempted job can rerun the same
+command.
 
 ## Hugging Face Hub
 

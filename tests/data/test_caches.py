@@ -577,6 +577,14 @@ def test_caches_are_hidden_from_the_collection_and_refused_after_a_re_render(col
     shutil.copytree(collection.root, copy)
     LeRobotV3Reader(copy / "train").attach_frame_cache()  # a copy keeps its caches valid
     video = copy / "train" / LeRobotV3Reader(copy / "train").video_files()[0]
+    info = copy / "train" / "meta" / "info.json"  # the frame rate corrected in place
+    fixed = json.loads(info.read_text())
+    fixed["fps"] = int(fixed["fps"]) + 1
+    original = info.read_text()
+    info.write_text(json.dumps(fixed))
+    with pytest.raises(ValueError, match="other episodes"):
+        LeRobotV3Reader(copy / "train").attach_frame_cache()
+    info.write_text(original)
     size = video.stat().st_size
     with open(video, "r+b") as f:  # re-rendered in place: same episodes and file size,
         head = f.read(64)  # other bytes in the container header
@@ -647,3 +655,91 @@ def test_the_decoder_probe_check_refuses_a_cache_of_another_backbone(collection,
         retrained = VisualProprioEncoder(visual=projected())
     with pytest.raises(ValueError, match="encoder differs"):
         check_feature_caches(trajs.values(), cfg, retrained)
+
+
+def test_a_build_in_chunks_matches_a_build_in_whole_episodes(collection):
+    _, trajs = collection.load()
+    dset = trajs["train"]
+    reader = dset.readers[0]
+    write_feature_cache(  # every episode in chunks of two frames, the last one shorter
+        dset,
+        reader,
+        dino(),
+        feature_cache_dir(reader.root, "toy_chunk2"),
+        meta={},
+        device="cpu",
+        num_workers=0,
+        batch_frames=2,
+        shard_bytes=1,
+        overwrite=True,
+    )
+    fingerprint = reader.episode_fingerprint()
+    whole = FeatureCache.open(reader.root, "toy", reader.valid_counts, fingerprint)
+    chunked = FeatureCache.open(reader.root, "toy_chunk2", reader.valid_counts, fingerprint)
+    for e, n in enumerate(reader.valid_counts):
+        assert torch.equal(chunked.rows(e, list(range(n))), whole.rows(e, list(range(n))))
+
+
+def test_a_cache_rebuilt_while_in_use_is_not_read_further(collection, tmp_path):
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    _, trajs = collection.loader(
+        default_transform(IMG),
+        n_rollout=None,
+        data_path=str(copy),
+        num_pred=1,
+        frozen_features="toy",
+        frame_cache=True,
+    )
+    dset = trajs["train"]
+    reader = dset.readers[0]
+    reader.feature_cache.rows(0, [0])  # episode 0's shard is open; the others are not yet
+    unread = LeRobotV3Reader(copy / "train")
+    unread.attach_frame_cache()  # validated, its one file not opened yet
+    write_feature_cache(  # rebuilt meanwhile
+        dset,
+        reader,
+        dino(),
+        feature_cache_dir(reader.root, "toy"),
+        meta={},
+        device="cpu",
+        num_workers=0,
+        shard_bytes=1,
+        overwrite=True,
+    )
+    write_frame_cache(reader, overwrite=True)
+    reader.feature_cache.rows(0, [0])  # the open shard: still the old build's, whole
+    with pytest.raises(RuntimeError, match="rebuilt while in use"):
+        reader.feature_cache.rows(1, [0])
+    with pytest.raises(RuntimeError, match="rebuilt while in use"):
+        unread.frame_cache.rows(0, [0])
+
+
+def test_skip_existing_rebuilds_only_a_stale_frame_cache(collection, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "build_cache", Path(__file__).parents[2] / "scripts" / "build_cache.py"
+    )
+    assert spec is not None and spec.loader is not None
+    build_cache = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_cache)
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    meta_path = frame_cache_dir(copy / "train") / "meta.json"
+
+    def build_id():
+        return json.loads(meta_path.read_text())["build_id"]
+
+    before = build_id()
+    build_cache.main(["frames", "--skip-existing", str(copy / "train")])
+    assert build_id() == before  # still valid: skipped
+    sidecar = copy / "train" / "meta" / "jepa_agent.json"  # the split relabelled in place
+    relabelled = json.loads(sidecar.read_text())
+    relabelled["split"] = "train-relabelled"
+    sidecar.write_text(json.dumps(relabelled))
+    with pytest.raises(ValueError, match="other episodes"):
+        LeRobotV3Reader(copy / "train").attach_frame_cache()
+    build_cache.main(["frames", "--skip-existing", str(copy / "train")])
+    assert build_id() != before  # stale: rebuilt
+    LeRobotV3Reader(copy / "train").attach_frame_cache()

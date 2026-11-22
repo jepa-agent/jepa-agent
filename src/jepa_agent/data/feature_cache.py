@@ -29,6 +29,7 @@ frames when a frame cache is attached too (``frame_cache=true``).
 
 import json
 import logging
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -40,7 +41,7 @@ import numpy as np
 import torch
 from omegaconf import OmegaConf
 
-from jepa_agent.data.frame_cache import NpyRows, building, episode_rows
+from jepa_agent.data.frame_cache import BuildGuard, NpyRows, building, episode_rows
 from jepa_agent.models.base import FROZEN_FEATURES
 
 FORMAT = "jepa-agent/feature-cache/v1"
@@ -87,7 +88,10 @@ class FeatureCache:
         offsets = np.concatenate([[0], np.cumsum(meta["episode_lengths"])]).astype(np.int64)
         shard_first = np.asarray([s["episodes"][0] for s in meta["shards"]], dtype=np.int64)
         token_shape = tuple(meta["shape"][1:])
-        shards = [NpyRows(root / s["file"], token_shape, _TOKEN_DTYPE) for s in meta["shards"]]
+        guard = BuildGuard(meta_path, meta.get("build_id"))
+        shards = [
+            NpyRows(root / s["file"], token_shape, _TOKEN_DTYPE, guard) for s in meta["shards"]
+        ]
         return cls(root=root, meta=meta, offsets=offsets, shard_first=shard_first, _shards=shards)
 
     def rows(self, episode: int, frames: list[int]) -> torch.Tensor:
@@ -147,12 +151,13 @@ class CachedVisualObs:
         return all(r.feature_cache is None or r.frame_cache is not None for r in self.readers)
 
 
-class _Episodes(torch.utils.data.Dataset):
-    """Every episode of one split ``reader`` of ``dataset``, whole and in the split's
-    order, as the dataset serves its frames (``load_visual_frames``: decoded, scaled,
-    transformed), so a DataLoader prepares them in parallel workers."""
+class _Chunks(torch.utils.data.Dataset):
+    """Every episode of one split ``reader`` of ``dataset``, in the split's order, as
+    chunks of at most ``chunk`` frames served as the dataset serves its frames
+    (``load_visual_frames``: decoded, scaled, transformed), so a DataLoader prepares them
+    in parallel workers without passing whole episodes between processes."""
 
-    def __init__(self, dataset: CachedVisualObs, reader: Any) -> None:
+    def __init__(self, dataset: CachedVisualObs, reader: Any, chunk: int) -> None:
         self.dataset = dataset
         by_episode = {}
         for idx in range(len(dataset)):  # type: ignore[arg-type]
@@ -166,12 +171,19 @@ class _Episodes(torch.utils.data.Dataset):
             )
         self.indices = [by_episode[e] for e in range(reader.num_episodes)]
         self.lengths = [int(n) for n in reader.valid_counts]
+        #: (episode, first frame, stop) of every chunk, in order
+        self.items = [
+            (e, lo, min(lo + chunk, n))
+            for e, n in enumerate(self.lengths)
+            for lo in range(0, n, chunk)
+        ]
 
     def __len__(self) -> int:
-        return len(self.indices)
+        return len(self.items)
 
-    def __getitem__(self, e: int) -> torch.Tensor:
-        return self.dataset.load_visual_frames(self.indices[e], range(self.lengths[e]))
+    def __getitem__(self, k: int) -> torch.Tensor:
+        episode, lo, hi = self.items[k]
+        return self.dataset.load_visual_frames(self.indices[episode], range(lo, hi))
 
 
 def write_feature_cache(
@@ -202,7 +214,7 @@ def write_feature_cache(
     interrupted or concurrent build leaves no cache that looks finished.
     """
     identity = encoder.cache_identity()  # an encoder without a frozen backbone fails here
-    episodes = _Episodes(dataset, reader)
+    episodes = _Chunks(dataset, reader, batch_frames)
     lengths = episodes.lengths
     with building(out, overwrite=overwrite) as tmp:
         _encode(
@@ -211,7 +223,6 @@ def write_feature_cache(
             tmp,
             device,
             autocast_dtype,
-            batch_frames,
             num_workers,
             shard_bytes,
             log,
@@ -223,24 +234,25 @@ def write_feature_cache(
                 "episode_lengths": lengths,
                 "episodes_sha256": reader.episode_fingerprint(),
                 "split": reader.sidecar.get("split", reader.root.name),
+                "build_id": uuid.uuid4().hex,
             },
         )
     return out
 
 
 def _encode(
-    episodes: _Episodes,
+    episodes: _Chunks,
     encoder: Any,
     tmp: Path,
     device: str | torch.device,
     autocast_dtype: torch.dtype | None,
-    batch_frames: int,
     num_workers: int,
     shard_bytes: float,
     log: Callable[[str], None],
     record: dict[str, Any],
 ) -> None:
-    """Encode ``episodes`` into token shards and ``meta.json`` in ``tmp``."""
+    """Encode the chunks of ``episodes`` into token shards of whole episodes, and
+    ``meta.json``, in ``tmp``."""
     lengths = episodes.lengths
     encoder = encoder.to(device).eval()
     on_cuda = torch.device(device).type == "cuda"
@@ -263,14 +275,16 @@ def _encode(
         shards.append({"file": name, "episodes": [first_episode, stop], "rows": len(block)})
         buffer, buffered, first_episode = [], 0, stop
 
+    parts: list[torch.Tensor] = []  # the chunks of the episode being encoded
     with torch.inference_mode():
-        for episode, frames in enumerate(loader):
-            parts = []
-            for lo in range(0, frames.shape[0], batch_frames):
-                x = frames[lo : lo + batch_frames].to(device, non_blocking=True)[None]
-                with cast:
-                    parts.append(encoder.frozen_features(x)[0].float())  # (t, tokens, dim)
+        for (episode, _lo, hi), frames in zip(episodes.items, loader, strict=True):
+            with cast:
+                x = frames.to(device, non_blocking=True)[None]
+                parts.append(encoder.frozen_features(x)[0].float())  # (t, tokens, dim)
+            if hi < lengths[episode]:
+                continue  # more chunks of this episode to come
             z = torch.cat(parts)
+            parts = []
             if not torch.isfinite(z).all():
                 raise ValueError(f"episode {episode} encodes to non-finite features")
             peak = max(peak, float(z.abs().max()))

@@ -29,7 +29,8 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import Iterator
+import uuid
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -49,6 +50,21 @@ def frame_cache_dir(split: str | Path) -> Path:
     return Path(split) / ".frames"
 
 
+@dataclass(frozen=True)
+class BuildGuard:
+    """Refuses to open a file of a cache that has been rebuilt since it was validated: the
+    ``build_id`` its ``meta.json`` held then, compared with the one it holds now. A
+    rebuild during a run would otherwise mix files of two builds."""
+
+    meta_path: Path
+    build_id: str | None
+
+    def __call__(self) -> None:
+        now = json.loads(self.meta_path.read_text()) if self.meta_path.is_file() else {}
+        if now.get("build_id") != self.build_id:
+            raise RuntimeError(f"{self.meta_path.parent} was rebuilt while in use; restart")
+
+
 class NpyRows:
     """Rows of a ``.npy`` array read with positional reads (``os.pread``), not a memory
     map: a map in every data-loader worker charges the pages it touches to the job, and
@@ -57,14 +73,23 @@ class NpyRows:
     freely. Opened lazily, so a dataset pickles into its workers and each opens its own
     file descriptor."""
 
-    def __init__(self, path: Path, row_shape: tuple[int, ...], dtype: np.dtype) -> None:
+    def __init__(
+        self,
+        path: Path,
+        row_shape: tuple[int, ...],
+        dtype: np.dtype,
+        guard: Callable[[], None] | None = None,
+    ) -> None:
         self.path, self.row_shape, self.dtype = path, tuple(row_shape), np.dtype(dtype)
+        self.guard = guard  # run before the file is opened (:class:`BuildGuard`)
         self.row_bytes = int(np.prod(self.row_shape)) * self.dtype.itemsize
         self._fd: int | None = None
         self._data_offset = 0
 
     def _open(self) -> int:
         if self._fd is None:
+            if self.guard is not None:
+                self.guard()
             with open(self.path, "rb") as f:  # the .npy header: where the rows start
                 version = np.lib.format.read_magic(f)
                 read_header = (
@@ -186,7 +211,8 @@ class FrameCache:
         ):
             raise ValueError(f"{root} was built from other episodes than {split} holds")
         offsets = np.concatenate([[0], np.cumsum(meta["episode_lengths"])]).astype(np.int64)
-        frames = NpyRows(root / FRAMES, tuple(meta["shape"]), np.dtype(np.uint8))
+        guard = BuildGuard(meta_path, meta.get("build_id"))
+        frames = NpyRows(root / FRAMES, tuple(meta["shape"]), np.dtype(np.uint8), guard)
         return cls(root=root, meta=meta, offsets=offsets, _frames=frames)
 
     def rows(self, episode: int, indices: list[int]) -> torch.Tensor:
@@ -241,6 +267,7 @@ def write_frame_cache(reader: _Decodable, *, chunk: int = 256, overwrite: bool =
             "format": FORMAT,
             "episode_lengths": lengths,
             "episodes_sha256": reader.episode_fingerprint(),
+            "build_id": uuid.uuid4().hex,
             "shape": frame_shape,
             "dtype": "uint8",
             "videos": reader.video_files(),
