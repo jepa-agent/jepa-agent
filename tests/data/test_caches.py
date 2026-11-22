@@ -6,6 +6,7 @@ are refused when they no longer match the split or the run."""
 import json
 import pickle
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -23,6 +24,11 @@ pytest.importorskip("pyarrow.parquet")
 from omegaconf import OmegaConf  # noqa: E402
 from torch import nn  # noqa: E402
 
+from jepa_agent.data.collection import (  # noqa: E402
+    CollectionWriter,
+    Episode,
+    load_collection_slice_train_val,
+)
 from jepa_agent.data.envs.point_maze import load_point_maze_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.tworoom import load_tworoom_slice_train_val  # noqa: E402
 from jepa_agent.data.frame_cache import FrameCache, frame_cache_dir, write_frame_cache  # noqa: E402
@@ -89,9 +95,9 @@ class Collection(NamedTuple):
 
     def load(self, **kwargs: Any) -> Any:
         np.random.seed(0)  # noqa: NPY002 -- the slicer permutes its windows with the global RNG
+        kwargs.setdefault("n_rollout", None)
         return self.loader(
             default_transform(IMG),
-            n_rollout=None,
             data_path=str(self.root),
             num_hist=2,
             num_pred=1,
@@ -230,17 +236,57 @@ def test_the_latent_cache_holds_the_backbone_tokens_of_the_served_frames(collect
     assert meta["shape"] == [sum(LeRobotV3Reader(collection.root / "train").valid_counts), 4, WIDTH]
 
 
-def test_a_dataset_on_latents_serves_them_in_place_of_frames(collection):
-    (plain, _), (cached, trajs) = collection.load(), collection.load(latents="toy")
+def assert_same_items(plain: Any, cached: Any) -> None:
+    """Every item of ``cached`` (reading latents) holds the backbone's tokens of the frames
+    the same item of ``plain`` holds, with the same proprio, actions and states: windows
+    (slicer, frameskip) and whole episodes alike."""
+    enc = dino()
+    assert len(plain) == len(cached) > 0
+    for i in range(len(plain)):
+        a, b = plain[i], cached[i]
+        obs_a, obs_b = a[0], b[0]
+        assert obs_a.keys() == {"visual", "proprio"} and obs_b.keys() == {VISUAL_LATENT, "proprio"}
+        with torch.no_grad():
+            want = enc.frozen_features(obs_a["visual"][None])[0]
+        torch.testing.assert_close(obs_b[VISUAL_LATENT].float(), want, atol=2e-3, rtol=2e-3)
+        for x, y in zip(a[1:3], b[1:3], strict=True):  # actions, states
+            assert torch.equal(x, y)
+        assert torch.equal(obs_a["proprio"], obs_b["proprio"])
+
+
+def test_a_dataset_on_latents_serves_the_tokens_of_its_own_frames(collection):
+    (plain, plain_trajs), (cached, trajs) = collection.load(), collection.load(latents="toy")
     assert trajs["valid"].latent_metas[0]["encoder"] == dino().cache_identity()
     for split in ("train", "valid"):
-        for i in range(len(plain[split])):
-            (obs_a, act_a, _), (obs_b, act_b, _) = plain[split][i], cached[split][i]
-            assert obs_b.keys() == {VISUAL_LATENT, "proprio"}
-            assert obs_b[VISUAL_LATENT].shape == (3, 4, WIDTH)  # num_hist + num_pred frames
-            assert torch.equal(obs_a["proprio"], obs_b["proprio"]) and torch.equal(act_a, act_b)
-    obs, _, _, _ = trajs["valid"][0]  # whole episodes too (open-loop rollouts read these)
-    assert obs[VISUAL_LATENT].shape[0] == trajs["valid"].get_seq_length(0)
+        assert_same_items(plain[split], cached[split])  # every window
+        assert_same_items(plain_trajs[split], trajs[split])  # every whole episode
+
+
+def test_a_subset_of_episodes_reads_its_rows_of_the_full_split_cache(collection):
+    (plain, plain_trajs), (cached, trajs) = (
+        collection.load(n_rollout=1),
+        collection.load(n_rollout=1, latents="toy"),
+    )
+    assert len(trajs["train"]) == 1 < trajs["train"].readers[0].num_episodes
+    assert_same_items(plain["train"], cached["train"])
+    assert_same_items(plain_trajs["train"], trajs["train"])
+
+
+def test_a_frame_outside_its_episode_is_refused(collection):
+    reader = LeRobotV3Reader(collection.root / "train")
+    reader.attach_frame_cache()
+    reader.attach_latents("toy")
+    # the frame cache holds every row of an episode, the latent cache its valid rows (a
+    # two-room episode has one frame more than valid rows)
+    for cache, n in (
+        (reader.frame_cache, reader.episode_lengths[0]),
+        (reader.latent_cache, reader.valid_counts[0]),
+    ):
+        cache.rows(0, [n - 1])  # the last row of episode 0 ...
+        with pytest.raises(IndexError, match="outside an episode"):
+            cache.rows(0, [n])  # ... and one past it, which is episode 1's first row
+        with pytest.raises(IndexError, match="outside an episode"):
+            cache.rows(1, [-1])
 
 
 @pytest.mark.parametrize("make", [dino, projected], ids=["dino", "dino_channel"])
@@ -312,3 +358,72 @@ def test_a_latent_cache_is_built_from_whole_splits_only(collection, tmp_path):
     dset = trajs["train"]
     with pytest.raises(ValueError, match="whole split"):
         write_latent_cache(dset, dset.readers[0], dino(), tmp_path / "toy", meta={}, device="cpu")
+
+
+# -- a collection over several splits ---------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Spec:
+    state_dim: int = 3
+    action_dim: int = 2
+    proprio_dim: int = 2
+
+
+def test_a_collection_over_two_splits_maps_each_item_to_its_split(tmp_path):
+    """Items of a CollectionDataset over the splits ``a`` then ``b`` come from both
+    splits' caches, each at its own episode numbering; a cache built for each split
+    through the dataset holds that split's episodes in order."""
+    g = torch.Generator().manual_seed(5)
+
+    def episodes(lengths):
+        for n in lengths:
+            actions = torch.rand(n, 2, generator=g) - 0.5
+            actions[-1] = 0  # the last real step carries no outgoing action
+            yield Episode(
+                states=torch.randn(n, 3, generator=g),
+                actions=actions,
+                rewards=torch.zeros(n),
+                frames=torch.randint(0, 256, (n, H, H, 3), dtype=torch.uint8, generator=g),
+                proprio=torch.randn(n, 2, generator=g),
+            )
+
+    root = tmp_path / "toy"
+    writer = CollectionWriter(Spec(), "toy", root)
+    for split, lengths in (("a", [7, 9, 6]), ("b", [8, 7]), ("c", [9])):
+        writer.add_split(split, episodes(lengths), {"path": split})
+    writer.write("toy")
+
+    def load(**kwargs):
+        np.random.seed(0)  # noqa: NPY002 -- the slicer permutes its windows with the global RNG
+        return load_collection_slice_train_val(
+            Spec(),
+            default_transform(IMG),
+            "toy",
+            str(root),
+            train_splits=("a", "b"),
+            val_splits=("c",),
+            num_hist=2,
+            num_pred=1,
+            frameskip=2,
+            **kwargs,
+        )
+
+    _, trajs = load()
+    for dset in trajs.values():
+        for reader in dset.readers:  # split b's episodes are items 3-4 of the train side
+            write_latent_cache(
+                dset,
+                reader,
+                dino(),
+                cache_dir(reader.root, "toy"),
+                meta={},
+                device="cpu",
+                num_workers=0,
+                shard_bytes=1,
+            )
+    (plain, plain_trajs), (cached, trajs) = load(), load(latents="toy")
+    assert [r.root.name for r in trajs["train"].readers] == ["a", "b"]
+    for split in ("train", "valid"):
+        assert_same_items(plain[split], cached[split])
+        assert_same_items(plain_trajs[split], trajs[split])

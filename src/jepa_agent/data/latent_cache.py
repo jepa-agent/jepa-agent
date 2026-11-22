@@ -85,13 +85,23 @@ class LatentCache:
 
     def rows(self, episode: int, frames: list[int]) -> torch.Tensor:
         """The cached latents of ``frames`` of ``episode``: float16 ``(frames, tokens, dim)``."""
+        positions = _positions(frames, int(self.offsets[episode + 1] - self.offsets[episode]))
         k = int(np.searchsorted(self.shard_first, episode, side="right")) - 1
         first_row = self.offsets[self.shard_first[k]]
-        index = self.offsets[episode] - first_row + np.asarray(frames, dtype=np.int64)
+        index = self.offsets[episode] - first_row + positions
         return torch.from_numpy(np.ascontiguousarray(self._shard(k)[index]))
 
     def __getstate__(self) -> dict[str, Any]:
         return {**self.__dict__, "_shards": {}}
+
+
+def _positions(frames: list[int], length: int) -> np.ndarray:
+    """``frames`` as an index array, refused unless each lies in an episode of ``length``
+    rows (one past it would read the next episode's row)."""
+    positions = np.asarray(frames, dtype=np.int64)
+    if positions.size and (positions.min() < 0 or positions.max() >= length):
+        raise IndexError(f"frames {frames} outside an episode of {length} cached rows")
+    return positions
 
 
 class CachedVisualObs:

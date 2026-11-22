@@ -102,6 +102,9 @@ class FrameCache:
 
     def rows(self, episode: int, indices: list[int]) -> torch.Tensor:
         """Frames ``indices`` of ``episode``, uint8 ``(len(indices), H, W, C)``."""
+        length = int(self.offsets[episode + 1] - self.offsets[episode])
+        if any(not 0 <= int(i) < length for i in indices):
+            raise IndexError(f"frames {indices} outside an episode of {length} cached frames")
         fd = self._open()
         h, w, c = (int(v) for v in self.meta["shape"])
         size = h * w * c
