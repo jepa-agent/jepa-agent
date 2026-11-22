@@ -16,8 +16,10 @@ from omegaconf import DictConfig
 
 from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor, freeze
 from jepa_agent.models.encoders.concat import ConcatEncoder
+from jepa_agent.models.heads.inverse_dynamics import InverseDynamicsHead
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.models.objectives.base import Objective
+from jepa_agent.models.objectives.inverse_dynamics import InverseDynamicsMSE
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +111,15 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
             )
 
     objective: Objective = hydra.utils.instantiate(cfg.objective, _convert_="all")
+
+    for _, term in objective.terms():
+        if isinstance(term, InverseDynamicsMSE):
+            if predictor.num_pred != 1:
+                raise ValueError("inverse dynamics requires predictor.num_pred=1")
+            if term.head not in heads:
+                heads[term.head] = InverseDynamicsHead(
+                    visual.emb_dim, action_dim, hidden_dim=term.hidden_dim
+                )
 
     # The train_* flags become requires_grad here, where the encoder's layout is
     # known: train_encoder is the visual encoder; the proprio tokenizer trains

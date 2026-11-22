@@ -15,6 +15,7 @@ import torch
 
 from jepa_agent.models.base import Encoder, Head, Modality, Predictor, WorldModel
 from jepa_agent.models.objectives.base import LossContext, Objective
+from jepa_agent.models.objectives.vicreg import VarianceFloor
 
 _CORE = ("encoder", "action_encoder", "predictor", "objective")
 
@@ -30,6 +31,16 @@ class JEPAWorldModelOutput:
 def _check_wiring(encoder: Encoder, heads: Mapping[str, Head], objective: Objective) -> None:
     """Fail at construction for what DDP or the first forward would fail on later."""
     terms = list(objective.terms())
+    for _, term in terms:
+        if (
+            isinstance(term, VarianceFloor)
+            and term.config.slow_blocks
+            and (Modality.PROPRIO in encoder.modalities or encoder.num_tokens != 1)
+        ):
+            raise ValueError(
+                "slow channels need a single-token visual latent without fused proprio; "
+                "select a single-token encoder and model/proprio_encoder=none"
+            )
     clashes = set(heads) & set(_CORE)
     missing = {n: t.head for n, t in terms if t.head is not None and t.head not in heads}
     unknown = {n: t.modality for n, t in terms if t.modality not in (None, *encoder.modalities)}
@@ -86,7 +97,9 @@ class JEPAWorldModel(WorldModel):
 
     # -- training step ----------------------------------------------------
 
-    def forward(self, obs: Mapping[str, torch.Tensor], act: torch.Tensor) -> JEPAWorldModelOutput:
+    def forward(
+        self, obs: Mapping[str, torch.Tensor], act: torch.Tensor, *, optimizer_step: int = 0
+    ) -> JEPAWorldModelOutput:
         """obs: (b, num_hist + num_pred, ...) frames; act aligned per frame.
 
         The prediction for history frame ``t`` is scored against frame
@@ -95,6 +108,7 @@ class JEPAWorldModel(WorldModel):
         z = self.encode(obs)
         z_pred = self.predict(z[:, : self.num_hist], act[:, : self.num_hist])
         ctx = LossContext(
+            optimizer_step=optimizer_step,
             obs=obs,
             act=act,
             z=z,

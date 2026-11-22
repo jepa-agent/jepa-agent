@@ -59,8 +59,8 @@ class DMCVisualGoalEnv(AgentEnv):
                 f"{self.SPEC.domain}/{self.SPEC.task} action width changed: "
                 f"expected {self.SPEC.action_dim}, got {self.action_dim}"
             )
-        self.action_min = np.asarray(action_spec.minimum, dtype=np.float64).copy()
-        self.action_max = np.asarray(action_spec.maximum, dtype=np.float64).copy()
+        self.action_low = np.asarray(action_spec.minimum, dtype=np.float64).copy()
+        self.action_high = np.asarray(action_spec.maximum, dtype=np.float64).copy()
 
         if density_scale != 1.0 or damping_scale != 1.0:
             physics = self.env.physics
