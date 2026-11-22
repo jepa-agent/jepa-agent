@@ -25,7 +25,7 @@ Build one with ``scripts/build_cache.py latents``; a dataset reads it with
 """
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -281,6 +281,16 @@ def _encode(
     (tmp / META).write_text(json.dumps(record, indent=1))
 
 
+def require_frames(datasets: Iterable[Any], trainer: str) -> None:
+    """Refuse datasets that serve cached latents (``dataset.latents``) to ``trainer``,
+    which needs the frames themselves."""
+    if any(getattr(d, "latent_metas", None) for d in datasets):
+        raise ValueError(
+            f"the {trainer} trains on frames, but the dataset serves cached latents; "
+            "drop +dataset.latents (a frame cache, +dataset.frame_cache=true, still works)"
+        )
+
+
 def check_latent_meta(
     meta: Mapping[str, Any], *, encoder: Any, transform: Mapping[str, Any] | None
 ) -> None:
@@ -306,5 +316,6 @@ __all__ = [
     "LatentCache",
     "cache_dir",
     "check_latent_meta",
+    "require_frames",
     "write_latent_cache",
 ]

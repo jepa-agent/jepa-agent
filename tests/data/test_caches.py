@@ -37,6 +37,7 @@ from jepa_agent.data.latent_cache import (  # noqa: E402
     LatentCache,
     cache_dir,
     check_latent_meta,
+    require_frames,
     write_latent_cache,
 )
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_frames  # noqa: E402
@@ -306,7 +307,9 @@ def test_the_encoder_maps_cached_tokens_to_what_it_computes_from_frames(collecti
         torch.testing.assert_close(enc(latents), enc(frames), atol=5e-3, rtol=5e-3)
 
 
-def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(collection):
+def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(
+    collection, monkeypatch
+):
     reader = LeRobotV3Reader(collection.root / "train")
     fingerprint = reader.episode_fingerprint()
     meta = LatentCache.open(reader.root, "toy", reader.valid_counts, fingerprint).meta
@@ -317,6 +320,14 @@ def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(col
         check_latent_meta(meta, encoder=dino(), transform={**TRANSFORM, "img_size": 64})
     with pytest.raises(ValueError, match="no frozen backbone"):
         check_latent_meta(meta, encoder=nn.Linear(2, 2), transform=TRANSFORM)
+    torch.manual_seed(1)  # the same backbone name under other weights
+    other = FrameBackbone()
+    with monkeypatch.context() as m:
+        m.setattr(torch.hub, "load", lambda *args, **kwargs: other)
+        retrained = dino()
+    assert retrained.cache_identity()["weights_sha256"] != dino().cache_identity()["weights_sha256"]
+    with pytest.raises(ValueError, match="encoder differs"):
+        check_latent_meta(meta, encoder=retrained, transform=TRANSFORM)
     with pytest.raises(ValueError, match="no frozen backbone"):
         VisualProprioEncoder(visual=_Scratch())({VISUAL_LATENT: torch.zeros(1, 1, 4, WIDTH)})
     with pytest.raises(ValueError, match="other episodes"):
@@ -516,3 +527,10 @@ def test_caches_are_hidden_from_the_collection_and_refused_after_a_re_render(col
         reader.attach_frame_cache()
     with pytest.raises(ValueError, match="other episodes"):
         reader.attach_latents("toy")
+
+
+def test_trainers_that_need_frames_refuse_cached_latents(collection):
+    (_, frames), (_, latents) = collection.load(), collection.load(latents="toy")
+    require_frames(frames.values(), "decoder probe")  # frames, or a frame cache, pass
+    with pytest.raises(ValueError, match="decoder probe trains on frames"):
+        require_frames(latents.values(), "decoder probe")

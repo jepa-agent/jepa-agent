@@ -30,6 +30,7 @@ from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import Dataset
 from tqdm import tqdm
 
+from jepa_agent.data.latent_cache import require_frames
 from jepa_agent.data.traj_dataset import read_episode_window
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
@@ -191,6 +192,7 @@ class TDMPC2Trainer:
         _slicers, traj_dsets = hydra.utils.call(
             cfg.dataset, num_hist=1, num_pred=0, frameskip=cfg.frameskip
         )
+        require_frames(traj_dsets.values(), "TD-MPC2 trainer")  # its encoder reads pixels
         self.horizon = int(training.horizon)
         reward_fn = make_reward_fn(
             training.reward,

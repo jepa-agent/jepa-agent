@@ -84,11 +84,14 @@ Each cache records a fingerprint of its split: the split name, every episode's
 source index and length, the image shape and the size of every video file. A
 dataset refuses a cache whose fingerprint differs from its split's, so a
 collection re-rendered in place does not pair with its old caches. A run also
-refuses a latent cache built with another backbone, token type, input size or
-frame transform, and warns when the cache was encoded at another precision.
+refuses a latent cache built with another backbone, backbone weights, token
+type, input size or frame transform, and warns when the cache was encoded at
+another precision.
 
 A batch of cached latents carries no pixels, so a run on one refuses a decoder
-head. Drop it together with its loss terms, as in the command above.
+head. Drop it together with its loss terms, as in the command above. The decoder
+probe and the TD-MPC2 trainer need frames, so they refuse a latent cache and
+accept a frame cache.
 
 A build writes into a private temporary folder and renames it into place when
 complete. A lock file keeps a second build of the same cache out, and an

@@ -35,6 +35,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
+from jepa_agent.data.latent_cache import require_frames
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
 from jepa_agent.models.base import Modality, WorldModel
@@ -112,9 +113,10 @@ class DecoderProbeTrainer:
         self.objective = objective
 
         log.info("Loading dataset ...")
-        slicers, _traj = hydra.utils.call(
+        slicers, trajs = hydra.utils.call(
             cfg.dataset, num_hist=self.num_hist, num_pred=self.horizon, frameskip=self.frameskip
         )
+        require_frames(trajs.values(), "decoder probe")  # it reconstructs pixels
         num_workers = int(training.get("num_workers", 0))
         self.dataloaders = {
             split: torch.utils.data.DataLoader(
