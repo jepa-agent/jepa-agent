@@ -86,11 +86,25 @@ env steps, and 50 episodes with goals from the validation split.
 Each success rate is `final_eval/success_rate` from a run's `logs.json`, averaged over
 the three task seeds and then over the training seeds.
 
+### PushT rerun with this code
+
+The PushT paper configs, trained for three seeds with this code and planned with task
+seeds 100–102 (50 episodes each), fall within the paper's spread:
+
+| method | seed 0 | seed 1 | seed 2 | mean ± s.d. | paper (six seeds) |
+|---|---|---|---|---|---|
+| SVReg | 64.7 | 81.3 | 77.3 | 74.4 ± 8.7 | 75.0 ± 8.6 |
+| Slow SVReg | 85.3 | 92.0 | 87.3 | 88.2 ± 3.4 | 87.3 ± 3.8 |
+| VICReg | 50.7 | 63.3 | 60.0 | 58.0 ± 6.6 | 55.0 ± 3.6 |
+
+These runs used `main`'s training order (difference 2 below). The maze paper configs
+have not been rerun, because their data differ (difference 1).
+
 ### Differences from the paper
 
 These configs reproduce the paper's model, objective, optimization and planning
-settings. Three parts of the paper's runs are not on `main` yet, and these runs
-have not been repeated on `main`, so their results may differ from Table 1.
+settings. Three parts of the paper's runs are not on `main` yet, so the maze results
+may differ from Table 1.
 
 1. **Maze data.** The paper trains each maze on one uniform-random exploration
    trajectory, 5k frames on U-maze and 20k on Medium. These configs read `main`'s
