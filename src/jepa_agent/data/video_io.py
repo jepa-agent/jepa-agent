@@ -70,6 +70,14 @@ def video_decoder_cls() -> Any:
     return VideoDecoder
 
 
+def forget_videos(root: str | Path) -> None:
+    """Drop this process's cached decoders of the videos under ``root``, whose files
+    are being replaced: a cached decoder would keep serving the old frames."""
+    root = Path(root).resolve()
+    for key in [k for k in _DECODERS if Path(k[1]).resolve().is_relative_to(root)]:
+        del _DECODERS[key]
+
+
 def get_video_decoder(path: str | Path) -> Any:
     """A cached torchcodec decoder for one video file, per process.
 

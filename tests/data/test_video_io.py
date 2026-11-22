@@ -83,3 +83,11 @@ def test_missing_malloc_trim_is_a_no_op(monkeypatch):
 def test_release_freed_memory_is_safe_to_call():
     video_io.release_freed_memory()  # glibc trims; elsewhere a no-op
     video_io.release_freed_memory()
+
+
+def test_forget_videos_drops_the_decoders_under_a_replaced_folder(cache, tmp_path):
+    old = video_io.get_video_decoder(tmp_path / "render" / "a.mp4")
+    kept = video_io.get_video_decoder(tmp_path / "source" / "b.mp4")
+    video_io.forget_videos(tmp_path / "render")
+    assert video_io.get_video_decoder(tmp_path / "render" / "a.mp4") is not old
+    assert video_io.get_video_decoder(tmp_path / "source" / "b.mp4") is kept

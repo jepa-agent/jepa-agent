@@ -78,7 +78,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from jepa_agent.data.video_io import get_video_decoder, video_decoder_cls
+from jepa_agent.data.video_io import forget_videos, get_video_decoder, video_decoder_cls
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
@@ -1158,6 +1158,7 @@ def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     summary = convert_frames(staging, tmp / out.name, **kwargs)  # the parent keeps its name
     if out.exists():
         shutil.rmtree(out)
+        forget_videos(out)  # decoders of the replaced collection's videos
     (tmp / out.name).rename(out)
     tmp.rmdir()
     shutil.rmtree(staging)
