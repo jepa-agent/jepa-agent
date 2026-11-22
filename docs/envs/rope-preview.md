@@ -55,9 +55,10 @@ The 0.26 m rope has 12 segments. Contact sweeps run at 0.04 m/s; the tool tip
 returns home before each boundary observation. Exact robot positions and
 velocities are retained as proprioception. Diagnostic video samples the
 single fixed scene view at 10 fps, plus boundary snapshots. This camera shows
-both the robot and rope. The overhead sensor is disabled; observations, PNGs and
-224×224 video frames all come from the fixed scene camera, with a forced refresh
-at each recorded boundary.
+the full robot, rope and tabletop from a pulled-back oblique angle, at
+`(1.7, -1.5, 1.3)` m looking toward `(0.4, 0, 0.25)` m. The overhead sensor is
+disabled; observations, PNGs and 224×224 video frames all come from the fixed
+scene camera, with a forced refresh at each recorded boundary.
 
 ## Preview physics and limitations
 

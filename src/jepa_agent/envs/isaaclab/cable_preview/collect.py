@@ -50,7 +50,11 @@ def main():
     from isaaclab.sim.spawners.from_files.from_files import spawn_from_usd
     from isaaclab.sim.spawners.shapes.shapes import spawn_capsule
     from isaaclab.utils import configclass
-    from isaaclab.utils.math import quat_apply
+    from isaaclab.utils.math import (
+        create_rotation_matrix_from_view,
+        quat_apply,
+        quat_from_matrix,
+    )
     from isaaclab_newton.physics import NewtonManager
     from isaaclab_tasks.core.lift.config.franka_soft.franka_cable_env_cfg import (
         FrankaCableCameraEnvCfg,
@@ -134,6 +138,15 @@ def main():
     scene.scene_camera = scene.base_camera
     scene.base_camera = None
     scene.scene_camera.prim_path = "{ENV_REGEX_NS}/SceneCamera"
+    scene.scene_camera.offset.pos = (1.7, -1.5, 1.3)
+    scene.scene_camera.offset.rot = tuple(
+        quat_from_matrix(
+            create_rotation_matrix_from_view(
+                torch.tensor([[1.7, -1.5, 1.3]]), torch.tensor([[0.4, 0.0, 0.25]])
+            )
+        )[0].tolist()
+    )
+    scene.scene_camera.spawn.clipping_range = (0.01, 5.0)
     scene.scene_camera.width = 224
     scene.scene_camera.height = 224
     scene.scene_camera.update_period = 0.1
