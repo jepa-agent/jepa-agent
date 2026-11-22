@@ -335,7 +335,7 @@ class Trainer:
         if DECODER in model.heads:
             raise ValueError(
                 "cached latents carry no frames for the decoder to reconstruct; drop it "
-                "(model/head@model.heads.decoder=none) or train on frames"
+                "(model/head@model.heads.decoder=none model/objective=latent) or train on frames"
             )
         log.info("Training on cached latents from %s", meta.get("source"))
 

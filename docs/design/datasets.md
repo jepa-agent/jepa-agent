@@ -67,13 +67,13 @@ python scripts/build_cache.py latents --name dinov2_vits14_patch \
     dataset=point_maze model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
 python projects/temporal-straightening/train.py ... model/encoder=dino_channel \
     +dataset.latents=dinov2_vits14_patch \
-    model/head@model.heads.decoder=none
+    model/head@model.heads.decoder=none model/objective=latent
 ```
 
 A run refuses a latent cache built with another backbone, token type, input
 size or frame transform, and a cache built from other episodes than the split
 holds. A batch of cached latents carries no pixels, so the run also refuses a
-decoder head. A frame cache with different episode lengths is refused the same
+decoder head, so drop it together with its loss terms as above. A frame cache with different episode lengths is refused the same
 way. Both builds write to a temporary folder and rename it when complete, and
 `--skip-existing` lets a preempted job rerun the same command.
 
