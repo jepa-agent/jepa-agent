@@ -115,3 +115,10 @@ def test_examples_only_use_main_training_keys_and_resolvable_targets():
         assert any(
             isinstance(node, ast.FunctionDef) and node.name == function for node in tree.body
         )
+
+
+def test_recorded_distance_composes_without_plus_override():
+    cfg = make_cfg("plan", ["task_source=pointmaze_recorded", "min_goal_distance=6.0"])
+    assert cfg.min_goal_distance == 6.0
+    assert make_cfg("plan").min_goal_distance == 0.0
+    assert make_cfg("plan_point_maze_ego").min_goal_distance == 4.0

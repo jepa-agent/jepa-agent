@@ -28,6 +28,7 @@ LENGTHS = {"train": 8, "val": 6}
 def manifest(**overrides):
     m = dict(
         view="egocentric",
+        success_radius=1.0,
         action_mode="unicycle",
         maze="u_maze",
         maze_scale=2.0,
@@ -98,9 +99,11 @@ def test_pack_keeps_each_trajectory_as_its_own_split(packed):
         torch.testing.assert_close(dataset.proprios, dataset.states)
         frames = torch.load(raw / "obses/episode_000.pth")
         assert torch.equal(dataset._lerobot.frames(0, range(n)), frames)  # lossless
+        assert dataset._lerobot.sidecar["parent"] == "root"
         assert dataset.action_dim == 10
         assert dataset.manifest["seed"] == (0 if folder == "train" else 42)
-    assert not (packed / ".root.staging").exists()
+    assert (packed / "root/README.md").read_text().startswith("# root\n")
+    assert not list(packed.glob(".root.pack-*"))
 
 
 def test_planning_exposes_raw_width_without_repacking(packed):
@@ -186,9 +189,83 @@ def test_pack_refuses_an_output_holding_its_sources_and_keeps_existing_roots(tmp
     write_collection(tmp_path / "ego/val", 6, 100, seed=42)
     with pytest.raises(ValueError, match="its own source"):
         pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "ego", overwrite=True)
+    with pytest.raises(ValueError, match="source"):
+        pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "ego/train/nested")
     assert (tmp_path / "ego/train/states.pth").exists()
     pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "root")
     with pytest.raises(FileExistsError):
         pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "root")
     pack(tmp_path / "ego/train", tmp_path / "ego/val", tmp_path / "root", overwrite=True)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["ego", "root"]
+
+
+def test_loader_compares_only_contract_fields_and_normalizes_maze(packed):
+    from jepa_agent.envs.pointmaze.env import MAZE_SPECS
+
+    load_point_maze_ego_train_val(
+        data_path=str(packed / "root"),
+        env_config={"maze": MAZE_SPECS["u_maze"], "success_radius": 0.5, "seed": 123},
+    )
+    with pytest.raises(ValueError, match="env maze"):
+        load_point_maze_ego_train_val(data_path=str(packed / "root"), env_config={"maze": "medium"})
+
+
+def test_pack_conversion_failure_preserves_existing_output(tmp_path, monkeypatch):
+    import jepa_agent.data.envs.point_maze_ego as module
+
+    write_collection(tmp_path / "train", 6, 0, seed=0)
+    write_collection(tmp_path / "val", 6, 100, seed=42)
+    out = tmp_path / "root"
+    out.mkdir()
+    (out / "sentinel").write_bytes(b"existing dataset")
+
+    def fail_conversion(src, dst, **kwargs):
+        assert dst.name == out.name
+        assert (out / "sentinel").read_bytes() == b"existing dataset"
+        dst.mkdir(parents=True)
+        (dst / "partial").touch()
+        raise RuntimeError("injected conversion failure")
+
+    monkeypatch.setattr(module, "convert_frames", fail_conversion)
+    with pytest.raises(RuntimeError, match="injected"):
+        pack(tmp_path / "train", tmp_path / "val", out, overwrite=True)
+    assert (out / "sentinel").read_bytes() == b"existing dataset"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["root", "train", "val"]
+    assert (tmp_path / "train/states.pth").exists()
+    assert (tmp_path / "val/states.pth").exists()
+
+
+@pytest.mark.parametrize("failure", ["backup", "publication"])
+def test_pack_publication_failure_restores_output_and_retains_replacement(
+    tmp_path, monkeypatch, failure
+):
+    import jepa_agent.data.envs.point_maze_ego as module
+
+    write_collection(tmp_path / "train", 6, 0, seed=0)
+    write_collection(tmp_path / "val", 6, 100, seed=42)
+    out = tmp_path / "root"
+    out.mkdir()
+    (out / "sentinel").write_text("old")
+
+    def convert(src, dst, **kwargs):
+        dst.mkdir(parents=True)
+        (dst / "sentinel").write_text("new")
+        return {}
+
+    rename = Path.rename
+
+    def fail_publish(path, target):
+        if (failure == "publication" and path.parent.name == "building") or (
+            failure == "backup" and path == out
+        ):
+            raise OSError("injected rename failure")
+        return rename(path, target)
+
+    monkeypatch.setattr(module, "convert_frames", convert)
+    monkeypatch.setattr(Path, "rename", fail_publish)
+    with pytest.raises(OSError, match="injected"):
+        pack(tmp_path / "train", tmp_path / "val", out, overwrite=True)
+    assert (out / "sentinel").read_text() == "old"
+    (workspace,) = tmp_path.glob(".root.pack-*")
+    assert (workspace / "building/root/sentinel").read_text() == "new"
+    assert not (workspace / "staging").exists()

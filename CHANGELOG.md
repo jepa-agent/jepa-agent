@@ -10,6 +10,10 @@ No version has been released yet. If you work from an earlier checkout, the
 Changed and Removed groups list what breaks your configs, data, checkpoints or
 results.
 
+### Fixed
+
+- Egocentric PointMaze validates wrapped simulators, samples unsolved random goals, reports final strict success, and preserves datasets during failed packing.
+
 ### Added
 
 - **Egocentric PointMaze**: a first-person camera on the point maze with

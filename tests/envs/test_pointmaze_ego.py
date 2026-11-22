@@ -578,3 +578,35 @@ def test_explicit_legacy_radius_rng_model_and_physics(view, action_mode):
     finally:
         a.close()
         b.close()
+
+
+@pytest.mark.parametrize("radius", [0.5, 1.0, 2.0])
+def test_random_ego_goals_never_start_solved(radius):
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+
+    env = PointMazeAgentEnv(view="egocentric", maze_scale=2, success_radius=radius)
+    try:
+        redrawn = False
+        for seed in range(100):
+            start = env.sample_random_start_state(seed)
+            rs = np.random.RandomState(seed)
+            env._ego_state(rs)
+            first_goal = env._ego_state(rs)
+            goal = env.sample_random_goal_state(seed, start)
+            assert np.linalg.norm(goal[:2] - start[:2]) > radius
+            np.testing.assert_array_equal(goal, env.sample_random_goal_state(seed, start))
+            redrawn |= not np.array_equal(goal, first_goal)
+        assert redrawn
+    finally:
+        env.close()
+
+
+def test_random_ego_goal_rejects_impossible_radius():
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+
+    env = PointMazeAgentEnv(view="egocentric", success_radius=100)
+    try:
+        with pytest.raises(ValueError, match="outside the success radius"):
+            env.sample_random_goal_state(0, env.sample_random_start_state(0))
+    finally:
+        env.close()

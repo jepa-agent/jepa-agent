@@ -113,6 +113,7 @@ def test_pose_diagnostics_use_final_state_even_after_first_success():
     episode.metrics.update(
         heading_error=np.array([[0.0, np.pi, 0.0], [0.0, np.pi / 2, 0.0]]),
         position_success=np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+        strict_position_success=np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
         pose_success_30deg=np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]),
     )
     logs = summarize(episode)
@@ -120,5 +121,6 @@ def test_pose_diagnostics_use_final_state_even_after_first_success():
     for aggregate in ("mean", "median"):
         assert logs[f"{aggregate}_heading_error"] == pytest.approx(3 * np.pi / 4)
         assert logs[f"{aggregate}_position_success"] == 0.5
+        assert logs[f"{aggregate}_strict_position_success"] == 0.5
         assert logs[f"{aggregate}_pose_success_30deg"] == 0
     assert "median_state_dist" not in logs

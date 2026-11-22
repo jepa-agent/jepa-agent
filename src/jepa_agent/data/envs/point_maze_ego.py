@@ -18,6 +18,7 @@ same root at the stored cadence and exposes 2-D raw actions.
 import argparse
 import json
 import shutil
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,12 @@ import torch
 from jepa_agent.data.envs.point_maze import PointMazeDataset
 from jepa_agent.data.lerobot import convert_frames, split_root
 from jepa_agent.data.traj_dataset import TrajSlicerDataset
-from jepa_agent.envs.pointmaze.manifest import read_manifest, validate_compatible, validate_fields
+from jepa_agent.envs.pointmaze.manifest import (
+    CONTRACT_KEYS,
+    read_manifest,
+    validate_compatible,
+    validate_fields,
+)
 
 #: ``source_manifest`` format written by :func:`pack`
 PACK_FORMAT = "point-maze-ego-collection-v1"
@@ -82,7 +88,7 @@ def load_point_maze_ego_train_val(
     """Train/val slicers over the root's ``train/`` and ``val/`` trajectories.
 
     Actions stay raw. ``env_config`` (the run's ``env.kwargs``) must agree with
-    the collector manifest on every key both define.
+    the collector manifest on geometry, dynamics, actions, and appearance.
     """
     if normalize_action:
         raise ValueError("egocentric datasets require raw actions (normalize_action=false)")
@@ -98,8 +104,19 @@ def load_point_maze_ego_train_val(
     validate_compatible(datasets["train"].manifest, datasets["valid"].manifest)
     if env_config is not None:
         manifest = datasets["train"].manifest
-        for key, value in dict(env_config).items():
-            if key in manifest and value is not None and manifest[key] != value:
+        from jepa_agent.envs.pointmaze.env import MAZE_SPECS
+
+        for key in (*CONTRACT_KEYS, "maze"):
+            value = dict(env_config).get(key)
+            if value is None:
+                continue
+            expected = manifest[key]
+            if key == "maze":
+                value, expected = MAZE_SPECS.get(value, value), MAZE_SPECS.get(expected, expected)
+            elif key == "wall_style":
+                value = "dense" if value == "landmarks" else value
+                expected = "dense" if expected == "landmarks" else expected
+            if expected != value:
                 raise ValueError(f"egocentric manifest mismatch for env {key}")
     slicers = {
         key: TrajSlicerDataset(dataset, num_hist + num_pred, frameskip)
@@ -143,20 +160,26 @@ def pack(train: str | Path, val: str | Path, out: str | Path, *, overwrite: bool
     moved into place only once complete, and the staging folders are removed.
     Both collector manifests go into ``source_manifest`` of each split.
     """
-    train, val, out = Path(train), Path(val), Path(out)
+    train, val, out = Path(train), Path(val), Path(out).absolute()
     manifests = {"train": read_manifest(train), "val": read_manifest(val)}
     validate_compatible(manifests["train"], manifests["val"])
     if train.resolve() == val.resolve():
         raise ValueError("training and validation collections must be independent")
     for src in (train, val):
-        if out.resolve() == src.resolve() or out.resolve() in src.resolve().parents:
+        if (
+            out.resolve() == src.resolve()
+            or out.resolve() in src.resolve().parents
+            or src.resolve() in out.resolve().parents
+        ):
             raise ValueError(f"--out {out} would contain its own source {src}")
-    if out.exists() and not overwrite:
+    if (out.exists() or out.is_symlink()) and not overwrite:
         raise FileExistsError(f"{out} exists; pass overwrite=True to replace it")
-    staging = out.parent / f".{out.name}.staging"
-    building = out.parent / f".{out.name}.building"  # published only once complete
-    if staging.exists():
-        shutil.rmtree(staging)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    workspace = Path(tempfile.mkdtemp(prefix=f".{out.name}.pack-", dir=out.parent))
+    staging = workspace / "staging"
+    building = workspace / "building" / out.name
+    backup = workspace / "previous"
+    keep_replacement = False
     (staging / "obses").mkdir(parents=True)
     try:
         lengths, states, actions = [], [], []
@@ -183,13 +206,22 @@ def pack(train: str | Path, val: str | Path, out: str | Path, *, overwrite: bool
             source=f"egocentric PointMaze driving collection ({manifests['train']['maze']})",
             overwrite=True,
         )
-        if out.exists():
-            shutil.rmtree(out)
-        building.rename(out)
+        keep_replacement = True
+        if out.exists() or out.is_symlink():
+            out.rename(backup)
+        try:
+            building.rename(out)
+        except OSError:
+            if backup.exists() or backup.is_symlink():
+                backup.rename(out)
+            raise
+        keep_replacement = False
         return summary
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-        shutil.rmtree(building, ignore_errors=True)
+        # A failed publication leaves the completed replacement available for recovery.
+        if not keep_replacement:
+            shutil.rmtree(workspace, ignore_errors=True)
 
 
 def _pad(rows: list[torch.Tensor]) -> torch.Tensor:

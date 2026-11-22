@@ -6,8 +6,8 @@
 # Collect the egocentric PointMaze driving collections and pack each into a
 # LeRobot v3.0 root, $DATASET_DIR/point_maze_ego_<maze>_unique, with one
 # training trajectory (seed 0: 5k frames on U-maze, 20k on Medium) and one
-# 5k-frame validation trajectory (seed 42). These are the settings of the
-# first-person maze data in projects/svreg. Rendering needs EGL (or OSMesa).
+# 5k-frame validation trajectory (seed 42). These settings follow
+# the paper's first-person maze protocol. Rendering needs EGL (or OSMesa).
 # Submit from the repository root, in a provisioned Python environment; supply
 # the site's partition/account on the sbatch command line. MAZES selects mazes;
 # KEEP_RAW=1 keeps the raw tensor collections next to each root.

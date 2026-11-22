@@ -1,5 +1,3 @@
-import os
-
 import numpy as np
 import pytest
 
@@ -26,8 +24,6 @@ INIT = np.array([1.0, 1.0, 0.0, 0.0])
 
 
 def gl_available() -> bool:
-    if os.environ.get("POINTMAZE_RENDER_SMOKE") != "1":
-        return False
     try:
         env = PointMazeEnv(render_size=16)
         env.prepare_for_render()

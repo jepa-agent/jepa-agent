@@ -43,7 +43,12 @@ def summarize(episode: BatchEpisode) -> dict[str, float]:
     block_end = episode.fs_actions_to_success * episode.action_spec.frameskip
     at = np.where(np.isfinite(block_end), block_end, last).astype(int) - 1
     rows = np.arange(episode.batch_size)
-    final_metrics = {"heading_error", "position_success", "pose_success_30deg"}
+    final_metrics = {
+        "heading_error",
+        "position_success",
+        "strict_position_success",
+        "pose_success_30deg",
+    }
     for key, buf in episode.metrics.items():
         if key in final_metrics:
             values = buf[rows, last - 1]

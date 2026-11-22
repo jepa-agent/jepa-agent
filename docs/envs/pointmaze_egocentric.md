@@ -61,8 +61,7 @@ with unique walls, `drive` exploration with the rough-driving overrides
 (`thrust_ar` 0.6, `turn_ar` 0.5, `thrust_noise` 0.5, `turn_noise` 0.6) and
 `--escape`. It packs each pair into a LeRobot v3.0 root,
 `$DATASET_DIR/point_maze_ego_<maze>_unique` (`MAZES` selects mazes, `KEEP_RAW=1`
-keeps the raw collections). These are the first-person maze data of
-`projects/svreg`.
+keeps the raw collections). These settings follow the paper's first-person maze protocol.
 
 ```bash
 source env.sh
@@ -163,9 +162,10 @@ Its `diagnostics` block summarizes every raw step:
 
 ## Loading, training and planning
 
-Use `env=point_maze_ego dataset=point_maze_ego`, or the corresponding
-`point_maze_medium_ego` groups. The packaged `train_point_maze_ego` and
-`plan_point_maze_ego` examples reuse the temporal-straightening entry points:
+Use the packaged `train_point_maze_ego` and `plan_point_maze_ego` examples,
+which reuse the temporal-straightening entry points. For Medium, override both
+`env=point_maze_medium_ego dataset=point_maze_medium_ego` and set
+`min_goal_distance=6.0` when planning:
 
 ```bash
 python projects/temporal-straightening/train.py \
@@ -190,17 +190,22 @@ collection clamps the planner's actions to the manifest's action range. The envi
 malformed/nonfinite actions and clips finite actions to its authoritative bounds.
 
 The planning example uses `goal_H=50` raw env steps, planner horizon 50 and five
-executed steps per replan. `min_goal_distance=6` filters recorded-pose pairs by
-Euclidean distance at the fixed offset (`projects/svreg` uses 4 on U-maze, 6 on
-Medium and 0 for 25-step goals). Sampling attempts are bounded by
-`max(1000, 100 * n_evals)`; the log reports accepted/attempted pairs and raises
-when too few distinct pairs are found. It never lengthens the requested horizon.
+executed steps per replan. `min_goal_distance=4` filters recorded-pose pairs by
+Euclidean distance at the fixed offset. The paper's first-person protocol uses
+4 on U-maze, 6 on Medium and 0 for 25-step goals.
+
+Sampling allows up to 10,000 draws per accepted pair. The log reports accepted/attempted pairs and raises
+when too few distinct far pairs are found. Deduplication applies only when
+`min_goal_distance > 0`; at zero, duplicate pairs are allowed.
+Sampling never lengthens the requested horizon.
 Persist a sampled `task_spec.npz` to reuse identical tasks across planners.
 
 Evaluation reports primary position success, `strict_position_success` at radius
 0.5, heading error and `pose_success_30deg` (primary radius plus 30° heading).
 `success_heading_tol` optionally makes heading part of primary success.
-The sparse simulator reward uses the configurable position radius.
+With `with_target=false`, the inherited simulator reward uses the hidden
+`OFF_TARGET` location. Planning success uses the supplied goal state and
+configurable position radius.
 
 `python -m jepa_agent.evaluation.pointmaze_cost_geometry` accepts a Hydra run
 config and uses its scale and radius. It reads frames from a raw collection, so
@@ -239,15 +244,3 @@ POINTMAZE_RENDER_SMOKE=1 MUJOCO_GL=egl uv run --no-sync pytest \
 Before a larger collection, run the render smoke checks, a 20k-step collection
 with diagnostics per maze/seed, and inspect a rollout video including contact
 and dead-end recovery. These are validation procedures, not benchmark claims.
-
-Run the physics-only comparison without a renderer:
-
-```bash
-uv run python scripts/reflex_sweep.py --steps 20000 --seeds 0 1 > sweep.jsonl
-```
-
-It reports both mazes using uniform walls at maze scale 2: reversing drive,
-drive with escape, forward-only mixture, reversing mixture, reversing mixture
-with escape, and reflex reference. All variants emit diagnostics and parameters,
-including action deciles and sampler shares; no renderer is created.
-See [the measured comparison](pointmaze_drive_sweep.md).

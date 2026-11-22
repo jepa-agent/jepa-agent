@@ -509,6 +509,7 @@ def test_final_pose_medians_pool_samples_across_episodes():
         )
         result.step(torch.zeros(len(values), 1, 2))
         result.metrics["heading_error"] = np.array(values)[:, None]
+        result.metrics["strict_position_success"] = (np.array(values) > 0)[:, None]
         env.close()
         return result
 
@@ -527,6 +528,8 @@ def test_final_pose_medians_pool_samples_across_episodes():
     batched = session._final_report([episode([0.0, 1.0, 3.0])])
     assert logs["median_heading_error"] == batched["median_heading_error"] == 1.0
     assert logs["mean_heading_error"] == pytest.approx(4 / 3)
+    assert logs["median_strict_position_success"] == batched["median_strict_position_success"] == 1
+    assert logs["mean_strict_position_success"] == pytest.approx(2 / 3)
 
 
 @pytest.mark.parametrize("low", [0, -1])
@@ -595,3 +598,76 @@ def test_action_bounds_are_explicit_session_config(env, tmp_path, monkeypatch, e
         assert torch.equal(high, torch.tensor(dset.action_high))
     else:
         assert session.planner.action_bounds is None
+
+
+@pytest.mark.env
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_session_validates_real_pointmaze_manifest(tmp_path, monkeypatch, wrapped, mismatch):
+    pytest.importorskip("mujoco")
+    from jepa_agent.agents.base import TextGoal
+    from jepa_agent.envs.pointmaze.manifest import CONTRACT_KEYS
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+    from jepa_agent.planning.tasks import TaskSpec
+
+    monkeypatch.chdir(tmp_path)
+    member = PointMazeAgentEnv(view="egocentric", maze_scale=2)
+    sim = member.env
+    manifest = {key: getattr(sim, key) for key in CONTRACT_KEYS}
+    manifest.update(
+        action_low=sim.action_low.tolist(),
+        action_high=sim.action_high.tolist(),
+        maze="u_maze",
+        physics_steps_per_env_step=sim.frame_skip,
+        physics_timestep=sim.model.opt.timestep,
+    )
+    if mismatch:
+        manifest["agent_radius"] = sim.agent_radius + 0.1
+
+    class ManifestDset(ph.DummyDset):
+        manifest: dict
+        action_low: np.ndarray
+        action_high: np.ndarray
+
+    dset = ManifestDset(traj_len=8)
+    dset.manifest = manifest
+    dset.action_low, dset.action_high = sim.action_low, sim.action_high
+    vector = SyncVectorAgentEnv([lambda: CorruptionWrapper(member, "dark") if wrapped else member])
+
+    # Keep this wiring test headless; manifest validation uses the real simulator.
+    def tasks(source, ctx):
+        assert ctx.min_goal_distance == 0.0  # explicit null coalesces to zero
+        return TaskSpec(
+            env_name="point_maze",
+            state_0=np.zeros((1, 7)),
+            params=[{}],
+            state_g=None,
+            goal=TextGoal("unused"),
+            goal_H=3,
+            gt_actions=None,
+        )
+
+    monkeypatch.setattr("jepa_agent.planning.session.prepare_task_spec", tasks)
+    try:
+        if mismatch:
+            with pytest.raises(ValueError, match="agent_radius"):
+                PlanningSession(
+                    make_cfg(n_evals=1, min_goal_distance=None),
+                    ph.LinearWorldModel(),
+                    dset,
+                    vector,
+                    "point_maze",
+                    1,
+                )
+        else:
+            session = PlanningSession(
+                make_cfg(n_evals=1, min_goal_distance=None),
+                ph.LinearWorldModel(),
+                dset,
+                vector,
+                "point_maze",
+                1,
+            )
+            assert session.task_spec.env_name == "point_maze"
+    finally:
+        vector.close()

@@ -160,11 +160,16 @@ class PointMazeAgentEnv(AgentEnv):
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """An independent draw from the same distribution, redrawn until it is at
-        least ``SUCCESS_DIST`` from the start so the task is not solved at reset."""
+        least the success radius from the start so the task is not solved at reset.
+        Egocentric sampling fails after 10,000 unsuccessful goal draws."""
         rs = np.random.RandomState(seed)
         if self.env.view == "egocentric":
             self._ego_state(rs)  # the start's draw
-            return self._ego_state(rs)
+            for _ in range(10_000):
+                goal = self._ego_state(rs)
+                if np.linalg.norm(goal[:2] - np.asarray(start_state)[:2]) > self.env.success_radius:
+                    return goal
+            raise ValueError("could not sample an egocentric goal outside the success radius")
         self._free_state(rs)  # the start's draw
         while True:
             goal = self._free_state(rs)

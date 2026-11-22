@@ -124,7 +124,9 @@ class PlanningSession:
 
             for index in range(self.env.num_envs):
                 member: Any = self.env.sub_env(index)
-                validate_environment(self.dset.manifest, member.env)
+                while hasattr(member, "env"):
+                    member = member.env
+                validate_environment(self.dset.manifest, member)
         self.action_dim = self.action_spec.action_dim
 
         objective_fn = hydra.utils.call(self.cfg["objective"])
@@ -149,7 +151,7 @@ class PlanningSession:
                 eval_seed=self.eval_seed,
                 n_evals=self.n_evals,
                 goal_H=self.cfg["goal_H"],
-                min_goal_distance=self.cfg.get("min_goal_distance", 0.0),
+                min_goal_distance=self.cfg.get("min_goal_distance") or 0.0,
                 frameskip=self.frameskip,
                 seed=self.cfg["seed"],
                 task_spec_path=self.cfg.get("task_spec_path"),
@@ -287,7 +289,12 @@ class PlanningSession:
             for key in keys
         }
         # Medians must pool final samples, not average per-episode medians.
-        for metric in ("heading_error", "position_success", "pose_success_30deg"):
+        for metric in (
+            "heading_error",
+            "position_success",
+            "strict_position_success",
+            "pose_success_30deg",
+        ):
             key = f"median_{metric}"
             if key in logs:
                 values = np.concatenate(
