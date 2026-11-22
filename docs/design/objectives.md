@@ -30,6 +30,7 @@ The package ships these loss terms.
 | `var`, `covar` | VICReg's variance and covariance terms on the latents |
 | `curv` | temporal straightening, `1 - cos` between successive latent steps |
 | `sigreg` | LeJEPA's sketched test that the latents look like an isotropic Gaussian |
+| `inverse_dynamics` | action prediction from consecutive online visual latents |
 
 What each term trains under the default objective:
 
@@ -41,6 +42,7 @@ What each term trains under the default objective:
 | `var`, `covar` | `z` | encoder |
 | `curv` | `heads[agg](z)` or `z[visual]` per token | encoder, plus the `agg` head |
 | `sigreg` | `z` against the isotropic Gaussian | encoder |
+| `inverse_dynamics` | predicted action vs dataset action | encoder and inverse-dynamics head |
 
 `pred_mse` is the same quantity that AdaJEPA's test-time adaptation minimizes,
 so training and adaptation optimize one loss. VICReg needs no invariance term
@@ -100,6 +102,40 @@ Pooled curvature, the straightening paper's `aggcos`, needs a pooling head as
 well as the term. `+model/loss=curv_pooled` adds the `agg` head, its optimizer
 group and the link from `curv` to it in one file. Compose it on top of a
 config that already has the `curv` term.
+
+### Inverse dynamics
+
+Inverse dynamics predicts the action between consecutive frames from their
+online visual latents. The head mean-pools each frame's tokens, concatenates
+the two vectors in temporal order, and applies Linear, ReLU, Linear layers.
+The loss is MSE against the normalized dataset action block, including all
+concatenated actions when using frameskip. Both frames train the encoder,
+independently of the prediction term's target mode.
+
+ID is off in every shipped objective. Append this override to a training
+command using the default JEPA objective to add it at weight 1.0:
+
+```text
++model/loss=inverse_dynamics
+```
+
+For LeWM, append these overrides instead:
+
+```text
+model=lewm training=lewm
++model/loss=inverse_dynamics
+```
+
+Only `model.predictor.num_pred=1` is supported; other horizons fail during
+construction. The loss's `hidden_dim` defaults to 512 and `head` defaults to
+`inverse_dynamics`. Adding the term creates this head automatically.
+
+The recipe adds the `training.optimizers.head_inverse_dynamics` group, following
+`head` when you rename it. The group inherits the predictor optimizer's class,
+learning rate and weight decay, or LeWM's joint `model` group settings.
+Unspecified weight decay uses the optimizer default, which is 0.01 for
+AdamW in the research implementation. Override this group's settings to tune
+the head independently.
 
 ## Gradient flow
 
@@ -174,6 +210,7 @@ A new term takes four steps.
    `params`.
 3. Export the class from `models/objectives/__init__.py` and add a
    `model/loss/<name>.yaml` with a comment on each setting.
-4. Pin the math in `tests/models/test_objective_terms.py`. The same file
-   checks every term against the shared contract, including a reviewed list
-   of allowed hyperparameter names.
+4. Pin the math in a test under `tests/models/` (for example,
+   `test_inverse_dynamics.py`). Update the shared contract checks in
+   `tests/models/test_objective_terms.py`, including its reviewed list of
+   allowed hyperparameter names.

@@ -9,9 +9,9 @@ shape-shift protocol and its results are in [reproduction.md](reproduction.md).
 ## Setup
 
 ```bash
-# envs-metaworld and envs-rope cannot coexist (mujoco pins); drop either.
+# envs-metaworld and envs-isaaclab cannot coexist (mujoco pins); drop either.
 # This project needs neither, so it matches CI's test environment.
-uv sync --all-extras --no-extra envs-rope
+uv sync --all-extras --no-extra envs-isaaclab
 export DATASET_DIR=/path/to/datasets   # $DATASET_DIR/<dataset>/{train,val}
 ```
 

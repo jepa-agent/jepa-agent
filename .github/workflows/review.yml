@@ -8,11 +8,12 @@ name: advisory-review
 # job's secrets without a maintainer looking first. Label events always
 # review the head at that moment: re-add the label after new fork pushes.
 #
-# terra (hermes, openai-direct) is the sole advisory reviewer: the opus
-# advisory job is sunset (2026-08-26) — terra converges where opus
-# manufactured rounds, validated here as the second opinion and on the
-# autoresearch arc. The wide lens round stays in the kernel repo, where PR
-# volume warrants it.
+# One advisory reviewer, on the kernel's defaults: the codex backend and the
+# model pinned in outerloop's harnesses.toml (outerloop-science/outerloop#602),
+# so a model upgrade in an outerloop release reaches this repo with no edit
+# here. The opus advisory job is sunset (2026-08-26); terra ran as the sole
+# reviewer on hermes/openai-direct until the kernel pin took over (2026-11).
+# The wide lens round stays in the kernel repo, where PR volume warrants it.
 #
 # The reusable workflow lives in outerloop-science/outerloop (the autoresearch
 # kernel moved there, 2026-09). While that repo is private its reusable
@@ -39,10 +40,5 @@ jobs:
       # comments are under the old logins
       bot_login: 'outerloop-science[bot]'
       bot_aliases: 'outerloop-autoresearch[bot], agentic-learning-bot'
-      backend: hermes
-      # openai-direct: same token rate, no OpenRouter platform fee; the
-      # model id is provider-native
-      hermes_provider: openai
-      model: gpt-5.6-terra
     secrets:
       openai_reviewer_key: ${{ secrets.OPENAI_REVIEWER_KEY }}

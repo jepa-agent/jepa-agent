@@ -33,7 +33,13 @@ In `env.sh`, set at least these variables:
   `--partition=cpu_short`.
 - `SIF_DIR`: the directory that holds images, which a lab can share. On the NYU
   cluster, use the lab's directory and ask in the lab channel for its path.
-- `DATASET_DIR`: the dataset root that the configs read.
+- `DATASET_DIR`: the dataset root that the configs read, holding one LeRobot
+  v3.0 collection per dataset name. `bin/ja data fetch <name>` downloads a
+  published collection into it once the first `submit` has built the venv.
+  On the NYU cluster, the lab keeps a converted copy of its collections; ask
+  in the lab channel for its path and point `DATASET_DIR` there. Data in an
+  older layout fails with "not a LeRobot v3.0 dataset" until
+  `bin/ja data convert` has converted it.
 
 The other storage paths in the template already point at `/scratch/$USER`.
 
@@ -98,6 +104,8 @@ Other `ja` subcommands check your setup and move data and models.
   you submit.
 - `bin/ja data fetch <name>` downloads a published collection into
   `$DATASET_DIR`, and `scripts/fetch_data.py` does the same from a checkout.
+- `bin/ja data convert` turns a dataset in an older layout into the LeRobot
+  v3.0 collection the loaders read, as a job.
 - `bin/ja model push <export_dir> --name <name> --license <hub-license-id>`
   publishes an exported model, and `bin/ja model fetch <name>` fetches one.
   `docs/design/world-model.md` describes the export format.
@@ -192,8 +200,8 @@ A running job holds a shared lock on the venv, so a prep job for the same
 checkout waits until those jobs finish. If you need to change dependencies
 while jobs run, use a second checkout.
 
-`JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-rope`, because the
-`envs-metaworld` and `envs-rope` extras pin different MuJoCo versions and a
+`JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-isaaclab`, because the
+`envs-metaworld` and `envs-isaaclab` extras pin different MuJoCo versions and a
 checkout can use only one of them.
 
 ## Container image

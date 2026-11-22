@@ -41,7 +41,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -104,6 +104,36 @@ def resolve_data_path(path: str | Path) -> Path:
     if not is_hub_path(path):
         return Path(path)
     return _download_snapshot(HubRef.parse(str(path)), "dataset")
+
+
+def resolve_hub_file(path: str | Path) -> Path:
+    """A local file for ``path``: itself, or ``hf://<org>/<name>[@<revision>]/<file>``,
+    one file of a dataset repo, fetched on its own rather than with the whole
+    snapshot. The revision is a commit, tag or branch name without ``/``; the file
+    part is a relative path inside the repo."""
+    text = str(path)
+    if not is_hub_path(text):
+        return Path(path)
+    body = text[len(HF_PREFIX) :]
+    parts = body.split("/", 2)
+    if len(parts) < 3 or not parts[2]:
+        raise ValueError(f"expected hf://<org>/<name>[@<revision>]/<file>, got {path!r}")
+    ref = HubRef.parse(HF_PREFIX + parts[0] + "/" + parts[1])
+    if ref.revision == "refs":  # `@refs/pr/1/<file>` split at the revision's own slash
+        raise ValueError(
+            f"a revision with a slash (refs/..., refs/pr/N) is not supported in {path!r}; "
+            "name its commit instead"
+        )
+    file = PurePosixPath(parts[2])
+    if file.is_absolute() or ".." in file.parts:
+        raise ValueError(f"the file part must be a relative path inside the repo, got {parts[2]!r}")
+    from huggingface_hub import hf_hub_download
+
+    local = Path(
+        hf_hub_download(ref.repo_id, filename=str(file), repo_type="dataset", revision=ref.revision)
+    )
+    log.info("Resolved %s to %s", path, local)
+    return local
 
 
 def resolve_model_path(path: str | Path) -> Path:

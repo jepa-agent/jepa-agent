@@ -14,6 +14,7 @@ import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.base import ObsGoal, TextGoal  # noqa: E402
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub  # noqa: E402
+from jepa_agent.data.traj_dataset import TrajSubset  # noqa: E402
 from jepa_agent.envs.vector import SyncVectorAgentEnv  # noqa: E402
 from jepa_agent.planning.tasks import (  # noqa: E402
     TaskContext,
@@ -103,11 +104,18 @@ def test_from_dset_without_filters_never_asks_the_env(env):
     assert targets.state_0.shape == (N_EVALS, ph.STATE_DIM)
 
 
+# Each segment is drawn once, and only a few percent of the dummy segments pass
+# a filter (most start within SUCCESS_DIST of their goal, already a success), so
+# the filter tests need more trajectories than the default four.
+FILTER_TRAJS = 64
+
+
 def test_from_dset_min_start_measure_asks_the_env(env):
-    dists = _segment_distances(ph.DummyDset(), GOAL_H)
+    dset = ph.DummyDset(n_traj=FILTER_TRAJS)
+    dists = _segment_distances(dset, GOAL_H)
     threshold = float(np.median(dists[dists >= ph.SUCCESS_DIST]))
     random.seed(0)
-    ctx = make_ctx(env, min_start_measures={"goal_distance": threshold})
+    ctx = make_ctx(env, dset=dset, min_start_measures={"goal_distance": threshold})
     targets = prepare_task_spec("dset", ctx)
     distance = env.measure(targets.state_0, state_g(targets))["goal_distance"]
     assert np.all(distance >= threshold - 1e-6)
@@ -121,7 +129,7 @@ def test_from_dset_min_start_measure_asks_the_env(env):
     for member in env.envs:
         member.evaluate = lambda state, task: ph.EvalResult(success=True, metrics={})
     random.seed(0)
-    with pytest.raises(ValueError, match="passes the filters"):
+    with pytest.raises(ValueError, match="passing the filters"):
         prepare_task_spec("dset", make_ctx(env, min_start_measures={"goal_distance": 1e-6}))
     for member in env.envs:
         del member.evaluate
@@ -138,10 +146,11 @@ def test_from_dset_min_start_measure_asks_the_env(env):
 
 
 def test_from_dset_min_mean_measure_averages_over_the_segment(env):
-    dists = _segment_distances(ph.DummyDset(), GOAL_H)
+    dset = ph.DummyDset(n_traj=FILTER_TRAJS)
+    dists = _segment_distances(dset, GOAL_H)
     threshold = float(np.percentile(dists, 25))  # a bar many but not all segments clear
     random.seed(0)
-    ctx = make_ctx(env, min_mean_measures={"goal_distance": threshold})
+    ctx = make_ctx(env, dset=dset, min_mean_measures={"goal_distance": threshold})
     targets = prepare_task_spec("dset", ctx)
     # the dummy env is a point mass: the segment's frames are the start plus the
     # cumulative actions, and its goal is the last of them
@@ -179,26 +188,34 @@ def test_measure_is_opt_in(env):
 
 
 def test_from_dset_draws_are_pinned(env):
-    """Without filters, ``random.seed(0)`` gives the draws main gave before the
-    filters existed (values recorded from main at 0266a79), not merely the same
-    draws twice."""
+    """``random.seed(0)`` gives these draws (recorded when segments were drawn
+    without replacement), not merely the same draws twice. The three segments
+    are distinct; two come from trajectory shape_2 at different offsets."""
     random.seed(0)
     targets = prepare_task_spec("dset", make_ctx(env))
     np.testing.assert_allclose(
         targets.state_0,
-        [[0.627815, 0.302807], [-0.005077, 0.24237], [0.627815, 0.302807]],
+        [[0.153457, 0.241708], [0.163975, 0.139172], [0.159532, 0.389557]],
         atol=1e-6,
     )
     np.testing.assert_allclose(
         state_g(targets),
-        [[0.684004, 0.633603], [-0.164262, 0.468188], [0.684004, 0.633603]],
+        [[0.179486, -0.033409], [0.090787, -0.040626], [-0.103819, 0.507501]],
         atol=1e-6,
     )
     assert targets.params == [
-        {"shape": "shape_3", "wall_location": 33},
+        {"shape": "shape_2", "wall_location": 32},
+        {"shape": "shape_2", "wall_location": 32},
         {"shape": "shape_0", "wall_location": 30},
-        {"shape": "shape_3", "wall_location": 33},
     ]
+
+
+def test_from_dset_needs_as_many_segments_as_tasks(env):
+    """Without replacement, more tasks than segments fails instead of repeating one."""
+    random.seed(0)
+    one_trajectory = ph.DummyDset(n_traj=1, traj_len=GOAL_H + 2)  # two segments
+    with pytest.raises(ValueError, match="dataset's 2 segments ran out"):
+        prepare_task_spec("dset", make_ctx(env, dset=one_trajectory))
 
 
 def test_from_random_action_differs_from_dset(env):
@@ -244,6 +261,17 @@ def test_from_file_round_trip(env, tmp_path):
     assert torch.equal(loaded.gt_actions, targets.gt_actions)
     assert loaded.goal_H == targets.goal_H
     assert loaded.params == targets.params
+
+
+def test_from_file_takes_the_runs_goal_h(env, tmp_path):
+    """One task file serves every horizon: the run's goal_H replaces the file's."""
+    random.seed(0)
+    targets = prepare_task_spec("dset", make_ctx(env))
+    path = tmp_path / "task_spec.npz"
+    targets.save(path)
+    loaded = prepare_task_spec("file", make_ctx(env, task_spec_path=str(path), goal_H=GOAL_H + 5))
+    assert loaded.goal_H == GOAL_H + 5
+    assert np.array_equal(loaded.state_0, targets.state_0)
 
 
 def test_from_random_state_ignores_the_segment_filters(env):
@@ -490,3 +518,60 @@ def test_pusht_stats_stub():
     assert stub.state_mean.shape == (5,)
     assert stub.proprio_std.shape == (4,)
     assert isinstance(TaskSpec.__dataclass_fields__, dict)  # sanity: dataclass API
+
+
+class _WindowDset(ph.DummyDset):
+    """DummyDset with ``get_frames``; records the frames read and fails on a
+    whole-trajectory read."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.reads: list[range] = []
+
+    def get_seq_length(self, idx):
+        return self._trajs[idx][0]["visual"].shape[0]
+
+    def get_frames(self, idx, frames):
+        self.reads.append(frames)
+        obs, act, state, params = self._trajs[idx]
+        rows = list(frames)
+        return {k: v[rows] for k, v in obs.items()}, act[rows], state[rows], params
+
+    def __getitem__(self, idx):
+        raise AssertionError("whole-trajectory read")
+
+
+@pytest.mark.parametrize("source", ["dset", "random_action"])
+def test_from_dset_reads_only_each_segment(env, source):
+    """With get_frames, each task reads only its segment (through a split's index
+    map) and gets the same task as a whole-trajectory read sliced."""
+    windowed = _WindowDset(n_traj=4, traj_len=30)
+    split = TrajSubset(windowed, [3, 1, 0, 2])
+    whole = TrajSubset(ph.DummyDset(n_traj=4, traj_len=30), [3, 1, 0, 2])
+    random.seed(0), torch.manual_seed(0)
+    got = prepare_task_spec(source, make_ctx(env, dset=split))
+    random.seed(0), torch.manual_seed(0)
+    want = prepare_task_spec(source, make_ctx(env, dset=whole))
+    assert windowed.reads and all(len(r) <= GOAL_H + 1 for r in windowed.reads)
+    np.testing.assert_array_equal(got.state_0, want.state_0)
+    np.testing.assert_array_equal(state_g(got), state_g(want))
+    assert got.params == want.params
+    if source == "dset":
+        torch.testing.assert_close(got.gt_actions, want.gt_actions)
+
+
+def test_rows_are_the_tasks_one_by_one(env):
+    """``rows()`` hands the gym env one Task per episode: the start, params,
+    goal state and the stored goal frame, squeezed to a single frame."""
+    spec = prepare_task_spec("random_state", make_ctx(env))
+    rows = spec.rows()
+    assert len(rows) == len(spec)
+    for i, row in enumerate(rows):
+        np.testing.assert_array_equal(row.state_0, spec.state_0[i])
+        np.testing.assert_array_equal(row.state_g, state_g(spec)[i])
+        assert row.params == spec.params[i]
+        assert row.goal_obs is not None
+        for key, val in goal_obs(spec).items():
+            np.testing.assert_array_equal(row.goal_obs[key], val[i, 0])
+    text = replace(spec, goal=TextGoal("push the block"))
+    assert all(row.goal_obs is None and row.state_g is not None for row in text.rows())

@@ -1,5 +1,6 @@
 seed: 0
 epochs: 20
+max_steps: null # optional total optimizer-step cap; epochs remains an upper bound
 batch_size: 32 # global; must be divisible by the number of processes
 num_workers: 8
 save_every_x_epoch: 1

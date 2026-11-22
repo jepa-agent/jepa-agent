@@ -21,6 +21,7 @@ from jepa_agent.hub import (
     dataset_provenance,
     pin_data_path,
     resolve_data_path,
+    resolve_hub_file,
     verify_checksums,
     write_checksums,
 )
@@ -61,6 +62,28 @@ def test_hub_path_resolves_through_snapshot_download(tmp_path, monkeypatch):
     monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
     assert resolve_data_path("hf://org/coll@v2") == tmp_path / "snap"
     assert calls == [("org/coll", "dataset", "v2")]
+
+
+def test_hub_file_downloads_one_file_of_a_dataset_repo(tmp_path, monkeypatch):
+    import huggingface_hub
+
+    calls = []
+
+    def fake_hf_hub_download(repo_id, *, filename, repo_type, revision):
+        calls.append((repo_id, filename, repo_type, revision))
+        return str(tmp_path / filename)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_hf_hub_download)
+    got = resolve_hub_file("hf://org/tasks@v1/point_maze/easy/task_spec.npz")
+    assert got == tmp_path / "point_maze/easy/task_spec.npz"
+    assert calls == [("org/tasks", "point_maze/easy/task_spec.npz", "dataset", "v1")]
+    assert resolve_hub_file(tmp_path / "local.npz") == tmp_path / "local.npz"
+    with pytest.raises(ValueError, match="<file>"):
+        resolve_hub_file("hf://org/tasks")
+    with pytest.raises(ValueError, match="relative path"):
+        resolve_hub_file("hf://org/tasks/../../etc/passwd")
+    with pytest.raises(ValueError, match="revision with a slash"):
+        resolve_hub_file("hf://org/tasks@refs/pr/1/point_maze/easy/task_spec.npz")
 
 
 def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):
