@@ -1141,12 +1141,18 @@ def convert_frames(
     return summary
 
 
+def converting_path(out: Path) -> Path:
+    """The temporary folder :func:`convert_staged` converts into beside ``out`` (an
+    existing one, left by an interrupted run, is removed first)."""
+    return out.parent / f".{out.name}.converting"
+
+
 def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     """Convert a collector's raw staging folder into ``out`` (frames kind), then
     remove the staging folder. The conversion is written beside ``out`` and moved
     into place only once complete, so ``out`` never holds a partial collection."""
     staging, out = Path(staging), Path(out)
-    tmp = out.parent / f".{out.name}.converting"
+    tmp = converting_path(out)
     if tmp.exists():  # left by an interrupted run
         shutil.rmtree(tmp)
     summary = convert_frames(staging, tmp / out.name, **kwargs)  # the parent keeps its name

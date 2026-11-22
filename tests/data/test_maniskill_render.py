@@ -37,6 +37,11 @@ def test_the_output_is_never_the_source_or_an_unasked_replacement(tmp_path: Path
     staged.mkdir()
     with pytest.raises(ValueError, match="source collection"):
         render(staged, TASK, out=tmp_path / "policy-copy", overwrite=True)
+    # ... and the converter's temp folder for out holds the source
+    converting = tmp_path / ".policy-copy.converting" / "policy"
+    converting.mkdir(parents=True)
+    with pytest.raises(ValueError, match="source collection"):
+        render(converting, TASK, out=tmp_path / "policy-copy", overwrite=True)
     (tmp_path / "policy-wrist").mkdir()  # the default output exists: an earlier render
     with pytest.raises(FileExistsError, match="--overwrite"):
         render(collection, TASK)
@@ -88,3 +93,16 @@ def test_the_side_check_catches_the_wrong_marker_setting(recorded: Path, tmp_pat
     bare = CollectionDataset(TASKS[TASK], TASK, tmp_path / "bare" / "train")
     torch.testing.assert_close(bare.states, shown.states, rtol=0, atol=0)
     assert (bare.load_visual_frames(0, [0]) - shown.load_visual_frames(0, [0])).abs().max() > 0.2
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_a_wrist_collection_is_checked_against_its_own_view(recorded: Path, tmp_path: Path) -> None:
+    wrist = tmp_path / "policy-wrist"
+    render(recorded, TASK, image_size=64, out=wrist)
+    # rendering the side view from the wrist collection re-renders the wrist view to check
+    report = render(wrist, TASK, view="side", image_size=64, out=tmp_path / "side")
+    assert report["splits"]["train"]["max_side_mae"] < 0.5
+    side = CollectionDataset(TASKS[TASK], TASK, tmp_path / "side" / "train")
+    shown = CollectionDataset(TASKS[TASK], TASK, recorded / "train")
+    assert (side.load_visual_frames(0, [0]) - shown.load_visual_frames(0, [0])).abs().max() < 0.1

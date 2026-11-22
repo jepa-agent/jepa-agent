@@ -9,7 +9,8 @@ with the source's states, actions, rewards and episode lengths, which is where
 recorded view itself, for example without the goal marker the recording showed
 (``--out-hide-goal``).
 
-The side view is re-rendered at the first and last frame of every episode under the
+The view the source records (its manifest's ``view``, the side camera for older
+collections) is re-rendered at the first and last frame of every episode under the
 recording's settings (``--hide-goal`` when it was recorded without the marker) and must
 match the stored pixels: a mismatch means the settings or the restore do not reproduce
 the recording, and the run stops before anything is written::
@@ -29,8 +30,14 @@ from typing import Any
 import numpy as np
 import torch
 
-from jepa_agent.data.collection import CollectionWriter, Episode, staging_path, view_path
-from jepa_agent.data.lerobot import LeRobotV3Reader
+from jepa_agent.data.collection import (
+    CollectionWriter,
+    Episode,
+    collection_view,
+    staging_path,
+    view_path,
+)
+from jepa_agent.data.lerobot import LeRobotV3Reader, converting_path
 from jepa_agent.envs.maniskill.state import TASKS
 from jepa_agent.envs.maniskill.wrapper import VIEWS, WRIST_CAMERA, ManiSkillAgentEnv
 
@@ -59,8 +66,10 @@ def render_split(
     stats: dict[str, Any],
 ) -> Iterator[Episode]:
     """The split's first ``episodes`` episodes with ``view`` frames from ``env``, checking the
-    side view of ``check`` (the recording's settings; may be ``env`` itself)."""
+    view the split records, from ``check`` (the recording's settings; may be ``env``
+    itself)."""
     spec = TASKS[env.task]
+    recorded = collection_view(reader)
     states = reader.column("observation.state")
     actions = reader.column("action")
     rewards = reader.column("reward")
@@ -75,14 +84,14 @@ def render_split(
             if t in (0, n - 1):
                 if check is not env:
                     _restore(check, task_states, t)
-                side = check.render_view("side").astype(np.float64)
+                again = check.render_view(recorded).astype(np.float64)
                 stored = reader.frames(e, [t])[0].numpy().astype(np.float64)
-                mae = float(np.abs(side - stored).mean())
+                mae = float(np.abs(again - stored).mean())
                 stats["max_side_mae"] = max(stats["max_side_mae"], mae)
                 if mae > max_side_mae:
                     raise RuntimeError(
-                        f"{reader.root} episode {e} frame {t}: the side view differs from the "
-                        f"recording by {mae:.3f} (> {max_side_mae}); check --hide-goal"
+                        f"{reader.root} episode {e} frame {t}: the {recorded} view differs from "
+                        f"the recording by {mae:.3f} (> {max_side_mae}); check --hide-goal"
                     )
         stats["episodes"] += 1
         stats["frames"] += n
@@ -122,8 +131,8 @@ def render(
     out_hide_goal = hide_goal if out_hide_goal is None else out_hide_goal
     out = out or view_path(collection_dir / "_", view).parent
     source = collection_dir.resolve()
-    # the writer removes its staging folder as well as the output it replaces
-    for target in (out.resolve(), staging_path(out).resolve()):
+    # writing out also removes the writer's staging folder and the converter's temp folder
+    for target in (p.resolve() for p in (out, staging_path(out), converting_path(out))):
         if target.is_relative_to(source) or source.is_relative_to(target):
             raise ValueError(
                 f"{target} is, contains or sits inside the source collection "
