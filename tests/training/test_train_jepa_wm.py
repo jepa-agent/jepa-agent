@@ -16,7 +16,11 @@ from omegaconf import open_dict  # noqa: E402
 from jepa_agent.models.checkpoint import load_checkpoint, load_jepa_wm  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
-from jepa_agent.training.train_jepa_wm import _git_commit, warmup_cosine_factor  # noqa: E402
+from jepa_agent.training.train_jepa_wm import (  # noqa: E402
+    EpochPermutationBatchSampler,
+    _git_commit,
+    warmup_cosine_factor,
+)
 
 SMOKE_OVERRIDES = [
     # a real composed model: the export a run writes must load, and load only
@@ -604,3 +608,163 @@ def test_null_budget_resumes_mid_epoch_checkpoint(tmp_path, monkeypatch):
 def test_max_steps_rejects_invalid_budget(value):
     with pytest.raises(ValueError, match=r"training\.max_steps"):
         Trainer(make_cfg([f"training.max_steps={value}"]))
+
+
+# -- training.reshuffle_each_epoch ------------------------------------------
+
+RESHUFFLE = ["training.reshuffle_each_epoch=true"]
+
+
+def record_train_batches(trainer, monkeypatch):
+    """(epoch, dataset indices) of every training batch the model sees; each
+    synthetic window has its own actions, which identify it."""
+    dataset = trainer.datasets["train"]
+    ids = {dataset[i][1].numpy().tobytes(): i for i in range(len(dataset))}
+    seen: list[tuple[int, list[int]]] = []
+    forward = trainer.model.forward
+
+    def recording_forward(obs, act, *args, **kwargs):
+        if trainer.model.training:
+            seen.append((trainer.epoch, [ids[window.cpu().numpy().tobytes()] for window in act]))
+        return forward(obs, act, *args, **kwargs)
+
+    monkeypatch.setattr(trainer.model, "forward", recording_forward)
+    return seen
+
+
+def research_iid_batches(num_windows, batch_size, seed, num_batches):
+    """The research trainer's ``training.sampler=iid`` batches: one CPU
+    generator, a new permutation per pass, each pass's incomplete tail dropped."""
+    generator = torch.Generator(device="cpu").manual_seed(seed)
+    batches: list[list[int]] = []
+    while len(batches) < num_batches:
+        permutation = torch.randperm(num_windows, generator=generator).tolist()
+        for start in range(0, num_windows - batch_size + 1, batch_size):
+            batches.append(permutation[start : start + batch_size])
+            if len(batches) == num_batches:
+                break
+    return batches
+
+
+def test_default_sampler_keeps_the_fixed_order_and_the_last_batch(tmp_path, monkeypatch):
+    """Off (the key absent or false), every epoch reads the dataset's windows in
+    order, as before the option existed, and keeps the short last batch."""
+    monkeypatch.chdir(tmp_path)
+    legacy_cfg = make_cfg(["training.epochs=2", "training.batch_size=6"])
+    with open_dict(legacy_cfg):
+        del legacy_cfg.training.reshuffle_each_epoch
+        del legacy_cfg.training.reshuffle_seed_offset
+    legacy = Trainer(legacy_cfg)
+    legacy_seen = record_train_batches(legacy, monkeypatch)
+    legacy.run()
+    n = len(legacy.datasets["train"])
+    assert n == 40 and legacy.train_batch_sampler is None
+    assert legacy.steps_per_epoch == 7
+    in_order = [list(range(start, min(start + 6, n))) for start in range(0, n, 6)]
+    assert legacy_seen == [(epoch, batch) for epoch in (1, 2) for batch in in_order]
+
+    (tmp_path / "explicit_off").mkdir()
+    monkeypatch.chdir(tmp_path / "explicit_off")
+    explicit = Trainer(
+        make_cfg(
+            ["training.epochs=2", "training.batch_size=6", "training.reshuffle_each_epoch=false"]
+        )
+    )
+    explicit_seen = record_train_batches(explicit, monkeypatch)
+    explicit.run()
+    assert explicit_seen == legacy_seen
+    assert all(
+        torch.equal(value, explicit.wm.state_dict()[key])
+        for key, value in legacy.wm.state_dict().items()
+    )
+
+
+def test_reshuffle_reproduces_the_research_sampler(tmp_path, monkeypatch):
+    """On: a fresh permutation each epoch from seed + 9999, full batches only,
+    and the batch sequence of the research ``iid`` sampler over three epochs."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.epochs=3", "training.batch_size=6", *RESHUFFLE]))
+    seen = record_train_batches(trainer, monkeypatch)
+    trainer.run()
+    assert trainer.steps_per_epoch == 6  # 40 windows: six batches of six, four dropped
+    assert trainer.global_step == len(seen) == 18
+    assert all(len(batch) == 6 for _, batch in seen)
+    orders = [[i for epoch, batch in seen if epoch == e for i in batch] for e in (1, 2, 3)]
+    assert all(len(set(order)) == 36 for order in orders)  # no window twice in an epoch
+    assert orders[0] != orders[1] != orders[2]
+    expected = research_iid_batches(40, 6, seed=0 + 9999, num_batches=18)
+    assert [batch for _, batch in seen] == expected
+    assert [epoch for epoch, _ in seen] == [1] * 6 + [2] * 6 + [3] * 6
+
+
+def test_reshuffle_seed_is_the_training_seed_plus_the_offset(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    shifted = Trainer(
+        make_cfg([*RESHUFFLE, "training.seed=3", "training.reshuffle_seed_offset=10"])
+    ).train_batch_sampler
+    default = Trainer(make_cfg(RESHUFFLE)).train_batch_sampler
+    assert shifted is not None and default is not None
+    assert (shifted.seed, default.seed) == (13, 9999)
+    assert shifted.permutation(1) != default.permutation(1)
+    reference = torch.randperm(40, generator=torch.Generator().manual_seed(13)).tolist()
+    assert shifted.permutation(1) == reference
+    later = shifted.permutation(3)
+    assert shifted.permutation(1) == reference  # going back redraws from the seed
+    assert shifted.permutation(3) == later
+
+
+def test_reshuffle_resume_sees_the_remaining_batches(tmp_path, monkeypatch):
+    """A run interrupted after a checkpoint two steps into epoch 2 and resumed
+    trains on the same batches, in the same order, as an uninterrupted run."""
+    overrides = [
+        "training.epochs=3",
+        "training.batch_size=6",
+        "training.save_every_x_epoch=5",
+        "training.save_every_x_iterations=8",
+        *RESHUFFLE,
+    ]
+    (tmp_path / "whole").mkdir()
+    monkeypatch.chdir(tmp_path / "whole")
+    whole = Trainer(make_cfg(overrides))
+    whole_seen = record_train_batches(whole, monkeypatch)
+    whole.run()
+
+    (tmp_path / "split").mkdir()
+    monkeypatch.chdir(tmp_path / "split")
+    first = Trainer(make_cfg(overrides))
+    first_seen = record_train_batches(first, monkeypatch)
+    save = first.save_ckpt
+
+    def interrupt_after_save():
+        save()
+        raise RuntimeError("interrupted after checkpoint")
+
+    monkeypatch.setattr(first, "save_ckpt", interrupt_after_save)
+    with pytest.raises(RuntimeError, match="interrupted after checkpoint"):
+        first.run()
+    resumed = Trainer(make_cfg(overrides))
+    assert (resumed.epoch, resumed.global_step, resumed.step_in_epoch) == (2, 8, 2)
+    resumed_seen = record_train_batches(resumed, monkeypatch)
+    resumed.run()
+    assert len(whole_seen) == 18 and len(first_seen) == 8
+    assert first_seen + resumed_seen == whole_seen
+
+
+def test_reshuffle_shards_global_batches_across_processes():
+    """Under accelerate's batch sharding, the processes' chunks of each step
+    make up the single-process global batch, and every process gets as many."""
+    from accelerate.data_loader import BatchSamplerShard
+
+    single = EpochPermutationBatchSampler(50, batch_size=8, num_processes=1, seed=7)
+    sharded = EpochPermutationBatchSampler(50, batch_size=8, num_processes=2, seed=7)
+    shards = [BatchSamplerShard(sharded, num_processes=2, process_index=rank) for rank in (0, 1)]
+    for epoch in (1, 2, 3):
+        single.epoch = sharded.epoch = epoch
+        per_rank = [list(shard) for shard in shards]
+        assert [len(batches) for batches in per_rank] == [6, 6] == [len(s) for s in shards]
+        assert [a + b for a, b in zip(*per_rank, strict=True)] == list(single)
+
+
+def test_reshuffle_needs_one_full_batch():
+    with pytest.raises(ValueError, match="full batch"):
+        EpochPermutationBatchSampler(5, batch_size=6, num_processes=1, seed=0)

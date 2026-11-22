@@ -43,6 +43,7 @@ from accelerate import Accelerator
 from accelerate.utils import DistributedDataParallelKwargs, broadcast_object_list
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
+from torch.utils.data import Sampler
 from tqdm import tqdm
 
 import jepa_agent
@@ -108,6 +109,60 @@ def warmup_cosine_factor(counter: int, *, warmup_steps: int, max_steps: int) -> 
         return counter / warmup_steps
     decay = max(max_steps - warmup_steps, 1)
     return 0.5 * (1 + math.cos(math.pi * (counter - warmup_steps) / decay))
+
+
+class EpochPermutationBatchSampler(Sampler[list[int]]):
+    """``training.reshuffle_each_epoch``: a fresh permutation of the training
+    windows every epoch, with the incomplete last batch dropped.
+
+    Epoch ``e`` (from 1) reads the ``e``-th permutation drawn from one CPU
+    generator seeded with ``seed``, so the order is a function of the seed and
+    the epoch: a resumed run rebuilds it, and the sequence over epochs is the
+    one a single generator gives when every pass draws its permutation in turn.
+    Each permutation is cut into global batches of ``batch_size`` windows; the
+    incomplete tail is dropped, so no batch crosses an epoch. A global batch is
+    yielded as ``num_processes`` consecutive per-device chunks, which
+    accelerate deals out one per process, so every process count trains on the
+    same global batches. Set :attr:`epoch` before iterating.
+    """
+
+    def __init__(self, num_windows: int, *, batch_size: int, num_processes: int, seed: int):
+        if batch_size % num_processes != 0:
+            raise ValueError(f"batch_size {batch_size} is not divisible by {num_processes}")
+        if num_windows < batch_size:
+            raise ValueError(
+                f"reshuffle_each_epoch needs at least one full batch: {num_windows} windows "
+                f"< batch_size {batch_size}"
+            )
+        self.num_windows = num_windows
+        self.num_processes = num_processes
+        self.batch_size = batch_size // num_processes  # per device; accelerate reads it
+        self.drop_last = True  # accelerate's shard stops at the last full batch
+        self.seed = seed
+        self.epoch = 1
+        self._generator = torch.Generator(device="cpu").manual_seed(seed)
+        self._drawn = 0  # permutations drawn from the generator so far
+        self._permutation: list[int] = []
+
+    def permutation(self, epoch: int) -> list[int]:
+        """The window order of ``epoch``; consecutive epochs reuse the generator."""
+        if epoch < 1:
+            raise ValueError(f"epochs count from 1, got {epoch}")
+        if epoch < self._drawn:
+            self._generator.manual_seed(self.seed)
+            self._drawn = 0
+        while self._drawn < epoch:
+            self._permutation = torch.randperm(self.num_windows, generator=self._generator).tolist()
+            self._drawn += 1
+        return self._permutation
+
+    def __iter__(self):
+        order = self.permutation(self.epoch)
+        for start in range(0, len(self) * self.batch_size, self.batch_size):
+            yield order[start : start + self.batch_size]
+
+    def __len__(self) -> int:
+        return self.num_windows // (self.batch_size * self.num_processes) * self.num_processes
 
 
 def build_optimizers(model: JEPAWorldModel, training_cfg: Any) -> dict[str, torch.optim.Optimizer]:
@@ -238,6 +293,23 @@ class Trainer:
             )
             for split in ("train", "valid")
         }
+        # opt-in: a fresh window order every epoch (off: the dataset's one
+        # build-time shuffle every epoch, short last batch kept)
+        self.train_batch_sampler: EpochPermutationBatchSampler | None = None
+        if training.get("reshuffle_each_epoch", False):
+            self.train_batch_sampler = EpochPermutationBatchSampler(
+                len(self.datasets["train"]),
+                batch_size=int(training.batch_size),
+                num_processes=self.accelerator.num_processes,
+                seed=int(training.seed) + int(training.get("reshuffle_seed_offset", 9999)),
+            )
+            dataloaders["train"] = torch.utils.data.DataLoader(
+                self.datasets["train"],
+                batch_sampler=self.train_batch_sampler,
+                num_workers=num_workers,
+                pin_memory=True,
+                persistent_workers=num_workers > 0,
+            )
 
         model = build_jepa_wm(cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim)
 
@@ -484,6 +556,8 @@ class Trainer:
     def train_epoch(self) -> None:
         # a mid-epoch checkpoint resumes at its next batch, without loading the skipped ones
         start_step = self.step_in_epoch
+        if self.train_batch_sampler is not None:
+            self.train_batch_sampler.epoch = self.epoch
         loader = self.dataloaders["train"]
         if start_step:
             loader = self.accelerator.skip_first_batches(loader, start_step)
