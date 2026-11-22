@@ -1183,7 +1183,9 @@ def push_model(
         # the sha256 map it records covers model.safetensors, which the
         # rebuild copies unchanged
         config = _published_config(json.loads((stage / CONFIG_FILE).read_text()))
-        (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
+        # unsorted, as export_weights writes it: the order of a ConcatEncoder's parts
+        # is the order of its views on the channel axis
+        (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
         if results is not None:
             _check_results_identity(results, config)
         rid = repo_id(name)

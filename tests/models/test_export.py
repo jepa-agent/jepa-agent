@@ -13,7 +13,7 @@ from safetensors.torch import load_file, save_file  # noqa: E402
 from training_helpers import smoke_train_cfg, stub_dino_hub  # noqa: E402
 
 from jepa_agent.hub import CONFIG_FILE, WEIGHTS_FILE, sha256_file  # noqa: E402
-from jepa_agent.models import build_jepa_wm  # noqa: E402
+from jepa_agent.models import ConcatEncoder, build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import load_jepa_wm, save_checkpoint  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
 from jepa_agent.models.export import main as export_cli  # noqa: E402
@@ -254,6 +254,40 @@ def test_every_composed_model_config_loads_from_its_export(encoder, tmp_path, mo
         from_export.state_dict().items(), model.state_dict().items(), strict=True
     ):
         assert name == ref_name and torch.equal(tensor, ref)
+
+
+def test_an_export_keeps_the_order_of_a_concat_encoders_parts(tmp_path, monkeypatch):
+    """A ConcatEncoder takes its parts in the order the config lists them, so a model
+    whose views are listed wrist first reloads wrist first, not sorted to side first."""
+    stub_dino_hub(monkeypatch)
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "+model=jepa_wm_2view",
+                *TINY,
+                "~model.encoder.channels",
+                "+model.encoder.channels={wrist: 3, side: 3}",
+            ],
+        )
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    views = model.encoder.visual
+    assert isinstance(views, ConcatEncoder) and views.part_names == ("wrist", "side")
+    ckpt_path = tmp_path / "model.pt"
+    save_checkpoint(
+        ckpt_path,
+        model,
+        config=cfg.model,
+        action_dim=ACTION_DIM,
+        proprio_dim=PROPRIO_DIM,
+        meta=META,
+    )
+    out = export_weights(ckpt_path, tmp_path / "export")
+    config = json.loads((out / CONFIG_FILE).read_text())
+    assert list(config["model"]["encoder"]["channels"]) == ["wrist", "side"]
+    from_export, _ = load_jepa_wm(out)
+    views = from_export.encoder.visual
+    assert isinstance(views, ConcatEncoder) and views.part_names == ("wrist", "side")
 
 
 def test_load_jepa_wm_resolves_an_hf_model_path(checkpoint, tmp_path, monkeypatch):

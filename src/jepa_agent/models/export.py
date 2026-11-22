@@ -95,7 +95,9 @@ def export_weights(checkpoint_path: str | Path, out_dir: str | Path) -> Path:
             **{key: ckpt.meta[key] for key in PROVENANCE_KEYS if key in ckpt.meta},
         },
     }
-    (out_dir / CONFIG_FILE).write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
+    # keys in the config's own order, not sorted: a ConcatEncoder routes channels and
+    # orders tokens by the order of its parts
+    (out_dir / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
     log.info("Exported %s to %s", checkpoint_path.name, out_dir)
     return out_dir
 

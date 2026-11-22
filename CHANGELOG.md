@@ -289,6 +289,8 @@ results.
   unchanged.
 - Model cards name the encoders nested under a `ConcatEncoder` or `GridPool`
   and keep the DINOv2 attribution for a DINOv2 among them.
+- An export's `config.json` keeps the model config's key order instead of
+  sorting it, so a `ConcatEncoder` reloads with its parts in their order.
 
 ### Fixed
 
