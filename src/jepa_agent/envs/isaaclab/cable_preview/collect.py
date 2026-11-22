@@ -138,11 +138,11 @@ def main():
     scene.scene_camera = scene.base_camera
     scene.base_camera = None
     scene.scene_camera.prim_path = "{ENV_REGEX_NS}/SceneCamera"
-    scene.scene_camera.offset.pos = (1.7, -1.5, 1.3)
+    scene.scene_camera.offset.pos = (1.15, -0.85, 0.9)
     scene.scene_camera.offset.rot = tuple(
         quat_from_matrix(
             create_rotation_matrix_from_view(
-                torch.tensor([[1.7, -1.5, 1.3]]), torch.tensor([[0.4, 0.0, 0.25]])
+                torch.tensor([[1.15, -0.85, 0.9]]), torch.tensor([[0.42, 0.0, 0.18]])
             )
         )[0].tolist()
     )

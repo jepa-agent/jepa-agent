@@ -13,7 +13,7 @@ results.
 ### Added
 
 - Experimental Isaac Lab native-cable preview collection with aligned RGB/action
-  trajectories from one fixed scene camera framing the full robot, rope and tabletop,
+  trajectories from one fixed scene camera framing the rope workspace and robot arm,
   calibrated drag and offline batch validation
   (`scripts/collect_isaaclab_rope.py`, `rope-preview` extra).
 
