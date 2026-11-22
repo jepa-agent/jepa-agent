@@ -22,6 +22,7 @@ the recording, and the run stops before anything is written::
 import argparse
 import json
 import logging
+import shutil
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -62,7 +63,7 @@ def render_split(
     view: str,
     reader: LeRobotV3Reader,
     episodes: int,
-    max_side_mae: float,
+    max_check_mae: float,
     stats: dict[str, Any],
 ) -> Iterator[Episode]:
     """The split's first ``episodes`` episodes with ``view`` frames from ``env``, checking the
@@ -87,11 +88,11 @@ def render_split(
                 again = check.render_view(recorded).astype(np.float64)
                 stored = reader.frames(e, [t])[0].numpy().astype(np.float64)
                 mae = float(np.abs(again - stored).mean())
-                stats["max_side_mae"] = max(stats["max_side_mae"], mae)
-                if mae > max_side_mae:
+                stats["max_check_mae"] = max(stats["max_check_mae"], mae)
+                if mae > max_check_mae:
                     raise RuntimeError(
                         f"{reader.root} episode {e} frame {t}: the {recorded} view differs from "
-                        f"the recording by {mae:.3f} (> {max_side_mae}); check --hide-goal"
+                        f"the recording by {mae:.3f} (> {max_check_mae}); check --hide-goal"
                     )
         stats["episodes"] += 1
         stats["frames"] += n
@@ -113,7 +114,7 @@ def render(
     out_hide_goal: bool | None = None,
     image_size: int = 224,
     max_episodes: int | None = None,
-    max_side_mae: float = 0.5,
+    max_check_mae: float = 0.5,
     out: Path | None = None,
     splits: Sequence[str] | None = None,
     overwrite: bool = False,
@@ -143,13 +144,22 @@ def render(
             f"{out} exists; pass --overwrite to replace it (every split not rendered in this "
             "run is lost), or --out for another folder"
         )
+    sources = [d for d in splits_of(collection_dir) if splits is None or d.name in splits]
+    missing = sorted(set(splits or ()) - {d.name for d in sources})
+    if missing or not sources:
+        raise ValueError(f"{collection_dir} has no split {missing or 'to render'}")
+    readers = [LeRobotV3Reader(d) for d in sources]
+    fps = {r.fps for r in readers}
+    if len(fps) > 1:
+        raise ValueError(f"the splits of {collection_dir} differ in fps: {sorted(fps)}")
     env = ManiSkillAgentEnv(task=task, image_size=image_size, hide_goal=out_hide_goal)
     check = (
         env
         if out_hide_goal == hide_goal
         else ManiSkillAgentEnv(task=task, image_size=image_size, hide_goal=hide_goal)
     )
-    writer = CollectionWriter(TASKS[task], task, out, view=view)
+    # the rendered collection keeps the source's frame rate
+    writer = CollectionWriter(TASKS[task], task, out, fps=fps.pop(), view=view)
     report: dict[str, Any] = {
         "source": str(collection_dir),
         "task": task,
@@ -161,21 +171,22 @@ def render(
     }
     began = time.monotonic()
     try:
-        for split_dir in splits_of(collection_dir):
-            if splits is not None and split_dir.name not in splits:
-                continue
-            reader = LeRobotV3Reader(split_dir)
+        for reader in readers:
+            split_dir = reader.root
             episodes = min(reader.num_episodes, max_episodes or reader.num_episodes)
-            stats: dict[str, Any] = {"episodes": 0, "frames": 0, "max_side_mae": 0.0}
+            stats: dict[str, Any] = {"episodes": 0, "frames": 0, "max_check_mae": 0.0}
             writer.add_split(
                 split_dir.name,
-                render_split(env, check, view, reader, episodes, max_side_mae, stats),
+                render_split(env, check, view, reader, episodes, max_check_mae, stats),
                 {"path": str(split_dir), "view": view},
             )
             report["splits"][split_dir.name] = stats
             done = sum(s["frames"] for s in report["splits"].values())
             log.info("%s: %s, %.0f frames/s", split_dir, stats, done / (time.monotonic() - began))
         writer.write(task)
+    except BaseException:
+        shutil.rmtree(staging_path(out), ignore_errors=True)  # the frames staged so far
+        raise
     finally:
         env.close()
         if check is not env:
@@ -199,7 +210,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--image-size", type=int, default=224)
     parser.add_argument("--max-episodes", type=int, help="Per split (a smoke run)")
-    parser.add_argument("--max-side-mae", type=float, default=0.5)
+    parser.add_argument("--max-check-mae", type=float, default=0.5)
     parser.add_argument("--out", type=Path, help="Default: the sibling <collection>-<view>")
     parser.add_argument("--splits", nargs="+", help="Only these splits (default: all)")
     parser.add_argument(
@@ -214,7 +225,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         out_hide_goal=args.out_hide_goal or None,
         image_size=args.image_size,
         max_episodes=args.max_episodes,
-        max_side_mae=args.max_side_mae,
+        max_check_mae=args.max_check_mae,
         out=args.out,
         splits=args.splits,
         overwrite=args.overwrite,
