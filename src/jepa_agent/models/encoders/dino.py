@@ -19,13 +19,15 @@ class DinoV2Encoder(Encoder):
     Inputs are resized so the patch grid is ``image_size // 16`` per side, the
     stride the pixel decoders reconstruct from; ``num_tokens`` follows from that
     grid and is final at construction, so the predictor can be sized before any
-    forward pass. Subclasses that transform the tokens override :meth:`features`
-    (see :class:`~jepa_agent.models.encoders.dino_projected.ProjectedDinoV2Encoder`).
+    forward pass.
 
-    The backbone's tokens can be cached (:mod:`jepa_agent.data.latent_cache`):
-    :meth:`frozen_features` computes them, :meth:`encode_cached` maps cached ones to the
-    encoder's output, and :meth:`cache_identity` names what a cache must have been built
-    with.
+    A forward pass is two steps: :meth:`frozen_features`, the backbone's tokens, then
+    :meth:`encode_cached`, which runs the trainable part on them (:meth:`project`, the
+    identity here; subclasses such as
+    :class:`~jepa_agent.models.encoders.dino_projected.ProjectedDinoV2Encoder` override
+    it). A latent cache (:mod:`jepa_agent.data.latent_cache`) stores the first step's
+    output, so training on it takes the same path as training on frames;
+    :meth:`cache_identity` names what such a cache must have been built with.
     """
 
     def __init__(
@@ -50,39 +52,33 @@ class DinoV2Encoder(Encoder):
         # the backbone's own output, which a latent cache holds
         self.frozen_shape = (self.num_tokens, self.emb_dim)
 
-    def backbone(self, x: torch.Tensor) -> torch.Tensor:
-        """Resized frames ``(n, 3, H, W)`` -> backbone tokens ``(n, tokens, dim)``."""
-        emb = self.base_model.forward_features(x)[self.feature_key]
-        return emb.unsqueeze(1) if emb.dim() == 2 else emb  # CLS -> one token per frame
-
-    def features(self, x: torch.Tensor) -> torch.Tensor:
-        """Resized frames ``(n, 3, H, W)`` -> tokens ``(n, num_tokens, emb_dim)``."""
-        return self.backbone(x)
-
-    def head(self, emb: torch.Tensor) -> torch.Tensor:
-        """Backbone tokens ``(n, tokens, dim)`` -> the encoder's output (identity here)."""
-        return emb
-
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """(b, t, 3, H, W) -> (b, t, num_tokens, emb_dim)."""
-        b, t = x.shape[:2]
-        return self.features(self.resize(x.flatten(0, 1))).unflatten(0, (b, t))
+        return self.encode_cached(self.frozen_features(x))
 
     def frozen_features(self, x: torch.Tensor) -> torch.Tensor:
         """(b, t, 3, H, W) frames -> the backbone's ``(b, t, tokens, dim)``, what a latent
         cache stores."""
         b, t = x.shape[:2]
-        return self.backbone(self.resize(x.flatten(0, 1))).unflatten(0, (b, t))
+        emb = self.base_model.forward_features(self.resize(x.flatten(0, 1)))[self.feature_key]
+        emb = emb.unsqueeze(1) if emb.dim() == 2 else emb  # CLS -> one token per frame
+        return emb.unflatten(0, (b, t))
 
     def encode_cached(self, z: torch.Tensor) -> torch.Tensor:
-        """Cached backbone tokens ``(b, t, tokens, dim)`` -> ``(b, t, num_tokens, emb_dim)``."""
+        """Backbone tokens ``(b, t, tokens, dim)``, computed or cached ->
+        ``(b, t, num_tokens, emb_dim)``."""
         if z.ndim != 4 or tuple(z.shape[2:]) != self.frozen_shape:
             raise ValueError(
-                f"cached latents must be (b, t, {self.frozen_shape[0]}, "
+                f"backbone tokens must be (b, t, {self.frozen_shape[0]}, "
                 f"{self.frozen_shape[1]}), got {tuple(z.shape)}"
             )
         b, t = z.shape[:2]
-        return self.head(z.flatten(0, 1).float()).unflatten(0, (b, t))
+        return self.project(z.flatten(0, 1).float()).unflatten(0, (b, t))
+
+    def project(self, emb: torch.Tensor) -> torch.Tensor:
+        """Backbone tokens ``(n, tokens, dim)`` -> the encoder's output: the identity for
+        the plain backbone."""
+        return emb
 
     def cache_identity(self) -> dict[str, object]:
         """What a latent cache this encoder reads must have been built with."""

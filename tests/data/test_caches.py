@@ -34,7 +34,7 @@ from jepa_agent.data.latent_cache import (  # noqa: E402
 )
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_frames  # noqa: E402
 from jepa_agent.data.transforms import default_transform  # noqa: E402
-from jepa_agent.models.base import Encoder, Modality, latent_key  # noqa: E402
+from jepa_agent.models.base import VISUAL_LATENT, Encoder  # noqa: E402
 from jepa_agent.models.encoders.dino import DinoV2Encoder  # noqa: E402
 from jepa_agent.models.encoders.dino_projected import ProjectedDinoV2Encoder  # noqa: E402
 from jepa_agent.models.encoders.projectors import ChannelProjector  # noqa: E402
@@ -43,7 +43,6 @@ from jepa_agent.training.train_jepa_wm import Trainer  # noqa: E402
 
 N, T, H = 4, 9, 16
 SEQ = [9, 7, 9, 6]
-CACHED = latent_key(Modality.VISUAL)  # "visual_latent"
 IMG = 32  # model input: a 2x2 patch grid (IMG // 16) of 14 px patches
 WIDTH = 6
 TRANSFORM = {"_target_": "jepa_agent.data.transforms.default_transform", "img_size": IMG}
@@ -237,11 +236,11 @@ def test_a_dataset_on_latents_serves_them_in_place_of_frames(collection):
     for split in ("train", "valid"):
         for i in range(len(plain[split])):
             (obs_a, act_a, _), (obs_b, act_b, _) = plain[split][i], cached[split][i]
-            assert obs_b.keys() == {CACHED, "proprio"}
-            assert obs_b[CACHED].shape == (3, 4, WIDTH)  # num_hist + num_pred frames
+            assert obs_b.keys() == {VISUAL_LATENT, "proprio"}
+            assert obs_b[VISUAL_LATENT].shape == (3, 4, WIDTH)  # num_hist + num_pred frames
             assert torch.equal(obs_a["proprio"], obs_b["proprio"]) and torch.equal(act_a, act_b)
     obs, _, _, _ = trajs["valid"][0]  # whole episodes too (open-loop rollouts read these)
-    assert obs[CACHED].shape[0] == trajs["valid"].get_seq_length(0)
+    assert obs[VISUAL_LATENT].shape[0] == trajs["valid"].get_seq_length(0)
 
 
 @pytest.mark.parametrize("make", [dino, projected], ids=["dino", "dino_channel"])
@@ -266,7 +265,7 @@ def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(col
     with pytest.raises(ValueError, match="no frozen backbone"):
         check_latent_meta(meta, encoder=nn.Linear(2, 2), transform=TRANSFORM)
     with pytest.raises(ValueError, match="no frozen backbone"):
-        VisualProprioEncoder(visual=_Scratch())({CACHED: torch.zeros(1, 1, 4, WIDTH)})
+        VisualProprioEncoder(visual=_Scratch())({VISUAL_LATENT: torch.zeros(1, 1, 4, WIDTH)})
     with pytest.raises(ValueError, match="other episodes"):
         LatentCache.open(reader.root, "toy", [1, 2], fingerprint)
     with pytest.raises(ValueError, match="other episodes"):  # same lengths, other episodes

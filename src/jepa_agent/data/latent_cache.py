@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from jepa_agent.models.base import Modality, latent_key
+from jepa_agent.models.base import VISUAL_LATENT
 
 FORMAT = "jepa-agent/latent-cache/v1"
 META = "meta.json"
@@ -95,13 +95,27 @@ class LatentCache:
 
 
 class CachedVisualObs:
-    """Visual observations of a dataset whose episodes live in LeRobot splits: decoded
-    frames under ``visual``, or, when the episode's split has a latent cache attached, its
-    cached latents under ``visual_latent``. A dataset supplies :meth:`_reader_episode`, its
-    ``readers`` and ``load_visual_frames``."""
+    """Visual observations of a dataset whose episodes live in LeRobot splits
+    (``readers``): decoded frames under ``visual``, or, when the episode's split has a
+    latent cache attached, its cached tokens under ``visual_latent``. A dataset supplies
+    ``readers`` and ``load_visual_frames``; one over several splits also overrides
+    :meth:`_reader_episode`."""
+
+    readers: list[Any]
+
+    def attach_caches(self, *, frame_cache: bool, latents: str | None) -> None:
+        """Read every split's frames from its frame cache, and/or its latent cache
+        ``latents`` in place of frames."""
+        for reader in self.readers:
+            if frame_cache:
+                reader.attach_frame_cache()
+            if latents is not None:
+                reader.attach_latents(latents)
 
     def _reader_episode(self, idx: int) -> tuple[Any, int]:
-        raise NotImplementedError
+        """The split and the episode in it that item ``idx`` is: for a dataset over one
+        split, its episode ``idx``."""
+        return self.readers[0], idx
 
     def load_visual_frames(self, episode_idx: int, frame_indices: Any) -> torch.Tensor:
         raise NotImplementedError
@@ -111,23 +125,12 @@ class CachedVisualObs:
         reader, episode = self._reader_episode(episode_idx)
         if reader.latent_cache is None:
             return {"visual": self.load_visual_frames(episode_idx, frame_indices)}
-        rows = reader.latent_cache.rows(episode, list(frame_indices))
-        return {latent_key(Modality.VISUAL): rows}
+        return {VISUAL_LATENT: reader.latent_cache.rows(episode, list(frame_indices))}
 
     @property
     def latent_metas(self) -> list[dict[str, Any]]:
         """The records of the attached latent caches, one per split; empty without them."""
-        readers = self.readers  # type: ignore[attr-defined]
-        return [r.latent_cache.meta for r in readers if r.latent_cache is not None]
-
-
-def attach_caches(readers: list[Any], *, frame_cache: bool, latents: str | None) -> None:
-    """Read every split's frames from its frame cache and/or its latent cache ``latents``."""
-    for reader in readers:
-        if frame_cache:
-            reader.attach_frame_cache()
-        if latents is not None:
-            reader.attach_latents(latents)
+        return [r.latent_cache.meta for r in self.readers if r.latent_cache is not None]
 
 
 class _Episodes(torch.utils.data.Dataset):
@@ -185,6 +188,7 @@ def write_latent_cache(
     """
     if out.exists() and not overwrite:
         raise FileExistsError(f"{out} exists; pass overwrite to replace it")
+    identity = encoder.cache_identity()  # an encoder without a frozen backbone fails here
     episodes = _Episodes(dataset, reader)
     lengths = episodes.lengths
     tmp = out.with_name(out.name + ".tmp")
@@ -212,7 +216,6 @@ def write_latent_cache(
         shards.append({"file": name, "episodes": [first_episode, stop], "rows": len(block)})
         buffer, buffered, first_episode = [], 0, stop
 
-    row_bytes = 0
     with torch.inference_mode():
         for episode, frames in enumerate(loader):
             parts = []
@@ -226,8 +229,7 @@ def write_latent_cache(
                 raise ValueError(f"latents reach {peak}, beyond float16's range")
             buffer.append(z.cpu().numpy().astype(np.float16))
             buffered += z.shape[0]
-            row_bytes = int(np.prod(z.shape[1:])) * 2
-            if buffered * row_bytes >= shard_bytes:
+            if buffered * z[0].numel() * 2 >= shard_bytes:  # float16 rows
                 flush(episode + 1)
             if episode % 100 == 0:
                 log(f"episode {episode}/{len(lengths)}")
@@ -239,7 +241,7 @@ def write_latent_cache(
     record = {
         **meta,
         "format": FORMAT,
-        "encoder": encoder.cache_identity(),
+        "encoder": identity,
         "shape": [rows, *np.load(tmp / shards[0]["file"], mmap_mode="r").shape[1:]],
         "dtype": "float16",
         "max_abs": peak,
@@ -280,7 +282,6 @@ __all__ = [
     "FORMAT",
     "CachedVisualObs",
     "LatentCache",
-    "attach_caches",
     "cache_dir",
     "check_latent_meta",
     "write_latent_cache",

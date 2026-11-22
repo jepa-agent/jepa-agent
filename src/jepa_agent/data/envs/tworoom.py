@@ -13,7 +13,7 @@ from pathlib import Path
 import torch
 from einops import rearrange
 
-from jepa_agent.data.latent_cache import CachedVisualObs, attach_caches
+from jepa_agent.data.latent_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -47,7 +47,7 @@ class TwoRoomDataset(CachedVisualObs, TrajDataset):
         self.n_rollout = n_rollout
         log.info("Loading two-room dataset from %s ...", self.data_path)
         self._load()
-        attach_caches(self.readers, frame_cache=frame_cache, latents=latents)
+        self.attach_caches(frame_cache=frame_cache, latents=latents)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -76,6 +76,7 @@ class TwoRoomDataset(CachedVisualObs, TrajDataset):
         n = self.n_rollout or reader.num_episodes
         episodes = list(range(reader.num_episodes))[:n]
         self._lerobot = reader
+        self.readers = [reader]
         sources = reader.episode_field("source_episode")
         # per loaded episode, its index in the source dataset; None when the
         # sidecar records none (a v3.0 dataset not written by our converter)
@@ -130,13 +131,6 @@ class TwoRoomDataset(CachedVisualObs, TrajDataset):
             T = self.get_seq_length(i)
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
-
-    @property
-    def readers(self) -> list[LeRobotV3Reader]:
-        return [self._lerobot]
-
-    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
-        return self._lerobot, idx
 
     def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
         image = self._lerobot.frames(episode_idx, list(frame_indices))  # uint8 HWC

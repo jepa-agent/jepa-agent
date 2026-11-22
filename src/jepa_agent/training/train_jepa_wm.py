@@ -329,14 +329,12 @@ class Trainer:
         if not metas:
             return
         transform = cfg.dataset.get("transform")
+        transform_cfg: Any = (
+            None if transform is None else OmegaConf.to_container(transform, resolve=True)
+        )
+        visual = getattr(model.encoder, "visual", model.encoder)
         for meta in metas:  # every split, train and val
-            check_latent_meta(
-                meta,
-                encoder=getattr(model.encoder, "visual", model.encoder),
-                transform=(
-                    None if transform is None else OmegaConf.to_container(transform, resolve=True)  # type: ignore[arg-type]
-                ),
-            )
+            check_latent_meta(meta, encoder=visual, transform=transform_cfg)
         if DECODER in model.heads:
             raise ValueError(
                 "cached latents carry no frames for the decoder to reconstruct; drop it "

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 import torch
 from einops import repeat
 
-from jepa_agent.models.base import Encoder, Fusion, Modality, latent_key
+from jepa_agent.models.base import VISUAL_LATENT, Encoder, Fusion, Modality
 
 
 class VisualProprioEncoder(Encoder):
@@ -69,15 +69,14 @@ class VisualProprioEncoder(Encoder):
         return self.proprio is not None
 
     def forward(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        cached = latent_key(Modality.VISUAL)
-        if cached in obs:  # a frozen backbone's cached latents
+        if VISUAL_LATENT in obs:  # a frozen backbone's cached tokens
             encode_cached = getattr(self.visual, "encode_cached", None)
             if encode_cached is None:
                 raise ValueError(
                     f"{type(self.visual).__name__} cannot read cached latents: it has no "
                     "frozen backbone"
                 )
-            z = encode_cached(obs[cached])
+            z = encode_cached(obs[VISUAL_LATENT])
         else:
             z = self.visual(obs[Modality.VISUAL])  # (b, t, p, d_v)
         if self.proprio is None:

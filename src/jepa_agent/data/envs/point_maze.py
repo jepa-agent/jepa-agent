@@ -13,7 +13,7 @@ from typing import Any
 import torch
 from einops import rearrange
 
-from jepa_agent.data.latent_cache import CachedVisualObs, attach_caches
+from jepa_agent.data.latent_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -44,7 +44,7 @@ class PointMazeDataset(CachedVisualObs, TrajDataset):
         self.transform = transform
         self.action_scale = action_scale
         self._load(n_rollout)
-        attach_caches(self.readers, frame_cache=frame_cache, latents=latents)
+        self.attach_caches(frame_cache=frame_cache, latents=latents)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -74,6 +74,7 @@ class PointMazeDataset(CachedVisualObs, TrajDataset):
         n = self.n_rollout or reader.num_episodes
         episodes = list(range(reader.num_episodes))[:n]
         self._lerobot = reader
+        self.readers = [reader]
         sources = reader.episode_field("source_episode")
         # per loaded episode, its index in the source dataset; None when the
         # sidecar records none (a v3.0 dataset not written by our converter)
@@ -130,13 +131,6 @@ class PointMazeDataset(CachedVisualObs, TrajDataset):
             T = self.seq_lengths[i]
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
-
-    @property
-    def readers(self) -> list[LeRobotV3Reader]:
-        return [self._lerobot]
-
-    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
-        return self._lerobot, idx
 
     def get_frames(self, idx: int, frames):
         proprio = self.proprios[idx, frames]

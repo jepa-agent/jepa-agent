@@ -16,7 +16,7 @@ from typing import Any
 import torch
 from einops import rearrange
 
-from jepa_agent.data.latent_cache import CachedVisualObs, attach_caches
+from jepa_agent.data.latent_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.envs.dmc.spec import DMCTaskSpec, get_task_spec
@@ -99,7 +99,8 @@ class DMControlDataset(CachedVisualObs, TrajDataset):
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
         reader = LeRobotV3Reader(self.data_path)
-        attach_caches([reader], frame_cache=frame_cache, latents=latents)
+        self.readers = [reader]
+        self.attach_caches(frame_cache=frame_cache, latents=latents)
         manifest = reader.sidecar.get("source_manifest")
         if not isinstance(manifest, dict):
             raise ValueError(f"{self.data_path}: its sidecar has no DM Control manifest")
@@ -221,13 +222,6 @@ class DMControlDataset(CachedVisualObs, TrajDataset):
         raw = self._lerobot.frames(episode_idx, frame_indices)
         visual = rearrange(raw.float() / 255.0, "t h w c -> t c h w")
         return self.transform(visual) if self.transform else visual
-
-    @property
-    def readers(self) -> list[LeRobotV3Reader]:
-        return [self._lerobot]
-
-    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
-        return self._lerobot, idx
 
     def get_frames(self, idx: int, frames: Sequence[int]):
         frame_indices = list(frames)

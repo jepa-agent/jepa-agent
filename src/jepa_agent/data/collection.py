@@ -35,7 +35,7 @@ from typing import Protocol
 import torch
 from einops import rearrange
 
-from jepa_agent.data.latent_cache import CachedVisualObs, attach_caches
+from jepa_agent.data.latent_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -128,7 +128,7 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
         self.transform = transform
         paths = [data_path] if isinstance(data_path, str | Path) else list(data_path)
         self.readers = [LeRobotV3Reader(resolve_data_path(p)) for p in paths]
-        attach_caches(self.readers, frame_cache=frame_cache, latents=latents)
+        self.attach_caches(frame_cache=frame_cache, latents=latents)
         self.data_path = self.readers[0].root
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:

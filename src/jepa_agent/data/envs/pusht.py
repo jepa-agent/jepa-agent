@@ -18,7 +18,7 @@ from typing import Any
 import torch
 from einops import rearrange
 
-from jepa_agent.data.latent_cache import CachedVisualObs, attach_caches
+from jepa_agent.data.latent_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -63,7 +63,7 @@ class PushTDataset(CachedVisualObs, TrajDataset):
         self.action_scale = action_scale
         self.with_velocity = with_velocity
         self._load(n_rollout)
-        attach_caches(self.readers, frame_cache=frame_cache, latents=latents)
+        self.attach_caches(frame_cache=frame_cache, latents=latents)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -95,6 +95,7 @@ class PushTDataset(CachedVisualObs, TrajDataset):
         n = self.n_rollout if self.n_rollout else reader.num_episodes
         episodes = list(range(reader.num_episodes))[:n]
         self._lerobot = reader
+        self.readers = [reader]
 
         states = reader.column("observation.state")[episodes].float()
         action_column = "action" if self.relative else "action.absolute"
@@ -138,13 +139,6 @@ class PushTDataset(CachedVisualObs, TrajDataset):
         if self.transform:
             image = self.transform(image)
         return image
-
-    @property
-    def readers(self) -> list[LeRobotV3Reader]:
-        return [self._lerobot]
-
-    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
-        return self._lerobot, idx
 
     def get_frames(self, idx: int, frames):
         act = self.actions[idx, frames]
