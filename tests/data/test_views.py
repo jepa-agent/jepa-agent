@@ -41,6 +41,16 @@ def write(out: Path, value: int, lengths=(4, 5), view: str = "side", start: int 
     writer.write("toy")
 
 
+def test_discard_removes_what_an_unfinished_collection_staged(tmp_path):
+    writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
+    frames = torch.zeros(4, 32, 32, 3, dtype=torch.uint8)
+    episode = Episode(torch.ones(4, 3), torch.zeros(4, 2), torch.zeros(4), frames)
+    writer.add_split("train", iter([episode]), {"path": "toy"})
+    (tmp_path / ".play.converting").mkdir()  # a conversion that failed partway
+    writer.discard()
+    assert sorted(p.name for p in tmp_path.iterdir()) == []
+
+
 def test_view_path_names_the_sibling_collection():
     assert view_path(Path("/d/pullcube/transformed/train"), "wrist") == Path(
         "/d/pullcube/transformed-wrist/train"

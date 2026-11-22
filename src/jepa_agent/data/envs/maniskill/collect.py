@@ -357,5 +357,8 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
         (config.output / "summary.json").write_text(json.dumps(result, indent=2))
         print(json.dumps(result), flush=True)
         return result
+    except BaseException:
+        writer.discard()  # the episodes staged so far
+        raise
     finally:
         env.close()

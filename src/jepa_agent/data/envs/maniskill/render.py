@@ -22,7 +22,6 @@ the recording, and the run stops before anything is written::
 import argparse
 import json
 import logging
-import shutil
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -185,7 +184,7 @@ def render(
             log.info("%s: %s, %.0f frames/s", split_dir, stats, done / (time.monotonic() - began))
         writer.write(task)
     except BaseException:
-        shutil.rmtree(staging_path(out), ignore_errors=True)  # the frames staged so far
+        writer.discard()  # the frames staged so far
         raise
     finally:
         env.close()

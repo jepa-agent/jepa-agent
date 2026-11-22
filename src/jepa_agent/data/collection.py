@@ -35,7 +35,7 @@ from typing import Protocol
 import torch
 from einops import rearrange
 
-from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, split_root
+from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, converting_path, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
 
@@ -564,3 +564,9 @@ class CollectionWriter:
         )
         log.info("wrote %d episodes (T_max=%d) to %s", len(lengths), t_max, self.final)
         return manifest
+
+    def discard(self) -> None:
+        """Remove what an unfinished collection left beside ``out``: the staged episodes
+        and the converter's temporary folder. ``out`` itself is left as it was."""
+        for path in (self.out, converting_path(self.final)):
+            shutil.rmtree(path, ignore_errors=True)
