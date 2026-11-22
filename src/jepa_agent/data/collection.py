@@ -132,7 +132,7 @@ def view_path(split_path: str | Path, view: str) -> Path:
 
 def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
     """The reader of ``view``'s frames for ``reader``'s split: itself for the view it
-    records, else the sibling collection's."""
+    records, else the sibling collection's, which must record ``view``."""
     own = collection_view(reader)
     if view == own:
         return reader
@@ -141,7 +141,10 @@ def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
         raise FileNotFoundError(
             f"{reader.root} records the {own!r} view and has no {view!r} sibling at {path}"
         )
-    return LeRobotV3Reader(path)
+    sibling = LeRobotV3Reader(path)
+    if collection_view(sibling) != view:
+        raise ValueError(f"{path} records the {collection_view(sibling)!r} view, not {view!r}")
+    return sibling
 
 
 class CollectionDataset(TrajDataset):
@@ -175,9 +178,16 @@ class CollectionDataset(TrajDataset):
         # one reader list per view, aligned with self.readers episode by episode: the
         # collection's own reader for the view it records, the sibling for any other
         self.view_readers = [[_view_reader(r, view) for r in self.readers] for view in self.views]
+        # a sibling holds the same episodes: the same lengths and states (a render copies
+        # its source's states), so two shards of one length do not pair
         for readers in self.view_readers:
             for own, other in zip(self.readers, readers, strict=True):
-                if other is not own and other.valid_counts != own.valid_counts:
+                if other is not own and (
+                    other.valid_counts != own.valid_counts
+                    or not torch.equal(
+                        other.column("observation.state"), own.column("observation.state")
+                    )
+                ):
                     raise ValueError(f"{other.root} does not match {own.root} episode by episode")
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:

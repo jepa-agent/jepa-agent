@@ -121,8 +121,12 @@ def render(
         raise ValueError("Re-rendering the side view writes a new collection: pass out")
     out_hide_goal = hide_goal if out_hide_goal is None else out_hide_goal
     out = out or view_path(collection_dir / "_", view).parent
-    if out.resolve() == collection_dir.resolve():
-        raise ValueError(f"{out} is the source collection; a render never replaces its source")
+    source, target = collection_dir.resolve(), out.resolve()
+    if target.is_relative_to(source) or source.is_relative_to(target):
+        raise ValueError(
+            f"{out} is, contains or sits inside the source collection {collection_dir}; a "
+            "render never writes over its source"
+        )
     if out.exists() and not overwrite:
         raise FileExistsError(
             f"{out} exists; pass --overwrite to replace it (every split not rendered in this "

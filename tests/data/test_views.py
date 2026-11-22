@@ -23,11 +23,11 @@ class Spec:
     proprio_dim: int = 1
 
 
-def write(out: Path, value: int, lengths=(4, 5), view: str = "side") -> None:
+def write(out: Path, value: int, lengths=(4, 5), view: str = "side", start: int = 0) -> None:
     writer = CollectionWriter(Spec(), "toy", out, view=view)
     episodes = [
         Episode(
-            states=torch.arange(n * 3, dtype=torch.float32).view(n, 3),
+            states=torch.arange(start, start + n * 3, dtype=torch.float32).view(n, 3),
             actions=torch.zeros(n, 2),
             rewards=torch.zeros(n),
             frames=torch.full((n, 32, 32, 3), value, dtype=torch.uint8),
@@ -52,7 +52,7 @@ def test_default_transform_normalizes_any_channel_count():
 
 def test_two_views_stack_on_the_channel_axis_in_order(tmp_path):
     write(tmp_path / "task" / "play", value=60)
-    write(tmp_path / "task" / "play-wrist", value=200)
+    write(tmp_path / "task" / "play-wrist", value=200, view="wrist")
     split = tmp_path / "task" / "play" / "train"
     one = CollectionDataset(Spec(), "toy", split)
     two = CollectionDataset(Spec(), "toy", split, views=["side", "wrist"])
@@ -66,8 +66,28 @@ def test_two_views_stack_on_the_channel_axis_in_order(tmp_path):
 
 def test_a_sibling_with_other_episodes_is_refused(tmp_path):
     write(tmp_path / "task" / "play", value=60)
-    write(tmp_path / "task" / "play-wrist", value=200, lengths=(4, 6))
+    write(tmp_path / "task" / "play-wrist", value=200, lengths=(4, 6), view="wrist")
     with pytest.raises(ValueError, match="episode by episode"):
+        CollectionDataset(
+            Spec(), "toy", tmp_path / "task" / "play" / "train", views=["side", "wrist"]
+        )
+
+
+def test_a_sibling_of_the_same_lengths_with_other_states_is_refused(tmp_path):
+    # another shard of the same episode lengths copied to the sibling's place
+    write(tmp_path / "task" / "play", value=60)
+    write(tmp_path / "task" / "play-wrist", value=200, view="wrist", start=100)
+    with pytest.raises(ValueError, match="episode by episode"):
+        CollectionDataset(
+            Spec(), "toy", tmp_path / "task" / "play" / "train", views=["side", "wrist"]
+        )
+
+
+def test_a_sibling_that_records_another_view_is_refused(tmp_path):
+    # a side render written to the wrist sibling's place
+    write(tmp_path / "task" / "play", value=60)
+    write(tmp_path / "task" / "play-wrist", value=200, view="side")
+    with pytest.raises(ValueError, match="records the 'side' view, not 'wrist'"):
         CollectionDataset(
             Spec(), "toy", tmp_path / "task" / "play" / "train", views=["side", "wrist"]
         )

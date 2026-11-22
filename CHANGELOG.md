@@ -83,8 +83,8 @@ results.
   without per-episode action noise and per-step action transforms.
 - `python -m jepa_agent.data.envs.maniskill.render` renders another camera view
   of a ManiSkill collection by replaying its recorded states, into a new sibling
-  collection: an existing output is refused without `--overwrite`, and the source
-  collection is never an output.
+  collection: an existing output is refused without `--overwrite`, and an output
+  that is, contains or sits inside the source collection is always refused.
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
   `ja data convert` converts older collections (#114). On a cluster login
   node it prints the `ja submit` command to run it as a job instead.
@@ -101,7 +101,8 @@ results.
 - Collection loaders take `views`, which stacks camera views on the channel axis
   in the named order: the view a collection records (its manifest's `view`,
   `side` for collections written before it was recorded) from its own video,
-  every other from the sibling collection `<collection>-<view>`.
+  every other from the sibling collection `<collection>-<view>`, which must record
+  that view and hold the same episodes (lengths and states).
 - Collection loaders take `stats_splits`, which computes the normalization
   statistics from the named splits only.
 
