@@ -226,13 +226,16 @@ def test_unique_physics_contacts_and_rng_equal_uniform(maze, action_mode):
     os.environ.get("POINTMAZE_RENDER_SMOKE") != "1",
     reason="opt-in cluster rendering: POINTMAZE_RENDER_SMOKE=1 MUJOCO_GL=egl",
 )
-def test_unique_render_smoke():
+@pytest.mark.parametrize("maze_scale", [1.0, 2.0])
+def test_unique_render_smoke(maze_scale):
     with ExitStack() as stack:
-        env = make_env(stack, view="egocentric", wall_style="unique", render_size=64)
+        env = make_env(
+            stack, view="egocentric", wall_style="unique", render_size=224, maze_scale=maze_scale
+        )
         env.seed(0)
-        env.set_init_state(np.array([0.8, 0.8, 0, 0, np.pi]))
+        env.set_init_state(np.array([0.8 * maze_scale, 0.8 * maze_scale, 0, 0, np.pi]))
         env.reset()
         env.prepare_for_render()
         frame = env._render_frame()
-        assert frame.shape == (64, 64, 3) and frame.dtype == np.uint8
+        assert frame.shape == (224, 224, 3) and frame.dtype == np.uint8
         assert np.unique(frame.reshape(-1, 3), axis=0).shape[0] > 8

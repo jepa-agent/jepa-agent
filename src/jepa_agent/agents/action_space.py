@@ -34,6 +34,38 @@ class ActionSpaceSpec:
     action_std: np.ndarray
     """(env_action_dim,) normalization std, env stride."""
 
+    action_low: np.ndarray | None = None
+    action_high: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.action_low is None and self.action_high is None:
+            return
+        if self.action_low is None or self.action_high is None:
+            raise ValueError("both action bounds are required")
+        low, high = np.asarray(self.action_low), np.asarray(self.action_high)
+        if (
+            low.shape != (self.env_action_dim,)
+            or high.shape != low.shape
+            or not np.isfinite([low, high]).all()
+            or np.any(low >= high)
+        ):
+            raise ValueError("action bounds must be finite ordered raw-action vectors")
+        if not np.isfinite(self.action_std).all() or np.any(self.action_std <= 0):
+            raise ValueError("bounded actions require positive finite normalization std")
+
+    def project(self, actions: torch.Tensor) -> torch.Tensor:
+        """Project normalized blocks, preserving legacy behavior without bounds."""
+        if self.action_low is None and self.action_high is None:
+            return actions
+        if self.action_low is None or self.action_high is None:
+            raise ValueError("both action bounds are required")
+        low = np.tile((self.action_low - self.action_mean) / self.action_std, self.frameskip)
+        high = np.tile((self.action_high - self.action_mean) / self.action_std, self.frameskip)
+        return actions.clamp(
+            torch.as_tensor(low, device=actions.device, dtype=actions.dtype),
+            torch.as_tensor(high, device=actions.device, dtype=actions.dtype),
+        )
+
     @property
     def action_dim(self) -> int:
         """Frameskip-action dim (= ``env_action_dim * frameskip``)."""

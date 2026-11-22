@@ -678,3 +678,44 @@ def test_bf16_full_refreshes_its_copy_from_the_shared_model_each_plan(factory):
     assert planner.wm.dummy.dtype is torch.bfloat16
     assert torch.equal(planner.wm.dummy, wm.dummy.to(torch.bfloat16)), "the copy is stale"
     assert wm.dummy.dtype is torch.float32, "the shared model was cast"
+
+
+@pytest.mark.parametrize("kind", ["gd", "cem"])
+@pytest.mark.parametrize("warm", [False, True])
+@pytest.mark.parametrize("low", [0, -1])
+def test_all_scored_and_returned_actions_obey_bounds(kind, warm, low, monkeypatch):
+    from jepa_agent.agents.action_space import ActionSpaceSpec
+
+    spec = ActionSpaceSpec(1, 2, np.zeros(2), np.ones(2), np.array([low, -1]), np.ones(2))
+    wm = ph.LinearWorldModel()
+    original = wm.rollout_from_z
+    scored = []
+
+    def checked(*args, **kwargs):
+        action = kwargs["act"]
+        assert torch.all(action >= torch.tensor([low, -1]))
+        assert torch.all(action <= 1)
+        scored.append(action.detach().clone())
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(wm, "rollout_from_z", checked)
+    if kind == "gd":
+        planner = make_gd(wm=wm, action_spec=spec, action_noise=10, opt_steps=3)
+    else:
+        planner = CEMPlanner(
+            horizon_fs_actions=4,
+            topk=3,
+            num_samples=10,
+            var_scale=10,
+            opt_steps=3,
+            wm=wm,
+            objective_fn=create_objective_fn(alpha=1, base=1, mode="last"),
+            preprocessor=ph.make_preprocessor(),
+            action_spec=spec,
+        )
+    initial = torch.full((1, 7, 2), -10.0) if warm else None
+    actions, _ = planner.plan(
+        make_context([[0, 0]]), ObsGoal(make_obs([[1, 1]])), warm_start=initial
+    )
+    assert scored
+    assert torch.all(actions >= torch.tensor([low, -1])) and torch.all(actions <= 1)

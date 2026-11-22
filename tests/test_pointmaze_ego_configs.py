@@ -85,10 +85,14 @@ def test_ego_group_variants(monkeypatch, tmp_path, maze, style, mode, radius, ba
 def test_groups_compose_on_main_roots(monkeypatch, tmp_path, group, maze, root):
     monkeypatch.setenv("DATASET_DIR", str(tmp_path))
     cfg = make_cfg(root, [f"env={group}", f"dataset={group}"])
+    assert cfg.env.kwargs.max_turn == pytest.approx(0.3141592653589793)
     assert cfg.env.kwargs.agent_radius == 0.25
-    assert cfg.env.kwargs.ego_cam_back == 0.2
-    assert cfg.env.kwargs.action_mode == "world"
-    assert cfg.dataset.data_path == f"{tmp_path}/point_maze/{maze}_ego_sparse_r25_yolo_fs5_N1_T5000"
+    assert cfg.env.kwargs.ego_cam_back == 0.10
+    assert cfg.env.kwargs.action_mode == "unicycle"
+    assert cfg.env.kwargs.forward_only is False
+    assert (
+        cfg.dataset.data_path == f"{tmp_path}/point_maze/{maze}_ego_sparse_driving_v1_fs5_N1_T5000"
+    )
     assert cfg.dataset.valid_data_path.endswith("_val_fs5_T5000")
     assert cfg.dataset.transform.img_size == 224
 

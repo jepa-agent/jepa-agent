@@ -2,8 +2,9 @@
 # ported from mujoco_py + gym to the modern mujoco>=3.2 bindings.
 """A point mass on slide joints in a walled maze, driven by 2-D motor torques.
 
-Physics constants (timestep, frame_skip, gear, damping, velocity clipping) match
-the environment the lab's point-maze datasets were collected in. Rendering moves
+Top-down physics defaults (timestep, frame_skip, gear, damping, velocity clipping)
+match the original point-maze environment. Egocentric unicycle defaults provide
+reversible driving with native wall friction and bounded speed. Rendering moves
 from mujoco_py to ``mujoco.Renderer`` — pixels may differ slightly from the old
 stack, physics does not.
 """
@@ -14,6 +15,7 @@ from typing import Any, Literal
 
 import numpy as np
 
+from jepa_agent.envs.pointmaze.geometry import MazeGeometry, cell_center
 from jepa_agent.envs.pointmaze.unique_walls import WallFace, unique_wall_faces, wall_decals_xml
 
 View = Literal["topdown", "egocentric"]
@@ -104,7 +106,16 @@ def parse_maze(maze_str: str) -> np.ndarray:
     return maze_arr
 
 
-def point_maze_xml(maze_str: str, density_scale: float = 1.0, damping_scale: float = 1.0) -> str:
+EGO_ZNEAR = 0.01  # egocentric camera near plane, world units
+
+
+def point_maze_xml(
+    maze_str: str,
+    density_scale: float = 1.0,
+    damping_scale: float = 1.0,
+    maze_scale: float = 1.0,
+    motor_gear: float = 100.0,
+) -> str:
     """The maze2d MJCF, with dynamics-shift knobs on joint damping / geom density."""
     maze_arr = parse_maze(maze_str)
     walls = []
@@ -114,7 +125,9 @@ def point_maze_xml(maze_str: str, density_scale: float = 1.0, damping_scale: flo
             if maze_arr[w, h] == WALL:
                 walls.append(
                     f'    <geom conaffinity="1" type="box" name="wall_{w}_{h}" '
-                    f'material="wall" pos="{w + 1.0} {h + 1.0} 0" size="0.5 0.5 0.2"/>'
+                    f'material="wall" pos="{cell_center(w, maze_scale, 1.0)} '
+                    f'{cell_center(h, maze_scale, 1.0)} 0" '
+                    f'size="{maze_scale / 2} {maze_scale / 2} 0.2"/>'
                 )
     walls_xml = "\n".join(walls)
 
@@ -144,7 +157,7 @@ def point_maze_xml(maze_str: str, density_scale: float = 1.0, damping_scale: flo
   <worldbody>
     <geom name="ground" size="40 40 0.25" pos="0 0 -0.1" type="plane"
           contype="1" conaffinity="0" material="groundplane"/>
-    <body name="particle" pos="1.2 1.2 0">
+    <body name="particle" pos="{1.2 * maze_scale} {1.2 * maze_scale} 0">
       <geom name="particle_geom" type="sphere" size="0.1" rgba="0.0 0.0 1.0 0.0" contype="1"/>
       <site name="particle_site" pos="0.0 0.0 0" size="0.2" rgba="0.3 0.6 0.3 1"/>
       <joint name="ball_x" type="slide" pos="0 0 0" axis="1 0 0"/>
@@ -154,8 +167,8 @@ def point_maze_xml(maze_str: str, density_scale: float = 1.0, damping_scale: flo
 {walls_xml}
   </worldbody>
   <actuator>
-    <motor joint="ball_x" ctrlrange="-1.0 1.0" ctrllimited="true" gear="100"/>
-    <motor joint="ball_y" ctrlrange="-1.0 1.0" ctrllimited="true" gear="100"/>
+    <motor joint="ball_x" ctrlrange="-1.0 1.0" ctrllimited="true" gear="{motor_gear}"/>
+    <motor joint="ball_y" ctrlrange="-1.0 1.0" ctrllimited="true" gear="{motor_gear}"/>
   </actuator>
 </mujoco>
 """
@@ -179,7 +192,7 @@ class PointMazeEnv:
         with_target: bool = False,
         render_size: int = 224,
         density_scale: float = 1.0,
-        damping_scale: float = 1.0,
+        damping_scale: float | None = None,
         view: View = "topdown",
         wall_style: WallStyle = "uniform",
         wall_seed: int = 0,
@@ -187,14 +200,62 @@ class PointMazeEnv:
         ego_fovy: float = 120.0,
         ego_cam_height: float = 0.3,
         n_landmarks: int | None = None,
-        action_mode: ActionMode = "world",
-        max_turn: float = np.pi / 20,
-        lateral_damping: float = 0.5,
+        action_mode: ActionMode | None = None,
+        max_turn: float = np.pi / 10,
+        lateral_damping: float | None = None,
         agent_radius: float | None = None,
-        ego_cam_back: float = 0.0,
+        ego_cam_back: float | None = None,
+        maze_scale: float = 1.0,
+        forward_only: bool | None = None,
+        motor_gear: float | None = None,
+        max_speed: float | None = None,
+        wall_friction: float | None = None,
+        success_radius: float | None = None,
     ) -> None:
         import mujoco
 
+        action_mode = action_mode or ("unicycle" if view == "egocentric" else "world")
+        driving = view == "egocentric" and action_mode == "unicycle"
+        damping_scale = (20.0 if driving else 1.0) if damping_scale is None else damping_scale
+        lateral_damping = (1.0 if driving else 0.5) if lateral_damping is None else lateral_damping
+        motor_gear = (200.0 if driving else 100.0) if motor_gear is None else motor_gear
+        forward_only = False if forward_only is None else forward_only
+        max_speed = 10.0 if driving and max_speed is None else max_speed
+        wall_friction = 1.0 if driving and wall_friction is None else wall_friction
+        ego_cam_back = (
+            (0.10 if view == "egocentric" else 0.0) if ego_cam_back is None else ego_cam_back
+        )
+        if not np.isfinite(maze_scale) or maze_scale <= 0:
+            raise ValueError("maze_scale must be positive and finite")
+        for name, value in (
+            ("motor_gear", motor_gear),
+            ("density_scale", density_scale),
+            ("max_speed", max_speed),
+            ("success_radius", success_radius),
+        ):
+            if value is not None and (not np.isfinite(value) or value <= 0):
+                raise ValueError(f"{name} must be positive and finite")
+        if damping_scale < 0 or not np.isfinite(damping_scale):
+            raise ValueError("damping_scale must be nonnegative and finite")
+        if wall_friction is not None and (not np.isfinite(wall_friction) or wall_friction < 0):
+            raise ValueError("wall_friction must be nonnegative and finite")
+        if forward_only and not driving:
+            raise ValueError("forward_only requires egocentric unicycle")
+        self.maze_scale = maze_scale
+        self.forward_only, self.max_speed, self.wall_friction = (
+            forward_only,
+            max_speed,
+            wall_friction,
+        )
+        self.motor_gear, self.damping_scale, self.density_scale = (
+            motor_gear,
+            damping_scale,
+            density_scale,
+        )
+        self.success_radius = 0.5 * maze_scale if success_radius is None else success_radius
+        self.dynamics_version = "ego-driving-v1" if driving else "pointmaze-v1"
+        self.action_low = np.array([0.0 if forward_only else -1.0, -1.0])
+        self.action_high = np.ones(2)
         self._mujoco = mujoco
         if view not in ("topdown", "egocentric"):
             raise ValueError(f"Unknown view: {view}")
@@ -217,7 +278,9 @@ class PointMazeEnv:
             raise ValueError("max_turn must be nonnegative and finite")
         if not np.isfinite(lateral_damping) or not 0 <= lateral_damping <= 1:
             raise ValueError("lateral_damping must be in [0, 1]")
-        self.agent_radius = 0.1 if agent_radius is None else agent_radius
+        self.agent_radius = (
+            (0.25 if view == "egocentric" else 0.1) if agent_radius is None else agent_radius
+        )
         if not np.isfinite(self.agent_radius) or self.agent_radius <= 0:
             raise ValueError("agent_radius must be positive and finite")
         if view != "egocentric" and self.agent_radius != 0.1:
@@ -245,6 +308,7 @@ class PointMazeEnv:
         self.reset_target = reset_target
         self.str_maze_spec = maze_spec
         self.maze_arr = parse_maze(maze_spec)
+        self.geometry = MazeGeometry(self.maze_arr == WALL, maze_scale, self.agent_radius)
         self.reward_type = reward_type
         self.reset_locations = list(zip(*np.where(self.maze_arr == EMPTY), strict=True))
         self.reset_locations.sort()
@@ -253,7 +317,13 @@ class PointMazeEnv:
         self.return_value = return_value
         self.render_size = render_size
 
-        xml = point_maze_xml(maze_spec, density_scale=density_scale, damping_scale=damping_scale)
+        xml = point_maze_xml(
+            maze_spec,
+            density_scale=density_scale,
+            damping_scale=damping_scale,
+            maze_scale=maze_scale,
+            motor_gear=motor_gear,
+        )
         if self.agent_radius != 0.1:
             # Change clearance, not motor acceleration: retain the legacy mass
             # instead of letting inertiafromgeom scale it with radius cubed.
@@ -278,13 +348,15 @@ class PointMazeEnv:
             for w, h in np.argwhere(self.maze_arr == WALL):
                 extensions.append(
                     f'<geom name="wall_visual_{w}_{h}" type="box" '
-                    f'pos="{w + 1.0} {h + 1.0} 0.8" size="0.5 0.5 0.6" '
+                    f'pos="{cell_center(w, maze_scale, 1.0)} '
+                    f'{cell_center(h, maze_scale, 1.0)} 0.8" '
+                    f'size="{maze_scale / 2} {maze_scale / 2} 0.6" '
                     'material="wall" contype="0" conaffinity="0"/>'
                 )
             xml = xml.replace("</worldbody>", "\n".join(extensions) + "</worldbody>")
             xml = xml.replace(
-                '<body name="particle" pos="1.2 1.2 0">',
-                '<body name="particle" pos="1.2 1.2 0">'
+                f'<body name="particle" pos="{1.2 * maze_scale} {1.2 * maze_scale} 0">',
+                f'<body name="particle" pos="{1.2 * maze_scale} {1.2 * maze_scale} 0">'
                 f'<camera name="egocentric" pos="0 0 {ego_cam_height}" '
                 f'xyaxes="0 -1 0 0 0 1" fovy="{ego_fovy}"/>',
             )
@@ -293,8 +365,22 @@ class PointMazeEnv:
             self.wall_faces = unique_wall_faces(
                 self.maze_arr == WALL, np.isin(self.maze_arr, (EMPTY, GOAL)), wall_seed
             )
-            xml = xml.replace("</worldbody>", wall_decals_xml(self.wall_faces) + "</worldbody>")
+            xml = xml.replace(
+                "</worldbody>", wall_decals_xml(self.wall_faces, maze_scale) + "</worldbody>"
+            )
+        if wall_friction is not None:
+            pairs = "\n".join(
+                f'<pair geom1="particle_geom" geom2="wall_{w}_{h}" condim="3" '
+                f'friction="{wall_friction} {wall_friction} 0.1 0.1 0.1"/>'
+                for w, h in np.argwhere(self.maze_arr == WALL)
+            )
+            xml = xml.replace("</mujoco>", f"<contact>{pairs}</contact></mujoco>")
         self.model = mujoco.MjModel.from_xml_string(xml)
+        if view == "egocentric":
+            # MuJoCo's near plane is relative to the model extent, which grows with
+            # maze_scale; with a wide field of view the near plane would then cut
+            # through a wall the agent touches. Pin it to 0.01 world units.
+            self.model.vis.map.znear = EGO_ZNEAR / self.model.stat.extent
         if wall_style in ("sparse", "dense"):
             # Separate RNG: appearance never consumes the rollout RNG stream.
             rng = np.random.default_rng(wall_seed)
@@ -349,7 +435,8 @@ class PointMazeEnv:
 
         self.goal_locations = list(zip(*np.where(self.maze_arr == GOAL), strict=True))
         if len(self.goal_locations) == 1:
-            self.set_target(self.goal_locations[0])
+            target = self.goal_locations[0]
+            self.set_target(cell_center(target, maze_scale) if view == "egocentric" else target)
         elif len(self.goal_locations) > 1:
             raise ValueError("More than 1 goal specified!")
         else:
@@ -392,8 +479,12 @@ class PointMazeEnv:
         self._mujoco.mj_step(self.model, self.data, nstep=n_frames)
 
     def step(self, action: np.ndarray):
-        action = np.clip(action, -1.0, 1.0)
-        self.clip_velocity()
+        action = np.asarray(action)
+        if action.shape != (2,) or not np.isfinite(action).all():
+            raise ValueError("action must be a finite vector of shape (2,)")
+        action = np.clip(action, self.action_low, self.action_high)
+        if self.action_mode != "unicycle" or self.max_speed is None:
+            self.clip_velocity()
         if self.action_mode == "unicycle":
             # One control update per raw env step, inside the collector/planner
             # frameskip loop. Each raw env step integrates five physics ticks.
@@ -404,8 +495,17 @@ class PointMazeEnv:
             lateral = np.array([-forward[1], forward[0]])
             velocity = self.data.qvel.copy()
             velocity -= self.lateral_damping * np.dot(velocity, lateral) * lateral
+            if self.forward_only:
+                velocity -= min(0.0, float(np.dot(velocity, forward))) * forward
             self.set_state(self.data.qpos.copy(), velocity)
-            self._mujoco.mj_step(self.model, self.data, nstep=self.frame_skip)
+            for _ in range(self.frame_skip):
+                if self.max_speed is not None:
+                    speed = np.linalg.norm(self.data.qvel)
+                    self.data.qvel[:] *= min(1.0, self.max_speed / max(speed, 1e-12))
+                self._mujoco.mj_step(self.model, self.data)
+                if self.max_speed is not None:
+                    speed = np.linalg.norm(self.data.qvel)
+                    self.data.qvel[:] *= min(1.0, self.max_speed / max(speed, 1e-12))
         else:
             self.do_simulation(action, self.frame_skip)
             if self.view == "egocentric":
@@ -414,7 +514,9 @@ class PointMazeEnv:
         state = self._get_obs()["proprio"]
         state = np.concatenate([state, self._target]) if self.with_target else state
         if self.reward_type == "sparse":
-            reward = 1.0 if np.linalg.norm(state[0:2] - self._target) <= 0.5 else 0.0
+            reward = (
+                1.0 if np.linalg.norm(state[0:2] - self._target) <= self.success_radius else 0.0
+            )
         elif self.reward_type == "dense":
             reward = np.exp(-np.linalg.norm(state[0:2] - self._target))
         else:
@@ -476,12 +578,14 @@ class PointMazeEnv:
 
     def position_is_clear(self, xy: np.ndarray) -> bool:
         """Sphere clearance in qpos coordinates, including a 0.01 reset margin."""
-        centers = np.argwhere(self.maze_arr == WALL) - 0.2
-        delta = np.maximum(np.abs(np.asarray(xy) - centers) - 0.5, 0)
+        centers = self.geometry.walls
+        delta = np.maximum(np.abs(np.asarray(xy) - centers) - self.maze_scale / 2, 0)
         return bool(np.all(np.linalg.norm(delta, axis=1) >= self.agent_radius + 0.01))
 
     def clear_sampled_position(self, xy: np.ndarray, rng) -> np.ndarray:
         """Repair sampled positions only for nonlegacy radii; consume no legacy RNG."""
+        if self.view == "egocentric":
+            return xy if self.geometry.clearance(xy) >= 0.10 else self.geometry.sample(rng)
         if self.agent_radius == 0.1 or self.position_is_clear(xy):
             return xy
         cells = np.argwhere(self.maze_arr != WALL)
@@ -492,6 +596,8 @@ class PointMazeEnv:
         raise ValueError("no free position found for agent_radius with 0.01 clearance")
 
     def set_target(self, target_location=None) -> None:
+        if target_location is None and self.view == "egocentric":
+            target_location = self.geometry.sample(self.np_random)
         if target_location is None:
             idx = self.np_random.choice(len(self.empty_and_goal_locations))
             reset_location = np.array(self.empty_and_goal_locations[idx], dtype=np.float64)
@@ -534,6 +640,10 @@ class PointMazeEnv:
         self._mujoco.mj_resetData(self.model, self.data)
         self.set_init_state(self.reset_to_state)
         state = self.reset_to_state
+        if state is None and self.view == "egocentric":
+            xy = self.geometry.sample(self.random_state)
+            heading = self.random_state.uniform(-np.pi, np.pi)
+            state = np.r_[xy, 0.0, 0.0, heading]
         if state is None:
             rs = self.random_state
             state = np.array([rs.uniform(low=low, high=high) for low, high in STATE_RANGES])
@@ -542,7 +652,7 @@ class PointMazeEnv:
         self.set_state(qpos, qvel)
         if self.view == "egocentric":
             recorded = self.reset_to_state
-            self._restore_heading(state[:4] if recorded is None else recorded)
+            self._restore_heading(state if recorded is None else recorded)
         self.set_marker()
         obs = self._get_obs()
         if self.return_value == "obs":

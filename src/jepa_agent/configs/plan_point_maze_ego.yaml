@@ -15,6 +15,7 @@ seed: 100
 n_evals: 50
 task_source: pointmaze_recorded
 goal_H: 50
+min_goal_distance: 6.0
 max_replans: 20
 n_plot_samples: 0
 decode_for_viz: false

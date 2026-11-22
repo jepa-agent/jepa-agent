@@ -11,7 +11,14 @@ from jepa_agent.envs.pointmaze import wrapper
 @pytest.fixture
 def make_env(monkeypatch):
     monkeypatch.setattr(
-        wrapper, "PointMazeEnv", lambda **kwargs: SimpleNamespace(action_dim=2, **kwargs)
+        wrapper,
+        "PointMazeEnv",
+        lambda **kwargs: SimpleNamespace(
+            action_dim=2,
+            action_low=np.array([-1, -1]),
+            action_high=np.ones(2),
+            **{**kwargs, "success_radius": kwargs["success_radius"] or 0.5 * kwargs["maze_scale"]},
+        ),
     )
     return wrapper.PointMazeAgentEnv
 
@@ -73,3 +80,12 @@ def test_invalid_tolerance(make_env, tol):
 def test_topdown_rejects_heading_tolerance(make_env):
     with pytest.raises(ValueError, match="requires view=egocentric"):
         make_env(success_heading_tol=0)
+
+
+def test_scaled_success_and_strict_metric(make_env):
+    env = make_env(view="egocentric", maze_scale=2)
+    state = np.array([0.75, 0, 0, 0, 0, 1, 0])
+    result = env.evaluate(state, np.array([0, 0, 0, 0, 0, 1, 0]))
+    assert result.success
+    assert result.metrics["strict_position_success"] == 0
+    assert result.metrics["pose_success_30deg"] == 1

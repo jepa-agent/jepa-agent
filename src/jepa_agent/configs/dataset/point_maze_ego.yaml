@@ -3,9 +3,8 @@ defaults:
   - _self_
 
 _target_: jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_train_val
-# Independent collections from scripts/collect_pointmaze_ego.sh (VERSIONS=v2).
-# Override both paths when changing action mode, radius, or collection settings.
-data_path: ${oc.env:DATASET_DIR,data}/point_maze/umaze_ego_${env.kwargs.wall_style}_r25_yolo_fs5_N1_T5000
-valid_data_path: ${oc.env:DATASET_DIR,data}/point_maze/umaze_ego_${env.kwargs.wall_style}_r25_yolo_val_fs5_T5000
+data_path: ${oc.env:DATASET_DIR,data}/point_maze/umaze_ego_${env.kwargs.wall_style}_driving_v1_fs5_N1_T5000
+valid_data_path: ${oc.env:DATASET_DIR,data}/point_maze/umaze_ego_${env.kwargs.wall_style}_driving_v1_val_fs5_T5000
 n_rollout: 1
 normalize_action: false
+env_config: ${env.kwargs}

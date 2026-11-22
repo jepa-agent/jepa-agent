@@ -1,8 +1,7 @@
 """Gradient-descent planner: optimizes an action sequence through the frozen
 world model with backprop, from noise or a warm start.
 
-Actions are deliberately NOT clamped to the env's bounds during optimization —
-the reference planners don't clamp either (docs/tbd.md #2)."""
+Optional action bounds are enforced before model scoring."""
 
 import numpy as np
 import torch
@@ -64,7 +63,7 @@ class GDPlanner(BasePlanner):
                     f"Invalid sample_type: {self.sample_type!r}. Expected 'zero' or 'randn'."
                 )
             actions = torch.cat([actions, new_actions.to(actions.device)], dim=1)
-        return actions
+        return self.action_spec.project(actions).detach()
 
     def get_action_optimizer(self, actions):
         if self.optimizer_name == "sgd":
@@ -141,6 +140,7 @@ class GDPlanner(BasePlanner):
                 scheduler.step()
             with torch.no_grad():
                 actions += torch.randn_like(actions) * self.action_noise  # Add Gaussian noise
+                actions.copy_(self.action_spec.project(actions))
 
             self.wandb_run.log({f"{self.logging_prefix}/loss": total_loss.item(), "step": i + 1})
         return actions, np.full(n_evals, np.inf)

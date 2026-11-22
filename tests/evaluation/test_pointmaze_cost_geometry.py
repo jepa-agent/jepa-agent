@@ -265,3 +265,12 @@ def test_probe_prefers_legacy_resolved_config(tmp_path):
     (tmp_path / ".hydra").mkdir()
     (tmp_path / ".hydra/config.yaml").write_text("seed: 0\n")
     assert m.geometry.load_run_config(tmp_path).seed == 7
+
+
+def test_scaled_grid_matches_scaled_coordinates_and_distances():
+    maze = m.parse_maze(m.MAZE_SPECS["u_maze"])
+    a = m.MazeGrid(maze, resolution=0.1, offset=-0.2, agent_radius=0.125)
+    b = m.MazeGrid(maze, resolution=0.2, offset=-0.2, agent_radius=0.25, maze_scale=2)
+    np.testing.assert_array_equal(a.free, b.free)
+    np.testing.assert_allclose(b.xy, 2 * a.xy)
+    np.testing.assert_allclose(b.distances(b.indices[0]), 2 * a.distances(a.indices[0]))

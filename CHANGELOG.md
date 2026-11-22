@@ -14,17 +14,33 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ### Added
 
-- **Egocentric PointMaze**: mounted camera, deterministic wall landmarks, world
-  and unicycle controls, radius-aware sampling, recorded-pose planning goals and
-  heading diagnostics. Includes shared `env`/`dataset` egocentric config groups,
-  two packaged train/plan examples with variant overrides using the existing
-  temporal-straightening scripts, IID/drive collection via `scripts/collect_pointmaze_ego.sh`,
-  and `jepa_agent.evaluation.pointmaze_cost_geometry`; legacy top-down defaults
-  are preserved. Drive exploration varies smooth thrust and turn at every env step,
-  with heavy-tailed (Student-t) innovations reflected at the action bounds, so the
-  data covers the whole action box; manifests record action bounds for both control modes.
-  The `unique` wall style adds deterministic, non-colliding per-face pattern decals.
-  The geometry probe accepts Hydra’s `.hydra/config.yaml` run config.
+- **Reversible PointMaze collection tools**: egocentric unicycle controls and
+  planner bounds default to signed thrust. Drive restores forward-biased
+  reversals, with optional clearance-released, capped escape and configurable
+  drive/reflex segment mixtures. Physics-only sweeps report contact, stalls,
+  moving-step reverse share, action deciles and sampler shares.
+
+- **Goal-blind PointMaze planning floors**: module CLI for reflex and uniform
+  random policies on saved or exactly regenerated recorded-pose tasks, with
+  multiple policy seeds, any-time/final position and pose metrics, and optional
+  per-task records and renderer-compatible trajectory exports.
+
+- **Egocentric PointMaze driving toolkit**: first-person unicycle defaults with
+  reversible thrust, radius 0.25, camera setback 0.10, native wall friction,
+  gear 200, damping 20, a pi/10 turn limit per raw step and a per-tick Euclidean
+  speed cap of 10. Shared ego
+  configurations use maze scale 2 and success radius 1; top-down defaults are
+  preserved. Walls, extensions, decals and samplers share scaled coordinates.
+  Sequential `reflex_drive` collection combines randomized local avoidance,
+  reflected Student-t noise and uniform action bursts (initiation probability
+  0.01). Deterministic latched recovery, bounded pauses and outward overlap rays
+  prevent no-burst wall stalls; a physics-only sweep reports stall duration and
+  share alongside contact and coverage. Manifests include all
+  driving parameters, bounds and raw-step diagnostics. Ego loaders validate
+  dataset/environment compatibility and pass bounds to CEM/GD. Recorded goals
+  support minimum Euclidean distance; evaluation includes strict position and
+  heading metrics. Includes shared train/plan examples, a scale-aware geometry
+  probe, deterministic wall styles and a dataset/planning rollout video tool.
 
 - **`ja model`** (issue #84): publish and fetch exported models on the Hub.
   `ja model export <checkpoint> <out_dir>` (the existing `export_weights`;

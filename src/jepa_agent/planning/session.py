@@ -104,7 +104,15 @@ class PlanningSession:
             env_action_dim=int(self.dset.action_dim),
             action_mean=np.asarray(self.dset.action_mean),
             action_std=np.asarray(self.dset.action_std),
+            action_low=getattr(self.dset, "action_low", None),
+            action_high=getattr(self.dset, "action_high", None),
         )
+        if hasattr(self.dset, "manifest"):
+            from jepa_agent.envs.pointmaze.manifest import validate_environment
+
+            for index in range(self.env.num_envs):
+                member: Any = self.env.sub_env(index)
+                validate_environment(self.dset.manifest, member.env)
         self.action_dim = self.action_spec.action_dim
 
         objective_fn = hydra.utils.call(self.cfg["objective"])
@@ -129,6 +137,7 @@ class PlanningSession:
                 eval_seed=self.eval_seed,
                 n_evals=self.n_evals,
                 goal_H=self.cfg["goal_H"],
+                min_goal_distance=self.cfg.get("min_goal_distance", 0.0),
                 frameskip=self.frameskip,
                 seed=self.cfg["seed"],
                 task_spec_path=self.cfg.get("task_spec_path"),

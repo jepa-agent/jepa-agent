@@ -1,4 +1,5 @@
-# Egocentric PointMaze recipe using main model/training contracts.
+# Egocentric driving recipe: shared env/dataset groups select scale 2,
+# reversible controls and validated driving manifests.
 defaults:
   - base/train
   - override /env: point_maze_ego

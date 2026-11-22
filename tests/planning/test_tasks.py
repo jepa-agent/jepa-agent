@@ -398,3 +398,20 @@ def test_pointmaze_recorded_rejects_invalid_horizon(env, goal_H, frameskip):
 def test_pointmaze_recorded_requires_loader(env):
     with pytest.raises(ValueError, match="egocentric planning dataset loader"):
         prepare_task_spec("pointmaze_recorded", make_ctx(env))
+
+
+def test_recorded_minimum_distance_retries_and_report(env, caplog):
+    dataset: Any = ph.DummyDset()
+    dataset.stored_frameskip = FRAMESKIP
+    dataset.states = torch.arange(len(dataset) * 40 * 2).reshape(len(dataset), 40, 2).float()
+    dataset.actions = torch.ones(len(dataset), 40, FRAMESKIP * 2)
+    dataset.get_seq_length = lambda index: 40
+    ctx = make_ctx(env, dset=dataset)
+    ctx.min_goal_distance = 5
+    with caplog.at_level("INFO"):
+        task = prepare_task_spec("pointmaze_recorded", ctx)
+    assert np.all(np.linalg.norm(state_g(task) - task.state_0, axis=1) >= 5)
+    assert "accepted" in caplog.text
+    ctx.min_goal_distance = 6
+    with pytest.raises(ValueError, match="too few recorded goal pairs"):
+        prepare_task_spec("pointmaze_recorded", ctx)

@@ -40,11 +40,13 @@ from jepa_agent.evaluation import pointmaze_geometry as geometry
 class MazeGrid:
     """8-connected cell-center graph; environment array axis 0 is physical x."""
 
-    def __init__(self, maze, resolution=0.1, offset=-0.2, agent_radius=0.0):
+    def __init__(self, maze, resolution=0.1, offset=-0.2, agent_radius=0.0, maze_scale=1.0):
         if not np.isfinite(resolution) or resolution <= 0:
             raise ValueError("grid resolution must be finite and positive")
-        subdivisions = round(1 / resolution)
-        if subdivisions < 1 or not np.isclose(subdivisions * resolution, 1):
+        if not np.isfinite(maze_scale) or maze_scale <= 0:
+            raise ValueError("maze_scale must be positive and finite")
+        subdivisions = round(maze_scale / resolution)
+        if subdivisions < 1 or not np.isclose(subdivisions * resolution, maze_scale):
             raise ValueError("grid resolution must divide one maze unit exactly")
         if not np.isfinite(agent_radius) or agent_radius < 0:
             raise ValueError("agent_radius must be finite and nonnegative")
@@ -54,15 +56,15 @@ class MazeGrid:
         if agent_radius:
             # Euclidean distance to each wall box gives the sphere-center space.
             indices = np.argwhere(self.free)
-            xy = (indices + 0.5) * resolution - 0.5 + offset
-            for center in np.argwhere(maze == WALL) + offset:
-                delta = np.maximum(np.abs(xy - center) - 0.5, 0)
+            xy = (indices + 0.5) * resolution + maze_scale * (offset - 0.5)
+            for center in maze_scale * (np.argwhere(maze == WALL) + offset):
+                delta = np.maximum(np.abs(xy - center) - maze_scale / 2, 0)
                 blocked = np.linalg.norm(delta, axis=1) < agent_radius - 1e-12
                 self.free[tuple(indices[blocked].T)] = False
         self.indices = np.argwhere(self.free)
         if not len(self.indices):
             raise ValueError("maze contains no free cells")
-        self.xy = (self.indices + 0.5) * resolution - 0.5 + offset
+        self.xy = (self.indices + 0.5) * resolution + maze_scale * (offset - 0.5)
 
     def snap(self, xy):
         if not np.isfinite(xy).all():
@@ -440,6 +442,9 @@ def main(argv=None):
         parser.add_argument(f"--{name}", type=int, default=default)
     parser.add_argument("--alpha", type=float, default=1.0)
     parser.add_argument("--grid-resolution", type=float, default=0.1)
+    parser.add_argument("--maze-scale", type=float)
+    parser.add_argument("--coordinate-offset", type=float, default=-0.2)
+    parser.add_argument("--agent-radius", type=float)
     parser.add_argument("--readout-alpha", type=float, default=1.0)
     args = parser.parse_args(argv)
     for key in (
@@ -460,9 +465,16 @@ def main(argv=None):
     kwargs = cfg.get("env", {}).get("kwargs", {})
     # Missing radius preserves the historical point-grid probe; explicit None
     # means the environment's legacy physical radius.
-    radius = kwargs.get("agent_radius", 0.0)
+    radius = args.agent_radius if args.agent_radius is not None else kwargs.get("agent_radius", 0.0)
+    scale = args.maze_scale if args.maze_scale is not None else kwargs.get("maze_scale", 1.0)
     radius = 0.1 if radius is None else float(radius)
-    grid = MazeGrid(maze, args.grid_resolution, agent_radius=radius)
+    grid = MazeGrid(
+        maze,
+        args.grid_resolution,
+        offset=args.coordinate_offset,
+        agent_radius=radius,
+        maze_scale=scale,
+    )
     frames, sampling = load_frames(cfg, model, transform, args)
     args.frameskip = sampling["frameskip"]
     report = dict(
@@ -476,7 +488,8 @@ def main(argv=None):
         parameters={k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
         geometry=dict(
             resolution=args.grid_resolution,
-            coordinate_offset=-0.2,
+            coordinate_offset=args.coordinate_offset,
+            maze_scale=scale,
             connectivity=8,
             corner_cutting=False,
             particle_radius=radius,

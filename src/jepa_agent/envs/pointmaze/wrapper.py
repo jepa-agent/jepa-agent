@@ -42,7 +42,7 @@ class PointMazeAgentEnv(AgentEnv):
         with_target: bool = False,
         render_size: int = 224,
         density_scale: float = 1.0,
-        damping_scale: float = 1.0,
+        damping_scale: float | None = None,
         view: View = "topdown",
         wall_style: WallStyle = "uniform",
         wall_seed: int = 0,
@@ -50,13 +50,20 @@ class PointMazeAgentEnv(AgentEnv):
         ego_fovy: float = 120.0,
         ego_cam_height: float = 0.3,
         n_landmarks: int | None = None,
-        action_mode: ActionMode = "world",
-        max_turn: float = np.pi / 20,
-        lateral_damping: float = 0.5,
+        action_mode: ActionMode | None = None,
+        max_turn: float = np.pi / 10,
+        lateral_damping: float | None = None,
         agent_radius: float | None = None,
-        ego_cam_back: float = 0.0,
+        ego_cam_back: float | None = None,
+        maze_scale: float = 1.0,
+        forward_only: bool | None = None,
+        motor_gear: float | None = None,
+        max_speed: float | None = None,
+        wall_friction: float | None = None,
+        success_radius: float | None = None,
         success_heading_tol: float | None = None,
     ) -> None:
+        action_mode = action_mode or ("unicycle" if view == "egocentric" else "world")
         if success_heading_tol is not None:
             if view != "egocentric":
                 raise ValueError("success_heading_tol requires view=egocentric")
@@ -84,8 +91,15 @@ class PointMazeAgentEnv(AgentEnv):
             lateral_damping=lateral_damping,
             agent_radius=agent_radius,
             ego_cam_back=ego_cam_back,
+            maze_scale=maze_scale,
+            forward_only=forward_only,
+            motor_gear=motor_gear,
+            max_speed=max_speed,
+            wall_friction=wall_friction,
+            success_radius=success_radius,
         )
         self.action_dim = self.env.action_dim
+        self.action_low, self.action_high = self.env.action_low, self.env.action_high
 
     # -- random task distribution -------------------------------------------------
     # Both samplers walk the same RandomState(seed) stream the legacy pair sampler
@@ -131,10 +145,18 @@ class PointMazeAgentEnv(AgentEnv):
         qpos = self.env.clear_sampled_position(qpos, rs)
         return self._view_state(np.concatenate([qpos, self._random_velocity(rs)], axis=0))
 
+    def _ego_state(self, rs):
+        xy = self.env.geometry.sample(rs)
+        heading = rs.uniform(-np.pi, np.pi)
+        tail = [np.cos(heading), np.sin(heading)] if self.env.action_mode == "unicycle" else [0, 0]
+        return np.r_[xy, 0.0, 0.0, heading, tail]
+
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """U-maze: a uniform position in the corridor; other mazes: a random empty
         cell with +-0.25 jitter. Velocities uniform over the state ranges."""
         rs = np.random.RandomState(seed)
+        if self.env.view == "egocentric":
+            return self._ego_state(rs)
         if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
             return self._umaze_state(rs)
         start_cell = self._cell(rs, exclude=None)
@@ -145,6 +167,9 @@ class PointMazeAgentEnv(AgentEnv):
         """U-maze: an independent corridor position; other mazes: a random empty
         cell other than the start's."""
         rs = np.random.RandomState(seed)
+        if self.env.view == "egocentric":
+            self._ego_state(rs)
+            return self._ego_state(rs)
         if self.env.str_maze_spec in (U_MAZE, U_MAZE_EVAL):
             self._umaze_state(rs)  # the start's draw
             return self._umaze_state(rs)
@@ -173,7 +198,7 @@ class PointMazeAgentEnv(AgentEnv):
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
         goal_state = np.asarray(task, dtype=np.float64)
         cur_state = np.asarray(state, dtype=np.float64)
-        success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
+        success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < self.env.success_radius)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
         metrics = {"state_dist": state_dist}
         if self.env.view == "egocentric":
@@ -182,6 +207,7 @@ class PointMazeAgentEnv(AgentEnv):
             metrics.update(
                 heading_error=heading_error,
                 position_success=float(success),
+                strict_position_success=float(np.linalg.norm(goal_state[:2] - cur_state[:2]) < 0.5),
                 pose_success_30deg=float(success and heading_error <= np.pi / 6),
             )
             if self.success_heading_tol is not None:

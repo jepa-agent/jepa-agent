@@ -429,3 +429,19 @@ def test_final_pose_medians_pool_samples_across_episodes():
     batched = session._final_report([episode([0.0, 1.0, 3.0])])
     assert logs["median_heading_error"] == batched["median_heading_error"] == 1.0
     assert logs["mean_heading_error"] == pytest.approx(4 / 3)
+
+
+@pytest.mark.parametrize("low", [0, -1])
+def test_session_passes_dataset_bounds_to_planner(env, tmp_path, monkeypatch, low):
+    monkeypatch.chdir(tmp_path)
+
+    class BoundedDset(ph.DummyDset):
+        action_low = np.array([low, -1])
+        action_high = np.ones(2)
+
+    dset = BoundedDset(traj_len=8)
+    session = PlanningSession(
+        make_cfg(), wm=ph.LinearWorldModel(), dset=dset, env=env, env_name="dummy", frameskip=1
+    )
+    assert session.planner.action_spec is session.action_spec
+    np.testing.assert_array_equal(session.action_spec.action_low, [low, -1])

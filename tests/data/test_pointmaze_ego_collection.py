@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -72,16 +73,16 @@ def test_writer_reader_and_outgoing_actions(
     assert manifest["action_low"] == [-1, -1]
     assert manifest["action_high"] == [1, 1]
     assert manifest["action_mode"] == action_mode
-    assert manifest["max_turn"] == pytest.approx(np.pi / 20)
-    assert manifest["lateral_damping"] == 0.5
+    assert manifest["max_turn"] == pytest.approx(np.pi / 10)
+    assert manifest["lateral_damping"] == (1.0 if action_mode == "unicycle" else 0.5)
     if action_mode == "unicycle":
         assert manifest["state_columns"][4:] == ["heading", "cos_heading", "sin_heading"]
     assert manifest["wall_style"] == wall_style
     assert manifest["wall_seed"] == 0
     assert manifest["ego_fovy"] == 120
     assert manifest["ego_cam_height"] == 0.3
-    assert manifest["agent_radius"] == 0.1
-    assert manifest["ego_cam_back"] == 0.0
+    assert manifest["agent_radius"] == (0.25 if view == "egocentric" else 0.1)
+    assert manifest["ego_cam_back"] == (0.1 if view == "egocentric" else 0.0)
     assert manifest["n_landmarks"] == (4 if maze == "u_maze" else 6)
     if view == "egocentric":
         assert manifest["state_columns"][4] == "heading"
@@ -187,6 +188,8 @@ def test_recorded_goal_heading_and_planning_action_width(
 
 @pytest.fixture
 def gl_available():
+    if os.environ.get("POINTMAZE_RENDER_SMOKE") != "1":
+        pytest.skip("opt-in cluster rendering: POINTMAZE_RENDER_SMOKE=1 MUJOCO_GL=egl")
     mujoco = pytest.importorskip("mujoco")
     model = mujoco.MjModel.from_xml_string("<mujoco/>")
     try:
@@ -207,7 +210,7 @@ def test_radius_collection_reproducibility(tmp_path, action_mode, radius, back, 
         render_size=32,
     )
     # Legacy default vs explicit 0.1, or two identically configured r25 datasets.
-    first = {} if radius == 0.1 else dict(agent_radius=radius, ego_cam_back=back)
+    first = dict(agent_radius=radius, ego_cam_back=back)
     collector()(tmp_path / "a", **kwargs, **first)
     collector()(tmp_path / "b", **kwargs, agent_radius=radius, ego_cam_back=back)
     for filename in ("states.pth", "actions.pth", "obses/episode_000.pth"):
@@ -226,59 +229,69 @@ def test_radius_collection_reproducibility(tmp_path, action_mode, radius, back, 
             env.close()
 
 
-def test_drive_exploration_blocks_manifest_and_replay(tmp_path, gl_available):
-    path = tmp_path / "drive"
+@pytest.mark.parametrize("exploration", [None, "reflex_drive", "mixture"])
+@pytest.mark.parametrize("forward_only", [False, True])
+def test_drive_collection_sequential_manifest_and_replay(
+    tmp_path, monkeypatch, exploration, forward_only
+):
+    from jepa_agent.envs.pointmaze.driving import Drive, DriveConfig, Mixture, ReflexDrive
+    from jepa_agent.envs.pointmaze.env import PointMazeEnv
+
+    monkeypatch.setattr(
+        PointMazeEnv, "prepare_for_render", lambda self: setattr(self, "return_value", "obs")
+    )
+    monkeypatch.setattr(PointMazeEnv, "_render_frame", lambda self: np.zeros((32, 32, 3), np.uint8))
+    observed = []
+    policy_class: type[Drive] | type[ReflexDrive] | type[Mixture]
+    if exploration is None:
+        policy_class = Drive
+    elif exploration == "mixture":
+        policy_class = Mixture
+    else:
+        policy_class = ReflexDrive
+    original = policy_class.action
+
+    def track(self, env):
+        observed.append(env.data.time)
+        return original(self, env)
+
+    monkeypatch.setattr(policy_class, "action", track)
+    path = tmp_path / "reflex"
     collector()(
         path,
         view="egocentric",
-        action_mode="unicycle",
-        exploration="drive",
-        drive_reversal_rate=0.0,
-        drive_turn_smooth=0.7,
-        drive_turn_noise=0.2,
-        drive_turn_max=0.1,
-        seed=7,
-        frames=4,
-        frameskip=3,
+        exploration=exploration,
+        forward_only=forward_only,
+        maze_scale=2,
+        frames=8,
+        frameskip=5,
         render_size=32,
     )
+    np.testing.assert_allclose(observed, np.arange(40) * 0.05)
     manifest = json.loads((path / "manifest.json").read_text())
-    assert manifest["exploration"] == "drive"
-    assert manifest["drive"] == dict(
-        reversal_rate=0.0,
-        thrust_mean=0.6,
-        thrust_smooth=0.95,
-        thrust_noise=0.2,
-        turn_smooth=0.7,
-        turn_noise=0.2,
-        turn_max=0.1,
-    )
-    actions = torch.load(path / "actions.pth", weights_only=True)[0].reshape(4, 3, 2).numpy()
-    assert np.any(np.diff(actions, axis=1) != 0)
-    assert np.all(np.abs(actions[..., 0]) <= 1)
-    assert np.all(np.abs(actions[..., 1]) <= 0.1)
+    assert manifest["exploration"] == (exploration or "drive")
+    if exploration is None:
+        assert manifest["drive"] == DriveConfig(forward_only=forward_only).manifest()
+    else:
+        assert manifest["reflex_drive"]["innovation_df"] == 3
+    assert manifest["diagnostics"]["raw_steps"] == 40
+    assert manifest["action_low"] == ([0, -1] if forward_only else [-1, -1])
+    actions = torch.load(path / "actions.pth", weights_only=True)[0].reshape(-1, 5, 2).numpy()
     states = torch.load(path / "states.pth", weights_only=True)[0].numpy()
-    env = PointMazeAgentEnv(view="egocentric", action_mode="unicycle", render_size=32)
+    assert np.all(actions >= manifest["action_low"]) and np.all(actions <= [1, 1])
+    env = PointMazeAgentEnv(
+        view="egocentric", maze_scale=2, render_size=32, forward_only=forward_only
+    )
     try:
-        env.reset(7, states[0])
+        env.reset(0, states[0])
         _, replay = env.step(actions[0])
         np.testing.assert_allclose(replay[-1], states[1], atol=2e-5)
     finally:
         env.close()
 
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"exploration": "drive"},
-        {"exploration": "unknown"},
-        {"drive_reversal_rate": -1},
-        {"drive_turn_smooth": np.nan},
-        {"drive_turn_max": 2},
-        {"drive_turn_noise": -1},
-    ],
-)
-def test_invalid_exploration_is_rejected_before_env_creation(tmp_path, kwargs):
+@pytest.mark.parametrize("exploration", ["drive", "unknown", "reflex_drive"])
+def test_invalid_exploration_is_rejected_before_env_creation(tmp_path, exploration):
     with pytest.raises(ValueError):
-        collector()(tmp_path / "invalid", **kwargs)
+        collector()(tmp_path / "invalid", exploration=exploration)
     assert not (tmp_path / "invalid").exists()

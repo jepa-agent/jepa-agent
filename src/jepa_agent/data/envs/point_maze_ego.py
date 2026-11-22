@@ -1,9 +1,11 @@
 """Independent train/validation collections and planning views of egocentric data."""
 
+import numpy as np
 import torch
 
 from jepa_agent.data.envs.point_maze import PointMazeDataset
 from jepa_agent.data.traj_dataset import TrajSlicerDataset
+from jepa_agent.envs.pointmaze.manifest import read_manifest, validate_compatible
 
 
 class PointMazeEgoDataset(PointMazeDataset):
@@ -11,6 +13,18 @@ class PointMazeEgoDataset(PointMazeDataset):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.manifest = read_manifest(self.data_path)
+        self.action_low = np.asarray(self.manifest["action_low"])
+        self.action_high = np.asarray(self.manifest["action_high"])
+        if self.action_dim != 2 * self.manifest["frameskip"]:
+            raise ValueError("manifest frameskip disagrees with action width")
+        packed = self.actions.reshape(-1, 2)
+        if (
+            not torch.isfinite(packed).all()
+            or torch.any(packed < torch.as_tensor(self.action_low))
+            or torch.any(packed > torch.as_tensor(self.action_high))
+        ):
+            raise ValueError("dataset actions violate manifest bounds")
         self._episode_cache: dict[int, torch.Tensor] = {}
 
     def _load_episode_visual_tensor(self, idx):
@@ -37,6 +51,7 @@ def load_point_maze_ego_train_val(
     frameskip=1,
     use_preprocessed=False,
     use_frame_files=False,
+    env_config=None,
 ):
     """Load independent collections with raw packed actions (no episode split).
 
@@ -65,6 +80,15 @@ def load_point_maze_ego_train_val(
         )
         for split, path in zip(("train", "valid"), paths, strict=True)
     }
+    validate_compatible(datasets["train"].manifest, datasets["valid"].manifest)
+    if env_config is not None:
+        for key, value in dict(env_config).items():
+            if (
+                key in datasets["train"].manifest
+                and value is not None
+                and datasets["train"].manifest[key] != value
+            ):
+                raise ValueError(f"egocentric manifest mismatch for env {key}")
     for dataset in datasets.values():
         if dataset.state_dim != 7 or dataset.action_dim % 2:
             raise ValueError("expected packed 2-D actions and seven-column egocentric states")

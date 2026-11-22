@@ -1,8 +1,7 @@
 """Cross-entropy-method planner: samples action sequences around a running mean,
 refits the mean/std to the top-k under the objective.
 
-Sampled actions are deliberately NOT clamped to the env's bounds — the
-reference planners don't clamp either (docs/tbd.md #2)."""
+Optional action bounds are enforced before model scoring."""
 
 import numpy as np
 import torch
@@ -51,7 +50,7 @@ class CEMPlanner(BasePlanner):
         if remaining_t > 0:
             new_mu = torch.zeros(n_evals, remaining_t, self.action_dim)
             mu = torch.cat([mu, new_mu.to(mu.device)], dim=1)
-        return mu, sigma
+        return self.action_spec.project(mu), sigma
 
     def plan(self, context, goal, warm_start=None, step=None):
         self._refresh_full_cast()
@@ -103,6 +102,7 @@ class CEMPlanner(BasePlanner):
                     + mu[traj]
                 )
                 action[0] = mu[traj]  # optional: make the first one mu itself
+                action = self.action_spec.project(action)
                 with torch.no_grad(), self._amp():
                     i_z_obses = self.wm.encoder.split(
                         self.wm.rollout_from_z(
@@ -126,4 +126,4 @@ class CEMPlanner(BasePlanner):
 
             self.wandb_run.log({f"{self.logging_prefix}/loss": np.mean(losses), "step": i + 1})
 
-        return mu, np.full(n_evals, np.inf)
+        return self.action_spec.project(mu), np.full(n_evals, np.inf)

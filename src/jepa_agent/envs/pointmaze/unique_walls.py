@@ -5,6 +5,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from jepa_agent.envs.pointmaze.geometry import cell_center
+
 # Rectangles in face-local (horizontal, vertical) coordinates, both in [0, 1].
 # Every pattern uses its second colour, avoiding visually duplicate unused triples.
 PATTERNS = (
@@ -128,7 +130,7 @@ def unique_wall_faces(
     return tuple(assigned[i] for i in range(len(faces)))
 
 
-def wall_decals_xml(faces: tuple[WallFace, ...]) -> str:
+def wall_decals_xml(faces: tuple[WallFace, ...], maze_scale: float = 1.0) -> str:
     """World-body boxes: z=-0.2..1.4 covers collision wall + raised visual wall.
 
     Base outward span is 0.0002..0.0012 beyond the wall plane; pattern span is
@@ -143,11 +145,15 @@ def wall_decals_xml(faces: tuple[WallFace, ...]) -> str:
         tangent = 1 - axis
         for layer, (left, right, bottom, top) in enumerate(rectangles):
             offset = 0.0007 if layer == 0 else 0.0019
-            pos = [face.cell[0] + 1.0, face.cell[1] + 1.0, -0.2 + 0.8 * (bottom + top)]
-            pos[axis] += face.normal[axis] * (0.5 + offset)
-            pos[tangent] += (left + right) / 2 - 0.5
-            size = [0.0005, 0.0005, 0.8 * (top - bottom)]
-            size[tangent] = (right - left) / 2
+            pos = [
+                cell_center(face.cell[0], maze_scale, 1.0),
+                cell_center(face.cell[1], maze_scale, 1.0),
+                -0.2 + 0.8 * (bottom + top),
+            ]
+            pos[axis] += face.normal[axis] * maze_scale * (0.5 + offset)
+            pos[tangent] += maze_scale * ((left + right) / 2 - 0.5)
+            size = [0.0005 * maze_scale, 0.0005 * maze_scale, 0.8 * (top - bottom)]
+            size[tangent] = maze_scale * (right - left) / 2
             rgba = [*palette[color if layer == 0 else second], 1.0]
             geoms.append(
                 f'<geom name="{face.name}_{layer}" type="box" '

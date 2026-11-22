@@ -34,3 +34,17 @@ def test_count_conversion_is_exact():
     assert action_spec.to_fs_count(6) == 3
     with pytest.raises(ValueError, match="not divisible"):
         action_spec.to_fs_count(5)
+
+
+def test_normalized_bounds_are_tiled_in_raw_column_order():
+    spec = ActionSpaceSpec(
+        frameskip=3,
+        env_action_dim=2,
+        action_mean=np.array([0.5, 0]),
+        action_std=np.array([0.5, 2]),
+        action_low=np.array([0, -1]),
+        action_high=np.array([1, 1]),
+    )
+    projected = spec.project(torch.tensor([[[-10.0, 10.0, 10.0, -10.0, -10.0, 10.0]]]))
+    torch.testing.assert_close(projected, torch.tensor([[[-1.0, 0.5, 1.0, -0.5, -1.0, 0.5]]]))
+    np.testing.assert_array_equal(spec.to_env(projected), [[[0, 1], [1, -1], [0, 1]]])
