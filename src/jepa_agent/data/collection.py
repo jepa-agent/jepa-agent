@@ -35,6 +35,7 @@ from typing import Protocol
 import torch
 from einops import rearrange
 
+from jepa_agent.data.latent_cache import CachedVisualObs, attach_caches
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -107,7 +108,7 @@ def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
     return out
 
 
-class CollectionDataset(TrajDataset):
+class CollectionDataset(CachedVisualObs, TrajDataset):
     """Named splits of a collection, concatenated in the given order, at the task's
     real widths (``spec``; None keeps the stored widths). ``dset[i]`` is the whole
     episode."""
@@ -120,11 +121,14 @@ class CollectionDataset(TrajDataset):
         n_rollout: int | None = None,
         transform: Callable | None = None,
         normalize_action: bool = True,
+        frame_cache: bool = False,
+        latents: str | None = None,
     ) -> None:
         self.env_name = env_name
         self.transform = transform
         paths = [data_path] if isinstance(data_path, str | Path) else list(data_path)
         self.readers = [LeRobotV3Reader(resolve_data_path(p)) for p in paths]
+        attach_caches(self.readers, frame_cache=frame_cache, latents=latents)
         self.data_path = self.readers[0].root
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:
@@ -226,11 +230,11 @@ class CollectionDataset(TrajDataset):
     def get_all_actions(self) -> torch.Tensor:
         return self.valid_rows(self.actions)
 
+    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
+        return self._episodes[idx]
+
     def get_frames(self, idx: int, frames):
-        obs = {
-            "visual": self.load_visual_frames(idx, frames),
-            "proprio": self.proprios[idx, frames],
-        }
+        obs = {**self.load_visual_obs(idx, frames), "proprio": self.proprios[idx, frames]}
         return obs, self.actions[idx, frames], self.states[idx, frames], {}
 
     def __getitem__(self, idx: int):
@@ -258,15 +262,26 @@ def load_collection_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    frame_cache: bool = False,
+    latents: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
     ``normalize_action`` both sides share one set of statistics over all their
-    valid rows, train then val."""
+    valid rows, train then val. ``frame_cache`` reads each split's frame cache instead
+    of its video, ``latents`` its latent cache of that name instead of frames
+    (:mod:`jepa_agent.data.latent_cache`)."""
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
-            spec, env_name, [root / s for s in names], n_rollout, transform, normalize_action=False
+            spec,
+            env_name,
+            [root / s for s in names],
+            n_rollout,
+            transform,
+            normalize_action=False,
+            frame_cache=frame_cache,
+            latents=latents,
         )
         for names in (train_splits, val_splits)
     )

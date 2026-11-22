@@ -46,6 +46,7 @@ from torch import nn
 from tqdm import tqdm
 
 import jepa_agent
+from jepa_agent.data.latent_cache import check_latent_meta
 from jepa_agent.helpers import seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
@@ -240,6 +241,7 @@ class Trainer:
         }
 
         model = build_jepa_wm(cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim)
+        self._check_latent_cache(cfg, model)
 
         self.epoch = 0
         resume_progress: dict[str, Any] = {}
@@ -314,6 +316,28 @@ class Trainer:
         self.wandb_run.log(dict(values))
 
     # -- gating -----------------------------------------------------------
+
+    def _check_latent_cache(self, cfg: DictConfig, model: JEPAWorldModel) -> None:
+        """A dataset reading cached latents (``dataset.latents``) must have built them with
+        the run's frozen backbone and frame transform; and with no frames in the batch,
+        nothing may score pixels."""
+        meta = getattr(self.train_traj_dset, "latent_meta", None)
+        if meta is None:
+            return
+        transform = cfg.dataset.get("transform")
+        check_latent_meta(
+            meta,
+            encoder=getattr(model.encoder, "visual", model.encoder),
+            transform=(
+                None if transform is None else OmegaConf.to_container(transform, resolve=True)  # type: ignore[arg-type]
+            ),
+        )
+        if DECODER in model.heads:
+            raise ValueError(
+                "cached latents carry no frames for the decoder to reconstruct; drop it "
+                "(model/head@model.heads.decoder=none) or train on frames"
+            )
+        log.info("Training on cached latents from %s", meta.get("source"))
 
     @property
     def has_decoder(self) -> bool:

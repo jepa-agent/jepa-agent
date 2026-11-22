@@ -1,0 +1,140 @@
+"""Build frame caches and latent caches beside a dataset's splits.
+
+``frames``: decode each split's video once into ``<split>/frames/``
+(:mod:`jepa_agent.data.frame_cache`); train with ``dataset.frame_cache=true``. It runs on
+CPU, so build it where you train rather than download it::
+
+    python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
+
+``latents``: encode every frame of the dataset's splits once with the frozen backbone of
+``model.encoder`` into ``<split>/latents/<name>/`` (:mod:`jepa_agent.data.latent_cache`),
+under the run's mixed precision; train with ``dataset.latents=<name>``. The overrides
+compose the training config as a run would, so the cache matches the run's backbone and
+frame transform. One cache serves every encoder on the same backbone (``dino`` and
+``dino_channel`` share DINOv2 patch tokens)::
+
+    python scripts/build_cache.py latents --name dinov2_vits14_patch \\
+        dataset=point_maze model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
+
+``--skip-existing`` leaves finished caches alone, so a preempted job can rerun the same
+command; a cache is built in a ``.tmp`` directory and renamed into place only when complete.
+"""
+
+import argparse
+import logging
+import subprocess
+import time
+from pathlib import Path
+
+import hydra
+import torch
+from hydra import compose, initialize_config_module
+from omegaconf import OmegaConf
+
+from jepa_agent.data.frame_cache import META, frame_cache_dir, write_frame_cache
+from jepa_agent.data.latent_cache import cache_dir, write_latent_cache
+from jepa_agent.data.lerobot import LeRobotV3Reader
+
+log = logging.getLogger("build_cache")
+
+
+def _git_commit() -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return out.stdout.strip()
+
+
+def _size_gb(root: Path) -> float:
+    return sum(f.stat().st_size for f in root.iterdir()) / 1e9
+
+
+def build_frames(args: argparse.Namespace) -> None:
+    for split in args.splits:
+        if args.skip_existing and (frame_cache_dir(split) / META).is_file():
+            log.info("%s: cached already, skipped", split)
+            continue
+        start = time.time()
+        reader = LeRobotV3Reader(split)
+        root = write_frame_cache(reader, overwrite=args.overwrite)
+        log.info(
+            "%s: %d episodes, %d frames, %.1f GB in %.0f s",
+            split,
+            reader.num_episodes,
+            sum(reader.episode_lengths),
+            _size_gb(root),
+            time.time() - start,
+        )
+
+
+def build_latents(args: argparse.Namespace) -> None:
+    with initialize_config_module("jepa_agent.configs", version_base="1.3"):
+        cfg = compose(config_name="base/train", overrides=args.overrides)
+    precision = cfg.training.get("mixed_precision", "no") or "no"
+    autocast = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(precision)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    encoder = hydra.utils.instantiate(cfg.model.encoder).requires_grad_(False)
+    transform = cfg.dataset.get("transform")
+    meta = {
+        "transform": None if transform is None else OmegaConf.to_container(transform, resolve=True),
+        "mixed_precision": precision,
+        "overrides": list(args.overrides),
+        "git_commit": _git_commit(),
+    }
+    # the dataset as a run builds it (frames from a frame cache when dataset.frame_cache is
+    # set); its splits' readers and its transform are what the cache encodes
+    _slices, trajs = hydra.utils.call(
+        cfg.dataset, num_hist=0, num_pred=1, frameskip=1, latents=None
+    )
+    for split, dset in trajs.items():
+        if args.splits and split not in args.splits:
+            continue
+        for reader in dset.readers:
+            out = cache_dir(reader.root, args.name)
+            if args.skip_existing and (out / "meta.json").is_file():
+                log.info("%s: %s exists, skipped", reader.root, args.name)
+                continue
+            start = time.time()
+            log.info("%s: %d frames -> %s", reader.root, sum(reader.valid_counts), out)
+            write_latent_cache(
+                reader,
+                encoder,
+                out,
+                transform=dset.transform,
+                meta=meta,
+                device=device,
+                autocast_dtype=autocast,
+                batch_frames=args.batch_frames,
+                num_workers=args.num_workers,
+                shard_bytes=args.shard_gb * 1e9,
+                overwrite=args.overwrite,
+                log=log.info,
+            )
+            log.info("%s: %.1f GB in %.0f s", out, _size_gb(out), time.time() - start)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="kind", required=True)
+    frames = sub.add_parser("frames", help="decode split videos into frame caches")
+    frames.add_argument("splits", nargs="+", type=Path, help="split directories to cache")
+    latents = sub.add_parser("latents", help="encode a dataset's frames into latent caches")
+    latents.add_argument("--name", required=True, help="the cache's name, dataset.latents=<name>")
+    latents.add_argument("--splits", nargs="*", help="train and/or valid (default: both)")
+    latents.add_argument("--batch-frames", type=int, default=256)
+    latents.add_argument("--num-workers", type=int, default=8, help="video-decoding workers")
+    latents.add_argument("--shard-gb", type=float, default=4.0, help="size of one tokens file")
+    latents.add_argument("overrides", nargs="*", help="Hydra overrides, as for training")
+    for p in (frames, latents):
+        p.add_argument("--skip-existing", action="store_true", help="leave finished caches")
+        p.add_argument("--overwrite", action="store_true", help="rebuild existing caches")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    {"frames": build_frames, "latents": build_latents}[args.kind](args)
+
+
+if __name__ == "__main__":
+    main()

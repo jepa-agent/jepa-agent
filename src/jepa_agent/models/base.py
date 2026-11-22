@@ -47,6 +47,11 @@ class Modality(StrEnum):
     ACTION = "action"
 
 
+#: The observation key a frozen visual backbone's cached latents travel under in place of
+#: ``visual`` frames (:mod:`jepa_agent.data.latent_cache`).
+VISUAL_LATENT = "visual_latent"
+
+
 class Fusion(StrEnum):
     """How a single-token embedding (proprio, action) joins a token latent.
 

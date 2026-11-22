@@ -29,7 +29,9 @@ class TrajDataset(Dataset, Sized, abc.ABC):
 #: Per-episode storage a split must never hand out by attribute: indexed on a
 #: subset it would use the PARENT's episode numbering. Read episodes through
 #: :func:`read_episode_window` (or item access), which maps split indices.
-EPISODE_STORAGE = frozenset({"states", "actions", "proprios", "load_visual_frames", "get_frames"})
+EPISODE_STORAGE = frozenset(
+    {"states", "actions", "proprios", "load_visual_frames", "load_visual_obs", "get_frames"}
+)
 
 
 class TrajSubset(TrajDataset, Subset):
@@ -76,6 +78,7 @@ def read_episode_window(
     episode — the one place slicers read trajectory storage.
 
     Resolves split indices first, then takes the dataset's fastest path:
+    ``load_visual_obs`` (frames, or cached latents under ``visual_latent``) or
     ``load_visual_frames`` + tensor storage, else ``get_frames`` over the
     covering range, else item access. ``frame_idx`` may be non-contiguous
     (a hindsight goal frame appended to a window); ``action_range`` is
@@ -85,6 +88,9 @@ def read_episode_window(
     ds, i = resolve_episode(dataset, episode)  # capability dispatch below is structural
     frames = [int(f) for f in frame_idx]
     a0, a1 = int(action_range[0]), int(action_range[1])
+    if hasattr(ds, "load_visual_obs"):
+        obs = {**ds.load_visual_obs(i, frames), "proprio": ds.proprios[i, frames]}
+        return obs, ds.actions[i, a0:a1], ds.states[i, frames]
     if hasattr(ds, "load_visual_frames"):
         obs = {"visual": ds.load_visual_frames(i, frames), "proprio": ds.proprios[i, frames]}
         return obs, ds.actions[i, a0:a1], ds.states[i, frames]

@@ -93,14 +93,15 @@ def openloop_rollout(
             )
             obs, act, _state, _info = dset[traj_idx]
             act = act.to(device)
+            n_obs = next(iter(obs.values())).shape[0]  # frames, or cached latents
             if rand_start_end:
-                if obs["visual"].shape[0] > min_horizon * frameskip + 1:
+                if n_obs > min_horizon * frameskip + 1:
                     start = np.random.randint(  # noqa: NPY002
-                        0, obs["visual"].shape[0] - min_horizon * frameskip - 1
+                        0, n_obs - min_horizon * frameskip - 1
                     )
                 else:
                     start = 0
-                max_horizon = (obs["visual"].shape[0] - start - 1) // frameskip
+                max_horizon = (n_obs - start - 1) // frameskip
                 if max_horizon >= min_horizon:
                     horizon = np.random.randint(  # noqa: NPY002
                         min_horizon, max_horizon + 1
@@ -108,7 +109,7 @@ def openloop_rollout(
                     break
             else:
                 start = 0
-                horizon = (obs["visual"].shape[0] - 1) // frameskip
+                horizon = (n_obs - 1) // frameskip
                 break
         else:
             required_frames = min_horizon * frameskip + 1
@@ -136,7 +137,7 @@ def openloop_rollout(
             for k, value in div_loss.items():
                 logs.setdefault(f"z_{k}_err_rollout{postfix}", []).append(value)
 
-            if DECODER in model.heads and plotting_dir is not None:
+            if DECODER in model.heads and plotting_dir is not None and Modality.VISUAL in obs:
                 visuals = model.decode(z)  # (1, T, 3, H, W)
                 imgs = torch.cat([obs[Modality.VISUAL], visuals[0].cpu()], dim=0)
                 Path(plotting_dir).mkdir(parents=True, exist_ok=True)

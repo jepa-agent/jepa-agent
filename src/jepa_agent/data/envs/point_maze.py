@@ -13,6 +13,7 @@ from typing import Any
 import torch
 from einops import rearrange
 
+from jepa_agent.data.latent_cache import CachedVisualObs, attach_caches
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -20,7 +21,7 @@ from jepa_agent.hub import resolve_data_path
 log = logging.getLogger(__name__)
 
 
-class PointMazeDataset(TrajDataset):
+class PointMazeDataset(CachedVisualObs, TrajDataset):
     states: torch.Tensor
     actions: torch.Tensor
     proprios: torch.Tensor
@@ -36,11 +37,14 @@ class PointMazeDataset(TrajDataset):
         transform: Callable | None = None,
         normalize_action: bool = False,
         action_scale: float = 1.0,
+        frame_cache: bool = False,
+        latents: str | None = None,
     ) -> None:
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
         self.action_scale = action_scale
         self._load(n_rollout)
+        attach_caches(self.readers, frame_cache=frame_cache, latents=latents)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -127,12 +131,18 @@ class PointMazeDataset(TrajDataset):
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
 
+    @property
+    def readers(self) -> list[LeRobotV3Reader]:
+        return [self._lerobot]
+
+    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
+        return self._lerobot, idx
+
     def get_frames(self, idx: int, frames):
-        visual = self.load_visual_frames(idx, frames)
         proprio = self.proprios[idx, frames]
         act = self.actions[idx, frames]
         state = self.states[idx, frames]
-        obs = {"visual": visual, "proprio": proprio}
+        obs = {**self.load_visual_obs(idx, frames), "proprio": proprio}
         return obs, act, state, {}
 
     def __getitem__(self, idx: int):
@@ -159,18 +169,28 @@ def load_point_maze_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    frame_cache: bool = False,
+    latents: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Build train/val slicer datasets from the collection's ``train/`` and ``val/``.
+    ``frame_cache`` reads each split's frame cache instead of its video, ``latents`` its
+    latent cache of that name instead of frames (:mod:`jepa_agent.data.latent_cache`).
 
     ``n_rollout`` keeps the first n episodes of each split. With
     ``normalize_action``, both splits share one set of statistics over their
     valid rows together, the statistics of the whole collection.
     """
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
-    dset_train = PointMazeDataset(
-        n_rollout=n_rollout, transform=transform, data_path=root / "train"
+    dset_train, dset_val = (
+        PointMazeDataset(
+            n_rollout=n_rollout,
+            transform=transform,
+            data_path=root / split,
+            frame_cache=frame_cache,
+            latents=latents,
+        )
+        for split in ("train", "val")
     )
-    dset_val = PointMazeDataset(n_rollout=n_rollout, transform=transform, data_path=root / "val")
     if normalize_action:
         stats = _combined_stats((dset_train, dset_val))
         dset_train.set_normalization_stats(**stats)

@@ -21,6 +21,11 @@ class DinoV2Encoder(Encoder):
     grid and is final at construction, so the predictor can be sized before any
     forward pass. Subclasses that transform the tokens override :meth:`features`
     (see :class:`~jepa_agent.models.encoders.dino_projected.ProjectedDinoV2Encoder`).
+
+    The backbone's tokens can be cached (:mod:`jepa_agent.data.latent_cache`):
+    :meth:`frozen_features` computes them, :meth:`encode_cached` maps cached ones to the
+    encoder's output, and :meth:`cache_identity` names what a cache must have been built
+    with.
     """
 
     def __init__(
@@ -42,13 +47,47 @@ class DinoV2Encoder(Encoder):
         self.input_size = self.grid * self.patch_size
         self.resize = transforms.Resize(self.input_size, antialias=True)
         self.num_tokens = self.grid**2 if feature_key == "x_norm_patchtokens" else 1
+        # the backbone's own output, which a latent cache holds
+        self.frozen_shape = (self.num_tokens, self.emb_dim)
+
+    def backbone(self, x: torch.Tensor) -> torch.Tensor:
+        """Resized frames ``(n, 3, H, W)`` -> backbone tokens ``(n, tokens, dim)``."""
+        emb = self.base_model.forward_features(x)[self.feature_key]
+        return emb.unsqueeze(1) if emb.dim() == 2 else emb  # CLS -> one token per frame
 
     def features(self, x: torch.Tensor) -> torch.Tensor:
         """Resized frames ``(n, 3, H, W)`` -> tokens ``(n, num_tokens, emb_dim)``."""
-        emb = self.base_model.forward_features(x)[self.feature_key]
-        return emb.unsqueeze(1) if emb.dim() == 2 else emb  # CLS -> one token per frame
+        return self.backbone(x)
+
+    def head(self, emb: torch.Tensor) -> torch.Tensor:
+        """Backbone tokens ``(n, tokens, dim)`` -> the encoder's output (identity here)."""
+        return emb
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """(b, t, 3, H, W) -> (b, t, num_tokens, emb_dim)."""
         b, t = x.shape[:2]
         return self.features(self.resize(x.flatten(0, 1))).unflatten(0, (b, t))
+
+    def frozen_features(self, x: torch.Tensor) -> torch.Tensor:
+        """(b, t, 3, H, W) frames -> the backbone's ``(b, t, tokens, dim)``, what a latent
+        cache stores."""
+        b, t = x.shape[:2]
+        return self.backbone(self.resize(x.flatten(0, 1))).unflatten(0, (b, t))
+
+    def encode_cached(self, z: torch.Tensor) -> torch.Tensor:
+        """Cached backbone tokens ``(b, t, tokens, dim)`` -> ``(b, t, num_tokens, emb_dim)``."""
+        if z.ndim != 4 or tuple(z.shape[2:]) != self.frozen_shape:
+            raise ValueError(
+                f"cached latents must be (b, t, {self.frozen_shape[0]}, "
+                f"{self.frozen_shape[1]}), got {tuple(z.shape)}"
+            )
+        b, t = z.shape[:2]
+        return self.head(z.flatten(0, 1).float()).unflatten(0, (b, t))
+
+    def cache_identity(self) -> dict[str, object]:
+        """What a latent cache this encoder reads must have been built with."""
+        return {
+            "backbone": self.name,
+            "feature_key": self.feature_key,
+            "input_size": self.input_size,
+        }

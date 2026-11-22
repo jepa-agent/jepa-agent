@@ -12,6 +12,9 @@ results.
 
 ### Added
 
+- `dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
+- `dataset.latents=<name>` trains on a frozen DINOv2 backbone's cached tokens, skipping video and backbone.
+- `scripts/build_cache.py` builds frame caches and sharded float16 latent caches beside a dataset's splits.
 - Inverse dynamics predicts actions from consecutive online latents, with an
   optional loss recipe that adds its head and optimizer group.
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 import torch
 from einops import repeat
 
-from jepa_agent.models.base import Encoder, Fusion, Modality
+from jepa_agent.models.base import VISUAL_LATENT, Encoder, Fusion, Modality
 
 
 class VisualProprioEncoder(Encoder):
@@ -23,6 +23,10 @@ class VisualProprioEncoder(Encoder):
 
     :meth:`split` undoes the fusion; the ``PROPRIO`` key is absent when there
     is no proprio encoder.
+
+    An observation may carry a frozen backbone's cached latents under
+    ``visual_latent`` instead of frames (:mod:`jepa_agent.data.latent_cache`); the
+    visual encoder's ``encode_cached`` then runs only its trainable part on them.
     """
 
     def __init__(
@@ -65,7 +69,16 @@ class VisualProprioEncoder(Encoder):
         return self.proprio is not None
 
     def forward(self, obs: Mapping[str, torch.Tensor]) -> torch.Tensor:
-        z = self.visual(obs[Modality.VISUAL])  # (b, t, p, d_v)
+        if VISUAL_LATENT in obs:  # a frozen backbone's cached latents
+            encode_cached = getattr(self.visual, "encode_cached", None)
+            if encode_cached is None:
+                raise ValueError(
+                    f"{type(self.visual).__name__} cannot read cached latents: it has no "
+                    "frozen backbone"
+                )
+            z = encode_cached(obs[VISUAL_LATENT])
+        else:
+            z = self.visual(obs[Modality.VISUAL])  # (b, t, p, d_v)
         if self.proprio is None:
             return z
         z_p = self.proprio(obs[Modality.PROPRIO])  # (b, t, 1, d_p)

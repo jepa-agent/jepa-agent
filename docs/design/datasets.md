@@ -34,6 +34,49 @@ With `normalize_action`, actions are normalized with statistics shared by the
 train and val sides. PushT is the exception and normalizes with fixed
 statistics stored in its loader.
 
+## Frame and latent caches
+
+A run that decodes video for every sample is often bound by its data loader,
+not the GPU. Two caches, built once beside each split, remove that cost.
+
+A frame cache holds every frame of a split as raw uint8 pixels in
+`<split>/frames/`. The model sees exactly the pixels the video decodes to, so it
+suits any encoder, including ones trained from scratch. It is large, about
+150 KB per 224 px frame, and building it takes only CPU, so build it on the
+machine you train on.
+
+```bash
+python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
+python projects/temporal-straightening/train.py ... +dataset.frame_cache=true
+```
+
+A latent cache holds a frozen backbone's tokens for every frame, in float16, in
+`<split>/latents/<name>/`. Training then skips both the video and the backbone.
+The trainable part of the encoder still runs, so a projector over DINOv2 patch
+tokens trains on the cached tokens. One cache therefore serves every encoder on
+the same backbone, such as `dino` and `dino_channel`. The checkpoint holds the
+whole encoder, so planning reads pixels as before.
+
+The build command composes the training config from the overrides you give
+it, as a run would. It encodes the frames under the run's mixed precision and
+writes the tokens in shards of about 4 GB, so a cache uploads to the Hub file
+by file.
+
+```bash
+python scripts/build_cache.py latents --name dinov2_vits14_patch \
+    dataset=point_maze model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
+python projects/temporal-straightening/train.py ... model/encoder=dino_channel \
+    +dataset.latents=dinov2_vits14_patch \
+    model/head@model.heads.decoder=none
+```
+
+A run refuses a latent cache built with another backbone, token type, input
+size or frame transform, and a cache built from other episodes than the split
+holds. A batch of cached latents carries no pixels, so the run also refuses a
+decoder head. A frame cache with different episode lengths is refused the same
+way. Both builds write to a temporary folder and rename it when complete, and
+`--skip-existing` lets a preempted job rerun the same command.
+
 ## Hugging Face Hub
 
 Published collections live on the Hugging Face Hub, one dataset repo per

@@ -1,0 +1,259 @@
+"""Frame caches and latent caches over a tiny point-maze collection: a frame cache holds
+exactly the decoded frames, a latent cache the frozen backbone's tokens of the frames a
+dataset serves, and the encoder maps cached tokens to what it computes from frames; both
+are refused when they no longer match the split or the run."""
+
+import json
+import pickle
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+try:
+    import torchcodec  # noqa: F401  (loads FFmpeg shared libraries at import)
+except Exception:  # RuntimeError when FFmpeg is missing, not just ImportError
+    pytest.skip("torchcodec/FFmpeg unavailable", allow_module_level=True)
+pytest.importorskip("pyarrow.parquet")
+
+from omegaconf import OmegaConf  # noqa: E402
+from torch import nn  # noqa: E402
+
+from jepa_agent.data.envs.point_maze import load_point_maze_slice_train_val  # noqa: E402
+from jepa_agent.data.frame_cache import FrameCache, frame_cache_dir, write_frame_cache  # noqa: E402
+from jepa_agent.data.latent_cache import (  # noqa: E402
+    LatentCache,
+    cache_dir,
+    check_latent_meta,
+    write_latent_cache,
+)
+from jepa_agent.data.lerobot import LeRobotV3Reader, convert_frames  # noqa: E402
+from jepa_agent.data.transforms import default_transform  # noqa: E402
+from jepa_agent.models.base import VISUAL_LATENT, Encoder  # noqa: E402
+from jepa_agent.models.encoders.dino import DinoV2Encoder  # noqa: E402
+from jepa_agent.models.encoders.dino_projected import ProjectedDinoV2Encoder  # noqa: E402
+from jepa_agent.models.encoders.projectors import ChannelProjector  # noqa: E402
+from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder  # noqa: E402
+from jepa_agent.training.train_jepa_wm import Trainer  # noqa: E402
+
+N, T, H = 4, 9, 16
+SEQ = [9, 7, 9, 6]
+IMG = 32  # model input: a 2x2 patch grid (IMG // 16) of 14 px patches
+WIDTH = 6
+TRANSFORM = {"_target_": "jepa_agent.data.transforms.default_transform", "img_size": IMG}
+
+
+class FrameBackbone(nn.Module):
+    """Stands in for the torch.hub DINOv2 model: patch tokens that depend on the frame (a
+    frozen linear map of each patch's channel means) and their mean as the CLS token."""
+
+    num_features = WIDTH
+    patch_size = 14
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.proj = nn.Linear(3, WIDTH)
+
+    def forward_features(self, x):
+        p = self.patch_size
+        patches = x.unfold(2, p, p).unfold(3, p, p).mean(dim=(-2, -1))  # (n, 3, gh, gw)
+        tokens = self.proj(patches.flatten(2).transpose(1, 2))  # (n, gh * gw, WIDTH)
+        return {"x_norm_patchtokens": tokens, "x_norm_clstoken": tokens.mean(1)}
+
+
+@pytest.fixture(autouse=True)
+def frame_backbone(monkeypatch):
+    torch.manual_seed(0)
+    backbone = FrameBackbone()
+    monkeypatch.setattr(torch.hub, "load", lambda *args, **kwargs: backbone)
+
+
+def dino(feature_key="x_norm_patchtokens"):
+    return DinoV2Encoder(name="toy", feature_key=feature_key, image_size=IMG)
+
+
+def projected():
+    conv = {"kernel_size": 1, "stride": 1, "padding": 0, "in_dim": WIDTH, "out_dim": 3}
+    projector = ChannelProjector(in_dim=WIDTH, out_dim=3, conv_layers=[conv])
+    return ProjectedDinoV2Encoder(name="toy", projector=projector, image_size=IMG)
+
+
+@pytest.fixture(scope="module")
+def collection(tmp_path_factory):
+    """A point-maze collection in LeRobot v3.0 (train and val), with a frame cache and a
+    latent cache (``toy``, one shard per episode) beside each split."""
+    src = tmp_path_factory.mktemp("src")
+    g = torch.Generator().manual_seed(3)
+    torch.save(torch.randn(N, T, 4, generator=g).double(), src / "states.pth")
+    torch.save(torch.rand(N, T, 2, generator=g) - 0.5, src / "actions.pth")
+    torch.save(torch.tensor(SEQ), src / "seq_lengths.pth")
+    (src / "obses").mkdir()
+    for e, n in enumerate(SEQ):
+        frames = torch.randint(0, 256, (n, H, H, 3), dtype=torch.uint8, generator=g)
+        torch.save(frames, src / "obses" / f"episode_{e:03d}.pth")
+    out = tmp_path_factory.mktemp("v3") / "v3"
+    convert_frames(src, out, fps=10, task="reach", robot_type="point_maze_sim", split_ratio=0.5)
+    torch.manual_seed(0)
+    hub = FrameBackbone()
+    torch.hub.load, saved = (lambda *a, **k: hub), torch.hub.load  # module scope: no monkeypatch
+    try:
+        for split in ("train", "val"):
+            reader = LeRobotV3Reader(out / split)
+            write_frame_cache(reader)
+            write_latent_cache(
+                reader,
+                dino(),
+                cache_dir(out / split, "toy"),
+                transform=default_transform(IMG),
+                meta={"transform": TRANSFORM},
+                device="cpu",
+                num_workers=0,
+                shard_bytes=1,  # every episode its own shard
+            )
+    finally:
+        torch.hub.load = saved
+    return out
+
+
+def load(collection, **kwargs):
+    np.random.seed(0)  # noqa: NPY002 -- the slicer permutes its windows with the global RNG
+    return load_point_maze_slice_train_val(
+        default_transform(IMG),
+        n_rollout=None,
+        data_path=str(collection),
+        num_hist=2,
+        num_pred=1,
+        frameskip=2,
+        **kwargs,
+    )
+
+
+# -- frame caches ---------------------------------------------------------------------
+
+
+def test_the_frame_cache_holds_exactly_the_decoded_frames(collection):
+    for split in ("train", "val"):
+        decoded, cached = LeRobotV3Reader(collection / split), LeRobotV3Reader(collection / split)
+        cached.attach_frame_cache()
+        for episode, n in enumerate(decoded.episode_lengths):
+            every = list(range(n))
+            assert torch.equal(cached.frames(episode, every), decoded.frames(episode, every))
+            picked = [n - 1, 0, n // 2]  # any order, as a window reader asks
+            assert torch.equal(cached.frames(episode, picked), decoded.frames(episode, picked))
+    meta = json.loads((frame_cache_dir(collection / "train") / "meta.json").read_text())
+    assert meta["shape"] == [H, H, 3] and meta["dtype"] == "uint8" and meta["videos"]
+
+
+def test_a_dataset_on_the_frame_cache_serves_the_same_windows(collection):
+    (plain, _), (cached, trajs) = load(collection), load(collection, frame_cache=True)
+    assert trajs["train"].readers[0].frame_cache is not None
+    for split in ("train", "valid"):
+        assert len(plain[split]) == len(cached[split])
+        for i in range(len(plain[split])):
+            (obs_a, act_a, st_a), (obs_b, act_b, st_b) = plain[split][i], cached[split][i]
+            assert obs_a.keys() == obs_b.keys() == {"visual", "proprio"}
+            for k in obs_a:
+                assert torch.equal(obs_a[k], obs_b[k])
+            assert torch.equal(act_a, act_b) and torch.equal(st_a, st_b)
+
+
+def test_a_frame_cache_pickles_without_its_descriptor_and_refuses_other_episodes(collection):
+    cache = FrameCache.open(
+        collection / "train", LeRobotV3Reader(collection / "train").episode_lengths
+    )
+    first = cache.rows(0, [0])
+    clone = pickle.loads(pickle.dumps(cache))  # into a data-loader worker
+    assert clone._fd is None and torch.equal(clone.rows(0, [0]), first)
+    with pytest.raises(ValueError, match="other episodes"):
+        FrameCache.open(collection / "train", [1, 2])
+
+
+# -- latent caches --------------------------------------------------------------------
+
+
+def test_the_latent_cache_holds_the_backbone_tokens_of_the_served_frames(collection):
+    _, trajs = load(collection)
+    enc = dino()
+    for split, name in (("train", "train"), ("valid", "val")):
+        dset = trajs[split]
+        cache = LatentCache.open(
+            collection / name, "toy", LeRobotV3Reader(collection / name).valid_counts
+        )
+        assert len(cache.meta["shards"]) == len(dset) > 1  # one shard per episode, read across
+        for e in range(len(dset)):
+            frames = list(range(dset.get_seq_length(e)))
+            with torch.no_grad():
+                want = enc.frozen_features(dset.load_visual_frames(e, frames)[None])[0]
+            got = cache.rows(e, frames[::-1])
+            assert got.dtype == torch.float16 and got.shape == want.shape
+            torch.testing.assert_close(got.float(), want.flip(0), atol=2e-3, rtol=2e-3)
+    meta = json.loads((cache_dir(collection / "train", "toy") / "meta.json").read_text())
+    assert meta["encoder"] == enc.cache_identity() and meta["transform"] == TRANSFORM
+    assert meta["shape"] == [sum(LeRobotV3Reader(collection / "train").valid_counts), 4, WIDTH]
+
+
+def test_a_dataset_on_latents_serves_them_in_place_of_frames(collection):
+    (plain, _), (cached, trajs) = load(collection), load(collection, latents="toy")
+    assert trajs["train"].latent_meta["encoder"] == dino().cache_identity()
+    for split in ("train", "valid"):
+        for i in range(len(plain[split])):
+            (obs_a, act_a, _), (obs_b, act_b, _) = plain[split][i], cached[split][i]
+            assert obs_b.keys() == {VISUAL_LATENT, "proprio"}
+            assert obs_b[VISUAL_LATENT].shape == (3, 4, WIDTH)  # num_hist + num_pred frames
+            assert torch.equal(obs_a["proprio"], obs_b["proprio"]) and torch.equal(act_a, act_b)
+    obs, _, _, _ = trajs["valid"][0]  # whole episodes too (open-loop rollouts read these)
+    assert obs[VISUAL_LATENT].shape[0] == trajs["valid"].get_seq_length(0)
+
+
+@pytest.mark.parametrize("make", [dino, projected], ids=["dino", "dino_channel"])
+def test_the_encoder_maps_cached_tokens_to_what_it_computes_from_frames(collection, make):
+    (plain, _), (cached, _) = load(collection), load(collection, latents="toy")
+    enc = VisualProprioEncoder(visual=make())
+    batch = [plain["train"][i][0] for i in range(4)], [cached["train"][i][0] for i in range(4)]
+    frames, latents = ({k: torch.stack([o[k] for o in b]) for k in b[0]} for b in batch)
+    with torch.no_grad():
+        torch.testing.assert_close(enc(latents), enc(frames), atol=5e-3, rtol=5e-3)
+
+
+def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(collection):
+    meta = LatentCache.open(
+        collection / "train", "toy", LeRobotV3Reader(collection / "train").valid_counts
+    ).meta
+    check_latent_meta(meta, encoder=projected(), transform=TRANSFORM)  # same backbone
+    with pytest.raises(ValueError, match="encoder differs"):
+        check_latent_meta(meta, encoder=dino("x_norm_clstoken"), transform=TRANSFORM)
+    with pytest.raises(ValueError, match="transform differs"):
+        check_latent_meta(meta, encoder=dino(), transform={**TRANSFORM, "img_size": 64})
+    with pytest.raises(ValueError, match="no frozen backbone"):
+        check_latent_meta(meta, encoder=nn.Linear(2, 2), transform=TRANSFORM)
+    with pytest.raises(ValueError, match="no frozen backbone"):
+        VisualProprioEncoder(visual=_Scratch())({VISUAL_LATENT: torch.zeros(1, 1, 4, WIDTH)})
+    with pytest.raises(ValueError, match="other episodes"):
+        LatentCache.open(collection / "train", "toy", [1, 2])
+
+
+class _Scratch(Encoder):
+    """A trainable encoder: its latents change as it trains, so none can be cached."""
+
+    emb_dim = WIDTH
+    num_tokens = 4
+
+    def forward(self, x):
+        raise AssertionError("not reached")
+
+
+def test_a_run_on_latents_checks_the_cache_and_refuses_a_decoder(collection):
+    _, trajs = load(collection, latents="toy")
+    trainer: Any = SimpleNamespace(train_traj_dset=trajs["train"])
+    cfg = OmegaConf.create({"dataset": {"transform": TRANSFORM}})
+    encoder = VisualProprioEncoder(visual=projected())
+    model: Any = SimpleNamespace(encoder=encoder, heads={})
+    Trainer._check_latent_cache(trainer, cfg, model)
+    with_decoder: Any = SimpleNamespace(encoder=encoder, heads={"decoder": None})
+    with pytest.raises(ValueError, match="no frames for the decoder"):
+        Trainer._check_latent_cache(trainer, cfg, with_decoder)
+    with pytest.raises(ValueError, match="transform differs"):
+        no_transform = OmegaConf.create({"dataset": {"transform": None}})
+        Trainer._check_latent_cache(trainer, no_transform, model)
