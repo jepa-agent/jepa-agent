@@ -234,6 +234,25 @@ def test_attention_mask_must_stay_boolean():
         att(x, mask.float())
 
 
+def test_training_never_uses_the_fused_kernel(monkeypatch):
+    """Training must take the explicit path: the fused kernel under bf16 collapses
+    stop-gradient training (#135). Eval still reaches the kernel, which shows the
+    patch is on the call the module actually makes."""
+    import jepa_agent.models.predictors.vit as vit
+
+    def fused(*args, **kwargs):
+        raise AssertionError("fused kernel called")
+
+    monkeypatch.setattr(vit.F, "scaled_dot_product_attention", fused)
+    att = vit.Attention(dim=404, heads=4, dim_head=64, dropout=0.1)
+    mask = block_causal_mask(num_tokens=3, num_frames=3)
+    x = torch.randn(2, mask.shape[-1], 404)
+
+    att.train()(x, mask).sum().backward()
+    with pytest.raises(AssertionError, match="fused kernel called"):
+        att.eval()(x, mask)
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
 def test_fused_attention_matches_the_manual_computation_on_cuda(dtype):
