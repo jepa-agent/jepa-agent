@@ -15,7 +15,7 @@ import torch
 
 from jepa_agent.data.collection import CollectionWriter, Episode
 from jepa_agent.envs.isaaclab import require_isaaclab
-from jepa_agent.envs.isaaclab.rope.state import ROPE_SPEC
+from jepa_agent.envs.isaaclab.rope import state as rope_state
 from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
 from jepa_agent.envs.registration import make_env
 from jepa_agent.hub import sha256_file, write_checksums
@@ -30,13 +30,13 @@ def _collect_episode(env: RopeAgentEnv, seed: int, pushes: int) -> Episode:
     start = env.sample_random_start_state(start_seed)
     obs, state = env.reset(seed=start_seed, state=start)
     rng = np.random.default_rng(action_stream)
-    frames, states, proprios, actions = [], [], [], []
+    frames, state_rows, proprio_rows, action_rows = [], [], [], []
     for t in range(pushes + 1):
         frames.append(np.asarray(obs["visual"]).copy())
-        states.append(np.asarray(state).copy())
-        proprios.append(np.asarray(obs["proprio"]).copy())
+        state_rows.append(np.asarray(state).copy())
+        proprio_rows.append(np.asarray(obs["proprio"]).copy())
         if t == pushes:
-            actions.append(np.zeros(env.action_dim, dtype=np.float32))
+            action_rows.append(np.zeros(env.action_dim, dtype=np.float32))
             break
         action = env.sample_random_action(int(rng.integers(0, 2**32)), state)
         if (
@@ -46,26 +46,28 @@ def _collect_episode(env: RopeAgentEnv, seed: int, pushes: int) -> Episode:
             or (action > env.action_high).any()
         ):
             raise ValueError("sampler produced an invalid push")
-        actions.append(action.copy())
+        action_rows.append(action.copy())
         next_obs, next_states = env.step(action[None])
         obs = {key: value[0] for key, value in next_obs.items()}
         state = next_states[0]
-    arrays = [np.stack(values) for values in (states, actions, proprios)]
-    if not all(np.isfinite(values).all() for values in arrays):
+    states, actions, proprios = (
+        np.stack(values) for values in (state_rows, action_rows, proprio_rows)
+    )
+    if not all(np.isfinite(values).all() for values in (states, actions, proprios)):
         raise ValueError("nonfinite state/action/proprio in collected episode")
     log.info("collected seed=%d (%d pushes)", seed, pushes)
     return Episode(
-        states=torch.from_numpy(arrays[0]),
-        actions=torch.from_numpy(arrays[1]),
+        states=torch.from_numpy(states),
+        actions=torch.from_numpy(actions),
         rewards=torch.zeros(pushes + 1),
-        proprio=torch.from_numpy(arrays[2]),
+        proprio=torch.from_numpy(proprios),
         frames=torch.from_numpy(np.stack(frames)),
     )
 
 
 def _provenance(env: RopeAgentEnv, seed: int, pushes: int) -> dict:
     """Snapshot generator sources and runtime versions before simulation starts."""
-    rope = Path(__file__).parents[2] / "envs" / "isaaclab" / "rope"
+    rope = Path(rope_state.__file__).parent
     sources = [Path(__file__), *rope.glob("*.py"), *rope.parent.glob("*.py")]
     return {
         "policy": "registered env.sample_random_action, resampled after each push",
@@ -114,7 +116,7 @@ def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> 
         started = time.monotonic()
         try:
             source = _provenance(env, seed, pushes)
-            writer = CollectionWriter(ROPE_SPEC, "isaaclab_rope", out, fps=1)
+            writer = CollectionWriter(rope_state.ROPE_SPEC, "isaaclab_rope", out, fps=1)
             order = np.random.default_rng(seed).permutation(episodes).tolist()
             n_val = max(1, round(episodes * 0.1))
             for split, ids in (("train", order[n_val:]), ("val", order[:n_val])):
@@ -123,12 +125,11 @@ def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> 
                     (_collect_episode(env, seed + episode, pushes) for episode in ids),
                     {**source, "episode_seeds": [seed + i for i in ids]},
                 )
-            env.close()
-            writer.write(task="isaaclab_rope")
-            write_checksums(out)
-            log.info("wrote %d episodes to %s in %.1fs", episodes, out, time.monotonic() - started)
         finally:
             env.close()
+        writer.write(task="isaaclab_rope")
+        write_checksums(out)
+        log.info("wrote %d episodes to %s in %.1fs", episodes, out, time.monotonic() - started)
 
 
 def main() -> None:

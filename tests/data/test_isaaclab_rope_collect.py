@@ -21,6 +21,7 @@ class FakeRope(RopeAgentEnv):
     def __init__(self):
         super().__init__(image_size=16)
         self.closed = False
+        self.close_calls = 0
         self.steps = 0
 
     def sample_random_start_state(self, seed):
@@ -52,6 +53,7 @@ class FakeRope(RopeAgentEnv):
 
     def close(self):
         self.closed = True
+        self.close_calls += 1
 
 
 @pytest.fixture
@@ -150,7 +152,8 @@ def test_real_lerobot_conversion_and_training_loader(fake, tmp_path, mask, mode,
         os.umask(previous)
     for name in ["manifest.json", "checksums.sha256", "train/meta/info.json"]:
         assert stat.S_IMODE((out / name).stat().st_mode) == mode
-    assert fake.closed and not (tmp_path / ".data.raw").exists()
+    assert fake.closed and fake.close_calls == 1
+    assert not (tmp_path / ".data.raw").exists()
     assert verify_checksums(out) == []
     source = LeRobotV3Reader(out / "train").sidecar["source_manifest"]
     train, val = source["sources"]

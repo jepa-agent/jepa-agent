@@ -31,7 +31,7 @@ STATE_STRIDE = 7
 
 @dataclass(frozen=True)
 class RopeTaskSpec:
-    """Default registered task widths, shared by collection and offline loading."""
+    """Default 12-segment dataset widths; custom rope_segments need a matching spec."""
 
     state_dim: int = RopeSceneConfig().rope_segments * STATE_STRIDE
     action_dim: int = 4

@@ -159,107 +159,39 @@ Runtime integration uses Isaac Lab 3.0's native Newton backend and renderer.
 
 ## Dataset
 
-`scripts/collect_isaaclab_rope.py` drives the registered `isaaclab_rope` AgentEnv
-and writes LeRobot v3.0 `train/` and `val/` datasets with `CollectionWriter`.
-The robot, planar articulated rope, workspace, push controller, state restoration
-and RGB observations are the same ones used by planning and evaluation.
-This collects the FR3 planar-chain task; it does not collect native `CableObject`
-dynamics. Historical native-cable preview files are incompatible with this loader.
-
-### Collect
-
-Use Python 3.12, CUDA, and the repository's pinned Isaac Lab 3.0 extra:
+`scripts/collect_isaaclab_rope.py` drives the registered environment and writes
+LeRobot v3.0 `train/` and `val/` splits through `CollectionWriter`. The default
+32-episode batch uses a seeded 90/10 split: 29 train and 3 validation episodes.
+Episode seeds, runtime versions, source hashes and scene settings travel in
+the split metadata. The loader uses the default 12-segment `ROPE_SPEC` (84/4/1
+state/action/proprio widths); native-cable preview files are incompatible.
 
 ```bash
 uv sync --python 3.12 --extra envs-isaaclab --extra train
 uv run python scripts/collect_isaaclab_rope.py \
   --out "$DATASET_DIR/isaaclab_rope" --episodes 32 --pushes 20 --seed 42
+bin/ja data verify "$DATASET_DIR/isaaclab_rope"
 ```
 
 The installed-wheel entry point is
-`python -m jepa_agent.data.envs.isaaclab_rope_collect`.
-No locally modified Isaac Lab checkout is required. At least two episodes are
-required so both splits are nonempty. The default batch has 29 training and three
-validation episodes. A seeded permutation assigns whole episodes, with disjoint
-episode seeds `42..73`; frames from one episode never cross splits. For each
-episode, `SeedSequence(episode_seed).spawn(2)` creates independent streams for
-start placement and push sampling. The start child generates the seed passed to
-`sample_random_start_state` and `reset`; the action child seeds the push RNG.
+`python -m jepa_agent.data.envs.isaaclab_rope_collect`. Collection stores exact
+224×224 RGB observations, pose states and state-conditioned outgoing pushes.
+Twenty pushes produce 21 rows, with a terminal zero action that is not executed.
+Rewards are zero; playback timestamps index pushes at 1 FPS, not simulated time.
 
-The destination, its `.<name>.raw` / `.<name>.converting` staging siblings and
-`.<name>.collecting` claim must be absent. The exclusive claim prevents two
-collectors from deleting each other's staging through the shared writer. An
-interrupted run preserves its data; inspect it or choose a fresh output path.
-After confirming that no collector is running, use `rmdir` on a stale empty
-claim. Do not remove the claim of an active collector.
+Use a fresh destination and staging siblings (`.<name>.raw`,
+`.<name>.converting`, `.<name>.collecting`). Interrupted artifacts are preserved;
+choose a fresh output or inspect them before retrying. The claim error explains
+safe removal after confirming no collector is active. Conversion publishes a
+complete dataset before checksums are written; if interrupted in that gap, run
+`bin/ja data checksum "$DATASET_DIR/isaaclab_rope"` and verify it again.
 
-The shared converter publishes the destination after collection and conversion
-finish. The root `manifest.json` fingerprints converted files;
-`checksums.sha256` supports `ja data verify` and `ja data push`. Checksums are
-written immediately after publication. If interrupted between those steps, the
-complete converted dataset remains at the destination. Recover without collecting
-again, after confirming no collector is active:
-
-```bash
-bin/ja data checksum "$DATASET_DIR/isaaclab_rope"
-bin/ja data verify "$DATASET_DIR/isaaclab_rope"
-```
-
-### Observations, actions and time
-
-Twenty pushes yield **21** observation rows. Each outgoing action is
-`[x_start, y_start, x_end, y_end]` in metres, sampled from the current rope state
-by `env.sample_random_action`. The sampler uses the registered workspace and
-checks clearance against the rope. It is a geometric contact policy, not a
-contact-force measurement or a guarantee that every push moves the rope.
-Misses are retained. No terminal padding action is executed.
-
-| Column | Shape per row | Meaning |
-| --- | --- | --- |
-| `observation.image` | `224×224×3` | Exact `obs["visual"]`, losslessly encoded |
-| `observation.state` | `84` | 12 segment poses, XYZ + XYZW, matching `env.reset` |
-| `observation.proprio` | `1` | Registered env's zero placeholder at the homed boundary |
-| `action` | `4` | Outgoing push; terminal row is zero |
-| `reward` | scalar | Zero, because collection has no goal |
-
-One frame is one completed approach–sweep–retract–home–settle primitive. Playback
-and LeRobot timestamps use **1 push per second** as an indexing convention;
-these timestamps do not measure elapsed simulated time. Physical duration varies
-with the path. Physics FPS, substeps, speeds and settle frames are recorded in
-the scene configuration carried in each split's source metadata.
-
-RGB uses the [observation camera](#observation-camera) described above.
-Runtime versions and hashes of the collector and all Python modules in the
-Isaac Lab scene/task package are captured before simulation starts.
-
-### Verify and load
-
-```bash
-bin/ja data verify "$DATASET_DIR/isaaclab_rope"
-```
-
-Train with one push per model step, overriding the training base's
-`frameskip=5` default:
+Train with one push per model step, overriding the base's `frameskip=5`:
 
 ```bash
 uv run python projects/adajepa/train.py \
   dataset=isaaclab_rope env=isaaclab_rope frameskip=1
 ```
 
-Set `DATASET_DIR` or override `dataset.data_path`. A default 20-push episode has
-21 rows; `frameskip=5` both groups five pushes into a model step and fails the
-default open-loop validation requirement of 26 rows. With `frameskip=1` the
-required six rows fit.
- The dataset config binds the shared collection
-loader to the registered env's state/action/proprio widths and train/val
-normalization. Stored pose states can be passed to `env.reset` for planning.
-The GPU smoke
-reproduced the initial state and RGB pixels exactly, but four resets followed by
-the stored first action differed from the recorded next state by 0.67–3.09 mm
-symmetric Chamfer distance. The maximum pairwise distance between replayed
-outcomes was 2.80 mm, a separate replay-to-replay metric rather than the range
-of errors relative to the recorded outcome. Pose restoration
-therefore does **not** certify exact next-transition replay. The state omits
-velocities and solver internals, and GPU/contact dynamics may vary; see the
-environment limitations above. Format compatibility does not imply
-real-rope calibration or native-cable dynamics.
+Set `DATASET_DIR` or override `dataset.data_path`. With 21 rows, `frameskip=1`
+meets the default open-loop validation requirement; `frameskip=5` needs 26 rows.
