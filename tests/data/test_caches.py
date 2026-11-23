@@ -29,6 +29,7 @@ from omegaconf import OmegaConf  # noqa: E402
 from torch import nn  # noqa: E402
 
 from jepa_agent.data.collection import (  # noqa: E402
+    CollectionDataset,
     CollectionWriter,
     Episode,
     load_collection_slice_train_val,
@@ -770,3 +771,42 @@ def test_a_frame_cache_rebuilds_from_the_video_even_through_a_reader_reading_it(
     fresh.attach_frame_cache()
     for e, n in enumerate(video.episode_lengths):
         assert torch.equal(fresh.frames(e, list(range(n))), video.frames(e, list(range(n))))
+
+
+def test_frame_caches_serve_every_camera_view_and_a_feature_cache_only_one(tmp_path):
+    """A collection read with a sibling camera view (``views``) reads every view's frames
+    from that view's own frame cache; a feature cache holds one camera, so it is refused
+    when another camera is named."""
+    g = torch.Generator().manual_seed(9)
+
+    def write_view(out: Path, view: str) -> None:
+        writer = CollectionWriter(Spec(), "toy", out, view=view)
+        episodes = [
+            Episode(
+                states=torch.arange(n * 3, dtype=torch.float32).view(n, 3),
+                actions=torch.cat([torch.rand(n - 1, 2, generator=g), torch.zeros(1, 2)]),
+                rewards=torch.zeros(n),
+                frames=torch.randint(0, 256, (n, H, H, 3), dtype=torch.uint8, generator=g),
+                proprio=torch.zeros(n, 2),
+            )
+            for n in (6, 7)
+        ]
+        writer.add_split("train", iter(episodes), {"path": view})
+        writer.write("toy")
+
+    write_view(tmp_path / "task" / "play", "side")
+    write_view(tmp_path / "task" / "play-wrist", "wrist")
+    side, wrist = tmp_path / "task" / "play" / "train", tmp_path / "task" / "play-wrist" / "train"
+    for split in (side, wrist):
+        write_frame_cache(LeRobotV3Reader(split))
+    views = ["side", "wrist"]
+    decoded = CollectionDataset(Spec(), "toy", side, views=views)
+    cached = CollectionDataset(Spec(), "toy", side, views=views, frame_cache=True)
+    assert all(r.frame_cache is not None for readers in cached.view_readers for r in readers)
+    for e in range(len(decoded)):
+        n = decoded.get_seq_length(e)
+        frames = cached.load_visual_frames(e, range(n))
+        assert frames.shape[1] == 6  # both cameras' RGB on the channel axis
+        assert torch.equal(frames, decoded.load_visual_frames(e, range(n)))
+    with pytest.raises(ValueError, match="one camera"):
+        CollectionDataset(Spec(), "toy", side, views=views, frozen_features="toy")

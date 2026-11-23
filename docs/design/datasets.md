@@ -86,6 +86,11 @@ the frames under `visual`, each read from its cache. Anything that needs pixels
 needs that pair: a decoder head, the decoder probe and the TD-MPC2 trainer.
 Each refuses a dataset that serves features without frames.
 
+A collection read with several camera views (`views`) reads each view's frames
+from that view's own collection, so build a frame cache for every view's split.
+A feature cache holds one camera's frozen features, so a dataset refuses one when
+its views name another camera.
+
 ### Checks
 
 Each cache records a fingerprint of its split, made of these parts:

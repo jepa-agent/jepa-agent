@@ -39,6 +39,11 @@ results.
 
 #### Environments
 
+- `env=maniskill_pickcube_pose` is PickCube under the 7-D controller of push,
+  pull and poke, so one action space covers the four cube tasks.
+- The ManiSkill env takes `views`, which stacks the side camera and a wrist
+  camera on the channel axis, and `hide_goal`, which stops rendering the goal
+  marker.
 - `jepa_agent.make(name, ...)` returns a gymnasium view of any environment,
   `GymEnv`: `reset(seed)` samples a task and returns the first frame with the
   goal frame in `info["goal"]`, `step(action)` runs one env action and returns
@@ -79,6 +84,13 @@ results.
 
 #### Data
 
+- `jepa_agent.data.envs.maniskill.collect` collects ManiSkill episodes from
+  ManiSkill3's PPO baseline (`PPOPolicy.official`, pinned on the Hub), with or
+  without per-episode action noise and per-step action transforms.
+- `python -m jepa_agent.data.envs.maniskill.render` renders another camera view
+  of a ManiSkill collection by replaying its recorded states, into a new sibling
+  collection: an existing output is refused without `--overwrite`, and an output
+  that is, contains or sits inside the source collection is always refused.
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
   `ja data convert` converts older collections (#114). On a cluster login
   node it prints the `ja submit` command to run it as a job instead.
@@ -92,6 +104,13 @@ results.
 - `scripts/pusht_segment_stats.py` reports how often the agent touches the block
   and how far the block moves in PushT dataset segments, summarized in
   `docs/envs/pusht.md` (#19).
+- Collection loaders take `views`, which stacks camera views on the channel axis
+  in the named order: the view a collection records (its manifest's `view`,
+  `side` for collections written before it was recorded) from its own video,
+  every other from the sibling collection `<collection>-<view>`, which must record
+  that view and hold the same episodes (lengths and states).
+- Collection loaders take `stats_splits`, which computes the normalization
+  statistics from the named splits only.
 
 #### Models and training
 
@@ -214,6 +233,9 @@ results.
 - The v0.1 suites load their checkpoints from Hub model repos pinned to a
   commit, instead of a cluster path.
 - ManiSkill dataset configs need an explicit `data_path`.
+- The ManiSkill mmbench2 converter now runs as
+  `python -m jepa_agent.data.envs.maniskill.convert`, in the new
+  `jepa_agent.data.envs.maniskill` package.
 - OGBench cube models now train on the arm's proprioception.
 
 #### Planning and evaluation
@@ -343,7 +365,9 @@ results.
 - `jepa-agent[envs-maze]` installs can now build `point_maze` without `cv2`.
 - Dataloader workers no longer grow without bound when a dataset reads more
   video files than the decoder cache holds: freed decoder memory is now
-  returned to the OS on Linux.
+  returned to the OS on Linux. The cache also holds 32 decoders instead of 8
+  (`JEPA_VIDEO_DECODER_CACHE`), so a run reading up to 32 videos no longer
+  reopens them.
 - Loading a dataset in the older DINO-WM layout now says so and names
   `ja data fetch` and `ja data convert`, and the cluster guide, the `env.sh`
   template and the README say what `DATASET_DIR` must hold (#147).

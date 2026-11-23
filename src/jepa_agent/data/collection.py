@@ -36,7 +36,7 @@ import torch
 from einops import rearrange
 
 from jepa_agent.data.feature_cache import CachedVisualObs
-from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, split_root
+from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, converting_path, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
 
@@ -108,10 +108,73 @@ def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
     return out
 
 
+#: The camera a collection records when its manifest names none: every collection
+#: written before manifests carried ``view`` is the task's side camera.
+DEFAULT_VIEW = "side"
+
+
+def collection_view(reader: LeRobotV3Reader) -> str:
+    """The camera a collection's own video records: the ``view`` its manifest names,
+    else the one view its split sources name, else :data:`DEFAULT_VIEW`."""
+    manifest = reader.sidecar.get("source_manifest", {})
+    if manifest.get("view"):
+        return str(manifest["view"])
+    named = {str(s["view"]) for s in manifest.get("sources", []) if s.get("view")}
+    return named.pop() if len(named) == 1 else DEFAULT_VIEW
+
+
+def view_path(split_path: str | Path, view: str) -> Path:
+    """Where a split's frames from camera ``view`` live: the sibling collection
+    ``<collection>-<view>`` holds the same episodes, split by split, with its own video
+    (``<root>/<collection>/<split>`` -> ``<root>/<collection>-<view>/<split>``)."""
+    split_path = Path(split_path)
+    return split_path.parent.with_name(f"{split_path.parent.name}-{view}") / split_path.name
+
+
+def staging_path(out: str | Path) -> Path:
+    """The raw staging folder :class:`CollectionWriter` fills beside ``out`` and removes
+    (an existing one, left by an interrupted run, is removed first)."""
+    out = Path(out)
+    return out.parent / f".{out.name}.raw"
+
+
+def _same_states(own: LeRobotV3Reader, other: LeRobotV3Reader) -> bool:
+    """Whether ``other`` holds ``own``'s states episode by episode, over the valid rows a
+    render copies (the two already agree on their valid counts)."""
+    mine, theirs = own.column("observation.state"), other.column("observation.state")
+    return all(torch.equal(mine[e, :n], theirs[e, :n]) for e, n in enumerate(own.valid_counts))
+
+
+def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
+    """The reader of ``view``'s frames for ``reader``'s split: itself for the view it
+    records, else the sibling collection's, which must record ``view``."""
+    own = collection_view(reader)
+    if view == own:
+        return reader
+    path = view_path(reader.root, view)
+    if not (path / "meta" / "info.json").is_file():
+        raise FileNotFoundError(
+            f"{reader.root} records the {own!r} view and has no {view!r} sibling at {path}"
+        )
+    sibling = LeRobotV3Reader(path)
+    if collection_view(sibling) != view:
+        raise ValueError(f"{path} records the {collection_view(sibling)!r} view, not {view!r}")
+    return sibling
+
+
 class CollectionDataset(CachedVisualObs, TrajDataset):
     """Named splits of a collection, concatenated in the given order, at the task's
     real widths (``spec``; None keeps the stored widths). ``dset[i]`` is the whole
-    episode."""
+    episode.
+
+    ``views`` names the camera views whose RGB frames are stacked on the channel axis,
+    in order. The view a collection records (:func:`collection_view`) is read from its
+    own video; every other view from the sibling collection at :func:`view_path`, which
+    must hold the same episodes. None reads the collection's own video alone.
+
+    A frame cache is read for every view, each from its own collection's split. A feature
+    cache holds one camera's frozen features, so it is refused when ``views`` names a
+    camera other than the collection's own."""
 
     def __init__(
         self,
@@ -121,6 +184,7 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
         n_rollout: int | None = None,
         transform: Callable | None = None,
         normalize_action: bool = True,
+        views: Sequence[str] | None = None,
         frame_cache: bool = False,
         frozen_features: str | None = None,
     ) -> None:
@@ -128,8 +192,22 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
         self.transform = transform
         paths = [data_path] if isinstance(data_path, str | Path) else list(data_path)
         self.readers = [LeRobotV3Reader(resolve_data_path(p)) for p in paths]
-        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
         self.data_path = self.readers[0].root
+        self.views = list(views or ())
+        if len(set(self.views)) != len(self.views):
+            raise ValueError(f"views must be distinct, got {self.views}")
+        # one reader list per view, aligned with self.readers episode by episode: the
+        # collection's own reader for the view it records, the sibling for any other
+        self.view_readers = [[_view_reader(r, view) for r in self.readers] for view in self.views]
+        # a sibling holds the same episodes: the same lengths and states (a render copies
+        # its source's states), so two shards of one length do not pair
+        for readers in self.view_readers:
+            for own, other in zip(self.readers, readers, strict=True):
+                if other is not own and (
+                    other.valid_counts != own.valid_counts or not _same_states(own, other)
+                ):
+                    raise ValueError(f"{other.root} does not match {own.root} episode by episode")
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:
             proprio_key = "observation.proprio"
@@ -230,6 +308,25 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
     def get_all_actions(self) -> torch.Tensor:
         return self.valid_rows(self.actions)
 
+    def attach_caches(self, *, frame_cache: bool, frozen_features: str | None) -> None:
+        """The caches of every split, as :class:`CachedVisualObs` attaches them, and the
+        frame caches of the other views' splits too."""
+        others = [
+            v
+            for readers in self.view_readers
+            for v in readers
+            if all(v is not r for r in self.readers)
+        ]
+        if frozen_features is not None and others:
+            raise ValueError(
+                f"a feature cache holds one camera's frozen features, but views={self.views} "
+                "names other cameras too; train on frames (a frame cache serves every view)"
+            )
+        super().attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
+        if frame_cache:
+            for reader in others:
+                reader.attach_frame_cache()
+
     def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
         return self._episodes[idx]
 
@@ -245,7 +342,13 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
 
     def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
         reader, episode = self._episodes[episode_idx]
-        visual = reader.frames(episode, list(frame_indices)) / 255.0
+        indices = list(frame_indices)
+        if self.view_readers:  # every view's RGB, stacked on the channel axis
+            index = self.readers.index(reader)
+            frames = torch.cat([v[index].frames(episode, indices) for v in self.view_readers], -1)
+        else:
+            frames = reader.frames(episode, indices)
+        visual = frames / 255.0
         visual = rearrange(visual, "T H W C -> T C H W")
         return self.transform(visual) if self.transform else visual
 
@@ -262,13 +365,17 @@ def load_collection_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    stats_splits: Sequence[str] | None = None,
+    views: Sequence[str] | None = None,
     frame_cache: bool = False,
     frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
     ``normalize_action`` both sides share one set of statistics over all their
-    valid rows, train then val. ``frame_cache`` reads each split's frame cache instead
+    valid rows, train then val, or over the named ``stats_splits`` instead (so
+    runs that load different splits can share one normalization). ``views``: see
+    :class:`CollectionDataset`. ``frame_cache`` reads each split's frame cache instead
     of its video, ``frozen_features`` its feature cache of that name
     (:mod:`jepa_agent.data.feature_cache`)."""
     root = split_root(data_path)
@@ -280,16 +387,24 @@ def load_collection_slice_train_val(
             n_rollout,
             transform,
             normalize_action=False,
+            views=views,
             frame_cache=frame_cache,
             frozen_features=frozen_features,
         )
         for names in (train_splits, val_splits)
     )
     if normalize_action:
-        stats = {
-            name: mean_std_guarded(
-                torch.cat([d.valid_rows(getattr(d, attr)) for d in (train, val)])
+        sources = (
+            (train, val)
+            if stats_splits is None
+            else (
+                CollectionDataset(
+                    spec, env_name, [root / s for s in stats_splits], normalize_action=False
+                ),
             )
+        )
+        stats = {
+            name: mean_std_guarded(torch.cat([d.valid_rows(getattr(d, attr)) for d in sources]))
             for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios"))
         }
         for d in (train, val):
@@ -325,9 +440,19 @@ class CollectionWriter:
     removes the staging folder. Every check that can fail fails before a tensor
     file exists, so a misdeclared width is never baked into a collection."""
 
-    def __init__(self, spec: CollectionSpec, env_name: str, out: Path, fps: int = 10) -> None:
+    def __init__(
+        self,
+        spec: CollectionSpec,
+        env_name: str,
+        out: Path,
+        fps: int = 10,
+        view: str = DEFAULT_VIEW,
+    ) -> None:
+        """``view`` names the camera the frames record (the manifest keeps it, so a loader
+        knows which view is the collection's own)."""
         self.spec, self.env_name, self.final, self.fps = spec, env_name, Path(out), fps
-        self.out = self.final.parent / f".{self.final.name}.raw"
+        self.view = view
+        self.out = staging_path(self.final)
         if self.out.exists():  # left by an interrupted run
             shutil.rmtree(self.out)
         self.states: list[torch.Tensor] = []
@@ -418,6 +543,7 @@ class CollectionWriter:
             "task": self.final.name,
             "source_task": task,
             "env_name": self.env_name,
+            "view": self.view,
             "conventions": {
                 "action": "outgoing",
                 "action_boundary": "zero",
@@ -471,3 +597,9 @@ class CollectionWriter:
         )
         log.info("wrote %d episodes (T_max=%d) to %s", len(lengths), t_max, self.final)
         return manifest
+
+    def discard(self) -> None:
+        """Remove what an unfinished collection left beside ``out``: the staged episodes
+        and the converter's temporary folder. ``out`` itself is left as it was."""
+        for path in (self.out, converting_path(self.final)):
+            shutil.rmtree(path, ignore_errors=True)

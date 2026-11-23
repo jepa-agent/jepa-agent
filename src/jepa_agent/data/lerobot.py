@@ -78,7 +78,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from jepa_agent.data.video_io import get_video_decoder, video_decoder_cls
+from jepa_agent.data.video_io import forget_videos, get_video_decoder, video_decoder_cls
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
@@ -165,7 +165,8 @@ class LeRobotV3Reader:
                 f"{what}; `bin/ja data fetch <name>` (python -m jepa_agent.hub fetch) "
                 "downloads a published collection into $DATASET_DIR, `bin/ja data convert` "
                 "(python -m jepa_agent.data.lerobot convert) converts a legacy dataset, and "
-                "`jepa_agent.data.envs.{maniskill,ogbench}_convert` a named-split collection"
+                "`python -m jepa_agent.data.envs.maniskill.convert` or "
+                "`python -m jepa_agent.data.envs.ogbench_convert` a named-split collection"
             )
         self.info = json.loads(info.read_text())
         sidecar = self.root / "meta" / "jepa_agent.json"
@@ -1213,17 +1214,24 @@ def convert_frames(
     return summary
 
 
+def converting_path(out: Path) -> Path:
+    """The temporary folder :func:`convert_staged` converts into beside ``out`` (an
+    existing one, left by an interrupted run, is removed first)."""
+    return out.parent / f".{out.name}.converting"
+
+
 def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     """Convert a collector's raw staging folder into ``out`` (frames kind), then
     remove the staging folder. The conversion is written beside ``out`` and moved
     into place only once complete, so ``out`` never holds a partial collection."""
     staging, out = Path(staging), Path(out)
-    tmp = out.parent / f".{out.name}.converting"
+    tmp = converting_path(out)
     if tmp.exists():  # left by an interrupted run
         shutil.rmtree(tmp)
     summary = convert_frames(staging, tmp / out.name, **kwargs)  # the parent keeps its name
     if out.exists():
         shutil.rmtree(out)
+        forget_videos(out)  # decoders of the replaced collection's videos
     (tmp / out.name).rename(out)
     tmp.rmdir()
     shutil.rmtree(staging)

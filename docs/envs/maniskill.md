@@ -4,7 +4,10 @@ The ManiSkill env covers eight Panda-arm tabletop manipulation tasks from
 [ManiSkill3](https://github.com/haosulab/ManiSkill), the ones mmbench2
 collected, behind the env class `jepa_agent.envs.maniskill.ManiSkillAgentEnv`.
 Its controllers, action cadence and camera match the mmbench2 collections, so
-a model trained on that data plans under the conditions it was trained on.
+a model trained on that data plans under the conditions it was trained on. A
+ninth registry entry, `maniskill_pickcube_pose`, is PickCube under the 7-D
+controller of push, pull and poke, so one action space covers the four cube
+tasks.
 
 The simulator is built on first use. You can therefore build the env and
 score stored states on a node without Vulkan, for example inside dataloader
@@ -14,11 +17,11 @@ workers, but stepping and rendering need a GPU node with Vulkan.
 
 | | |
 |---|---|
-| registry names | `maniskill_pickcube`, `maniskill_pokecube`, `maniskill_pushcube`, `maniskill_pickbanana`, `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach`, `maniskill_stackcube` |
-| state | the task's ManiSkill state observation: arm qpos (9) and qvel (9), then the task's object and goal entries. Dims: pick 42, poke 54, push 35, pick-banana 45, pull 35, pull-tool 39, reach 31, stack 48 |
-| action | `pd_ee_delta_pos` (4-D: Δxyz + gripper) for pick-cube and reach; `pd_ee_delta_pose` (7-D: Δxyz + Δrotation + gripper) for the other six |
-| observation | `visual` uint8 HWC from the task's human render camera at `image_size` (default 224²), with goal markers visible; `proprio` = `zeros(1)` placeholder, because mmbench2 carries no proprioception and models ablate it |
-| constructor knobs | `task`, `image_size`, `action_repeat`, `max_episode_steps` |
+| registry names | `maniskill_pickcube`, `maniskill_pickcube_pose`, `maniskill_pokecube`, `maniskill_pushcube`, `maniskill_pickbanana`, `maniskill_pullcube`, `maniskill_pullcubetool`, `maniskill_reach`, `maniskill_stackcube` |
+| state | the task's ManiSkill state observation: arm qpos (9) and qvel (9), then the task's object and goal entries. Dims: pick (both controllers) 42, poke 54, push 35, pick-banana 45, pull 35, pull-tool 39, reach 31, stack 48 |
+| action | `pd_ee_delta_pos` (4-D: Δxyz + gripper) for `maniskill_pickcube` and reach; `pd_ee_delta_pose` (7-D: Δxyz + Δrotation + gripper) for the others, `maniskill_pickcube_pose` included |
+| observation | `visual` uint8 HWC at `image_size` (default 224²): the RGB of the cameras in `views`, stacked on the channel axis (the task's human render camera alone by default, with goal markers visible); `proprio` = `zeros(1)` placeholder, because mmbench2 carries no proprioception and models ablate it |
+| constructor knobs | `task`, `image_size`, `action_repeat`, `max_episode_steps`, `views`, `hide_goal` |
 | per-episode `reset` params | none |
 | dataset | the mmbench2 `-full` collections (280 episodes × 26 frames), converted into one LeRobot v3.0 dataset per regime. Actions are outgoing: the action in row `t` produces the state in row `t + 1` |
 | vectorization | no gymnasium vector surface, so `SyncVectorAgentEnv` only |
@@ -33,6 +36,23 @@ and drift by about 0.1 rad at repeat 1.
 Restoring a state sets the arm pose and velocity and the object and goal
 poses. Object velocities are not part of the state, so a mid-episode state
 replays with the objects momentarily at rest.
+
+## Cameras and the goal marker
+
+`views` names the cameras whose RGB each frame stacks on the channel axis, in
+order. `side` is the task's human render camera, the view of the mmbench2
+collections. `wrist` is a camera on the gripper, at the pose of the RealSense on
+ManiSkill's `panda_wristcam` (on `panda_hand`, looking along the fingers, 90°
+field of view). Only the sensor is added, so the robot's geometry and dynamics
+are those of the plain Panda. `views=["side", "wrist"]` gives six-channel
+frames, and `render_view(name)` returns one camera's image of the current
+state.
+
+`hide_goal=true` stops rendering the task's goal markers in every view: the
+goal site of pick-cube, pick-banana and reach, and the goal region of push,
+pull and poke. The markers have no collision shapes, so the state, restore and
+success are unchanged, and only the pixels differ. Pull-tool and stack have no
+marker and refuse the option.
 
 ## Success criterion
 

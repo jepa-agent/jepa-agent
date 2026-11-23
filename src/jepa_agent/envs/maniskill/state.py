@@ -129,6 +129,9 @@ class ManiSkillTask(ABC):
     model_id: str | None = None
     #: mmbench2 carries no proprioception; the collections store a zeros(1) placeholder.
     proprio_dim: int = 1
+    #: Attributes of the unwrapped env that only mark the goal (no collision shapes);
+    #: ``ManiSkillAgentEnv(hide_goal=True)`` stops rendering them.
+    goal_markers: tuple[str, ...] = ()
 
     @property
     def state_dim(self) -> int:
@@ -195,6 +198,8 @@ class _PickToGoalTask(ManiSkillTask):
     derivation is shared; each subclass differs only in layout/state I/O.
     """
 
+    goal_markers = ("goal_site",)
+
     def eval(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
         lay = self.layout
         obj_to_goal = float(np.linalg.norm(cur_state[lay["obj_to_goal_pos"]]))
@@ -240,6 +245,16 @@ class PickCube(_PickToGoalTask):
         _set_actor(base.goal_site, goal, kinematic=True)
 
 
+class PickCubePose(PickCube):
+    """PickCube-v1 under the 7-D ``pd_ee_delta_pose`` controller of the other cube tasks
+    (state, restore and success unchanged), so one action space covers all four and
+    ManiSkill's ``pd_ee_delta_pose`` PickCube policy can drive it. mmbench2's PickCube
+    data is 4-D ``pd_ee_delta_pos`` (``maniskill_pickcube``)."""
+
+    control_mode = "pd_ee_delta_pose"
+    action_dim = 7
+
+
 class PickBanana(_PickToGoalTask):
     env_id = "PickSingleYCB-v1"
     control_mode = "pd_ee_delta_pose"
@@ -282,6 +297,7 @@ class _GoalRegionCubeTask(ManiSkillTask):
 
     control_mode = "pd_ee_delta_pose"
     action_dim = 7
+    goal_markers = ("goal_region",)
     layout = _layout(qpos=9, qvel=9, tcp_pose=7, goal_pos=3, obj_pose=7)  # 35 dims
     #: cube xy within this radius of the goal region center (upstream goal_radius).
     GOAL_RADIUS = 0.1
@@ -330,6 +346,7 @@ class PullCube(_GoalRegionCubeTask):
 
 class PokeCube(ManiSkillTask):
     env_id = "PokeCube-v1"
+    goal_markers = ("goal_region",)
     control_mode = "pd_ee_delta_pose"
     action_dim = 7
     layout = _layout(
@@ -433,6 +450,7 @@ class PullCubeTool(ManiSkillTask):
 
 class Reach(ManiSkillTask):
     env_id = "Reach-v1"  # mmbench2's task, vendored in envs/maniskill/tasks.py
+    goal_markers = ("goal_site",)
     control_mode = "pd_ee_delta_pos"
     action_dim = 4
     layout = _layout(qpos=9, qvel=9, tcp_pose=7, goal_pos=3, tcp_to_goal_pos=3)  # 31 dims
@@ -517,10 +535,11 @@ class StackCube(ManiSkillTask):
         goal[lay["cubeA_to_cubeB_pos"]] = b - _pos(goal, lay, "cubeA_pose")
 
 
-#: Keyed by registry env name. State dims (42/54/35/45/35/39/31/48) match the
+#: Keyed by registry env name. State dims (42/42/54/35/45/35/39/31/48) match the
 #: collections' last live column; ``ManiSkillDataset`` re-checks on every load.
 TASKS: dict[str, ManiSkillTask] = {
     "maniskill_pickcube": PickCube(),
+    "maniskill_pickcube_pose": PickCubePose(),
     "maniskill_pokecube": PokeCube(),
     "maniskill_pushcube": PushCube(),
     "maniskill_pickbanana": PickBanana(),

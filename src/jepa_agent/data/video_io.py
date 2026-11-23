@@ -15,7 +15,11 @@ from typing import Any
 #: a forked dataloader worker inherits the parent's entries, but their FFmpeg
 #: state is dead there — a fresh key misses and the stale entries are dropped.
 _DECODERS: OrderedDict[tuple[int, str], Any] = OrderedDict()
-_DECODER_CACHE_SIZE = 8
+#: Room for every video a run reads (one per split and camera view), so no decoder is
+#: reopened after its first use: a run that reads more files than this reopens one on
+#: most samples. Evicted decoders' memory goes back to the OS (``_malloc_trim``). A
+#: resident decoder costs about 4 MB. ``JEPA_VIDEO_DECODER_CACHE`` overrides the size.
+_DECODER_CACHE_SIZE = int(os.environ.get("JEPA_VIDEO_DECODER_CACHE", "32"))
 
 #: glibc's ``malloc_trim``, looked up on first use; False where there is none
 _malloc_trim: Any = None
@@ -64,6 +68,14 @@ def video_decoder_cls() -> Any:
             "`conda install ffmpeg`, or use the project container."
         ) from e
     return VideoDecoder
+
+
+def forget_videos(root: str | Path) -> None:
+    """Drop this process's cached decoders of the videos under ``root``, whose files
+    are being replaced: a cached decoder would keep serving the old frames."""
+    root = Path(root).resolve()
+    for key in [k for k in _DECODERS if Path(k[1]).resolve().is_relative_to(root)]:
+        del _DECODERS[key]
 
 
 def get_video_decoder(path: str | Path) -> Any:

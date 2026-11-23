@@ -8,7 +8,7 @@ into a manifest.
 
 Usage (``tensordict`` is needed to unpickle the raw files: ``uv sync --extra data-mmbench2``)::
 
-    python -m jepa_agent.data.envs.maniskill_convert --raw_root <dir> --task ms-pick-cube \\
+    python -m jepa_agent.data.envs.maniskill.convert --raw_root <dir> --task ms-pick-cube \\
         --regimes expert holdout mixed-a mixed-b zeros --val_root <dir>/val \\
         --out <collections_root>/<collection>
 """

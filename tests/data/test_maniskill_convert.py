@@ -1,4 +1,4 @@
-"""maniskill_convert over a synthetic raw mmbench2 layout (plain-dict .pt + PNG strips),
+"""maniskill.convert over a synthetic raw mmbench2 layout (plain-dict .pt + PNG strips),
 and the collection loader over its output (named split datasets, padded widths)."""
 
 import json
@@ -11,7 +11,7 @@ torch = pytest.importorskip("torch")
 PIL_Image = pytest.importorskip("PIL.Image")
 
 from jepa_agent.data.envs.maniskill import load_maniskill_slice_train_val  # noqa: E402
-from jepa_agent.data.envs.maniskill_convert import convert, env_name_for  # noqa: E402
+from jepa_agent.data.envs.maniskill.convert import convert, env_name_for  # noqa: E402
 from jepa_agent.data.lerobot import LeRobotV3Reader  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
@@ -122,6 +122,20 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     assert torch.equal(state, mixed.column("observation.state")[0, :, : SPEC.state_dim])
     want = (mixed.column("action")[0, :, : SPEC.action_dim] - train.action_mean) / train.action_std
     assert torch.allclose(act, want)
+
+    # stats_splits pins the normalization to named splits, whatever is loaded
+    _, pinned = load_maniskill_slice_train_val(
+        None,
+        "maniskill_pushcube",
+        str(out),
+        train_splits=["mixed-a"],
+        val_splits=["val-mixed-a"],
+        stats_splits=["expert", "mixed-a", "val-expert", "val-mixed-a"],
+    )
+    pinned_train: Any = pinned["train"]
+    pinned_val: Any = pinned["valid"]
+    assert torch.equal(pinned_train.action_mean, train.action_mean)
+    assert torch.equal(pinned_val.state_std, val.state_std)
 
 
 def test_convert_refuses_live_padding_in_expert(raw, tmp_path):
