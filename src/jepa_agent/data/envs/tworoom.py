@@ -11,7 +11,6 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
@@ -132,10 +131,8 @@ class TwoRoomDataset(CachedVisualObs, TrajDataset):
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
 
-    def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        image = self._lerobot.frames(episode_idx, list(frame_indices))  # uint8 HWC
-        image = rearrange(image / 255.0, "T H W C -> T C H W")
-        return self.transform(image) if self.transform else image
+    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+        return self._lerobot.frames(episode_idx, list(frame_indices))
 
     def get_frames(self, idx: int, frames):
         act = self.actions[idx, frames]

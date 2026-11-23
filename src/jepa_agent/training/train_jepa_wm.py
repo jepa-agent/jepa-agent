@@ -21,6 +21,11 @@ norm before stepping (the pre-clip norm is logged as ``grad_norm``), and
 optional ``training.lr_schedule`` scales each group's lr by a warmup-cosine
 factor advanced per optimizer step.
 
+Loader workers serve frames as uint8 and the trainer scales and transforms each
+batch on the device (:func:`~jepa_agent.data.feature_cache.finish_frames`), so a
+batch crosses processes and the host-to-device copy at a quarter of the bytes;
+the copy itself does not block.
+
 The loss terms that read the ``decoder`` head are disabled before
 ``decoder_start_epoch`` (the step neither decodes nor scores reconstructions)
 and enabled from then on, whether or not the head is trainable: a frozen
@@ -40,14 +45,19 @@ from typing import Any
 import hydra
 import torch
 from accelerate import Accelerator
-from accelerate.utils import DistributedDataParallelKwargs, broadcast_object_list
+from accelerate.utils import (
+    DataLoaderConfiguration,
+    DistributedDataParallelKwargs,
+    broadcast_object_list,
+)
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
 from torch.utils.data import Sampler
 from tqdm import tqdm
 
 import jepa_agent
-from jepa_agent.data.feature_cache import check_feature_caches
+from jepa_agent.data.feature_cache import check_feature_caches, finish_frames
+from jepa_agent.data.traj_dataset import resolve_episode
 from jepa_agent.helpers import seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
@@ -95,6 +105,19 @@ def _git_commit() -> str | None:
     if toplevel is None or Path(toplevel).resolve() != root:
         return None
     return _git(root, "rev-parse", "HEAD")
+
+
+def _serve_uint8_frames(worker_id: int) -> None:
+    """DataLoader ``worker_init_fn``: this worker's copy of the dataset serves raw uint8
+    frames, which :meth:`Trainer._finish_frames` completes on the device. The main
+    process's copy, read by open-loop rollouts, keeps serving finished frames."""
+    info = torch.utils.data.get_worker_info()
+    assert info is not None
+    # through the slicer and any subsets to the dataset that loads the frames
+    dataset: Any
+    dataset, _ = resolve_episode(info.dataset.dataset, 0)  # type: ignore[attr-defined]
+    if hasattr(dataset, "frames_uint8"):
+        dataset.frames_uint8 = True
 
 
 def _trainable(module: nn.Module) -> list[nn.Parameter]:
@@ -240,6 +263,7 @@ class Trainer:
         self.accelerator = Accelerator(
             mixed_precision=training.get("mixed_precision", "no") or "no",
             kwargs_handlers=[ddp_kwargs],
+            dataloader_config=DataLoaderConfiguration(non_blocking=True),  # from pinned memory
         )
         self.device = self.accelerator.device
         log.info("device: %s  mixed_precision: %s", self.device, self.accelerator.mixed_precision)
@@ -291,6 +315,7 @@ class Trainer:
                 num_workers=num_workers,
                 pin_memory=True,
                 persistent_workers=num_workers > 0,
+                worker_init_fn=_serve_uint8_frames,
             )
             for split in ("train", "valid")
         }
@@ -310,6 +335,7 @@ class Trainer:
                 num_workers=num_workers,
                 pin_memory=True,
                 persistent_workers=num_workers > 0,
+                worker_init_fn=_serve_uint8_frames,
             )
 
         model = build_jepa_wm(cfg.model, action_dim=self.action_dim, proprio_dim=self.proprio_dim)
@@ -536,6 +562,16 @@ class Trainer:
             return
         export_weights(LATEST_CKPT, EXPORT_DIR)
 
+    def _finish_frames(self, obs: dict[str, torch.Tensor], split: str) -> dict[str, torch.Tensor]:
+        """Scale and transform the uint8 frames loader workers serve, on the device; a batch
+        loaded in this process (``num_workers=0``) arrives finished."""
+        visual = obs.get(Modality.VISUAL)
+        if visual is None or visual.dtype != torch.uint8:
+            return obs
+        dataset: Any
+        dataset, _ = resolve_episode(self.datasets[split].dataset, 0)
+        return {**obs, Modality.VISUAL: finish_frames(visual, dataset.transform)}
+
     def _gathered_means(self, tensors: dict[str, torch.Tensor]) -> dict[str, float]:
         gathered = self.accelerator.gather_for_metrics(tensors)
         return {key: value.mean().item() for key, value in gathered.items()}
@@ -607,6 +643,7 @@ class Trainer:
             self._gate_decoder_terms(decoder_active)
             self.model.train()
             lr_logs = self._apply_lr(self.epoch, i) if self.lr_schedule_cfg is not None else {}
+            obs = self._finish_frames(obs, "train")
             out = self.model(obs, act, optimizer_step=self.global_step)
             grad_norm = self._step_optimizers(out.loss, decoder_active)
             self.global_step += 1
@@ -660,6 +697,7 @@ class Trainer:
         for batch_idx, (obs, act, _state) in enumerate(self.dataloaders["valid"]):
             if batch_idx >= n_batches:
                 break
+            obs = self._finish_frames(obs, "valid")
             out = self.model(obs, act, optimizer_step=self.global_step)
             for k, v in self._gathered_means(out.logs).items():
                 sums[k] = sums.get(k, 0.0) + v
@@ -690,6 +728,7 @@ class Trainer:
         for i, (obs, act, _state) in enumerate(
             tqdm(self.dataloaders["valid"], desc=f"Epoch {self.epoch} Valid")
         ):
+            obs = self._finish_frames(obs, "valid")
             out = self.model(obs, act, optimizer_step=self.global_step)
             logs = self._gathered_means(out.logs)
             self.metrics.update({f"val_{k}": [v] for k, v in logs.items()})

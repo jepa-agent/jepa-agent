@@ -16,7 +16,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
@@ -129,16 +128,11 @@ class PushTDataset(CachedVisualObs, TrajDataset):
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
 
-    def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
         """Decode only the requested frames (the slicer's frameskip-subsampled
         indices) — decoding the full window and discarding 4/5 of it starves
         the GPU during training."""
-        image = self._lerobot.frames(episode_idx, frame_indices)  # (T, H, W, C) uint8
-        image = image / 255.0
-        image = rearrange(image, "T H W C -> T C H W")
-        if self.transform:
-            image = self.transform(image)
-        return image
+        return self._lerobot.frames(episode_idx, list(frame_indices))
 
     def get_frames(self, idx: int, frames):
         act = self.actions[idx, frames]

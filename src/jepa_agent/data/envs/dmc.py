@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
@@ -217,11 +216,8 @@ class DMControlDataset(CachedVisualObs, TrajDataset):
             [self.actions[i, : self.get_seq_length(i)] for i in range(len(self))], dim=0
         )
 
-    def load_visual_frames(self, episode_idx: int, frame_indices: Sequence[int]) -> torch.Tensor:
-        frame_indices = list(frame_indices)
-        raw = self._lerobot.frames(episode_idx, frame_indices)
-        visual = rearrange(raw.float() / 255.0, "t h w c -> t c h w")
-        return self.transform(visual) if self.transform else visual
+    def load_raw_frames(self, episode_idx: int, frame_indices: Sequence[int]) -> torch.Tensor:
+        return self._lerobot.frames(episode_idx, list(frame_indices))
 
     def get_frames(self, idx: int, frames: Sequence[int]):
         frame_indices = list(frames)

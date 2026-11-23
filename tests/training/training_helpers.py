@@ -1,9 +1,13 @@
 """Shared dummies for training tests: a 32px conv encoder, a linear decoder,
 and a synthetic in-memory trajectory dataset with a hydra-callable loader."""
 
+from types import SimpleNamespace
+
 import torch
 from torch import nn
+from torchvision import transforms
 
+from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.models import Decoder, Encoder, Modality
 
@@ -153,6 +157,32 @@ def load_synthetic_dataset64(
         "valid": TrajSlicerDataset(dset, num_frames, frameskip),
     }
     return datasets, {"train": dset, "valid": dset}
+
+
+class SyntheticFrameDataset(CachedVisualObs, SyntheticTrajDataset):
+    """Synthetic trajectories whose frames load like a LeRobot dataset's: stored uint8,
+    scaled and transformed on read, or served raw with ``frames_uint8``."""
+
+    def __init__(self, n_traj: int = 4, traj_len: int = 12, seed: int = 0, data_path=None):
+        super().__init__(n_traj=n_traj, traj_len=traj_len, seed=seed, data_path=data_path)
+        self.raw = (self.obses * 255).to(torch.uint8).permute(0, 1, 3, 4, 2)  # (N, T, H, W, C)
+        self.proprios = self.states
+        self.readers = [SimpleNamespace(feature_cache=None, frame_cache=None)]
+        self.transform = transforms.Normalize(0.5, 0.5)
+
+    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+        return self.raw[episode_idx, list(frame_indices)]
+
+
+def load_synthetic_frame_dataset(num_hist: int = 0, num_pred: int = 0, frameskip: int = 1):
+    """Hydra-callable loader over :class:`SyntheticFrameDataset`."""
+    train, val = SyntheticFrameDataset(seed=0), SyntheticFrameDataset(n_traj=2, seed=1)
+    num_frames = num_hist + num_pred
+    slicers = {
+        "train": TrajSlicerDataset(train, num_frames, frameskip),
+        "valid": TrajSlicerDataset(val, num_frames, frameskip),
+    }
+    return slicers, {"train": train, "valid": val}
 
 
 def smoke_train_cfg(*overrides):

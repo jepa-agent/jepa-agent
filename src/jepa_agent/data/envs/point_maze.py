@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
@@ -145,14 +144,8 @@ class PointMazeDataset(CachedVisualObs, TrajDataset):
     def __len__(self) -> int:
         return len(self.seq_lengths)
 
-    def load_visual_frames(self, episode_idx: int, frame_indices):
-        """Load only the requested visual frames for one episode."""
-        raw_visual = self._lerobot.frames(episode_idx, list(frame_indices))
-        visual = raw_visual / 255.0
-        visual = rearrange(visual, "T H W C -> T C H W")
-        if self.transform:
-            visual = self.transform(visual)
-        return visual
+    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+        return self._lerobot.frames(episode_idx, list(frame_indices))
 
 
 def load_point_maze_slice_train_val(

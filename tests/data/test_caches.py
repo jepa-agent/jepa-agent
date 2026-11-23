@@ -42,6 +42,7 @@ from jepa_agent.data.feature_cache import (  # noqa: E402
     check_feature_caches,
     check_feature_meta,
     feature_cache_dir,
+    finish_frames,
     require_frames,
     write_feature_cache,
 )
@@ -213,6 +214,17 @@ def test_a_dataset_on_the_frame_cache_serves_the_same_windows(collection):
             for k in obs_a:
                 assert torch.equal(obs_a[k], obs_b[k])
             assert torch.equal(act_a, act_b) and torch.equal(st_a, st_b)
+
+
+def test_raw_uint8_frames_finish_to_the_frames_a_dataset_serves(collection):
+    _, trajs = collection.load(frame_cache=True)
+    dset = trajs["train"]
+    n = dset.get_seq_length(0)
+    want = dset.load_visual_frames(0, range(n))
+    dset.frames_uint8 = True
+    raw = dset.load_visual_frames(0, range(n))
+    assert raw.dtype == torch.uint8 and raw.shape[:2] == want.shape[:2]  # resized when finished
+    assert torch.equal(finish_frames(raw[None], dset.transform)[0], want)
 
 
 def test_a_frame_cache_pickles_without_its_descriptor_and_refuses_other_episodes(collection):

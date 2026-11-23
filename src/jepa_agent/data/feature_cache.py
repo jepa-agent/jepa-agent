@@ -103,15 +103,32 @@ class FeatureCache:
         return torch.from_numpy(self._shards[k].read(rows - first_row))
 
 
+def finish_frames(frames: torch.Tensor, transform: Callable | None) -> torch.Tensor:
+    """uint8 frames ``(..., C, H, W)`` scaled to ``[0, 1]`` and transformed, on their device."""
+    visual = frames / 255.0
+    if transform is None:
+        return visual
+    lead = visual.shape[:-3]
+    visual = transform(visual.reshape(-1, *visual.shape[-3:]))  # transforms take (N, C, H, W)
+    return visual.reshape(*lead, *visual.shape[-3:])
+
+
 class CachedVisualObs:
     """Visual observations of a dataset whose episodes live in LeRobot splits
     (``readers``). Frames come under ``visual`` and the frozen features of a feature cache
     under ``frozen_features``: frames only without a feature cache, features only with one,
     and both with a feature cache and a frame cache, read from the two caches. A dataset
-    supplies ``readers`` and ``load_visual_frames``; one over several splits also overrides
-    :meth:`_reader_episode`."""
+    supplies ``readers``, ``transform`` and ``load_raw_frames``; one over several splits also
+    overrides :meth:`_reader_episode`.
+
+    With ``frames_uint8`` set, ``visual`` holds the raw frames, uint8 ``(T, C, H, W)``, and
+    whoever reads them finishes them with :func:`finish_frames`: a training loop sets it in
+    its loader workers and finishes each batch on the GPU, a quarter of the bytes to pass
+    between processes and copy to the device."""
 
     readers: list[Any]
+    transform: Callable | None
+    frames_uint8: bool = False
 
     def attach_caches(self, *, frame_cache: bool, frozen_features: str | None) -> None:
         """Read every split's frames from its frame cache, and/or its feature cache
@@ -127,8 +144,15 @@ class CachedVisualObs:
         split, its episode ``idx``."""
         return self.readers[0], idx
 
-    def load_visual_frames(self, episode_idx: int, frame_indices: Any) -> torch.Tensor:
+    def load_raw_frames(self, episode_idx: int, frame_indices: Any) -> torch.Tensor:
+        """The frames of one episode at ``frame_indices``, uint8 ``(T, H, W, C)``."""
         raise NotImplementedError
+
+    def load_visual_frames(self, episode_idx: int, frame_indices: Any) -> torch.Tensor:
+        """The frames at ``frame_indices`` as the model reads them, ``(T, C, H, W)``:
+        scaled and transformed, or raw uint8 with ``frames_uint8``."""
+        frames = self.load_raw_frames(episode_idx, frame_indices).permute(0, 3, 1, 2)
+        return frames if self.frames_uint8 else finish_frames(frames, self.transform)
 
     def load_visual_obs(self, episode_idx: int, frame_indices: Any) -> dict[str, torch.Tensor]:
         """``{"visual": frames}``, ``{"frozen_features": features}``, or both (see the class)."""

@@ -33,7 +33,6 @@ from pathlib import Path
 from typing import Protocol
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, converting_path, split_root
@@ -340,17 +339,13 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
     def __len__(self) -> int:
         return len(self.seq_lengths)
 
-    def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
         reader, episode = self._episodes[episode_idx]
         indices = list(frame_indices)
         if self.view_readers:  # every view's RGB, stacked on the channel axis
             index = self.readers.index(reader)
-            frames = torch.cat([v[index].frames(episode, indices) for v in self.view_readers], -1)
-        else:
-            frames = reader.frames(episode, indices)
-        visual = frames / 255.0
-        visual = rearrange(visual, "T H W C -> T C H W")
-        return self.transform(visual) if self.transform else visual
+            return torch.cat([v[index].frames(episode, indices) for v in self.view_readers], -1)
+        return reader.frames(episode, indices)
 
 
 def load_collection_slice_train_val(
