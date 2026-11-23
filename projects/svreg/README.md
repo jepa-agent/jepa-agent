@@ -17,7 +17,7 @@ project page at
 
 ## Configs
 
-The configs come in two sets.
+The configs come in three sets.
 
 - `configs/paper/` holds the paper's Table 1 settings for SVReg, Slow SVReg and
   VICReg on PushT, U-maze and Medium, one file per task and method, with the encoder

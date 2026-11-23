@@ -885,3 +885,10 @@ def test_validate_every_x_epoch_gates_the_epoch_end_validation(
     monkeypatch.setattr(trainer, "val_epoch", lambda: seen.append(trainer.epoch))
     trainer.run()
     assert seen == expected
+
+
+@pytest.mark.parametrize("value", ["-1", "0.5", "-0.5", "false", "null"])
+def test_validate_every_x_epoch_rejects_non_integers(tmp_path, monkeypatch, value):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="validate_every_x_epoch"):
+        Trainer(make_cfg([f"training.validate_every_x_epoch={value}"]))

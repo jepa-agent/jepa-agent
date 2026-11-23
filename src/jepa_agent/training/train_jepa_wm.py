@@ -324,9 +324,13 @@ class Trainer:
         self.total_optimizer_steps = 0
         self.save_every_x_epoch = int(training.save_every_x_epoch)
         # epoch-end validation (open-loop rollouts + the full val pass) every n epochs; 0 = never
-        self.validate_every_x_epoch = int(training.get("validate_every_x_epoch", 1))
-        if self.validate_every_x_epoch < 0:
-            raise ValueError("training.validate_every_x_epoch must be >= 0")
+        self.validate_every_x_epoch = training.get("validate_every_x_epoch", 1)
+        if (
+            isinstance(self.validate_every_x_epoch, bool)
+            or not isinstance(self.validate_every_x_epoch, int)
+            or self.validate_every_x_epoch < 0
+        ):
+            raise ValueError("training.validate_every_x_epoch must be an integer >= 0")
         self.save_every_x_iterations = int(training.get("save_every_x_iterations", 0))
         self.log_every_x_iterations = int(training.get("log_every_x_iterations", 1000))
         self.num_reconstruct_samples = int(training.get("num_reconstruct_samples", 2))

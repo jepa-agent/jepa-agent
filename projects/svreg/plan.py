@@ -3,6 +3,7 @@
 python projects/svreg/plan.py --config-name=paper/plan_pusht seed=100 \\
     ckpt_path=<run>/checkpoints/model_latest.pt
 Tasks: --config-name=paper/plan_pusht | paper/plan_umaze | paper/plan_medium
+First person: --config-name=paper/plan_ego_<umaze|medium>_<easy|hard>
 Shared recipe PushT (unbounded actions): --config-name=shared_recipe/plan_pusht
 """
 

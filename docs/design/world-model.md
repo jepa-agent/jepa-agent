@@ -197,7 +197,9 @@ optimizer groups; the decoder group still follows `training.decoder_start_epoch`
 A step budget can end training partway through an epoch. The trainer then runs
 the usual validation and rollout plots, logs the epoch metrics, and saves the
 final weights to `checkpoints/model_latest.pt`, even when export is disabled.
-Validation also runs after each completed epoch. The optional warmup-cosine
+Validation also runs after each completed epoch, or every n epochs with
+`training.validate_every_x_epoch=n` (0 skips the epoch-end validation; the
+mid-epoch validation probe still runs). The optional warmup-cosine
 schedule uses the smaller of the step budget and epochs × batches per epoch
 as its horizon, including when computing the warmup length.
 
