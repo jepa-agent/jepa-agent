@@ -191,8 +191,10 @@ malformed/nonfinite actions and clips finite actions to its authoritative bounds
 
 The planning example uses `goal_H=50` raw env steps, planner horizon 50 and five
 executed steps per replan. `min_goal_distance=4` filters recorded-pose pairs by
-Euclidean distance at the fixed offset. The paper's first-person protocol uses
-4 on U-maze, 6 on Medium and 0 for 25-step goals.
+Euclidean distance at the fixed offset. The distance is in world units, where one
+maze cell is `maze_scale` world units (2 here), unlike the cost-geometry probe,
+whose thresholds are in cells. The paper's first-person protocol uses 4 on
+U-maze (2 cells), 6 on Medium (3 cells) and 0 for 25-step goals.
 
 Sampling allows up to 10,000 draws per accepted pair. The log reports accepted/attempted pairs and raises
 when too few distinct far pairs are found. Deduplication applies only when

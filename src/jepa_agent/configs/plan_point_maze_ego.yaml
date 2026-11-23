@@ -15,7 +15,7 @@ seed: 100
 n_evals: 50
 task_source: pointmaze_recorded
 goal_H: 50
-min_goal_distance: 4.0
+min_goal_distance: 4.0 # world units: 2 maze cells at maze_scale 2 (Medium: 6.0 = 3 cells)
 max_replans: 20
 n_plot_samples: 0
 decode_for_viz: false
