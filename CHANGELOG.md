@@ -23,6 +23,9 @@ results.
   U-maze and Medium.
 - Inverse dynamics predicts actions from consecutive online latents, with an
   optional loss recipe that adds its head and optimizer group.
+- `training.reshuffle_each_epoch` draws a fresh window order every epoch, seeded
+  by `training.seed + training.reshuffle_seed_offset`, and drops the incomplete
+  last batch when enabled (off by default).
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
 - JEPA checkpoints record completed optimizer steps, and a mid-epoch checkpoint resumes at its next batch. `save_every_x_iterations` and `log_every_x_iterations` count completed steps across epochs, so intervals longer than an epoch fire, with their mid-epoch validation probe; logged `global_step` is the number of completed steps, one more than older runs logged for the same step. A resume skips the done batches without loading them.
 
@@ -178,6 +181,10 @@ results.
   Old-camera data and checkpoints require compatible camera overrides or
   regeneration/retraining; the new view frames the rope workspace and robot arm.
 
+- Inverse dynamics declares its head under `model.heads`, which now owns
+  `hidden_dim`. The loss no longer takes `hidden_dim`, so a command-line
+  override of `model.objective.losses.inverse_dynamics.hidden_dim` now fails;
+  older checkpoints still load.
 - DM Control envs name their action bounds `action_low` and `action_high`
   (formerly `action_min` and `action_max`), as the rope env does.
 - Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight

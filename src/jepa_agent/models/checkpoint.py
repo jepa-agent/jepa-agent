@@ -17,6 +17,7 @@ key remap plus a config rewrite (:func:`upgrade_v1`). Only world-model
 checkpoints have a v1 layout: the ``tdmpc2`` kind was born at v2.
 """
 
+import copy
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import torch
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, OmegaConf, open_dict
 
 import jepa_agent
 from jepa_agent.models.base import WorldModel
@@ -188,6 +189,8 @@ def rebuild_model(ckpt: Checkpoint) -> WorldModel:
     """
     if ckpt.kind not in MODEL_KINDS:
         raise ValueError(f"Unknown checkpoint kind {ckpt.kind!r}; known: {sorted(MODEL_KINDS)}")
+    if ckpt.kind == "world_model":
+        _declare_legacy_id_heads(ckpt)
     model = MODEL_KINDS[ckpt.kind].build(ckpt.config, ckpt.action_dim, ckpt.proprio_dim)
     for name, state_dict in ckpt.state_dicts.items():
         module = getattr(model, name, None)
@@ -195,6 +198,36 @@ def rebuild_model(ckpt: Checkpoint) -> WorldModel:
             raise ValueError(f"Checkpoint has state for '{name}' but the built model does not")
         load_component_state(module, state_dict)
     return model
+
+
+def _declare_legacy_id_heads(ckpt: Checkpoint) -> None:
+    """Before ID heads were declared under ``heads``, only the loss recorded their
+    width. Declare such a head (width from the saved weights) so old runs and
+    exports rebuild; configs without an ID loss are left untouched."""
+    losses = OmegaConf.select(ckpt.config, "objective.losses") or {}
+    names = [
+        n
+        for n, t in losses.items()
+        if isinstance(t, Mapping)
+        and _class_name(str(t.get("_target_", ""))) == "InverseDynamicsMSE"
+    ]
+    if not names:
+        return
+    config = copy.deepcopy(ckpt.config)
+    with open_dict(config):
+        for n in names:
+            term = config.objective.losses[n]
+            width = term.pop("hidden_dim", 512)
+            head = term.get("head", "inverse_dynamics")
+            if not config.get("heads"):
+                config.heads = {}
+            if not config.heads.get(head):
+                weight = ckpt.state_dicts.get("heads", {}).get(f"{head}.mlp.0.weight")
+                config.heads[head] = {
+                    "_target_": "jepa_agent.models.heads.InverseDynamicsHead",
+                    "hidden_dim": int(weight.shape[0]) if weight is not None else width,
+                }
+    ckpt.config = config
 
 
 def load_model(
