@@ -69,7 +69,7 @@ Train six seeds per cell, then plan each checkpoint with task seeds 100, 101 and
 for s in 0 1 2 3 4 5; do
   python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=$s
 done
-run=outputs/svreg/paper/pusht/slow_svreg/seed0
+run=$PWD/outputs/svreg/paper/pusht/slow_svreg/seed0  # absolute: the planner changes into hydra.run.dir
 for seed in 100 101 102; do
   python projects/svreg/plan.py --config-name=paper/plan_pusht seed=$seed \
       ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan_cem/seed$seed
@@ -170,7 +170,7 @@ MAZES="umaze medium" bash scripts/collect_pointmaze_ego.sh
 for s in 0 1 2 3 4 5; do
   python projects/svreg/train.py --config-name=paper/ego_medium/slow_svreg_hard training.seed=$s
 done
-run=outputs/svreg/paper/ego_medium/slow_svreg_hard/seed0
+run=$PWD/outputs/svreg/paper/ego_medium/slow_svreg_hard/seed0  # absolute: the planner changes into hydra.run.dir
 for seed in 100 101 102; do
   python projects/svreg/plan.py --config-name=paper/plan_ego_medium_hard seed=$seed \
       ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan_hard/seed$seed
