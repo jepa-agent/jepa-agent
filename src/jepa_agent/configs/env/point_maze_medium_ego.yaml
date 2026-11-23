@@ -1,0 +1,25 @@
+defaults:
+  - point_maze_medium
+  - _self_
+
+kwargs:
+  view: egocentric
+  wall_style: unique
+  wall_seed: 0
+  n_landmarks: null # environment selects four for U-maze, six otherwise
+  agent_radius: 0.25
+  ego_cam_back: 0.10
+  ego_fovy: 120
+  ego_cam_height: 0.3
+  action_mode: unicycle
+  heading_alpha: 0.2
+  success_heading_tol: null
+  maze_scale: 2.0
+  forward_only: false
+  lateral_damping: 1.0
+  motor_gear: 200.0
+  damping_scale: 20.0
+  max_turn: 0.3141592653589793 # pi/10 per raw env step
+  max_speed: 10.0
+  wall_friction: 1.0
+  success_radius: 1.0

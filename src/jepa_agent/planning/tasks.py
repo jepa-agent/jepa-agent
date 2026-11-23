@@ -214,6 +214,7 @@ class TaskContext:
     goal_H: int
     frameskip: int
     seed: int
+    min_goal_distance: float = 0.0
     task_spec_path: str | None = None
     segments_path: str | None = None
     env_kwargs_override: Mapping[str, Any] = field(default_factory=dict)
@@ -394,6 +395,42 @@ def from_dset(ctx: TaskContext) -> TaskSpec:
     return _replay_from_dset(ctx, randomize_actions=False)
 
 
+def from_pointmaze_recorded(ctx: TaskContext) -> TaskSpec:
+    """Render the recorded goal pose, including heading, at preskipped cadence."""
+    dset: Any = ctx.dset
+    if dset is None or getattr(dset, "stored_frameskip", None) != ctx.frameskip:
+        raise ValueError("pointmaze_recorded requires the egocentric planning dataset loader")
+    from jepa_agent.planning.pointmaze_sampling import recorded_pairs
+
+    if ctx.frameskip <= 0 or ctx.goal_H <= 0 or ctx.goal_H % ctx.frameskip:
+        raise ValueError("goal_H must be positive and divisible by frameskip")
+    pairs = recorded_pairs(
+        dset.states,
+        [dset.get_seq_length(i) for i in range(len(dset))],
+        goal_H=ctx.goal_H,
+        frameskip=ctx.frameskip,
+        min_goal_distance=ctx.min_goal_distance,
+        n_evals=ctx.n_evals,
+        rng=random,
+    )
+    steps = ctx.goal_H // ctx.frameskip
+    starts = [dset.states[episode, start].numpy() for episode, start in pairs]
+    goals = [dset.states[episode, start + steps].numpy() for episode, start in pairs]
+    actions = [dset.actions[episode, start : start + steps] for episode, start in pairs]
+    state_g = np.stack(goals)
+    params: list[dict[str, Any]] = [{} for _ in starts]
+    obs_g, _ = ctx.env.reset(ctx.eval_seed, state_g, params)
+    return TaskSpec(
+        env_name=ctx.env_name,
+        state_0=np.stack(starts),
+        state_g=state_g,
+        params=params,
+        goal=ObsGoal({key: arr[:, None] for key, arr in obs_g.items()}),
+        goal_H=ctx.goal_H,
+        gt_actions=torch.stack(actions),
+    )
+
+
 def from_random_action(ctx: TaskContext) -> TaskSpec:
     return _replay_from_dset(ctx, randomize_actions=True)
 
@@ -542,6 +579,7 @@ def from_segments(ctx: TaskContext) -> TaskSpec:
 
 
 TASK_SOURCES = {
+    "pointmaze_recorded": from_pointmaze_recorded,
     "dset": from_dset,
     "dset_final": from_dset_final,
     "random_action": from_random_action,
