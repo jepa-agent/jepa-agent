@@ -13,6 +13,8 @@ flattened. The success criterion reads only the positions.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 
 from jepa_agent.envs.isaaclab.config import WORKSPACE_X, WORKSPACE_Y
@@ -20,10 +22,23 @@ from jepa_agent.envs.isaaclab.rope.config import (
     PUSH_OVERSHOOT,
     ROPE_PLACEMENT_MARGIN,
     START_CLEARANCE,
+    RopeSceneConfig,
 )
 
 STATE_STRIDE = 7
 """Per-segment state entries: 3 position + 4 quaternion (x, y, z, w)."""
+
+
+@dataclass(frozen=True)
+class RopeTaskSpec:
+    """Default 12-segment dataset widths; custom rope_segments need a matching spec."""
+
+    state_dim: int = RopeSceneConfig().rope_segments * STATE_STRIDE
+    action_dim: int = 4
+    proprio_dim: int = 1
+
+
+ROPE_SPEC = RopeTaskSpec()
 
 SUCCESS_CHAMFER_M = 0.02
 """Success threshold on the symmetric Chamfer distance [m]; see docs/envs/rope.md.

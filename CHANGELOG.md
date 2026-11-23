@@ -30,6 +30,10 @@ results.
   train/plan examples, the `pointmaze_recorded` task source (recorded start and
   goal poses with a minimum Euclidean distance), manifest-range planner bounds,
   a scale-aware geometry probe and a rollout video tool.
+- Isaac Lab rope training collection through the registered FR3 planar-chain env,
+  with LeRobot v3 train/val splits, standard checksums and a training loader
+  (`scripts/collect_isaaclab_rope.py`, `dataset=isaaclab_rope`). Collection and
+  planning share one fixed camera framing the rope workspace and robot arm.
 
 - SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
   floors, optional slow channels and a gated identity-residual ViT predictor.
@@ -188,6 +192,12 @@ results.
 - `RELEASING.md` describes versioning and how a release is cut.
 
 ### Changed
+
+- Change the Isaac Lab rope observation camera for collection, planning and
+  evaluation: eye `(1.35, -0.75, 1.0)` → `(1.15, -0.85, 0.9)`, target
+  `(0.5, 0, 0.02)` → `(0.42, 0, 0.18)`, vertical FOV 26° → 45°.
+  Old-camera data and checkpoints require compatible camera overrides or
+  regeneration/retraining; the new view frames the rope workspace and robot arm.
 
 - Inverse dynamics declares its head under `model.heads`, which now owns
   `hidden_dim`. The loss no longer takes `hidden_dim`, so a command-line
