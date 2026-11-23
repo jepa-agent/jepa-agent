@@ -136,6 +136,11 @@ one 5k-frame validation trajectory (seed 42), and packs the pair into
 (thrust and turn) with a forward camera in a maze of two-unit cells, with unique wall
 decals. Each stored frame is five env steps apart and its action holds those five raw
 actions ([docs/envs/pointmaze_egocentric.md](../../docs/envs/pointmaze_egocentric.md)).
+The collections used for the rerun below are on the Hub, so the collector step can be
+skipped: fetch them with `python -m jepa_agent.hub fetch point_maze_ego_medium_unique
+--repo jepa-agent/point_maze_ego_medium_unique` (and the same for `point_maze_ego_umaze_unique`),
+or set `dataset.data_path=hf://jepa-agent/point_maze_ego_medium_unique@bd27bb63`
+(U-maze: `hf://jepa-agent/point_maze_ego_umaze_unique@331e082a`).
 
 **Model and training.** As for the top-down mazes (BatchNorm `small_resnet`, ViT
 predictor, raw actions, batch 32, fp32, 10k steps on U-maze and 20k on Medium), with
