@@ -177,9 +177,25 @@ for seed in 100 101 102; do
 done
 ```
 
-These runs have not been repeated on `main` yet. The collector reproduces the
-paper's actions and episode lengths exactly; states agree to float32 rounding across
-platforms.
+The collector reproduces the paper's actions and episode lengths exactly; states agree
+to float32 rounding across platforms.
+
+### First-person rerun with this code
+
+These configs, trained for three seeds on the paper's own first-person collections
+(packed losslessly into LeRobot v3) and planned with task seeds 100–102 (50 episodes
+each), fall within the paper's spread:
+
+| maze | method | goals | seed 0 | seed 1 | seed 2 | mean ± s.d. | paper (six seeds) |
+|---|---|---|---|---|---|---|---|
+| U-maze | SVReg | easy | 98.0 | 96.7 | 98.7 | 97.8 ± 1.0 | 98.2 ± 0.8 |
+| U-maze | SVReg | hard | 90.0 | 94.7 | 87.3 | 90.7 ± 3.7 | 90.4 ± 1.6 |
+| U-maze | Slow SVReg | easy | 100.0 | 100.0 | 100.0 | 100.0 ± 0.0 | 99.7 ± 0.6 |
+| U-maze | Slow SVReg | hard | 98.7 | 93.3 | 96.7 | 96.2 ± 2.7 | 95.6 ± 1.4 |
+| Medium | SVReg | easy | 97.3 | 96.0 | 97.3 | 96.9 ± 0.8 | 97.0 ± 0.7 |
+| Medium | SVReg | hard | 72.0 | 72.7 | 82.0 | 75.6 ± 5.6 | 75.3 ± 5.5 |
+| Medium | Slow SVReg | easy | 99.3 | 98.7 | 98.7 | 98.9 ± 0.4 | 99.4 ± 0.5 |
+| Medium | Slow SVReg | hard | 93.3 | 88.7 | 88.7 | 90.2 ± 2.7 | 92.9 ± 3.2 |
 
 ## Shared recipe
 
