@@ -54,10 +54,10 @@ from jepa_agent.data.frame_cache import (  # noqa: E402
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_frames  # noqa: E402
 from jepa_agent.data.transforms import default_transform  # noqa: E402
 from jepa_agent.models.base import FROZEN_FEATURES, Encoder  # noqa: E402
+from jepa_agent.models.encoders.concat import ConcatEncoder  # noqa: E402
 from jepa_agent.models.encoders.dino import DinoV2Encoder  # noqa: E402
 from jepa_agent.models.encoders.dino_projected import ProjectedDinoV2Encoder  # noqa: E402
 from jepa_agent.models.encoders.projectors import ChannelProjector  # noqa: E402
-from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder  # noqa: E402
 from jepa_agent.training.train_jepa_wm import Trainer  # noqa: E402
 
 N, T, H = 4, 9, 16
@@ -316,7 +316,7 @@ def test_a_frame_outside_its_episode_is_refused(collection):
 @pytest.mark.parametrize("make", [dino, projected], ids=["dino", "dino_channel"])
 def test_the_encoder_maps_cached_tokens_to_what_it_computes_from_frames(collection, make):
     (plain, _), (cached, _) = collection.load(), collection.load(frozen_features="toy")
-    enc = VisualProprioEncoder(visual=make())
+    enc = ConcatEncoder({"visual": make()})
     batch = [plain["train"][i][0] for i in range(4)], [cached["train"][i][0] for i in range(4)]
     frames, features = ({k: torch.stack([o[k] for o in b]) for k in b[0]} for b in batch)
     with torch.no_grad():
@@ -351,7 +351,7 @@ def test_a_backbone_without_a_cache_path_or_with_another_identity_is_refused(
     with pytest.raises(ValueError, match="encoder differs"):
         check_feature_meta(meta, identity=retrained.cache_identity(), transform=TRANSFORM)
     with pytest.raises(ValueError, match="no frozen part"):
-        VisualProprioEncoder(visual=_Scratch())({FROZEN_FEATURES: torch.zeros(1, 1, 4, WIDTH)})
+        ConcatEncoder({"visual": _Scratch()})({FROZEN_FEATURES: torch.zeros(1, 1, 4, WIDTH)})
     with pytest.raises(ValueError, match="other episodes"):
         FeatureCache.open(reader.root, "toy", [1, 2], fingerprint)
     with pytest.raises(ValueError, match="other episodes"):  # same lengths, other episodes
@@ -372,7 +372,7 @@ def test_a_run_on_features_checks_the_cache_and_needs_frames_for_a_decoder(colle
     _, trajs = collection.load(frozen_features="toy")
     trainer: Any = SimpleNamespace(train_traj_dset=trajs["train"], val_traj_dset=trajs["valid"])
     cfg = OmegaConf.create({"dataset": {"transform": TRANSFORM}})
-    encoder = VisualProprioEncoder(visual=projected())
+    encoder = ConcatEncoder({"visual": projected()})
     model: Any = SimpleNamespace(encoder=encoder, heads={})
     Trainer._check_feature_cache(trainer, cfg, model)
     with_decoder: Any = SimpleNamespace(encoder=encoder, heads={"decoder": None})
@@ -653,13 +653,13 @@ def test_a_cpu_build_records_the_precision_it_ran_at(collection, tmp_path):
 def test_the_decoder_probe_check_refuses_a_cache_of_another_backbone(collection, monkeypatch):
     _, trajs = collection.load(frozen_features="toy", frame_cache=True)
     cfg = OmegaConf.create({"dataset": {"transform": TRANSFORM}, "training": {}})
-    encoder = VisualProprioEncoder(visual=projected())
+    encoder = ConcatEncoder({"visual": projected()})
     assert len(check_feature_caches(trajs.values(), cfg, encoder)) == 2  # train and val
     torch.manual_seed(1)
     other = FrameBackbone()
     with monkeypatch.context() as m:
         m.setattr(torch.hub, "load", lambda *args, **kwargs: other)
-        retrained = VisualProprioEncoder(visual=projected())
+        retrained = ConcatEncoder({"visual": projected()})
     with pytest.raises(ValueError, match="encoder differs"):
         check_feature_caches(trajs.values(), cfg, retrained)
 

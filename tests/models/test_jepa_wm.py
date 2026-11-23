@@ -4,6 +4,7 @@ torch = pytest.importorskip("torch")
 from torch import nn  # noqa: E402
 
 from jepa_agent.models import (  # noqa: E402
+    ConcatEncoder,
     Decoder,
     Encoder,
     Fusion,
@@ -11,7 +12,6 @@ from jepa_agent.models import (  # noqa: E402
     MLPPoolHead,
     Modality,
     ProprioceptiveEmbedding,
-    VisualProprioEncoder,
 )
 from jepa_agent.models.objectives import (  # noqa: E402
     Covar,
@@ -67,9 +67,13 @@ def make_world_model(
 ):
     d_proprio = D_PROPRIO if fusion is Fusion.BROADCAST else EMB
     d_action = D_ACTION if fusion is Fusion.BROADCAST else EMB
-    encoder = VisualProprioEncoder(
-        visual=TinyEncoder(),
-        proprio=ProprioceptiveEmbedding(in_chans=2, emb_dim=d_proprio, modality=Modality.PROPRIO),
+    encoder = ConcatEncoder(
+        {
+            "visual": TinyEncoder(),
+            "proprio": ProprioceptiveEmbedding(
+                in_chans=2, emb_dim=d_proprio, modality=Modality.PROPRIO
+            ),
+        },
         fusion=fusion,
     )
     action_encoder = ProprioceptiveEmbedding(in_chans=2, emb_dim=d_action, modality=Modality.ACTION)

@@ -59,6 +59,16 @@ def test_no_decoder_recipe():
     assert list(cfg.model.objective.losses) == ["pred_mse"]
 
 
+def test_two_view_model_drops_the_decoder():
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(config_name="config", overrides=["+model=jepa_wm_2view"])
+    assert cfg.model.encoder._target_.endswith("ConcatEncoder")
+    assert cfg.model.encoder.encoder._target_.endswith("GridPool")
+    assert not cfg.model.heads.decoder  # the pixel decoders read one square grid
+    assert cfg.model.proprio_encoder is None
+    assert list(cfg.model.objective.losses) == ["pred_mse"]
+
+
 def test_proprio_ablation():
     cfg = compose_model(["model/proprio_encoder=none"])
     assert cfg.model.proprio_encoder is None

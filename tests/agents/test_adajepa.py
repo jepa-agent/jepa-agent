@@ -16,7 +16,7 @@ import numpy as np  # noqa: E402
 import planning_helpers as ph  # noqa: E402
 
 from jepa_agent.agents.adajepa import AdaJEPATrainer  # noqa: E402
-from jepa_agent.models import VisualProprioEncoder  # noqa: E402
+from jepa_agent.models import ConcatEncoder  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
 
 T = 3  # actions per segment
@@ -56,8 +56,8 @@ def test_finetune_touches_only_selected_params():
     torch.manual_seed(0)
     wm = ph.make_tiny_world_model()
     predictor = cast(ViTPredictor, wm.predictor)
-    assert isinstance(wm.encoder, VisualProprioEncoder)
-    proprio_encoder, action_encoder = wm.encoder.proprio, wm.action_encoder
+    assert isinstance(wm.encoder, ConcatEncoder) and wm.encoder.part_names == ("visual", "proprio")
+    proprio_encoder, action_encoder = wm.encoder.part_encoder("proprio"), wm.action_encoder
     assert proprio_encoder is not None
     trainer = AdaJEPATrainer(wm, lr=1e-2, steps=1)
     pos_before = predictor.pos_embedding.detach().clone()

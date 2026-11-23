@@ -55,12 +55,15 @@ FROZEN_FEATURES = "frozen_features"
 
 
 class Fusion(StrEnum):
-    """How a single-token embedding (proprio, action) joins a token latent.
+    """How token latents are concatenated: a single-token embedding (proprio, action)
+    joining a token latent, or the parts of a
+    :class:`~jepa_agent.models.encoders.ConcatEncoder`.
 
-    ``BROADCAST`` copies the vector onto every token and concatenates on the
-    embedding axis (tokens widen, the count is unchanged; legacy
-    ``concat_dim=1``). ``TOKEN`` appends the vector as one extra token per
-    frame (width unchanged, count + 1; legacy ``concat_dim=0``).
+    ``BROADCAST`` concatenates on the embedding axis (tokens widen, the count is
+    unchanged; legacy ``concat_dim=1``); a single-token embedding is first copied onto
+    every token. ``TOKEN`` concatenates on the token axis (width unchanged, the counts
+    add up; a single-token embedding becomes one extra token per frame; legacy
+    ``concat_dim=0``).
     """
 
     BROADCAST = "broadcast"

@@ -8,11 +8,12 @@ import training_helpers as th  # noqa: E402
 
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb  # noqa: E402
 from jepa_agent.models import (  # noqa: E402
+    ConcatEncoder,
     Decoder,
+    Encoder,
     JEPAWorldModel,
     Modality,
     ProprioceptiveEmbedding,
-    VisualProprioEncoder,
 )
 from jepa_agent.models.objectives import Loss, Objective, PredMSE, ReconMSE  # noqa: E402
 from jepa_agent.models.predictors.vit import ViTPredictor  # noqa: E402
@@ -32,12 +33,10 @@ TRAINING_CFG = OmegaConf.create(
 
 
 def make_wm(decoder=True, proprio=True, decoder_trainable=True):
-    encoder = VisualProprioEncoder(
-        visual=th.SmokeEncoder(),
-        proprio=ProprioceptiveEmbedding(in_chans=2, emb_dim=3, modality=Modality.PROPRIO)
-        if proprio
-        else None,
-    )
+    parts: dict[str, Encoder] = {"visual": th.SmokeEncoder()}
+    if proprio:
+        parts["proprio"] = ProprioceptiveEmbedding(in_chans=2, emb_dim=3, modality=Modality.PROPRIO)
+    encoder = ConcatEncoder(parts, fusion="broadcast")
     action_encoder = ProprioceptiveEmbedding(in_chans=2, emb_dim=2, modality=Modality.ACTION)
     predictor = ViTPredictor(
         num_hist=2,

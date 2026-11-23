@@ -8,6 +8,7 @@ world model by name through the ``model/head`` config group.
 from jepa_agent.models.heads.inverse_dynamics import InverseDynamicsHead
 from jepa_agent.models.heads.pooling import AvgPoolHead, FlattenPoolHead, MLPPoolHead
 from jepa_agent.models.heads.transposed_conv import TransposedConvDecoder
+from jepa_agent.models.heads.views import ViewsDecoder
 from jepa_agent.models.heads.vqvae import VQVAEDecoder
 
 __all__ = [
@@ -17,4 +18,5 @@ __all__ = [
     "MLPPoolHead",
     "TransposedConvDecoder",
     "VQVAEDecoder",
+    "ViewsDecoder",
 ]

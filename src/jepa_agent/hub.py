@@ -39,6 +39,7 @@ import re
 import shutil
 import sys
 import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -640,28 +641,48 @@ def _class_name(target: str) -> str:
     return target.rsplit(".", 1)[-1]
 
 
+def _encoder_nodes(encoder: Any) -> Iterator[dict]:
+    """The encoder config and every encoder config nested under it, outermost
+    first: a ``ConcatEncoder``'s parts (one shared ``encoder`` or ``encoders``
+    keyed by part), a ``GridPool``'s ``encoder``."""
+    if not isinstance(encoder, dict):
+        return
+    yield encoder
+    parts = encoder.get("encoders")
+    if isinstance(parts, dict):
+        for part in parts.values():
+            yield from _encoder_nodes(part)
+    yield from _encoder_nodes(encoder.get("encoder"))
+
+
 def _is_dino(model_cfg: dict) -> bool:
     """The model config names a DINOv2 encoder — the plain or the projected
-    one — so the weights derive from DINOv2."""
-    encoder = model_cfg.get("encoder") or {}
-    return isinstance(encoder, dict) and _class_name(str(encoder.get("_target_", ""))).endswith(
-        "DinoV2Encoder"
+    one, at the top or nested under a ``ConcatEncoder`` or ``GridPool`` — so
+    the weights derive from DINOv2."""
+    return any(
+        _class_name(str(node.get("_target_", ""))).endswith("DinoV2Encoder")
+        for node in _encoder_nodes(model_cfg.get("encoder"))
     )
 
 
 def _encoder_line(model_cfg: dict) -> str:
     """What the model config says the encoder is: the encoder class, with the
-    projector class and the backbone ``name`` under it when the config
-    records them."""
+    classes nested under it (a ``ConcatEncoder``'s or ``GridPool``'s encoder),
+    the projector class and the backbone ``name`` when the config records
+    them."""
     encoder = model_cfg.get("encoder") or {}
     if not isinstance(encoder, dict) or not encoder.get("_target_"):
         return ""
-    names = [_class_name(str(encoder["_target_"]))]
-    projector = encoder.get("projector")
-    if isinstance(projector, dict) and projector.get("_target_"):
-        names.append(_class_name(str(projector["_target_"])))
-    if encoder.get("name"):
-        names.append(str(encoder["name"]))
+    names: list[str] = []
+    for node in _encoder_nodes(encoder):
+        if node.get("_target_"):
+            names.append(_class_name(str(node["_target_"])))
+        projector = node.get("projector")
+        if isinstance(projector, dict) and projector.get("_target_"):
+            names.append(_class_name(str(projector["_target_"])))
+        if node.get("name"):
+            names.append(str(node["name"]))
+    names = list(dict.fromkeys(names))  # a shared encoder is named once
     head, *rest = names
     return f"`{head}`" + (f" (`{'`, `'.join(rest)}`)" if rest else "")
 
@@ -1162,7 +1183,9 @@ def push_model(
         # the sha256 map it records covers model.safetensors, which the
         # rebuild copies unchanged
         config = _published_config(json.loads((stage / CONFIG_FILE).read_text()))
-        (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2, sort_keys=True) + "\n")
+        # unsorted, as export_weights writes it: the order of a ConcatEncoder's parts
+        # is the order of its views on the channel axis
+        (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
         if results is not None:
             _check_results_identity(results, config)
         rid = repo_id(name)
