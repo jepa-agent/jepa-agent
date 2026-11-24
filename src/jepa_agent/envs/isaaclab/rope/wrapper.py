@@ -25,7 +25,7 @@ from jepa_agent.envs.isaaclab.rope.config import RopeSceneConfig
 class RopeAgentEnv(AgentEnv):
     """Franka pushing a rope on a table, one push primitive per ``step``."""
 
-    action_dim = 4
+    action_dim = rope_state.ROPE_SPEC.action_dim
     """``[x_start, y_start, x_end, y_end]``: where the tool tip enters the table
     plane and where it leaves it. One action is a whole approach-sweep-retract
     primitive, not a per-timestep joint command."""

@@ -1,0 +1,57 @@
+# Egocentric driving recipe: shared env/dataset groups select scale 2,
+# reversible controls and validated driving manifests. Pixels only (no proprio).
+defaults:
+  - base/train
+  - override /env: point_maze_ego
+  - override /dataset: point_maze_ego
+  - override /model/encoder: small_resnet
+  - override /model/predictor: vit
+  - override /model/action_encoder: proprio
+  - override /model/proprio_encoder: none
+  - override /model/head@model.heads.decoder: none
+  - override /model/objective: latent
+  - _self_
+
+# Stored frames are already five env steps apart and each stored action holds
+# the five raw 2-D actions of that step, so the model-level frameskip is 1.
+frameskip: 1
+ckpt_path: null
+model:
+  image_size: 224
+  encoder:
+    dim: 128
+  action_emb_dim: 10
+  predictor:
+    num_hist: 3
+    num_pred: 1
+
+training:
+  seed: 0
+  epochs: 10000
+  batch_size: 32
+  num_workers: 4
+  save_every_x_epoch: 10000
+  save_every_x_iterations: 5000
+  log_every_x_iterations: 1000
+  val_batches_per_log: 8
+  mixed_precision: "no"
+  optimizers:
+    encoder:
+      modules: [encoder.visual]
+      optimizer: Adam
+      lr: 5e-4
+    action_encoder: &pointmaze_optimizer
+      modules: [action_encoder]
+      optimizer: AdamW
+      lr: 5e-4
+    predictor:
+      <<: *pointmaze_optimizer
+      modules: [predictor]
+    decoder:
+      modules: [heads.decoder]
+      optimizer: Adam
+      lr: 5e-4
+
+hydra:
+  job:
+    chdir: true
