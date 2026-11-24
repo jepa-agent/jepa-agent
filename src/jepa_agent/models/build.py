@@ -16,6 +16,7 @@ from omegaconf import DictConfig
 
 from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor, freeze
 from jepa_agent.models.encoders.concat import ConcatEncoder
+from jepa_agent.models.encoders.pool import GridPool
 from jepa_agent.models.heads.inverse_dynamics import InverseDynamicsHead
 from jepa_agent.models.heads.views import ViewsDecoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
@@ -28,22 +29,32 @@ log = logging.getLogger(__name__)
 def decoded_views(visual: Encoder) -> int:
     """How many camera views a pixel decoder reconstructs from ``visual``'s tokens: the
     parts of a ``TOKEN`` :class:`ConcatEncoder` over channel slices, else 1. The pixel
-    decoders read one square token grid per view; any other layout is refused."""
+    decoders read one square token grid per RGB view; any other layout is refused,
+    looking through a :class:`GridPool`, which keeps its encoder's views."""
     hint = "drop the decoder with model/head@model.heads.decoder=none model/objective=latent"
-    if not isinstance(visual, ConcatEncoder) or len(visual.part_names) == 1:
-        views, grid = 1, visual.num_tokens
-    elif visual.channels is None or visual.fusion is not Fusion.TOKEN:
-        raise ValueError(
-            f"a pixel decoder reads camera views whose tokens follow one another, but the "
-            f"visual encoder fuses {list(visual.part_names)} by {visual.fusion.value}: {hint}"
-        )
-    elif len(set(visual.counts.values())) > 1 or set(visual.channels.values()) != {3}:
-        raise ValueError(
-            f"a pixel decoder reconstructs RGB views of one size, got the tokens "
-            f"{visual.counts} and channels {visual.channels}: {hint}"
-        )
-    else:
-        views, grid = len(visual.part_names), next(iter(visual.counts.values()))
+    inner = visual
+    while isinstance(inner, GridPool):
+        inner = inner.encoder
+    views = 1
+    if isinstance(inner, ConcatEncoder):
+        if inner.channels is not None and set(inner.channels.values()) != {3}:
+            raise ValueError(
+                f"a pixel decoder reconstructs RGB views, got the channels {inner.channels}: {hint}"
+            )
+        if len(inner.part_names) > 1:
+            if inner.channels is None or inner.fusion is not Fusion.TOKEN:
+                raise ValueError(
+                    f"a pixel decoder reads camera views whose tokens follow one another, but "
+                    f"the visual encoder fuses {list(inner.part_names)} by "
+                    f"{inner.fusion.value}: {hint}"
+                )
+            if len(set(inner.counts.values())) > 1:
+                raise ValueError(
+                    f"a pixel decoder reads views of one size, got the tokens {inner.counts}: "
+                    f"{hint}"
+                )
+            views = len(inner.part_names)
+    grid = visual.num_tokens // views
     side = round(grid**0.5)
     if side * side != grid:
         raise ValueError(f"a pixel decoder reads a square token grid per view, got {grid}: {hint}")
