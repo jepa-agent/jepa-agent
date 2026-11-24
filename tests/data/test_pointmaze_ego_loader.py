@@ -269,3 +269,21 @@ def test_pack_publication_failure_restores_output_and_retains_replacement(
     (workspace,) = tmp_path.glob(".root.pack-*")
     assert (workspace / "building/root/sentinel").read_text() == "new"
     assert not (workspace / "staging").exists()
+
+
+def test_the_loader_reads_frame_caches(packed):
+    from jepa_agent.data.frame_cache import write_frame_cache
+    from jepa_agent.data.lerobot import LeRobotV3Reader
+
+    root = packed / "root"
+    for folder in ("train", "val"):
+        write_frame_cache(LeRobotV3Reader(root / folder))
+    _, decoded = load_point_maze_ego_train_val(data_path=str(root))
+    _, cached = load_point_maze_ego_train_val(data_path=str(root), frame_cache=True)
+    for split in ("train", "valid"):
+        assert all(r.frame_cache is not None for r in cached[split].readers)
+        n = LENGTHS["train" if split == "train" else "val"]
+        torch.testing.assert_close(
+            cached[split].load_visual_frames(0, range(n)),
+            decoded[split].load_visual_frames(0, range(n)),
+        )

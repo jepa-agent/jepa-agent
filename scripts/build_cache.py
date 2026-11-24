@@ -16,10 +16,11 @@ frame transform. One cache serves every encoder on the same backbone (``dino`` a
     python scripts/build_cache.py features --name dinov2_vits14_patch \\
         dataset=point_maze model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
 
-``--skip-existing`` leaves caches that still pass the checks a run makes (episodes, video,
-backbone, transform) alone and rebuilds stale ones, so a preempted job can rerun the same
-command; a cache is built in a private temporary directory and renamed into place only when
-complete.
+``--skip-existing`` leaves alone caches that still pass the checks a run makes (episodes,
+video, backbone, transform) and hold every data file whole, and rebuilds the others, so a
+preempted job can rerun the same command; a cache is built in a private temporary directory
+and renamed into place only when complete, and a build killed while swapping caches is put
+right by the next one.
 """
 
 import argparse
@@ -27,7 +28,6 @@ import logging
 import subprocess
 import time
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 
 import hydra
@@ -80,7 +80,10 @@ def build_frames(args: argparse.Namespace) -> None:
         reader = LeRobotV3Reader(split)
         root = frame_cache_dir(split)
         fingerprint = reader.episode_fingerprint()
-        check = partial(FrameCache.open, split, reader.episode_lengths, fingerprint)
+
+        def check(split=split, reader=reader, fingerprint=fingerprint) -> None:
+            FrameCache.open(split, reader.episode_lengths, fingerprint).verify()
+
         if args.skip_existing and _still_valid(root, check):
             log.info("%s: cached already, skipped", split)
             continue
@@ -136,6 +139,7 @@ def build_features(args: argparse.Namespace) -> None:
             def check(reader=reader, fingerprint=fingerprint) -> None:
                 cache = FeatureCache.open(reader.root, args.name, reader.valid_counts, fingerprint)
                 check_feature_meta(cache.meta, identity=identity, transform=meta["transform"])
+                cache.verify()  # every data file there and whole
 
             if args.skip_existing and _still_valid(out, check):
                 log.info("%s: %s exists, skipped", reader.root, args.name)

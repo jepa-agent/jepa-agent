@@ -79,31 +79,56 @@ class NpyRows:
         row_shape: tuple[int, ...],
         dtype: np.dtype,
         guard: Callable[[], None] | None = None,
+        rows: int | None = None,
     ) -> None:
         self.path, self.row_shape, self.dtype = path, tuple(row_shape), np.dtype(dtype)
-        self.guard = guard  # run before the file is opened (:class:`BuildGuard`)
+        self.guard = guard  # checked once the file is open (:class:`BuildGuard`)
+        self.rows = rows  # the row count the cache's record names
         self.row_bytes = int(np.prod(self.row_shape)) * self.dtype.itemsize
         self._fd: int | None = None
         self._data_offset = 0
 
+    def _header(self, f: Any) -> tuple[int, int]:
+        """The row count in the ``.npy`` header of the open file ``f`` and where the rows
+        start, refused unless dtype, row shape and count are the expected ones."""
+        version = np.lib.format.read_magic(f)
+        read_header = (
+            np.lib.format.read_array_header_1_0
+            if version == (1, 0)
+            else np.lib.format.read_array_header_2_0
+        )
+        shape, _, dtype = read_header(f)
+        if dtype != self.dtype or tuple(shape[1:]) != self.row_shape:
+            want = f"{self.dtype} (n, *{self.row_shape})"
+            raise ValueError(f"{self.path}: {dtype} {shape}, expected {want}")
+        if self.rows is not None and shape[0] != self.rows:
+            raise ValueError(f"{self.path}: {shape[0]} rows, expected {self.rows}")
+        return int(shape[0]), f.tell()
+
     def _open(self) -> int:
         if self._fd is None:
+            with open(self.path, "rb") as f:
+                _, self._data_offset = self._header(f)
+                fd = os.dup(f.fileno())
+            # checked after the open: a rebuild swapped in before it is caught as well as
+            # one after, so the descriptor never reads a file of another build
             if self.guard is not None:
-                self.guard()
-            with open(self.path, "rb") as f:  # the .npy header: where the rows start
-                version = np.lib.format.read_magic(f)
-                read_header = (
-                    np.lib.format.read_array_header_1_0
-                    if version == (1, 0)
-                    else np.lib.format.read_array_header_2_0
-                )
-                shape, _, dtype = read_header(f)
-                if dtype != self.dtype or tuple(shape[1:]) != self.row_shape:
-                    want = f"{self.dtype} (n, *{self.row_shape})"
-                    raise ValueError(f"{self.path}: {dtype} {shape}, expected {want}")
-                self._data_offset = f.tell()
-            self._fd = os.open(self.path, os.O_RDONLY)
+                try:
+                    self.guard()
+                except BaseException:
+                    os.close(fd)
+                    raise
+            self._fd = fd
         return self._fd
+
+    def verify(self) -> None:
+        """Check that the file holds its header and every row, which a lazy open leaves to
+        the first read."""
+        with open(self.path, "rb") as f:
+            rows, offset = self._header(f)
+        size = os.path.getsize(self.path)
+        if size < offset + rows * self.row_bytes:
+            raise ValueError(f"{self.path} is truncated ({size} bytes for {rows} rows)")
 
     def read(self, rows: np.ndarray) -> np.ndarray:
         """The given rows, ``(len(rows), *row_shape)``."""
@@ -155,6 +180,7 @@ def building(out: Path, *, overwrite: bool) -> Iterator[Path]:
             fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise FileExistsError(f"another build of {out} is running") from None
+        _recover(out)
         if out.exists() and not overwrite:
             raise FileExistsError(f"{out} exists; pass overwrite to rebuild it")
         tmp = Path(tempfile.mkdtemp(prefix=f".{out.name}.tmp-", dir=out.parent))
@@ -165,6 +191,20 @@ def building(out: Path, *, overwrite: bool) -> Iterator[Path]:
             shutil.rmtree(tmp, ignore_errors=True)  # gone after the swap; left on failure
     finally:
         os.close(lock)  # releases the lock
+
+
+def _recover(out: Path) -> None:
+    """Clean up after builds of ``out`` killed partway, under the build lock: put back
+    the old cache of a swap killed between moving it out and moving the new one in, and
+    remove what killed builds and swaps left (their temporary and old directories)."""
+    olds = sorted(out.parent.glob(f".{out.name}.old-*"), key=lambda p: p.stat().st_mtime)
+    if not out.exists():
+        for parent in reversed(olds):  # the newest old cache is the last one in place
+            if (parent / out.name).is_dir():
+                (parent / out.name).rename(out)
+                break
+    for leftover in [*olds, *out.parent.glob(f".{out.name}.tmp-*")]:
+        shutil.rmtree(leftover, ignore_errors=True)
 
 
 def _swap_in(new: Path, out: Path) -> None:
@@ -212,8 +252,14 @@ class FrameCache:
             raise ValueError(f"{root} was built from other episodes than {split} holds")
         offsets = np.concatenate([[0], np.cumsum(meta["episode_lengths"])]).astype(np.int64)
         guard = BuildGuard(meta_path, meta.get("build_id"))
-        frames = NpyRows(root / FRAMES, tuple(meta["shape"]), np.dtype(np.uint8), guard)
+        frames = NpyRows(
+            root / FRAMES, tuple(meta["shape"]), np.dtype(np.uint8), guard, int(offsets[-1])
+        )
         return cls(root=root, meta=meta, offsets=offsets, _frames=frames)
+
+    def verify(self) -> None:
+        """Check that the frames file holds every row (:meth:`NpyRows.verify`)."""
+        self._frames.verify()
 
     def rows(self, episode: int, indices: list[int]) -> torch.Tensor:
         """Frames ``indices`` of ``episode``, uint8 ``(len(indices), H, W, C)``."""

@@ -765,6 +765,46 @@ def test_skip_existing_rebuilds_only_a_stale_frame_cache(collection, tmp_path):
     LeRobotV3Reader(copy / "train").attach_frame_cache()
 
 
+def test_skip_existing_rebuilds_a_cache_whose_data_file_is_truncated(collection, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "build_cache", Path(__file__).parents[2] / "scripts" / "build_cache.py"
+    )
+    assert spec is not None and spec.loader is not None
+    build_cache = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_cache)
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    frames = frame_cache_dir(copy / "train") / "frames.npy"
+    with open(frames, "r+b") as f:  # a copy that stopped partway
+        f.truncate(frames.stat().st_size // 2)
+    reader = LeRobotV3Reader(copy / "train")
+    cache = FrameCache.open(
+        copy / "train", reader.episode_lengths, reader.episode_fingerprint()
+    )  # the lazy open passes ...
+    with pytest.raises(ValueError, match="truncated"):
+        cache.verify()  # ... the check skip-existing makes does not
+    build_cache.main(["frames", "--skip-existing", str(copy / "train")])
+    FrameCache.open(copy / "train", reader.episode_lengths, reader.episode_fingerprint()).verify()
+
+
+def test_a_build_puts_back_the_cache_a_killed_swap_moved_out(collection, tmp_path):
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    out = frame_cache_dir(copy / "train")
+    build_id = json.loads((out / "meta.json").read_text())["build_id"]
+    old = out.parent / f".{out.name}.old-killed"  # moved out, the new one never moved in
+    old.mkdir()
+    out.rename(old / out.name)
+    (out.parent / f".{out.name}.tmp-killed").mkdir()  # the killed build's directory
+    with pytest.raises(RuntimeError, match="interrupted"), building(out, overwrite=True):
+        raise RuntimeError("interrupted")  # a build that fails puts nothing new in place
+    assert json.loads((out / "meta.json").read_text())["build_id"] == build_id
+    left = sorted(p.name for p in out.parent.iterdir() if p.name.startswith(f".{out.name}."))
+    assert left == [f".{out.name}.lock"]  # no old or temporary directory left
+
+
 def test_a_frame_cache_rebuilds_from_the_video_even_through_a_reader_reading_it(
     collection, tmp_path
 ):

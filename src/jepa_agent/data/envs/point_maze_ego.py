@@ -84,11 +84,15 @@ def load_point_maze_ego_train_val(
     num_pred: int = 0,
     frameskip: int = 1,
     env_config: Any = None,
+    frame_cache: bool = False,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PointMazeEgoDataset]]:
     """Train/val slicers over the root's ``train/`` and ``val/`` trajectories.
 
     Actions stay raw. ``env_config`` (the run's ``env.kwargs``) must agree with
     the collector manifest on geometry, dynamics, actions, and appearance.
+    ``frame_cache`` and ``frozen_features`` read each split's caches, as for
+    ``point_maze`` (:mod:`jepa_agent.data.feature_cache`).
     """
     if normalize_action:
         raise ValueError("egocentric datasets require raw actions (normalize_action=false)")
@@ -97,7 +101,11 @@ def load_point_maze_ego_train_val(
     root = split_root(data_path)
     datasets = {
         split: PointMazeEgoDataset(
-            data_path=root / folder, n_rollout=n_rollout, transform=transform
+            data_path=root / folder,
+            n_rollout=n_rollout,
+            transform=transform,
+            frame_cache=frame_cache,
+            frozen_features=frozen_features,
         )
         for split, folder in (("train", "train"), ("valid", "val"))
     }

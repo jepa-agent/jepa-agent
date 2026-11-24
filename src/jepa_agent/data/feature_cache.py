@@ -94,9 +94,15 @@ class FeatureCache:
         token_shape = tuple(meta["shape"][1:])
         guard = BuildGuard(meta_path, meta.get("build_id"))
         shards = [
-            NpyRows(root / s["file"], token_shape, _TOKEN_DTYPE, guard) for s in meta["shards"]
+            NpyRows(root / s["file"], token_shape, _TOKEN_DTYPE, guard, int(s["rows"]))
+            for s in meta["shards"]
         ]
         return cls(root=root, meta=meta, offsets=offsets, shard_first=shard_first, _shards=shards)
+
+    def verify(self) -> None:
+        """Check that every token shard holds all its rows (:meth:`NpyRows.verify`)."""
+        for shard in self._shards:
+            shard.verify()
 
     def rows(self, episode: int, frames: list[int]) -> torch.Tensor:
         """The frozen features of ``frames`` of ``episode``: float16 ``(frames, tokens, dim)``."""
@@ -312,24 +318,27 @@ def _encode(
         shards.append({"file": name, "episodes": [first_episode, stop], "rows": len(block)})
         buffer, buffered, first_episode = [], 0, stop
 
-    parts: list[torch.Tensor] = []  # the chunks of the episode being encoded
+    # the chunks of the episode being encoded, moved to the host as float16 one by one so
+    # the device holds one chunk however long the episode
+    parts: list[np.ndarray] = []
     with torch.inference_mode():
         for (episode, _lo, hi), frames in zip(chunks.items, loader, strict=True):
             with cast:
                 x = frames.to(device, non_blocking=True)[None]
-                parts.append(encoder.frozen_features(x)[0].float())  # (t, tokens, dim)
-            if hi < lengths[episode]:
-                continue  # more chunks of this episode to come
-            z = torch.cat(parts)
-            parts = []
+                z = encoder.frozen_features(x)[0].float()  # (t, tokens, dim)
             if not torch.isfinite(z).all():
                 raise ValueError(f"episode {episode} encodes to non-finite features")
             peak = max(peak, float(z.abs().max()))
             if peak > _FP16_MAX:
                 raise ValueError(f"features reach {peak}, beyond float16's range")
-            buffer.append(z.cpu().numpy().astype(np.float16))
-            buffered += z.shape[0]
-            if buffered * z[0].numel() * 2 >= shard_bytes:  # float16 rows
+            parts.append(z.cpu().numpy().astype(np.float16))
+            if hi < lengths[episode]:
+                continue  # more chunks of this episode to come
+            rows = np.concatenate(parts)
+            parts = []
+            buffer.append(rows)
+            buffered += len(rows)
+            if buffered * rows[0].size * 2 >= shard_bytes:  # float16 rows
                 flush(episode + 1)
             if episode % 100 == 0:
                 progress(f"episode {episode}/{len(lengths)}")
