@@ -2,6 +2,8 @@ seed: 0
 epochs: 20
 max_steps: null # optional total optimizer-step cap; epochs remains an upper bound
 batch_size: 32 # global; must be divisible by the number of processes
+reshuffle_each_epoch: false # true: a fresh window order each epoch, incomplete last batch dropped
+reshuffle_seed_offset: 9999 # that order's seed is seed + this offset
 num_workers: 8
 save_every_x_epoch: 1
 save_every_x_iterations: 0 # 0 disables intra-epoch checkpoints

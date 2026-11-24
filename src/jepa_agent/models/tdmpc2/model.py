@@ -258,7 +258,9 @@ def build_tdmpc2(config: DictConfig | dict[str, Any], action_dim: int, proprio_d
         action_emb_dim=action_dim,
     )
     heads = {
-        name: build_head(head_cfg, emb_dim=encoder.emb_dim, encoder_cfg=config["encoder"])
+        name: build_head(
+            head_cfg, emb_dim=encoder.emb_dim, encoder_cfg=config["encoder"], action_dim=action_dim
+        )
         for name, head_cfg in (config.get("heads") or {}).items()
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }

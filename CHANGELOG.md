@@ -10,7 +10,30 @@ No version has been released yet. If you work from an earlier checkout, the
 Changed and Removed groups list what breaks your configs, data, checkpoints or
 results.
 
+### Fixed
+
+- Egocentric PointMaze validates wrapped simulators, samples unsolved random goals, reports final strict success, and preserves datasets during failed packing.
+
 ### Added
+
+- **Egocentric PointMaze**: a first-person camera on the point maze with
+  reversible unicycle controls (radius 0.25, camera setback 0.10, maze scale 2,
+  gear 200, damping 20, a pi/10 turn limit per raw step, speed cap 10, success
+  radius 1), deterministic wall styles (`unique` per-face decals by default),
+  and heading and pose metrics; top-down defaults are unchanged.
+  `scripts/collect_pointmaze.py` collects one driving trajectory with a
+  manifest and raw-step diagnostics (`drive`, `reflex_drive` or `mixture`
+  exploration, optional escape); `python -m jepa_agent.data.envs.point_maze_ego
+  pack` turns a train/val pair into a LeRobot v3.0 root, and
+  `scripts/collect_pointmaze_ego.sh` collects and packs the U-maze (5k frames)
+  and Medium (20k frames) collections. Shared `env`/`dataset` groups,
+  train/plan examples, the `pointmaze_recorded` task source (recorded start and
+  goal poses with a minimum Euclidean distance), manifest-range planner bounds,
+  a scale-aware geometry probe and a rollout video tool.
+- Isaac Lab rope training collection through the registered FR3 planar-chain env,
+  with LeRobot v3 train/val splits, standard checksums and a training loader
+  (`scripts/collect_isaaclab_rope.py`, `dataset=isaaclab_rope`). Collection and
+  planning share one fixed camera framing the rope workspace and robot arm.
 
 - SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
   floors, optional slow channels and a gated identity-residual ViT predictor.
@@ -18,6 +41,9 @@ results.
   U-maze and Medium.
 - Inverse dynamics predicts actions from consecutive online latents, with an
   optional loss recipe that adds its head and optimizer group.
+- `training.reshuffle_each_epoch` draws a fresh window order every epoch, seeded
+  by `training.seed + training.reshuffle_seed_offset`, and drops the incomplete
+  last batch when enabled (off by default).
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
 - JEPA checkpoints record completed optimizer steps, and a mid-epoch checkpoint resumes at its next batch. `save_every_x_iterations` and `log_every_x_iterations` count completed steps across epochs, so intervals longer than an epoch fire, with their mid-epoch validation probe; logged `global_step` is the number of completed steps, one more than older runs logged for the same step. A resume skips the done batches without loading them.
 
@@ -194,6 +220,16 @@ results.
 
 ### Changed
 
+- Change the Isaac Lab rope observation camera for collection, planning and
+  evaluation: eye `(1.35, -0.75, 1.0)` → `(1.15, -0.85, 0.9)`, target
+  `(0.5, 0, 0.02)` → `(0.42, 0, 0.18)`, vertical FOV 26° → 45°.
+  Old-camera data and checkpoints require compatible camera overrides or
+  regeneration/retraining; the new view frames the rope workspace and robot arm.
+
+- Inverse dynamics declares its head under `model.heads`, which now owns
+  `hidden_dim`. The loss no longer takes `hidden_dim`, so a command-line
+  override of `model.objective.losses.inverse_dynamics.hidden_dim` now fails;
+  older checkpoints still load.
 - DM Control envs name their action bounds `action_low` and `action_high`
   (formerly `action_min` and `action_max`), as the rope env does.
 - Migrate rope simulation to Isaac Lab 3.0's kit-less Newton backend and lightweight

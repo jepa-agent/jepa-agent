@@ -9,6 +9,9 @@ from jepa_agent.envs.isaaclab.config import IsaacLabSceneConfig
 
 @dataclass(frozen=True)
 class RopeSceneConfig(IsaacLabSceneConfig):
+    camera_eye: tuple[float, float, float] = (1.15, -0.85, 0.9)
+    camera_target: tuple[float, float, float] = (0.42, 0.0, 0.18)
+    camera_fov: float = 45.0
     rope_length: float = 0.26
     rope_segments: int = 12
     rope_radius: float = 0.008

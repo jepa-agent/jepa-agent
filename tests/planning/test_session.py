@@ -2,6 +2,7 @@ import copy
 import csv
 import json
 import random
+from typing import ClassVar
 
 import pytest
 
@@ -488,6 +489,95 @@ def test_bf16_full_session_with_adaptation(env, tmp_path, monkeypatch):
     )
 
 
+def test_final_pose_medians_pool_samples_across_episodes():
+    from jepa_agent.agents.base import TextGoal
+    from jepa_agent.agents.episode import BatchEpisode
+    from jepa_agent.planning.tasks import TaskSpec
+
+    def episode(values):
+        env = SyncVectorAgentEnv([ph.DummyAgentEnv for _ in values])
+        initial = np.zeros((len(values), 2))
+        obs, _ = env.reset(list(range(len(values))), initial)
+        obs = {key: val[:, None] for key, val in obs.items()}  # (B, T=1, ...)
+        result = BatchEpisode(
+            env,
+            obs,
+            ph.make_action_spec(),
+            tasks=initial + 100,
+            budget_replans=1,
+            n_taken_fs_actions=1,
+        )
+        result.step(torch.zeros(len(values), 1, 2))
+        result.metrics["heading_error"] = np.array(values)[:, None]
+        result.metrics["strict_position_success"] = (np.array(values) > 0)[:, None]
+        env.close()
+        return result
+
+    session = object.__new__(PlanningSession)
+    session.task_spec = TaskSpec(
+        env_name="dummy",
+        state_0=np.zeros((3, 2)),
+        params=[{}, {}, {}],
+        state_g=None,
+        goal=TextGoal("unused"),
+        goal_H=1,
+        gt_actions=None,
+    )
+    session.n_plot_samples = 0
+    logs = session._final_report([episode([0.0]), episode([1.0]), episode([3.0])])
+    batched = session._final_report([episode([0.0, 1.0, 3.0])])
+    assert logs["median_heading_error"] == batched["median_heading_error"] == 1.0
+    assert logs["mean_heading_error"] == pytest.approx(4 / 3)
+    assert logs["median_strict_position_success"] == batched["median_strict_position_success"] == 1
+    assert logs["mean_strict_position_success"] == pytest.approx(2 / 3)
+
+
+@pytest.mark.parametrize("low", [0, -1])
+def test_session_defaults_planner_bounds_to_the_manifest(env, tmp_path, monkeypatch, low):
+    monkeypatch.chdir(tmp_path)
+
+    class ManifestDset(ph.DummyDset):
+        manifest: ClassVar[dict] = {"view": "egocentric"}
+        action_low = np.array([low, -1.0])
+        action_high = np.ones(2)
+
+    monkeypatch.setattr(
+        "jepa_agent.envs.pointmaze.manifest.validate_environment", lambda manifest, env: None
+    )
+    monkeypatch.setattr(ph.DummyAgentEnv, "env", None, raising=False)
+    session = PlanningSession(
+        make_cfg(),
+        wm=ph.LinearWorldModel(),
+        dset=ManifestDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    low_t, high_t = session.planner.action_bounds
+    assert torch.equal(low_t, torch.tensor([float(low), -1.0]))
+    assert torch.equal(high_t, torch.ones(2))
+
+
+def test_session_ignores_other_collection_manifests(env, tmp_path, monkeypatch):
+    """A DMC-style manifest (no egocentric view) neither validates a maze nor bounds the planner."""
+    monkeypatch.chdir(tmp_path)
+
+    class OtherDset(ph.DummyDset):
+        manifest: ClassVar[dict] = {"task": "reacher"}
+        action_low = np.array([-1.0, -1.0])
+        action_high = np.ones(2)
+
+    session = PlanningSession(
+        make_cfg(),
+        wm=ph.LinearWorldModel(),
+        dset=OtherDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    assert session.planner.action_bounds is None
+
+
 @pytest.mark.parametrize("explicit", [False, True])
 def test_action_bounds_are_explicit_session_config(env, tmp_path, monkeypatch, explicit):
     monkeypatch.chdir(tmp_path)
@@ -508,3 +598,76 @@ def test_action_bounds_are_explicit_session_config(env, tmp_path, monkeypatch, e
         assert torch.equal(high, torch.tensor(dset.action_high))
     else:
         assert session.planner.action_bounds is None
+
+
+@pytest.mark.env
+@pytest.mark.parametrize("wrapped", [False, True])
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_session_validates_real_pointmaze_manifest(tmp_path, monkeypatch, wrapped, mismatch):
+    pytest.importorskip("mujoco")
+    from jepa_agent.agents.base import TextGoal
+    from jepa_agent.envs.pointmaze.manifest import CONTRACT_KEYS
+    from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv
+    from jepa_agent.planning.tasks import TaskSpec
+
+    monkeypatch.chdir(tmp_path)
+    member = PointMazeAgentEnv(view="egocentric", maze_scale=2)
+    sim = member.env
+    manifest = {key: getattr(sim, key) for key in CONTRACT_KEYS}
+    manifest.update(
+        action_low=sim.action_low.tolist(),
+        action_high=sim.action_high.tolist(),
+        maze="u_maze",
+        physics_steps_per_env_step=sim.frame_skip,
+        physics_timestep=sim.model.opt.timestep,
+    )
+    if mismatch:
+        manifest["agent_radius"] = sim.agent_radius + 0.1
+
+    class ManifestDset(ph.DummyDset):
+        manifest: dict
+        action_low: np.ndarray
+        action_high: np.ndarray
+
+    dset = ManifestDset(traj_len=8)
+    dset.manifest = manifest
+    dset.action_low, dset.action_high = sim.action_low, sim.action_high
+    vector = SyncVectorAgentEnv([lambda: CorruptionWrapper(member, "dark") if wrapped else member])
+
+    # Keep this wiring test headless; manifest validation uses the real simulator.
+    def tasks(source, ctx):
+        assert ctx.min_goal_distance == 0.0  # explicit null coalesces to zero
+        return TaskSpec(
+            env_name="point_maze",
+            state_0=np.zeros((1, 7)),
+            params=[{}],
+            state_g=None,
+            goal=TextGoal("unused"),
+            goal_H=3,
+            gt_actions=None,
+        )
+
+    monkeypatch.setattr("jepa_agent.planning.session.prepare_task_spec", tasks)
+    try:
+        if mismatch:
+            with pytest.raises(ValueError, match="agent_radius"):
+                PlanningSession(
+                    make_cfg(n_evals=1, min_goal_distance=None),
+                    ph.LinearWorldModel(),
+                    dset,
+                    vector,
+                    "point_maze",
+                    1,
+                )
+        else:
+            session = PlanningSession(
+                make_cfg(n_evals=1, min_goal_distance=None),
+                ph.LinearWorldModel(),
+                dset,
+                vector,
+                "point_maze",
+                1,
+            )
+            assert session.task_spec.env_name == "point_maze"
+    finally:
+        vector.close()

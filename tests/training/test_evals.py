@@ -44,11 +44,12 @@ class _RolloutModel:
         return final_context.repeat(1, actions.shape[1], 1, 1, 1)
 
 
-def test_openloop_rollout_accepts_exact_minimum_length() -> None:
+@pytest.mark.parametrize("observations, frameskip", [(26, 5), (21, 1)])
+def test_openloop_rollout_accepts_exact_minimum_length(observations, frameskip) -> None:
     metrics = openloop_rollout(
         cast(WorldModel, _RolloutModel()),
-        _TrajectoryDataset(observations=26),
-        frameskip=5,
+        _TrajectoryDataset(observations=observations),
+        frameskip=frameskip,
         num_hist=3,
         seed=0,
         device="cpu",

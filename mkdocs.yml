@@ -110,6 +110,7 @@ nav:
     - Command line: cli.md
   - Environments:
     - PointMaze: envs/pointmaze.md
+    - Egocentric PointMaze: envs/pointmaze_egocentric.md
     - TwoRoom: envs/tworoom.md
     - PushT: envs/pusht.md
     - DM Control: envs/dmc.md
