@@ -391,9 +391,10 @@ def lfs_sha256(rid: str, revision: str | None, filename: str) -> str:
 def _carry_over(old: Path, new: Path) -> list[str]:
     """Move what was added locally to the copy at ``old`` into the fetched copy at
     ``new``: every file or directory the old copy's checksums do not list (a rendered
-    camera view, a frame or feature cache), unless ``new`` has something at that path.
-    Without a checksum list nothing is known to be local, so nothing moves. Returns the
-    moved paths."""
+    camera view, a frame or feature cache). A local directory the new copy also has is
+    merged into it entry by entry; a local file at a path the new copy holds stays out,
+    the new revision's file winning. Without a checksum list nothing is known to be
+    local, so nothing moves. Returns the moved paths."""
     tracked = set(read_checksums(old)) if (old / CHECKSUMS).is_file() else None
     if not tracked:
         return []
@@ -408,11 +409,13 @@ def _carry_over(old: Path, new: Path) -> list[str]:
             key = path.as_posix()
             if key in (CHECKSUMS, CARD, FETCH_RECORD) or key in tracked:
                 continue
-            if entry.is_dir() and not entry.is_symlink() and key in covered:
-                walk(path)  # holds tracked files: look for local additions inside
-            elif not (new / path).exists() and not (new / path).is_symlink():
-                (new / path).parent.mkdir(parents=True, exist_ok=True)
-                entry.rename(new / path)
+            target = new / path
+            merge_into = target.is_dir() and not target.is_symlink()
+            if entry.is_dir() and not entry.is_symlink() and (key in covered or merge_into):
+                walk(path)  # holds tracked files, or the new copy has it: go inside
+            elif not target.exists() and not target.is_symlink():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                entry.rename(target)
                 moved.append(key)
 
     walk(Path())
