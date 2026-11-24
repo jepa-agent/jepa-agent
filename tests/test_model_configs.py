@@ -8,6 +8,8 @@ ENCODERS = [
     "dino_cls",
     "dino_global",
     "dino_channel",
+    "dino_2view",
+    "dino_2view_pool2",
     "resnet18",
     "small_resnet",
     "resnet_spatial",

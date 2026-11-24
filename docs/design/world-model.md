@@ -42,7 +42,7 @@ them. `ConcatEncoder` runs the named parts of an input through their encoders an
 concatenates the tokens (see the next section). With `channels`, its parts are
 slices of one frame's channel axis, such as two camera views, and one shared
 encoder can run them all. `GridPool` average-pools an encoder's square token
-grid. `dino_2view` is two views through one DINOv2 (392 tokens), and
+grid. `dino_2view` is two views through one DINOv2 (392 tokens at 224 px), and
 `dino_2view_pool2` pools each view 2x2 first (98 tokens).
 
 A pixel decoder on these encoders decodes each view's token grid by itself and
@@ -52,9 +52,19 @@ observation (`ViewsDecoder`, wrapped around the decoder at build time).
 decoder, no proprio and the `latent` objective, as in the ManiSkill side + wrist
 runs (add `model/encoder=dino_2view` for the unpooled views, or
 `model/proprio_encoder=proprio` for proprio). `model=jepa_wm
-model/encoder=dino_2view_pool2` keeps the default decoder. A decoder needs views of
-one size whose tokens follow one another (`fusion: token`); views fused on the
-embedding axis are refused at build time.
+model/encoder=dino_2view_pool2` keeps the default decoder.
+
+The factory refuses at build time, not at the first training step, a model whose
+decoder cannot read the visual tokens:
+
+- a single-token decoder (`transposed_conv`) on a token grid,
+- a pixel decoder on tokens that are not square grids of one size, one per view,
+- a pixel decoder on views that are not RGB, 3 channels each (a depth view, say),
+- a pixel decoder on views fused on the embedding axis (`fusion: broadcast`), where
+  every token carries all views.
+
+The visual encoder receives the frames as one tensor, so a `ConcatEncoder` there
+needs `channels`. One whose parts are the keys of a dict is refused.
 
 `resnet18` starts from ImageNet weights, and the other ResNet encoders and the ViT
 train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and

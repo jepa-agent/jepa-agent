@@ -1,5 +1,6 @@
 """Named parts of an input, each through an encoder, the outputs concatenated."""
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -27,7 +28,9 @@ class ConcatEncoder(Encoder):
     A part's encoder is the attribute of its name (``encoder.visual``), so state-dict keys
     follow the part names. :meth:`parts` takes a latent apart into one latent per part,
     :meth:`split` into one per modality, and ``part_slices`` locates each part on the
-    concatenated axis.
+    concatenated axis. ``grids`` records the latent's square token grids
+    (:func:`token_grids`), which :class:`~jepa_agent.models.encoders.GridPool` and the
+    pixel decoders read.
     """
 
     def __init__(
@@ -56,6 +59,13 @@ class ConcatEncoder(Encoder):
         self.shared = encoder is not None
         self.fusion = Fusion(fusion)
         parts = [encoder] * len(names) if encoder is not None else list((encoders or {}).values())
+        if self.channels is not None:
+            for name, part in zip(names, parts, strict=True):
+                if isinstance(part, ConcatEncoder) and part.channels is None:
+                    raise ValueError(
+                        f"part {name!r} is a channel slice, but its ConcatEncoder takes a dict "
+                        f"keyed by {list(part.part_names)}; give it channels"
+                    )
         self.modalities = tuple(dict.fromkeys(m for part in parts for m in part.modalities))
         self._layout(parts)
         # registered last, so a part named after an attribute fails here
@@ -83,7 +93,19 @@ class ConcatEncoder(Encoder):
         self.part_slices = {
             n: slice(s, s + size) for n, s, size in zip(self.part_names, starts, sizes, strict=True)
         }
+        self.grids = self._grids(parts)
         self.split_layout = self._split_layout(parts)
+
+    def _grids(self, parts: list[Any]) -> tuple[int, ...]:
+        """The token count of each square grid in the latent, in token order: ``TOKEN``
+        puts the parts' grids one after another, ``BROADCAST`` keeps the grids the parts
+        share (a one-token part is copied onto them); empty when the parts give no such
+        layout. One part passes its own through under either fusion."""
+        layouts = [token_grids(p) for p in parts]
+        if self.fusion is Fusion.TOKEN:
+            return sum(layouts, ()) if all(layouts) else ()
+        shared = {g for g, p in zip(layouts, parts, strict=True) if p.num_tokens != 1} or {(1,)}
+        return shared.pop() if len(shared) == 1 else ()
 
     def _split_layout(self, parts: list[Any]) -> dict[Modality, tuple[int, int]]:
         """``(tokens, width)`` of each modality's latent in :meth:`split`, refusing parts
@@ -124,8 +146,18 @@ class ConcatEncoder(Encoder):
         """``{part: (b, t, ...)}``, or with ``channels`` one ``(b, t, sum(channels), H, W)``
         tensor -> ``(b, t, num_tokens, emb_dim)``."""
         if self.channels is None:
+            if not isinstance(x, Mapping):
+                raise TypeError(
+                    f"a ConcatEncoder over {list(self.part_names)} takes a dict keyed by part, "
+                    f"got {type(x).__name__}; parts that are channel slices need channels"
+                )
             inputs = [x[name] for name in self.part_names]
         else:
+            if isinstance(x, Mapping):
+                raise TypeError(
+                    f"a ConcatEncoder over the channels {self.channels} takes one tensor, got a "
+                    f"dict keyed by {list(x)}"
+                )
             if x.shape[2] != sum(self.channels.values()):
                 raise ValueError(
                     f"expected {sum(self.channels.values())} channels, got {x.shape[2]}"
@@ -165,6 +197,18 @@ class ConcatEncoder(Encoder):
         # one-token latents stay one token; any others carry every token
         tokens = max(v.shape[2] for v in views)
         return torch.cat([v.expand(-1, -1, tokens, -1) for v in views], dim=3)
+
+
+def token_grids(encoder: Encoder) -> tuple[int, ...]:
+    """The token count of each square token grid in ``encoder``'s latent, in token order;
+    empty when its tokens are not such a layout. A :class:`ConcatEncoder` records its
+    own (``grids``); any other encoder emits one grid when its token count is square (a
+    patch grid, a :class:`~jepa_agent.models.encoders.GridPool`'s pooled grid, one
+    token) and none otherwise."""
+    if isinstance(encoder, ConcatEncoder):
+        return encoder.grids
+    side = math.isqrt(encoder.num_tokens)
+    return (int(encoder.num_tokens),) if side * side == encoder.num_tokens else ()
 
 
 def _split_layout(encoder: Encoder) -> dict[Modality, tuple[int, int]]:

@@ -6,11 +6,12 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("hydra")
 
-from omegaconf import OmegaConf  # noqa: E402
+from omegaconf import OmegaConf, open_dict  # noqa: E402
 from training_helpers import smoke_train_cfg  # noqa: E402
 
 from jepa_agent.models import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import load_jepa_wm, load_model, save_checkpoint  # noqa: E402
+from jepa_agent.models.heads import ViewsDecoder  # noqa: E402
 from jepa_agent.models.tdmpc2 import TDMPC2, build_tdmpc2  # noqa: E402
 from jepa_agent.training.train_decoder import DecoderProbeTrainer  # noqa: E402
 
@@ -174,6 +175,44 @@ def test_probe_fits_a_jepa_checkpoint_on_predictions_too(tmp_path, jepa_ckpt, mo
     obs = {"visual": torch.rand(1, 2, 3, 32, 32), "proprio": torch.randn(1, 2, 2)}
     z = model.eval().rollout(obs, torch.randn(1, 3, 2))
     assert model.decode(z).shape == (1, 4, 3, 32, 32)
+
+
+def test_probe_decodes_each_view_of_a_two_view_checkpoint(tmp_path, monkeypatch):
+    """A decoder probed on side + wrist views decodes each view: the head is wrapped
+    in ViewsDecoder when fitted and again when the probe checkpoint reloads, under the
+    same keys, and the validation plot lays the views side by side."""
+    torch.manual_seed(0)
+    cfg = smoke_train_cfg("model/head@model.heads.decoder=none", "model/objective=latent")
+    with open_dict(cfg):
+        cfg.model.encoder = {
+            "_target_": "jepa_agent.models.encoders.ConcatEncoder",
+            "channels": {"side": 3, "wrist": 3},
+            "encoder": {"_target_": "training_helpers.SmokeEncoder"},
+        }
+    base = build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+    ckpt_path = tmp_path / "base" / "model_3.pt"
+    save_checkpoint(
+        ckpt_path, base, config=cfg.model, action_dim=2, proprio_dim=2, meta={"frameskip": 1}
+    )
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    monkeypatch.chdir(run_dir)
+    probe_cfg = make_cfg(ckpt_path, "load_synthetic_dataset", SMOKE_DECODER)
+    probe_cfg.dataset.channels = 6
+    trainer = DecoderProbeTrainer(probe_cfg)
+    assert isinstance(trainer.head, ViewsDecoder) and trainer.head.views == 2
+    trainer.run()
+    assert (run_dir / "valid" / "valid_e00001.png").exists()
+
+    model, ckpt = load_jepa_wm(run_dir / "checkpoints" / "model_latest.pt")
+    assert isinstance(model.heads["decoder"], ViewsDecoder)
+    assert set(ckpt.state_dicts["heads"]) == {
+        "decoder.decoder.linear.weight",
+        "decoder.decoder.linear.bias",
+    }
+    obs = {"visual": torch.rand(1, 2, 6, 32, 32), "proprio": torch.randn(1, 2, 2)}
+    z = model.eval().rollout(obs, torch.randn(1, 3, 2))
+    assert model.decode(z).shape == (1, 4, 6, 32, 32)
 
 
 def test_probe_resumes_to_the_total_budget(tmp_path, tdmpc2_ckpt, monkeypatch):

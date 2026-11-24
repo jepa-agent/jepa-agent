@@ -51,6 +51,10 @@ class TinyDecoder(Decoder):
         super().__init__(trainable=trainable)
         self.linear = nn.Linear(emb_dim, 3 * IMG * IMG // PATCHES)
 
+    def check_tokens(self, num_tokens):
+        if num_tokens != PATCHES:
+            raise ValueError(f"TinyDecoder reads {PATCHES} tokens, got {num_tokens}")
+
     def forward(self, z):
         v = z[Modality.VISUAL]
         b, t = v.shape[:2]

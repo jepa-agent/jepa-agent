@@ -21,8 +21,17 @@ class ViewsDecoder(Decoder):
         self.decoder = decoder
         self.views = views
 
+    def check_tokens(self, num_tokens: int) -> None:
+        if num_tokens % self.views:
+            raise ValueError(
+                f"ViewsDecoder splits the visual tokens into {self.views} equal views, got "
+                f"{num_tokens} tokens"
+            )
+        self.decoder.check_tokens(num_tokens // self.views)
+
     def forward(self, z: Mapping[Modality, torch.Tensor]) -> torch.Tensor:
-        blocks = z[Modality.VISUAL].chunk(self.views, dim=2)
+        """visual ``(b, t, views * n, d)`` -> ``(b, t, views * 3, H, W)``."""
+        blocks = z[Modality.VISUAL].unflatten(2, (self.views, -1)).unbind(2)
         return torch.cat([self.decoder({**z, Modality.VISUAL: v}) for v in blocks], dim=2)
 
 

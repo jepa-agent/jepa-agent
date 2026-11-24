@@ -124,3 +124,25 @@ def test_pose_diagnostics_use_final_state_even_after_first_success():
         assert logs[f"{aggregate}_strict_position_success"] == 0.5
         assert logs[f"{aggregate}_pose_success_30deg"] == 0
     assert "median_state_dist" not in logs
+
+
+def test_rollout_compare_lays_camera_views_side_by_side(tmp_path):
+    """Simulator, decoder and goal frames of two views stacked on the channel axis plot
+    as RGB frames twice as wide, in the video and in the grid."""
+    import imageio.v2 as imageio
+
+    from jepa_agent.planning.report import _plot_rollout_compare
+
+    n, t_fs, frameskip, h, w = 1, 2, 2, 16, 16
+    e_visuals = torch.rand(n, t_fs * frameskip + 1, 6, h, w)
+    i_visuals = torch.rand(n, t_fs + 1, 6, h, w)
+    goal = torch.rand(n, 1, 6, h, w)
+    out = tmp_path / "rollout"
+    _plot_rollout_compare(
+        e_visuals, i_visuals, goal, np.array([True]), frameskip, str(out), (0, 0, 0)
+    )
+    columns = t_fs + 1 + 1  # the frames at the fs stride, then the goal
+    grid = imageio.imread(f"{out}.png")
+    assert grid.shape == (2 * (h + 2) + 2, columns * (2 * w + 2) + 2, 3)
+    frame = imageio.mimread(f"{out}_0_success.mp4")[0]
+    assert frame.shape[:2] == (2 * h, 2 * 2 * w)  # simulator | goal over decoder | goal

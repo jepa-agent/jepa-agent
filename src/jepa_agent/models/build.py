@@ -15,10 +15,9 @@ import hydra
 from omegaconf import DictConfig
 
 from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor, freeze
-from jepa_agent.models.encoders.concat import ConcatEncoder
+from jepa_agent.models.encoders.concat import ConcatEncoder, token_grids
 from jepa_agent.models.encoders.pool import GridPool
 from jepa_agent.models.heads.inverse_dynamics import InverseDynamicsHead
-from jepa_agent.models.heads.transposed_conv import TransposedConvDecoder
 from jepa_agent.models.heads.views import ViewsDecoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.models.objectives.base import Objective
@@ -27,47 +26,53 @@ from jepa_agent.models.objectives.inverse_dynamics import InverseDynamicsMSE
 log = logging.getLogger(__name__)
 
 
+_NO_DECODER = "decode another visual encoder, or train without a pixel decoder"
+
+
 def decoded_views(visual: Encoder) -> int:
-    """How many camera views a pixel decoder reconstructs from ``visual``'s tokens: the
-    parts of a ``TOKEN`` :class:`ConcatEncoder` over channel slices, else 1. The pixel
-    decoders read one square token grid per RGB view; any other layout is refused,
-    looking through a :class:`GridPool`, which keeps its encoder's views."""
-    hint = "drop the decoder with model/head@model.heads.decoder=none model/objective=latent"
-    inner = visual  # through the wrappers that keep their encoder's views
-    while True:
-        if isinstance(inner, GridPool):
-            inner = inner.encoder
-        elif isinstance(inner, ConcatEncoder) and len(inner.part_names) == 1:
-            part = inner.part_encoder(inner.part_names[0])
-            if not isinstance(part, ConcatEncoder | GridPool):
-                break
-            inner = part
-        else:
-            break
-    views = 1
-    if isinstance(inner, ConcatEncoder):
-        if inner.channels is not None and set(inner.channels.values()) != {3}:
-            raise ValueError(
-                f"a pixel decoder reconstructs RGB views, got the channels {inner.channels}: {hint}"
-            )
-        if len(inner.part_names) > 1:
-            if inner.channels is None or inner.fusion is not Fusion.TOKEN:
-                raise ValueError(
-                    f"a pixel decoder reads camera views whose tokens follow one another, but "
-                    f"the visual encoder fuses {list(inner.part_names)} by "
-                    f"{inner.fusion.value}: {hint}"
-                )
-            if len(set(inner.counts.values())) > 1:
-                raise ValueError(
-                    f"a pixel decoder reads views of one size, got the tokens {inner.counts}: "
-                    f"{hint}"
-                )
-            views = len(inner.part_names)
-    grid = visual.num_tokens // views
-    side = round(grid**0.5)
-    if side * side != grid:
-        raise ValueError(f"a pixel decoder reads a square token grid per view, got {grid}: {hint}")
-    return views
+    """How many camera views a pixel decoder reconstructs from ``visual``'s tokens: one
+    per square token grid (:func:`token_grids`). The grids must be of one size, and
+    each must be read from one RGB view, 3 input channels, at every channel split of a
+    :class:`ConcatEncoder` (looking through a :class:`GridPool`); any other layout is
+    refused."""
+    grids = token_grids(visual)
+    if not grids:
+        raise ValueError(
+            f"a pixel decoder reads square token grids, but the visual encoder's "
+            f"{visual.num_tokens} tokens are not: {_NO_DECODER}"
+        )
+    if len(set(grids)) > 1:
+        raise ValueError(
+            f"a pixel decoder reads views of one size, but the visual encoder's token grids "
+            f"have {list(grids)} tokens: {_NO_DECODER}"
+        )
+    _check_rgb_views(visual, None)
+    return len(grids)
+
+
+def _check_rgb_views(encoder: Encoder, channels: int | None) -> None:
+    """Refuse an encoder reading ``channels`` input channels (unknown above the first
+    channel split) into anything but one token grid per RGB view, and the same for
+    every encoder nested in it."""
+    if isinstance(encoder, GridPool):
+        _check_rgb_views(encoder.encoder, channels)
+    elif isinstance(encoder, ConcatEncoder):
+        for name in encoder.part_names:
+            part_channels = None if encoder.channels is None else encoder.channels[name]
+            _check_rgb_views(encoder.part_encoder(name), part_channels)
+        if encoder.channels is not None:
+            channels = sum(encoder.channels.values())
+    grids = len(token_grids(encoder))
+    if channels is not None and channels != 3 * grids:
+        what = (
+            f"the ConcatEncoder over {list(encoder.part_names)} ({encoder.fusion.value})"
+            if isinstance(encoder, ConcatEncoder)
+            else type(encoder).__name__
+        )
+        raise ValueError(
+            f"a pixel decoder reconstructs one RGB view (3 channels) per token grid, but "
+            f"{what} reads {channels} channels into {grids} token grids: {_NO_DECODER}"
+        )
 
 
 def build_head(
@@ -75,8 +80,8 @@ def build_head(
     *,
     emb_dim: int,
     encoder_cfg: Mapping[str, Any],
+    visual: Encoder,
     action_dim: int | None = None,
-    visual: Encoder | None = None,
 ) -> Head:
     """Size decoders and action readouts from the model dimensions.
 
@@ -85,8 +90,10 @@ def build_head(
 
     A decoder that can invert the encoder's projector (``projector_cfg`` in its
     signature, e.g. ``VQVAEDecoder``) receives the projector's conv layers; any
-    other decoder is built from ``emb_dim`` alone. Given the ``visual`` encoder, a
-    decoder over several camera views (:func:`decoded_views`) decodes each view.
+    other decoder is built from ``emb_dim`` alone. A decoder reads the ``visual``
+    encoder's tokens: over several camera views (:func:`decoded_views`) it decodes
+    each view (:class:`ViewsDecoder`), and a layout it cannot read is refused here
+    (:meth:`Decoder.check_tokens`).
     """
     kwargs: dict[str, Any] = {}
     cls = hydra.utils.get_class(head_cfg["_target_"])
@@ -102,15 +109,13 @@ def build_head(
             kwargs["projector_cfg"] = projector_cfg
             log.info("Passing projector_cfg to the decoder")
     head = hydra.utils.instantiate(head_cfg, _recursive_=False, **kwargs)
-    if visual is None or not isinstance(head, Decoder):
+    if not isinstance(head, Decoder):
         return head
     views = decoded_views(visual)
-    if isinstance(head, TransposedConvDecoder) and visual.num_tokens != views:
-        raise ValueError(
-            f"{type(head).__name__} decodes one token per view, but the visual encoder emits "
-            f"{visual.num_tokens // views}; a token grid takes model/head@model.heads.decoder=vqvae"
-        )
-    return ViewsDecoder(head, views) if views > 1 else head
+    if views > 1:
+        head = ViewsDecoder(head, views)
+    head.check_tokens(visual.num_tokens)
+    return head
 
 
 def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPAWorldModel:
@@ -124,6 +129,12 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
             encoder is disabled via ``model/proprio_encoder=none``).
     """
     visual: Encoder = hydra.utils.instantiate(cfg.encoder)
+    if isinstance(visual, ConcatEncoder) and visual.channels is None:
+        # a GridPool or a channel split refuses such an encoder inside it
+        raise ValueError(
+            f"model.encoder is a ConcatEncoder over the parts {list(visual.part_names)} of a "
+            "dict, but it receives the frames, one tensor: give it channels"
+        )
 
     proprio: Encoder | None = None
     if cfg.proprio_encoder is not None:

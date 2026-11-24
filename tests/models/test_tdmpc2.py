@@ -250,47 +250,54 @@ def test_build_from_config():
     assert model.encode(make_obs(1, 1)).shape == (1, 1, 1, LATENT)
 
 
+def config_with_decoder(decoder):
+    return {
+        "image_size": IMG,
+        "latent_dim": LATENT,
+        "mlp_dim": 24,
+        "num_bins": BINS,
+        "num_q": 3,
+        "encoder": {
+            "_target_": "jepa_agent.models.tdmpc2.TDMPC2Encoder",
+            "enc_dim": 24,
+            "trunk": {
+                "_target_": "jepa_agent.models.tdmpc2.ConvTrunk",
+                "image_size": IMG,
+                "num_channels": 8,
+            },
+        },
+        "predictor": {
+            "_target_": "jepa_agent.models.predictors.MLPPredictor",
+            "mlp_dim": 24,
+            "out_act": {"_target_": "jepa_agent.models.tdmpc2.SimNorm", "dim": 8},
+        },
+        "heads": {"decoder": decoder},
+    }
+
+
 def test_build_from_config_with_decoder_node():
     """Heads come from the `heads` node through the shared head factory, which
     sizes a decoder from the encoder's emb_dim (= latent_dim)."""
     from jepa_agent.models import TransposedConvDecoder
 
-    model = build_tdmpc2(
-        {
-            "image_size": IMG,
-            "latent_dim": LATENT,
-            "mlp_dim": 24,
-            "num_bins": BINS,
-            "num_q": 3,
-            "encoder": {
-                "_target_": "jepa_agent.models.tdmpc2.TDMPC2Encoder",
-                "enc_dim": 24,
-                "trunk": {
-                    "_target_": "jepa_agent.models.tdmpc2.ConvTrunk",
-                    "image_size": IMG,
-                    "num_channels": 8,
-                },
-            },
-            "predictor": {
-                "_target_": "jepa_agent.models.predictors.MLPPredictor",
-                "mlp_dim": 24,
-                "out_act": {"_target_": "jepa_agent.models.tdmpc2.SimNorm", "dim": 8},
-            },
-            "heads": {
-                "decoder": {
-                    "_target_": "jepa_agent.models.TransposedConvDecoder",
-                    "observation_shape": [3, IMG, IMG],
-                    "depth": 4,
-                }
-            },
-        },
-        action_dim=ACT,
-        proprio_dim=PROPRIO,
-    )
+    decoder = {
+        "_target_": "jepa_agent.models.TransposedConvDecoder",
+        "observation_shape": [3, IMG, IMG],
+        "depth": 4,
+    }
+    model = build_tdmpc2(config_with_decoder(decoder), action_dim=ACT, proprio_dim=PROPRIO)
     assert isinstance(model.heads["decoder"], TransposedConvDecoder)
     assert model.heads["decoder"].emb_dim == LATENT
     z = model.eval().rollout(make_obs(1, 1), torch.randn(1, 2, ACT))
     assert model.decode(z).shape == (1, 3, 3, IMG, IMG)
+
+
+def test_build_checks_the_decoder_reads_the_latent():
+    """The factory's decoder checks run when a probe checkpoint reloads, as when the
+    probe fitted it: a grid decoder on the one-token latent is refused at build."""
+    decoder = {"_target_": "training_helpers.SmokeDecoder"}
+    with pytest.raises(ValueError, match="SmokeDecoder reads a 2x2 token grid, got 1"):
+        build_tdmpc2(config_with_decoder(decoder), action_dim=ACT, proprio_dim=PROPRIO)
 
 
 def test_encoder_over_a_jepa_trunk():
