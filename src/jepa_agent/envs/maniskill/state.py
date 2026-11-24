@@ -81,7 +81,7 @@ def _set_pos(vec: np.ndarray, layout: Mapping[str, slice], key: str, xyz: np.nda
 # -- sim helpers (torch/SAPIEN imported lazily, only when called) ------------
 
 
-def _np(x: Any) -> np.ndarray:
+def as_numpy(x: Any) -> np.ndarray:
     """Torch-or-numpy -> numpy, squeezing the sim's leading batch dim of 1."""
     arr = x.detach().cpu().numpy() if hasattr(x, "detach") else np.asarray(x)
     if arr.ndim > 0 and arr.shape[0] == 1:
@@ -90,7 +90,7 @@ def _np(x: Any) -> np.ndarray:
 
 
 def _pose7(actor: Any) -> np.ndarray:
-    return _np(actor.pose.raw_pose).astype(np.float64)
+    return as_numpy(actor.pose.raw_pose).astype(np.float64)
 
 
 def _set_actor(actor: Any, pose7: np.ndarray, kinematic: bool = False) -> None:
@@ -143,8 +143,8 @@ class ManiSkillTask(ABC):
 
     def build_state(self, base: Any) -> np.ndarray:
         """Read the live sim into the task's state vector (``qpos`` + ``qvel`` + extra)."""
-        qpos = _np(base.agent.robot.get_qpos())
-        qvel = _np(base.agent.robot.get_qvel())
+        qpos = as_numpy(base.agent.robot.get_qpos())
+        qvel = as_numpy(base.agent.robot.get_qvel())
         parts = [qpos, qvel, *self._extra_state(base)]
         state = np.concatenate([np.asarray(p, dtype=np.float64).ravel() for p in parts])
         assert state.shape == (self.state_dim,), (self.env_id, state.shape, self.state_dim)
@@ -232,10 +232,10 @@ class PickCube(_PickToGoalTask):
     )  # 42 dims
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         cube = _pose7(base.cube)
-        goal_p = _np(base.goal_site.pose.p)
-        grasped = np.array([float(_np(base.agent.is_grasping(base.cube)))])
+        goal_p = as_numpy(base.goal_site.pose.p)
+        grasped = np.array([float(as_numpy(base.agent.is_grasping(base.cube)))])
         return [grasped, tcp_pose, goal_p, cube, cube[:3] - tcp_pose[:3], goal_p - cube[:3]]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -273,11 +273,11 @@ class PickBanana(_PickToGoalTask):
     )  # 45 dims
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         tcp_p = tcp_pose[:3]
         obj = _pose7(base.obj)
-        goal_p = _np(base.goal_site.pose.p)
-        grasped = np.array([float(_np(base.agent.is_grasping(base.obj)))])
+        goal_p = as_numpy(base.goal_site.pose.p)
+        grasped = np.array([float(as_numpy(base.agent.is_grasping(base.obj)))])
         return [tcp_pose, goal_p, grasped, goal_p - tcp_p, obj, obj[:3] - tcp_p, goal_p - obj[:3]]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -315,8 +315,8 @@ class _GoalRegionCubeTask(ManiSkillTask):
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
-        goal_p = _np(base.goal_region.pose.p)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
+        goal_p = as_numpy(base.goal_region.pose.p)
         return [tcp_pose, goal_p, _pose7(base.obj)]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -376,12 +376,12 @@ class PokeCube(ManiSkillTask):
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         tcp_p = tcp_pose[:3]
         cube = _pose7(base.cube)
         peg = _pose7(base.peg)
-        goal_region_p = _np(base.goal_region.pose.p)
-        peg_head_p = _np(base.peg_head_pos)
+        goal_region_p = as_numpy(base.goal_region.pose.p)
+        peg_head_p = as_numpy(base.peg_head_pos)
         return [
             tcp_pose,
             cube,
@@ -432,7 +432,7 @@ class PullCubeTool(ManiSkillTask):
         return EvalResult(success=base_dist < self.BASE_RADIUS, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         return [tcp_pose, _pose7(base.cube), _pose7(base.l_shape_tool)]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -465,8 +465,8 @@ class Reach(ManiSkillTask):
         return EvalResult(success=tcp_to_goal <= GOAL_THRESH, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
-        goal_p = _np(base.goal_site.pose.p)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
+        goal_p = as_numpy(base.goal_site.pose.p)
         return [tcp_pose, goal_p, goal_p - tcp_pose[:3]]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -516,7 +516,7 @@ class StackCube(ManiSkillTask):
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         tcp_p = tcp_pose[:3]
         a = _pose7(base.cubeA)
         b = _pose7(base.cubeB)

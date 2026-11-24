@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
-from jepa_agent.envs.maniskill.state import TASKS, ManiSkillTask, _np
+from jepa_agent.envs.maniskill.state import TASKS, ManiSkillTask, as_numpy
 
 #: The camera views a frame can stack, in any order: ``side`` is the task's human render
 #: camera (the mmbench2 collections' view), ``wrist`` is :data:`WRIST_CAMERA`.
@@ -96,6 +96,7 @@ class ManiSkillAgentEnv(AgentEnv):
         self.hide_goal = bool(hide_goal)
         self._env: Any = None
         self._wrist: Any = None  # the wrist camera, built with the scene
+        self._scene: Any = None  # the scene the markers were hidden in and the camera mounts
 
     # -- sim construction (lazy) ------------------------------------------------
 
@@ -126,12 +127,13 @@ class ManiSkillAgentEnv(AgentEnv):
                 self._env.reset(options=dict(reconfigure=True))
             if self.hide_goal:
                 self._hide_goal_markers()
+            self._scene = self._env.unwrapped.scene
         return self._env
 
     def _hide_goal_markers(self) -> None:
         """Hiding acts on render bodies only, so physics, the state vector and success
-        are untouched; it persists across resets (no task here reconfigures its scene
-        after construction)."""
+        are untouched. It lasts until the scene is rebuilt, which :meth:`_reset_sim`
+        follows (PickSingleYCB rebuilds it on every reset)."""
         base = self._env.unwrapped
         for name in self._task.goal_markers:
             marker = getattr(base, name)
@@ -150,6 +152,7 @@ class ManiSkillAgentEnv(AgentEnv):
             self._env.close()
             self._env = None
         self._wrist = None
+        self._scene = None
 
     # -- observations -----------------------------------------------------------
 
@@ -157,7 +160,7 @@ class ManiSkillAgentEnv(AgentEnv):
         """Camera ``view``'s RGB ``(H, W, 3)`` of the current sim state."""
         size = self.image_size
         if view == "side":
-            return _np(self._base.render_rgb_array()).astype(np.uint8).reshape(size, size, 3)
+            return as_numpy(self._base.render_rgb_array()).astype(np.uint8).reshape(size, size, 3)
         if view != "wrist":
             raise ValueError(f"Unknown view {view!r}; known: {VIEWS}")
         if self._wrist is None:
@@ -180,20 +183,39 @@ class ManiSkillAgentEnv(AgentEnv):
         self._base.scene.update_render()
         self._wrist.capture()
         rgb = self._wrist.get_obs(rgb=True, depth=False, position=False, segmentation=False)
-        return _np(rgb["rgb"]).astype(np.uint8).reshape(size, size, 3)
+        return as_numpy(rgb["rgb"]).astype(np.uint8).reshape(size, size, 3)
 
-    def _frame(self) -> np.ndarray:
+    def frame(self) -> np.ndarray:
+        """The RGB of every camera in ``views``, stacked on the channel axis."""
         return np.concatenate([self.render_view(view) for view in self.views], axis=-1)
 
     def _obs_dict(self) -> ObsDict:
         # Proprio mirrors the dataset convention: a zero placeholder (ablated in models).
-        return {"visual": self._frame(), "proprio": np.zeros(1, dtype=np.float32)}
+        return {"visual": self.frame(), "proprio": np.zeros(1, dtype=np.float32)}
+
+    def _reset_sim(self, seed: int) -> None:
+        """Reset the sim. A task that rebuilds its scene on reset (PickSingleYCB, one
+        environment) gets its goal markers hidden and the wrist camera mounted again on the
+        new scene; otherwise the camera would keep capturing the old one."""
+        self.env.reset(seed=int(seed))
+        if self._base.scene is not self._scene:
+            self._scene = self._base.scene
+            self._wrist = None
+            if self.hide_goal:
+                self._hide_goal_markers()
+
+    def restore(self, state: np.ndarray, *, seed: int | None = None) -> None:
+        """Put the sim in ``state``, after a reset with ``seed`` when given (an episode's
+        first state); renders nothing."""
+        if seed is not None:
+            self._reset_sim(seed)
+        self._task.restore(self._base, np.asarray(state))
 
     # -- AgentEnv surface ---------------------------------------------------------
 
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """The task's own episode initialization for ``seed``."""
-        self.env.reset(seed=int(seed))
+        self._reset_sim(seed)
         return self._task.build_state(self._base)
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
@@ -201,8 +223,7 @@ class ManiSkillAgentEnv(AgentEnv):
         return self._task.goal_from_init(np.asarray(start_state))
 
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
-        self.env.reset(seed=int(seed))
-        self._task.restore(self._base, np.asarray(state))
+        self.restore(state, seed=seed)
         return self._obs_dict(), self._task.build_state(self._base)
 
     def step(self, actions: np.ndarray) -> tuple[ObsDict, np.ndarray]:
@@ -215,7 +236,7 @@ class ManiSkillAgentEnv(AgentEnv):
         for action in actions:
             for _ in range(self.action_repeat):
                 self.env.step(action)  # reward / termination stay inside the sim
-            frames.append(self._frame())
+            frames.append(self.frame())
             proprios.append(np.zeros(1, dtype=np.float32))
             states.append(self._task.build_state(self._base))
         obses: ObsDict = {"visual": np.stack(frames), "proprio": np.stack(proprios)}

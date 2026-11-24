@@ -9,14 +9,16 @@ with the source's states, actions, rewards and episode lengths, which is where
 recorded view itself, for example without the goal marker the recording showed
 (``--out-hide-goal``).
 
-The view the source records (its manifest's ``view``, the side camera for older
+The task, image size and goal-marker setting come from the recording (its manifest and
+split sources); a collection written before they were recorded needs ``--task`` and, if
+it hid the marker, ``--hide-goal``, and a value that contradicts the recording is
+refused. The view the source records (its manifest's ``view``, the side camera for older
 collections) is re-rendered at the first and last frame of every episode under the
-recording's settings (``--hide-goal`` when it was recorded without the marker) and must
-match the stored pixels: a mismatch means the settings or the restore do not reproduce
-the recording, and the run stops before anything is written::
+recording's settings and must match the stored pixels: a mismatch means the settings or
+the restore do not reproduce the recording, and the run stops before anything is
+written::
 
-    python -m jepa_agent.data.envs.maniskill.render \\
-        --collection-dir <root>/pushcube/officialtf-0 --task maniskill_pushcube --hide-goal
+    python -m jepa_agent.data.envs.maniskill.render --collection-dir <root>/pushcube/officialtf-0
 """
 
 import argparse
@@ -30,14 +32,8 @@ from typing import Any
 import numpy as np
 import torch
 
-from jepa_agent.data.collection import (
-    CollectionWriter,
-    Episode,
-    collection_view,
-    staging_path,
-    view_path,
-)
-from jepa_agent.data.lerobot import LeRobotV3Reader, collection_out, converting_path
+from jepa_agent.data.collection import CollectionWriter, Episode, collection_view, view_path
+from jepa_agent.data.lerobot import LeRobotV3Reader, collection_out, split_root
 from jepa_agent.envs.maniskill.state import TASKS
 from jepa_agent.envs.maniskill.wrapper import VIEWS, WRIST_CAMERA, ManiSkillAgentEnv
 
@@ -45,15 +41,35 @@ log = logging.getLogger(__name__)
 
 
 def splits_of(collection_dir: Path) -> list[Path]:
-    return sorted(p for p in collection_dir.iterdir() if (p / "meta" / "info.json").is_file())
+    """The split datasets of a collection, in its manifest's order (sorted without one)."""
+    found = {p.name: p for p in collection_dir.iterdir() if (p / "meta" / "info.json").is_file()}
+    manifest = collection_dir / "manifest.json"
+    order = json.loads(manifest.read_text()).get("splits", []) if manifest.is_file() else []
+    return [found[n] for n in order if n in found] + [
+        found[n] for n in sorted(found) if n not in order
+    ]
 
 
-def _restore(env: ManiSkillAgentEnv, states: np.ndarray, t: int) -> None:
-    """The sim at frame ``t``: a reset for the episode's first frame, then a restore."""
-    if t == 0:
-        env.reset(0, states[0])
-    else:
-        TASKS[env.task].restore(env.env.unwrapped, states[t])
+def recording(reader: LeRobotV3Reader) -> dict[str, Any]:
+    """What a split records about how it was made: its task, image size and goal-marker
+    setting, each None when the collection does not record it."""
+    manifest = reader.sidecar.get("source_manifest", {})
+    hide = {s["hide_goal"] for s in manifest.get("sources", []) if "hide_goal" in s}
+    return {
+        "task": manifest.get("env_name"),
+        "image_size": manifest.get("conventions", {}).get("image", {}).get("size"),
+        "hide_goal": hide.pop() if len(hide) == 1 else None,
+    }
+
+
+def _setting(name: str, given: Any, recorded: Any, default: Any = None) -> Any:
+    """``given`` if it agrees with the recording, the recorded value when none is given."""
+    if given is not None and recorded is not None and given != recorded:
+        raise ValueError(f"{name}={given!r}, but the collection was recorded with {recorded!r}")
+    value = recorded if given is None else given
+    if value is None and default is None:
+        raise ValueError(f"the collection does not record its {name}; pass it")
+    return default if value is None else value
 
 
 def render_split(
@@ -79,11 +95,12 @@ def render_split(
         task_states = states[e, :n, : spec.state_dim].numpy().astype(np.float64)
         frames = []
         for t in range(n):
-            _restore(env, task_states, t)
+            seed = 0 if t == 0 else None  # an episode starts from a reset
+            env.restore(task_states[t], seed=seed)
             frames.append(env.render_view(view))
             if t in (0, n - 1):
                 if check is not env:
-                    _restore(check, task_states, t)
+                    check.restore(task_states[t], seed=seed)
                 again = check.render_view(recorded).astype(np.float64)
                 stored = reader.frames(e, [t])[0].numpy().astype(np.float64)
                 mae = float(np.abs(again - stored).mean())
@@ -106,12 +123,12 @@ def render_split(
 
 def render(
     collection_dir: Path,
-    task: str,
+    task: str | None = None,
     *,
     view: str = "wrist",
-    hide_goal: bool = False,
+    hide_goal: bool | None = None,
     out_hide_goal: bool | None = None,
-    image_size: int = 224,
+    image_size: int | None = None,
     max_episodes: int | None = None,
     max_check_mae: float = 0.5,
     out: Path | None = None,
@@ -120,62 +137,65 @@ def render(
 ) -> dict[str, Any]:
     """Write ``view``'s frames of every split of ``collection_dir`` into ``out`` (by default
     the sibling ``<collection>-<view>``) and return the run's report, also saved there as
-    ``render.json``. ``hide_goal``: the recording hid the goal marker; ``out_hide_goal``
-    (default: the same): the rendered frames hide it. The output is one collection of the
-    splits rendered in this run: an existing one is refused unless ``overwrite``, and the
-    source collection is never an output."""
+    ``render.json``. ``task``, ``image_size`` and ``hide_goal`` (the recording hid the goal
+    marker) default to what the recording records; ``out_hide_goal`` (default: the same)
+    sets whether the rendered frames hide it. The output is one collection of the splits
+    rendered in this run: an existing one is refused unless ``overwrite``, and the source
+    collection is never an output."""
     if view not in VIEWS:
         raise ValueError(f"view must be one of {VIEWS}, got {view!r}")
     if view == "side" and out is None:
         raise ValueError("Re-rendering the side view writes a new collection: pass out")
-    out_hide_goal = hide_goal if out_hide_goal is None else out_hide_goal
     if max_episodes is not None and max_episodes < 1:
         raise ValueError(f"max_episodes must be at least 1, got {max_episodes}")
-    out = collection_out(out or view_path(collection_dir / "_", view).parent)
-    source = collection_dir.resolve()
-    # writing out also removes the writer's staging folder and the converter's temp folder
-    targets = [p.resolve() for p in (out, staging_path(out), converting_path(out))]
-    for target in targets:
-        if target.is_relative_to(source) or source.is_relative_to(target):
-            raise ValueError(
-                f"{target} is, contains or sits inside the source collection "
-                f"{collection_dir}; a render never writes over its source"
-            )
-    if out.exists() and not overwrite:
-        raise FileExistsError(
-            f"{out} exists; pass --overwrite to replace it (every split not rendered in this "
-            "run is lost), or --out for another folder"
-        )
+    collection_dir = split_root(collection_out(collection_dir))  # a single split is refused
     sources = [d for d in splits_of(collection_dir) if splits is None or d.name in splits]
-    missing = sorted(set(splits or ()) - {d.name for d in sources})
+    missing = [n for n in splits or () if n not in {d.name for d in sources}]
     if missing or not sources:
         raise ValueError(f"{collection_dir} has no split {missing or 'to render'}")
-    for split_dir in sources:  # a split linked in from a folder the render removes
-        if any(split_dir.resolve().is_relative_to(t) for t in targets):
-            raise ValueError(f"{split_dir} links into {out} or its working folders")
     readers = [LeRobotV3Reader(d) for d in sources]
     fps = {r.fps for r in readers}
     if len(fps) > 1:
         raise ValueError(f"the splits of {collection_dir} differ in fps: {sorted(fps)}")
-    env = ManiSkillAgentEnv(task=task, image_size=image_size, hide_goal=out_hide_goal)
-    check = (
-        env
-        if out_hide_goal == hide_goal
-        else ManiSkillAgentEnv(task=task, image_size=image_size, hide_goal=hide_goal)
+    records = [recording(r) for r in readers]
+    recorded = {k: {r[k] for r in records} - {None} for k in records[0]}
+    for key, values in recorded.items():
+        if len(values) > 1:
+            raise ValueError(f"the splits of {collection_dir} record different {key}s: {values}")
+    task = _setting("task", task, next(iter(recorded["task"]), None))
+    image_size = _setting("image_size", image_size, next(iter(recorded["image_size"]), None))
+    hide_goal = _setting("hide_goal", hide_goal, next(iter(recorded["hide_goal"]), None), False)
+    out_hide_goal = hide_goal if out_hide_goal is None else out_hide_goal
+    # the output's own checks (refused if it exists without overwrite, or overlaps the
+    # source or a split linked into it) come before the simulator starts
+    writer = CollectionWriter(
+        TASKS[task],
+        task,
+        out or view_path(collection_dir / "_", view).parent,
+        fps=fps.pop(),  # the rendered collection keeps the source's frame rate
+        view=view,
+        overwrite=overwrite,
+        inputs=[collection_dir, *(d.resolve() for d in sources)],
     )
-    # the rendered collection keeps the source's frame rate
-    writer = CollectionWriter(TASKS[task], task, out, fps=fps.pop(), view=view)
     report: dict[str, Any] = {
         "source": str(collection_dir),
         "task": task,
         "view": view,
         "hide_goal": hide_goal,
         "out_hide_goal": out_hide_goal,
+        "image_size": image_size,
         "camera": dict(WRIST_CAMERA) if view == "wrist" else "the task's human render camera",
         "splits": {},
     }
     began = time.monotonic()
+    env = check = None
     try:
+        env = ManiSkillAgentEnv(task=task, image_size=image_size, hide_goal=out_hide_goal)
+        check = (
+            env
+            if out_hide_goal == hide_goal
+            else ManiSkillAgentEnv(task=task, image_size=image_size, hide_goal=hide_goal)
+        )
         for reader in readers:
             split_dir = reader.root
             episodes = min(reader.num_episodes, max_episodes or reader.num_episodes)
@@ -183,21 +203,19 @@ def render(
             writer.add_split(
                 split_dir.name,
                 render_split(env, check, view, reader, episodes, max_check_mae, stats),
-                {"path": str(split_dir), "view": view},
+                {"path": str(split_dir), "view": view, "hide_goal": out_hide_goal},
             )
             report["splits"][split_dir.name] = stats
             done = sum(s["frames"] for s in report["splits"].values())
             log.info("%s: %s, %.0f frames/s", split_dir, stats, done / (time.monotonic() - began))
-        writer.write(task)
+        report["seconds"] = round(time.monotonic() - began, 1)
+        writer.write(task, extras={"render.json": json.dumps(report, indent=2)})
     except BaseException:
         writer.discard()  # the frames staged so far
         raise
     finally:
-        env.close()
-        if check is not env:
-            check.close()
-    report["seconds"] = round(time.monotonic() - began, 1)
-    (out / "render.json").write_text(json.dumps(report, indent=2))
+        for sim in {id(e): e for e in (env, check) if e is not None}.values():
+            sim.close()
     return report
 
 
@@ -205,15 +223,19 @@ def main(argv: Sequence[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collection-dir", type=Path, required=True)
-    parser.add_argument("--task", required=True, help="Registry name of the recording's task")
+    parser.add_argument("--task", help="The recording's task (default: as recorded)")
     parser.add_argument("--view", default="wrist", choices=VIEWS)
-    parser.add_argument("--hide-goal", action="store_true", help="The recording hid the marker")
+    parser.add_argument(
+        "--hide-goal",
+        action=argparse.BooleanOptionalAction,
+        help="The recording hid the goal marker (default: as recorded, else no)",
+    )
     parser.add_argument(
         "--out-hide-goal",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="Render without the marker (default: as recorded)",
     )
-    parser.add_argument("--image-size", type=int, default=224)
+    parser.add_argument("--image-size", type=int, help="Default: as recorded")
     parser.add_argument("--max-episodes", type=int, help="Per split (a smoke run)")
     parser.add_argument("--max-check-mae", type=float, default=0.5)
     parser.add_argument("--out", type=Path, help="Default: the sibling <collection>-<view>")
@@ -227,7 +249,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         args.task,
         view=args.view,
         hide_goal=args.hide_goal,
-        out_hide_goal=args.out_hide_goal or None,
+        out_hide_goal=args.out_hide_goal,
         image_size=args.image_size,
         max_episodes=args.max_episodes,
         max_check_mae=args.max_check_mae,

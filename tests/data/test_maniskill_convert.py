@@ -83,7 +83,7 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     assert conv["state_dims_real"] == SPEC.state_dim
     # one split dataset per regime; the raw staging folder is gone
     splits = ["expert", "mixed-a", "val-expert", "val-mixed-a"]
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["collection", "raw"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".collection.lock", "collection", "raw"]
     assert json.loads((out / "manifest.json").read_text())["splits"] == splits
 
     expert = LeRobotV3Reader(out / "expert")

@@ -22,6 +22,25 @@ mix train and val by accident. Some collections have extra subsets, such as
 PushObj's held-out shapes (`val_T_blur`, `val_L`, …). Train on `train` and
 report on `val`.
 
+A collection records the camera its frames come from in its manifest's `view`
+(`side` when absent, as in collections written before it was recorded). Another
+camera's frames of the same episodes live in a sibling collection named
+`<collection>-<view>`, beside it, split by split:
+
+```text
+pushcube/
+  officialtf-0/          view: side
+  officialtf-0-wrist/    view: wrist, the same episodes and states
+```
+
+A collection writer refuses an output that already holds a collection unless
+told to overwrite it, and an output that overlaps the folders it reads. It
+writes into `.<name>.raw` and `.<name>.converting` beside the output and swaps
+the result in only when complete, holding the lock `.<name>.lock` meanwhile, so
+a failed or second run never leaves half a collection. Reports a collector
+writes (`summary.json`, `episodes.jsonl`, `render.json`) are listed in the
+collection's `manifest.json`.
+
 ## Dataset configs
 
 A dataset config points at the collection root with `data_path`. The shipped
@@ -30,9 +49,17 @@ configs read from `$DATASET_DIR`, as in `dataset=pusht`, which reads
 never re-splits them. `n_rollout` keeps the first n episodes of each split,
 which is useful for quick runs.
 
+A collection config's `views` stacks camera views on the channel axis, in the
+named order: the view the collection records from its own video, every other
+from its sibling collection, which must record that view and hold the loaded
+episodes (the same lengths and states; a render of the first n episodes serves
+`n_rollout` of n or fewer).
+
 With `normalize_action`, actions are normalized with statistics shared by the
-train and val sides. PushT is the exception and normalizes with fixed
-statistics stored in its loader.
+train and val sides, or computed from the splits a collection config names in
+`stats_splits`, so runs that load different splits can share one normalization.
+PushT is the exception and normalizes with fixed statistics stored in its
+loader.
 
 ## Frame and feature caches
 

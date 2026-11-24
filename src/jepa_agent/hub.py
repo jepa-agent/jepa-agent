@@ -389,6 +389,37 @@ def lfs_sha256(rid: str, revision: str | None, filename: str) -> str:
     raise ValueError(f"{rid}@{revision} holds no {filename}")
 
 
+def _carry_over(old: Path, new: Path) -> list[str]:
+    """Move what was added locally to the copy at ``old`` into the fetched copy at
+    ``new``: every file or directory the old copy's checksums do not list (a rendered
+    camera view, a frame or feature cache), unless ``new`` has something at that path.
+    Without a checksum list nothing is known to be local, so nothing moves. Returns the
+    moved paths."""
+    tracked = set(read_checksums(old)) if (old / CHECKSUMS).is_file() else None
+    if not tracked:
+        return []
+    covered = {
+        Path(rel).parents[i].as_posix() for rel in tracked for i in range(len(Path(rel).parts) - 1)
+    }
+    moved = []
+
+    def walk(rel: Path) -> None:
+        for entry in sorted((old / rel).iterdir()):
+            path = rel / entry.name
+            key = path.as_posix()
+            if key in (CHECKSUMS, CARD, FETCH_RECORD) or key in tracked:
+                continue
+            if entry.is_dir() and not entry.is_symlink() and key in covered:
+                walk(path)  # holds tracked files: look for local additions inside
+            elif not (new / path).exists() and not (new / path).is_symlink():
+                (new / path).parent.mkdir(parents=True, exist_ok=True)
+                entry.rename(new / path)
+                moved.append(key)
+
+    walk(Path())
+    return moved
+
+
 def fetch(
     name: str,
     dest: Path,
@@ -402,7 +433,9 @@ def fetch(
     The download lands in a staging directory next to the destination and is
     verified against its ``checksums.sha256`` before it replaces the old copy,
     so an interrupted or corrupt download never leaves a half-updated
-    collection, and files the new revision dropped do not linger. The
+    collection, and files the new revision dropped do not linger. What was added
+    to the old copy locally (rendered views, caches: anything its checksums do not
+    list) moves into the new one (:func:`_carry_over`). The
     revision's commit is recorded in ``.jepa-agent-fetch.json``."""
     from huggingface_hub import snapshot_download
 
@@ -448,6 +481,9 @@ def fetch(
     if replaced.exists():
         shutil.rmtree(replaced)
     if target.exists():
+        kept = _carry_over(target, stage)
+        if kept:
+            log.info("Kept %d local additions to %s: %s", len(kept), target, ", ".join(kept))
         target.rename(replaced)
     stage.rename(target)
     shutil.rmtree(replaced, ignore_errors=True)

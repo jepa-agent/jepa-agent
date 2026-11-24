@@ -25,6 +25,7 @@ folder beside the output, which the frames-kind converter
 
 import json
 import logging
+import os
 import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -40,7 +41,10 @@ from jepa_agent.data.lerobot import (
     collection_out,
     convert_staged,
     converting_path,
+    lock_beside,
+    recover_replaced,
     split_root,
+    staging_path,
 )
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
@@ -132,22 +136,19 @@ def view_path(split_path: str | Path, view: str) -> Path:
     """Where a split's frames from camera ``view`` live: the sibling collection
     ``<collection>-<view>`` holds the same episodes, split by split, with its own video
     (``<root>/<collection>/<split>`` -> ``<root>/<collection>-<view>/<split>``)."""
-    split_path = Path(split_path)
+    split_path = Path(os.path.abspath(split_path))  # "." or "x/.." name no collection
     return split_path.parent.with_name(f"{split_path.parent.name}-{view}") / split_path.name
 
 
-def staging_path(out: str | Path) -> Path:
-    """The raw staging folder :class:`CollectionWriter` fills beside ``out`` and removes
-    (an existing one, left by an interrupted run, is removed first)."""
-    out = collection_out(out)
-    return out.parent / f".{out.name}.raw"
-
-
-def _same_states(own: LeRobotV3Reader, other: LeRobotV3Reader) -> bool:
-    """Whether ``other`` holds ``own``'s states episode by episode, over the valid rows a
-    render copies (the two already agree on their valid counts)."""
+def _same_episodes(own: LeRobotV3Reader, other: LeRobotV3Reader, count: int) -> bool:
+    """Whether ``other`` holds ``own``'s first ``count`` episodes: their valid counts, and
+    their states over those rows (a render copies its source's states)."""
+    if own.valid_counts[:count] != other.valid_counts[:count] or other.num_episodes < count:
+        return False
     mine, theirs = own.column("observation.state"), other.column("observation.state")
-    return all(torch.equal(mine[e, :n], theirs[e, :n]) for e, n in enumerate(own.valid_counts))
+    return all(
+        torch.equal(mine[e, :n], theirs[e, :n]) for e, n in enumerate(own.valid_counts[:count])
+    )
 
 
 def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
@@ -204,13 +205,17 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
         # one reader list per view, aligned with self.readers episode by episode: the
         # collection's own reader for the view it records, the sibling for any other
         self.view_readers = [[_view_reader(r, view) for r in self.readers] for view in self.views]
-        # a sibling holds the same episodes: the same lengths and states (a render copies
-        # its source's states), so two shards of one length do not pair
+        # a sibling holds the episodes loaded from each split (n_rollout keeps the first
+        # ones, so a render of a prefix serves it): the same lengths and states, so two
+        # shards of one length do not pair
+        budget = n_rollout or sum(r.num_episodes for r in self.readers)
+        loaded = []
+        for reader in self.readers:
+            loaded.append(min(reader.num_episodes, budget))
+            budget -= loaded[-1]
         for readers in self.view_readers:
-            for own, other in zip(self.readers, readers, strict=True):
-                if other is not own and (
-                    other.valid_counts != own.valid_counts or not _same_states(own, other)
-                ):
+            for own, other, count in zip(self.readers, readers, loaded, strict=True):
+                if other is not own and not _same_episodes(own, other, count):
                     raise ValueError(f"{other.root} does not match {own.root} episode by episode")
         self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
@@ -453,15 +458,39 @@ class CollectionWriter:
         out: Path,
         fps: int = 10,
         view: str = DEFAULT_VIEW,
+        *,
+        overwrite: bool = False,
+        inputs: Sequence[str | Path] = (),
     ) -> None:
         """``view`` names the camera the frames record (the manifest keeps it, so a loader
-        knows which view is the collection's own)."""
+        knows which view is the collection's own). ``out`` must not hold a collection unless
+        ``overwrite``, and neither it nor its working folders may be, hold or sit inside any
+        of ``inputs``, the folders the collection is made from. A lock beside ``out`` keeps
+        a second writer of it out until :meth:`write` or :meth:`discard`."""
         self.spec, self.env_name, self.fps = spec, env_name, fps
         self.final = collection_out(out)
         self.view = view
         self.out = staging_path(self.final)
-        if self.out.exists():  # left by an interrupted run
-            shutil.rmtree(self.out)
+        targets = [p.resolve() for p in (self.final, self.out, converting_path(self.final))]
+        for source in inputs:
+            used = Path(source).resolve()
+            for target in targets:
+                if target.is_relative_to(used) or used.is_relative_to(target):
+                    raise ValueError(
+                        f"{target} is, holds or sits inside {source}, which this collection is "
+                        "made from; write it elsewhere"
+                    )
+        self.final.parent.mkdir(parents=True, exist_ok=True)
+        self._lock: int | None = lock_beside(self.final)
+        try:
+            recover_replaced(self.final)  # a swap killed partway put right first
+            if self.final.exists() and any(self.final.iterdir()) and not overwrite:
+                raise FileExistsError(f"{self.final} exists; pass overwrite to replace it")
+            if self.out.exists():  # left by an interrupted run
+                shutil.rmtree(self.out)
+        except BaseException:
+            self._release()
+            raise
         self.states: list[torch.Tensor] = []
         self.actions: list[torch.Tensor] = []
         self.rewards: list[torch.Tensor] = []
@@ -574,7 +603,9 @@ class CollectionWriter:
             "sources": self.sources,
         }
 
-    def write(self, task: str) -> dict:
+    def write(self, task: str, extras: Mapping[str, str] | None = None) -> dict:
+        """Convert the staged episodes into ``out``, replacing what is there; ``extras`` are
+        text files (a collector's reports) written at its root and listed in its manifest."""
         if not self.states:
             raise ValueError(f"{self.env_name}: nothing to write")
         lengths = torch.tensor([len(s) for s in self.states], dtype=torch.int64)
@@ -607,7 +638,9 @@ class CollectionWriter:
                 entry["split"]: range(entry["global_range"][0], entry["global_range"][1] + 1)
                 for entry in self.index_map
             },
+            extras=extras,
         )
+        self._release()
         log.info("wrote %d episodes (T_max=%d) to %s", len(lengths), t_max, self.final)
         return manifest
 
@@ -616,3 +649,9 @@ class CollectionWriter:
         and the converter's temporary folder. ``out`` itself is left as it was."""
         for path in (self.out, converting_path(self.final)):
             shutil.rmtree(path, ignore_errors=True)
+        self._release()
+
+    def _release(self) -> None:
+        if self._lock is not None:
+            os.close(self._lock)
+            self._lock = None

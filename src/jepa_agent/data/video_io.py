@@ -20,6 +20,8 @@ _DECODERS: OrderedDict[tuple[int, str], Any] = OrderedDict()
 #: most samples. Evicted decoders' memory goes back to the OS (``_malloc_trim``). A
 #: resident decoder costs about 4 MB. ``JEPA_VIDEO_DECODER_CACHE`` overrides the size.
 _DECODER_CACHE_SIZE = int(os.environ.get("JEPA_VIDEO_DECODER_CACHE", "32"))
+if _DECODER_CACHE_SIZE < 1:
+    raise ValueError(f"JEPA_VIDEO_DECODER_CACHE must be at least 1, got {_DECODER_CACHE_SIZE}")
 
 #: glibc's ``malloc_trim``, looked up on first use; False where there is none
 _malloc_trim: Any = None

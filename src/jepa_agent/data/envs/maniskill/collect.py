@@ -16,9 +16,10 @@ recorded actors are one row of :data:`TASK_ACTORS`.
 
 import hashlib
 import json
+import logging
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -27,9 +28,11 @@ import numpy as np
 import torch
 
 from jepa_agent.data.collection import CollectionWriter, Episode
-from jepa_agent.data.envs.maniskill.ppo import PPOPolicy
-from jepa_agent.envs.maniskill.state import TASKS, _np
+from jepa_agent.data.envs.maniskill.ppo import OFFICIAL_REVISION, PPOPolicy
+from jepa_agent.envs.maniskill.state import TASKS, as_numpy
 from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
+
+log = logging.getLogger(__name__)
 
 
 class Collector(StrEnum):
@@ -169,38 +172,69 @@ def physical_record(base: Any, actors: TaskActors) -> dict[str, Any]:
     approach_actor = getattr(base, actors.approach_actor)
     moved_actor = getattr(base, actors.moved_actor)
     return {
-        "tcp_position": _np(base.agent.tcp.pose.p).tolist(),
-        "approach_position": _np(approach_actor.pose.p).tolist(),
-        "moved_position": _np(moved_actor.pose.p).tolist(),
-        "moved_linear_velocity": _np(moved_actor.get_linear_velocity()).tolist(),
-        "moved_angular_velocity": _np(moved_actor.get_angular_velocity()).tolist(),
-        "finger_qpos": _np(base.agent.robot.get_qpos())[-2:].tolist(),
-        "is_grasped": bool(_np(base.agent.is_grasping(approach_actor))),
-        "native_success": bool(_np(base.evaluate()["success"])),
+        "tcp_position": as_numpy(base.agent.tcp.pose.p).tolist(),
+        "approach_position": as_numpy(approach_actor.pose.p).tolist(),
+        "moved_position": as_numpy(moved_actor.pose.p).tolist(),
+        "moved_linear_velocity": as_numpy(moved_actor.get_linear_velocity()).tolist(),
+        "moved_angular_velocity": as_numpy(moved_actor.get_angular_velocity()).tolist(),
+        "finger_qpos": as_numpy(base.agent.robot.get_qpos())[-2:].tolist(),
+        "is_grasped": bool(as_numpy(base.agent.is_grasping(approach_actor))),
+        "native_success": bool(as_numpy(base.evaluate()["success"])),
+    }
+
+
+def settings(config: CollectionConfig) -> dict[str, Any]:
+    """How a collection was made, recorded in each split's source: every setting of
+    ``config`` but the output and splits, the ManiSkill version and the PPO checkpoint's
+    pinned revision."""
+    import mani_skill
+
+    values = {f.name: getattr(config, f.name) for f in fields(config)}
+    del values["output"], values["splits"]
+    return json.loads(json.dumps(values)) | {  # enums and tuples as JSON values
+        "maniskill_version": mani_skill.__version__,
+        "policy_revision": OFFICIAL_REVISION,
     }
 
 
 def collect(config: CollectionConfig) -> dict[str, Any]:
-    """Write every split of ``config`` into ``config.output``, plus ``episodes.jsonl``
-    (one physical record per kept episode) and ``summary.json`` beside the splits."""
-    if config.output.exists():
-        raise FileExistsError(config.output)
-    config.output.parent.mkdir(parents=True, exist_ok=True)
-    # per-episode records stream beside the output: the writer converts its staging folder
-    # into ``output`` only at the end, replacing whatever is there
-    log_path = config.output.with_name(config.output.name + ".episodes.jsonl")
+    """Write every split of ``config`` into ``config.output`` (refused if it holds a
+    collection), with ``episodes.jsonl`` (one physical record per kept episode) and
+    ``summary.json`` at its root."""
+    task = TASKS[config.task]
+    # first, so a refused output or a second run on it stops before anything is done
+    writer = CollectionWriter(task, config.task, config.output)
+    # per-episode records stream beside the output until the collection is written
+    log_path = writer.final.with_name(writer.final.name + ".episodes.jsonl")
     if log_path.exists():  # an interrupted run's records: kept aside, never deleted
         log_path.rename(log_path.with_name(f"{log_path.name}.interrupted-{time.time_ns()}"))
     actors = TASK_ACTORS[config.task]
+    env = None
+    try:
+        env = ManiSkillAgentEnv(
+            task=config.task,
+            image_size=config.image_size,
+            action_repeat=config.action_repeat,
+            max_episode_steps=(config.steps + 10) * config.action_repeat,
+            hide_goal=config.hide_goal,
+        )
+        return _collect(config, writer, env, actors, log_path)
+    except BaseException:
+        writer.discard()  # the episodes staged so far
+        raise
+    finally:
+        if env is not None:
+            env.close()
+
+
+def _collect(
+    config: CollectionConfig,
+    writer: CollectionWriter,
+    env: ManiSkillAgentEnv,
+    actors: TaskActors,
+    log_path: Path,
+) -> dict[str, Any]:
     task = TASKS[config.task]
-    env = ManiSkillAgentEnv(
-        task=config.task,
-        image_size=config.image_size,
-        action_repeat=config.action_repeat,
-        max_episode_steps=(config.steps + 10) * config.action_repeat,
-        hide_goal=config.hide_goal,
-    )
-    writer = CollectionWriter(task, config.task, config.output)
     policy = PPOPolicy.official(config.task)
     records: list[dict[str, Any]] = []
     began = time.monotonic()
@@ -224,7 +258,7 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
         transform_counts: dict[str, int] = {}
         record = physical_record(base, actors)
         initial_moved = np.asarray(record["moved_position"]).copy()
-        frames = [env._frame()]
+        frames = [env.frame()]
         states = [state]
         actions: list[np.ndarray] = []
         rewards = [0.0]
@@ -254,13 +288,13 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
             reward = 0.0
             for _ in range(config.action_repeat):
                 _, step_reward, terminated, truncated, info = env.env.step(action)
-                reward += float(_np(step_reward))
-                if bool(_np(truncated)) or (
-                    bool(_np(terminated)) and not bool(_np(info["success"]))
+                reward += float(as_numpy(step_reward))
+                if bool(as_numpy(truncated)) or (
+                    bool(as_numpy(terminated)) and not bool(as_numpy(info["success"]))
                 ):
                     raise RuntimeError("Unexpected episode boundary; refusing a reset transition")
             actions.append(action)
-            frames.append(env._frame())
+            frames.append(env.frame())
             states.append(task.build_state(base))
             rewards.append(reward)
             physical.append(physical_record(base, actors))
@@ -319,10 +353,7 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
             records.append(summary)
             with log_path.open("a") as stream:
                 stream.write(json.dumps(summary) + "\n")
-            print(
-                json.dumps({key: value for key, value in summary.items() if key != "physical"}),
-                flush=True,
-            )
+            log.info(json.dumps({k: v for k, v in summary.items() if k != "physical"}))
             yield episode
             kept += 1
             if kept == split.episodes:
@@ -332,34 +363,25 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
             f"need {split.episodes}"
         )
 
-    try:
-        for split in config.splits:
-            writer.add_split(
-                split.name,
-                episodes(split),
-                source={"collector": config.collector.value, "deterministic": config.deterministic},
-            )
-        writer.write(config.task)
-        log_path.replace(config.output / "episodes.jsonl")
-        result: dict[str, Any] = {
-            "collector": config.collector.value,
-            "deterministic": config.deterministic,
-            "elapsed_seconds": time.monotonic() - began,
-            "splits": {},
+    recorded = settings(config)
+    for split in config.splits:
+        writer.add_split(split.name, episodes(split), source=recorded)
+    result: dict[str, Any] = {
+        "collector": config.collector.value,
+        "deterministic": config.deterministic,
+        "elapsed_seconds": time.monotonic() - began,
+        "splits": {},
+    }
+    for split in config.splits:
+        rows = [row for row in records if row["split"] == split.name]
+        result["splits"][split.name] = {
+            "episodes": len(rows),
+            "seeds": [rows[0]["seed"], rows[-1]["seed"]],
+            "success_final": float(np.mean([row["native_success_final"] for row in rows])),
+            "success_any": float(np.mean([row["native_success_any"] for row in rows])),
         }
-        for split in config.splits:
-            rows = [row for row in records if row["split"] == split.name]
-            result["splits"][split.name] = {
-                "episodes": len(rows),
-                "seeds": [rows[0]["seed"], rows[-1]["seed"]],
-                "success_final": float(np.mean([row["native_success_final"] for row in rows])),
-                "success_any": float(np.mean([row["native_success_any"] for row in rows])),
-            }
-        (config.output / "summary.json").write_text(json.dumps(result, indent=2))
-        print(json.dumps(result), flush=True)
-        return result
-    except BaseException:
-        writer.discard()  # the episodes staged so far
-        raise
-    finally:
-        env.close()
+    reports = {"episodes.jsonl": log_path.read_text(), "summary.json": json.dumps(result, indent=2)}
+    writer.write(config.task, extras=reports)  # the reports listed in the manifest too
+    log_path.unlink()
+    log.info(json.dumps(result))
+    return result
