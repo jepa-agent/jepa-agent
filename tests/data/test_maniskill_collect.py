@@ -159,6 +159,14 @@ def test_real_collections(tmp_path: Path, task: str, monkeypatch) -> None:
         ("val", False),
     ]
     assert all(len(row["physical"]) == 33 for row in rows)
+    # the settings it was made with are recorded, and its reports are in its manifest
+    source = json.loads((tmp_path / "policy/train/meta/jepa_agent.json").read_text())
+    recorded = source["source_manifest"]["sources"][0]
+    assert recorded["hide_goal"] is False and recorded["collector"] == "policy"
+    assert recorded["policy_revision"] and recorded["maniskill_version"]
+    outputs = json.loads((tmp_path / "policy/manifest.json").read_text())["outputs"]
+    assert {"episodes.jsonl", "summary.json"} <= set(outputs)
+    assert not (tmp_path / "policy.episodes.jsonl").exists()
     # The deterministic policy holds its constant command; the sampled one is reproducible,
     # and hiding the goal marker changes the frames only.
     policy(tmp_path / "mean", deterministic=True)
@@ -205,3 +213,5 @@ def test_success_only_keeps_successful_episodes(tmp_path: Path, monkeypatch) -> 
                 steps=8,
             )
         )
+    # nothing is left beside the output but the run's lock
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".test.lock"]

@@ -1,4 +1,4 @@
-# ManiSkill3 tabletop (the eight mmbench2 Panda tasks)
+# ManiSkill3 tabletop (the mmbench2 Panda tasks)
 
 The ManiSkill env covers eight Panda-arm tabletop manipulation tasks from
 [ManiSkill3](https://github.com/haosulab/ManiSkill), the ones mmbench2
@@ -23,7 +23,7 @@ workers, but stepping and rendering need a GPU node with Vulkan.
 | observation | `visual` uint8 HWC at `image_size` (default 224²): the RGB of the cameras in `views`, stacked on the channel axis (the task's human render camera alone by default, with goal markers visible); `proprio` = `zeros(1)` placeholder, because mmbench2 carries no proprioception and models ablate it |
 | constructor knobs | `task`, `image_size`, `action_repeat`, `max_episode_steps`, `views`, `hide_goal` |
 | per-episode `reset` params | none |
-| dataset | the mmbench2 `-full` collections (280 episodes × 26 frames), converted into one LeRobot v3.0 dataset per regime. Actions are outgoing: the action in row `t` produces the state in row `t + 1` |
+| dataset | the mmbench2 `-full` collections (280 episodes × 26 frames), converted into one LeRobot v3.0 dataset per regime, and the `officialtf` collections of the four cube tasks from ManiSkill3's PPO baselines (see Dataset). Actions are outgoing: the action in row `t` produces the state in row `t + 1` |
 | vectorization | no gymnasium vector surface, so `SyncVectorAgentEnv` only |
 
 ## Simulation
@@ -53,6 +53,54 @@ goal site of pick-cube, pick-banana and reach, and the goal region of push,
 pull and poke. The markers have no collision shapes, so the state, restore and
 success are unchanged, and only the pixels differ. Pull-tool and stack have no
 marker and refuse the option.
+
+## Dataset
+
+`officialtf` holds, for PushCube, PullCube, PokeCube and PickCube under the 7-D
+controller (`maniskill_pickcube_pose`), 4,032 training episodes in six shards of
+672 (`officialtf-0` … `officialtf-5`) and 360 validation episodes
+(`officialtf-val`), 49 frames each, recorded with the goal marker hidden. The
+policy is ManiSkill3's PPO baseline for the task (`PPOPolicy.official`, its
+checkpoint pinned to one Hub commit) with per-episode structured action noise
+and per-step action transforms on 30% of steps (the `transformed` collector).
+Each split records the settings it was collected with (collector, noise,
+`hide_goal`, ManiSkill version, policy revision).
+
+The side views are in the lab's private Hub dataset; fetch them at the commit
+the models trained on:
+
+```bash
+uv run python -m jepa_agent.hub fetch maniskill --revision 1c0893e8
+```
+
+A fetch replaces the old copy but keeps what was added to it locally (rendered
+views, caches: anything its checksums do not list).
+
+The wrist views are not on the Hub: their lossless video is about five times the
+side view's size, 43 GB for the four tasks. Render each one from its fetched
+collection on a GPU node, about 6 minutes per shard:
+
+```bash
+uv run python -m jepa_agent.data.envs.maniskill.render \
+  --collection-dir "$DATASET_DIR/maniskill/pushcube/officialtf-0"
+```
+
+This writes the sibling `officialtf-0-wrist` by restoring every recorded state
+and capturing the wrist camera, with the source's states, actions and episode
+lengths. The task, image size and goal-marker setting come from the recording;
+`--task`, `--image-size` and `--hide-goal` are needed only for a collection that
+does not record them, and a value that contradicts the recording is refused.
+Before writing, the renderer re-renders the view the source records at the
+first and last frame of every episode and stops if it differs from the stored
+pixels by more than `--max-check-mae` (0.5 of 255), which catches a wrong
+setting or a restore that does not reproduce the recording.
+
+A collection dataset config reads both views with `views: [side, wrist]`, which
+gives six-channel frames (side, then wrist) to a model that encodes two views.
+
+New collections come from `jepa_agent.data.envs.maniskill.collect.collect`, with
+a `CollectionConfig` naming the task, the collector (`policy` or `transformed`),
+the splits and their scene seeds, and `hide_goal`.
 
 ## Success criterion
 

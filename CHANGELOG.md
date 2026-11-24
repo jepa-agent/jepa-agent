@@ -34,10 +34,10 @@ results.
 #### Environments
 
 - `env=maniskill_pickcube_pose` is PickCube under the 7-D controller of push,
-  pull and poke, so one action space covers the four cube tasks.
+  pull and poke, so one action space covers the four cube tasks (#142).
 - The ManiSkill env takes `views`, which stacks the side camera and a wrist
   camera on the channel axis, and `hide_goal`, which stops rendering the goal
-  marker.
+  marker (#142).
 - `jepa_agent.make(name, ...)` returns a gymnasium view of any environment,
   `GymEnv`: `reset(seed)` samples a task and returns the first frame with the
   goal frame in `info["goal"]`, `step(action)` runs one env action and returns
@@ -78,13 +78,21 @@ results.
 
 #### Data
 
-- `jepa_agent.data.envs.maniskill.collect` collects ManiSkill episodes from
-  ManiSkill3's PPO baseline (`PPOPolicy.official`, pinned on the Hub), with or
-  without per-episode action noise and per-step action transforms.
+- `jepa_agent.data.envs.maniskill.collect.collect` collects ManiSkill episodes
+  from ManiSkill3's PPO baseline (`PPOPolicy.official`, pinned on the Hub), with
+  or without per-episode action noise and per-step action transforms, and records
+  its settings in each split (#142).
 - `python -m jepa_agent.data.envs.maniskill.render` renders another camera view
   of a ManiSkill collection by replaying its recorded states, into a new sibling
-  collection: an existing output is refused without `--overwrite`, and an output
-  that is, contains or sits inside the source collection is always refused.
+  collection, taking the task, image size and goal-marker setting from the
+  recording and checking the recorded view's pixels first (#142).
+- Collection writers (ManiSkill collect and render, the mmbench2 converter)
+  refuse an output that already holds a collection unless overwriting, and one
+  that overlaps their inputs; they lock the output while writing, swap the new
+  collection in only when complete, and list their reports in its manifest
+  (#142).
+- Fetching a collection from the Hub keeps what was added to the old copy
+  locally (rendered views, caches) when it replaces the copy (#142).
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
   `ja data convert` converts older collections (#114). On a cluster login
   node it prints the `ja submit` command to run it as a job instead.
@@ -102,9 +110,9 @@ results.
   in the named order: the view a collection records (its manifest's `view`,
   `side` for collections written before it was recorded) from its own video,
   every other from the sibling collection `<collection>-<view>`, which must record
-  that view and hold the same episodes (lengths and states).
+  that view and hold the loaded episodes (lengths and states) (#142).
 - Collection loaders take `stats_splits`, which computes the normalization
-  statistics from the named splits only.
+  statistics from the named splits only (#142).
 
 #### Models and training
 
@@ -216,7 +224,7 @@ results.
 - ManiSkill dataset configs need an explicit `data_path`.
 - The ManiSkill mmbench2 converter now runs as
   `python -m jepa_agent.data.envs.maniskill.convert`, in the new
-  `jepa_agent.data.envs.maniskill` package.
+  `jepa_agent.data.envs.maniskill` package (#142).
 - OGBench cube models now train on the arm's proprioception.
 
 #### Planning and evaluation

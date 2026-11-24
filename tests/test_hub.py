@@ -390,6 +390,30 @@ def test_fetch_replaces_an_older_copy_and_drops_its_stale_files(tmp_path, fake_h
     assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]
 
 
+def test_fetch_keeps_what_was_added_to_the_old_copy_locally(tmp_path, fake_hub):
+    """A wrist view rendered beside a fetched collection, and a cache inside a split, are
+    not the Hub's: a later fetch moves them into the new copy instead of deleting them.
+    Files the old revision listed still go."""
+    dest = tmp_path / "datasets"
+    old = dest / "pushobj"
+    (old / "task" / "play" / "train").mkdir(parents=True)
+    (old / "task" / "play" / "train" / "data.parquet").write_bytes(b"listed")
+    (old / "shapes.pkl").write_bytes(b"from v1")
+    write_checksums(old)
+    (old / "task" / "play-wrist" / "train").mkdir(parents=True)  # rendered locally
+    (old / "task" / "play-wrist" / "train" / "video.mp4").write_bytes(b"wrist")
+    (old / "task" / "play" / "train" / ".frames").mkdir()  # a cache built locally
+    (old / "task" / "play" / "train" / ".frames" / "frames.npy").write_bytes(b"cache")
+    hub.fetch("pushobj", dest)
+    assert (old / "obses.bin").read_bytes() == b"frames"  # the new revision
+    assert (
+        not (old / "shapes.pkl").exists()
+        and not (old / "task" / "play" / "train" / "data.parquet").exists()
+    )
+    assert (old / "task" / "play-wrist" / "train" / "video.mp4").read_bytes() == b"wrist"
+    assert (old / "task" / "play" / "train" / ".frames" / "frames.npy").read_bytes() == b"cache"
+
+
 def test_fetch_fails_loudly_and_keeps_the_old_copy_on_a_corrupt_download(tmp_path, fake_hub):
     dest = tmp_path / "datasets"
     old = dest / "pushobj"

@@ -309,3 +309,36 @@ def test_hide_goal_changes_pixels_only(pushcube_env):
         assert env.evaluate(goal, goal).success
     finally:
         env.close()
+
+
+@pytest.mark.env
+def test_a_scene_rebuilt_on_reset_keeps_its_hidden_goal_and_wrist_camera(pushcube_env):
+    """PickSingleYCB rebuilds its scene on every reset: the goal marker stays hidden and the
+    wrist camera captures the new scene, not the one it was first mounted in. (The
+    PushCube fixture skips this where the renderer is unavailable.)"""
+    from mani_skill import ASSET_DIR
+
+    from jepa_agent.envs.maniskill.wrapper import ManiSkillAgentEnv
+
+    if not (ASSET_DIR / "assets" / "mani_skill2_ycb").is_dir():
+        pytest.skip("YCB assets missing: python -m mani_skill.utils.download_asset ycb")
+    task, views = "maniskill_pickbanana", ("side", "wrist")
+    env = ManiSkillAgentEnv(task=task, image_size=64, hide_goal=True, views=views)
+    shown = ManiSkillAgentEnv(task=task, image_size=64, views=views)
+    try:
+        env.reset(1, env.sample_random_start_state(1))
+        first = env.env.unwrapped.scene
+        init = env.sample_random_start_state(2)
+        hidden, _ = env.reset(2, init)
+        assert env.env.unwrapped.scene is not first  # the task did rebuild it
+        visible, _ = shown.reset(2, init)
+        assert np.abs(hidden["visual"][..., :3].astype(int) - visible["visual"][..., :3]).sum() > 0
+        fresh = ManiSkillAgentEnv(task=task, image_size=64, hide_goal=True, views=views)
+        try:
+            again, _ = fresh.reset(2, init)
+            np.testing.assert_array_equal(hidden["visual"], again["visual"])
+        finally:
+            fresh.close()
+    finally:
+        env.close()
+        shown.close()

@@ -1,23 +1,45 @@
 """Rendering a camera view of a ManiSkill collection by replaying its states."""
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 torch = pytest.importorskip("torch")
 
-from jepa_agent.data.collection import CollectionDataset, staging_path  # noqa: E402
+from jepa_agent.data.collection import (  # noqa: E402
+    CollectionDataset,
+    CollectionWriter,
+    Episode,
+    staging_path,
+)
 from jepa_agent.data.envs.maniskill.collect import (  # noqa: E402
     CollectionConfig,
     Collector,
     Split,
     collect,
 )
-from jepa_agent.data.envs.maniskill.render import render  # noqa: E402
+from jepa_agent.data.envs.maniskill.render import recording, render, splits_of  # noqa: E402
 from jepa_agent.data.lerobot import LeRobotV3Reader  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
 TASK = "maniskill_pushcube"
+
+
+def made(out: Path, *, task: str = TASK, splits=("train",), image_size: int = 32) -> Path:
+    """A small collection recorded as ``task``, without the simulator."""
+    spec = TASKS[task]
+    writer = CollectionWriter(spec, task, out)
+    for split in splits:
+        episode = Episode(
+            states=torch.rand(4, spec.state_dim) + 0.1,
+            actions=torch.cat([torch.rand(3, spec.action_dim), torch.zeros(1, spec.action_dim)]),
+            rewards=torch.zeros(4),
+            frames=torch.zeros(4, image_size, image_size, 3, dtype=torch.uint8),
+        )
+        writer.add_split(split, iter([episode]), {"path": "test", "hide_goal": True})
+    writer.write(task)
+    return out
 
 
 def test_rerendering_the_side_view_needs_a_new_collection(tmp_path: Path) -> None:
@@ -28,62 +50,90 @@ def test_rerendering_the_side_view_needs_a_new_collection(tmp_path: Path) -> Non
 
 
 def test_the_output_is_never_the_source_or_an_unasked_replacement(tmp_path: Path) -> None:
-    collection = tmp_path / "policy"
-    collection.mkdir()
-    for out in (collection, collection / "wrist", tmp_path):  # is, inside, contains
-        with pytest.raises(ValueError, match="source collection"):
-            render(collection, TASK, out=out, overwrite=True)
-    # the writer's staging folder for out is the source
-    staged = tmp_path / ".policy-copy.raw"
-    staged.mkdir()
-    with pytest.raises(ValueError, match="source collection"):
-        render(staged, TASK, out=tmp_path / "policy-copy", overwrite=True)
-    # ... and the converter's temp folder for out holds the source
-    converting = tmp_path / ".policy-copy.converting" / "policy"
-    converting.mkdir(parents=True)
-    with pytest.raises(ValueError, match="source collection"):
-        render(converting, TASK, out=tmp_path / "policy-copy", overwrite=True)
-    (tmp_path / "policy-wrist").mkdir()  # the default output exists: an earlier render
-    with pytest.raises(FileExistsError, match="--overwrite"):
-        render(collection, TASK)
+    collection = made(tmp_path / "policy")
+    # is, inside, contains the source; its staging or converting folder is or holds it
+    for out in (collection, collection / "wrist", tmp_path):
+        with pytest.raises(ValueError, match="made from"):
+            render(collection, out=out, overwrite=True)
+    for source, out in (
+        (tmp_path / ".copy.raw", tmp_path / "copy"),
+        (tmp_path / ".copy2.converting" / "policy", tmp_path / "copy2"),
+    ):
+        made(source)
+        with pytest.raises(ValueError, match="made from"):
+            render(source, out=out, overwrite=True)
+    made(tmp_path / "policy-wrist")  # the default output exists: an earlier render
+    with pytest.raises(FileExistsError, match="pass overwrite"):
+        render(collection)
 
 
-def test_out_is_normalized_and_never_a_root(tmp_path: Path, monkeypatch) -> None:
-    from test_views import write
-
-    write(tmp_path / "policy", value=60)
-    monkeypatch.chdir(tmp_path / "policy")
-    # "." is the source itself, though its name is empty
-    with pytest.raises(ValueError, match="source collection"):
-        render(Path("."), TASK, out=Path("."), overwrite=True)
+def test_out_and_the_source_are_normalized_and_never_a_root(tmp_path: Path, monkeypatch) -> None:
+    collection = made(tmp_path / "policy")
+    monkeypatch.chdir(collection)
+    with pytest.raises(ValueError, match="made from"):  # "." is the source, though nameless
+        render(Path("."), out=Path("."), overwrite=True)
     with pytest.raises(ValueError, match="filesystem root"):
-        render(tmp_path / "policy", TASK, out=Path("/"), overwrite=True)
+        render(collection, out=Path("/"), overwrite=True)
     with pytest.raises(ValueError, match="at least 1"):
-        render(tmp_path / "policy", TASK, max_episodes=0)
+        render(collection, max_episodes=0)
+    with pytest.raises(ValueError, match="single split"):
+        render(collection / "train")
+
+
+def test_the_recordings_settings_are_the_defaults_and_a_contradiction_is_refused(
+    tmp_path: Path,
+) -> None:
+    collection = made(tmp_path / "policy")
+    with pytest.raises(ValueError, match="recorded with 'maniskill_pushcube'"):
+        render(collection, "maniskill_pullcube")
+    with pytest.raises(ValueError, match="recorded with 32"):
+        render(collection, image_size=224)
+    with pytest.raises(ValueError, match="recorded with True"):
+        render(collection, hide_goal=False)
+    reader = LeRobotV3Reader(collection / "train")
+    assert recording(reader) == {"task": TASK, "image_size": 32, "hide_goal": True}
+
+
+def test_splits_keep_the_collections_order(tmp_path: Path) -> None:
+    collection = made(tmp_path / "policy", splits=("val", "train"))
+    assert [d.name for d in splits_of(collection)] == ["val", "train"]
+    with pytest.raises(ValueError, match=r"has no split \['vall'\]"):
+        render(collection, splits=["train", "vall"])
+
+
+def test_collect_checks_the_folder_it_will_replace(tmp_path: Path) -> None:
+    made(tmp_path / "done")  # "done/missing/.." is "done", which holds a collection
+    config = CollectionConfig(
+        output=tmp_path / "done" / "missing" / "..",
+        task=TASK,
+        collector=Collector.POLICY,
+        splits=(Split("train", 3_000_600, 1),),
+    )
+    with pytest.raises(FileExistsError, match="pass overwrite"):
+        collect(config)
 
 
 def test_a_split_linked_in_from_the_output_is_refused(tmp_path: Path) -> None:
-    from test_views import write
-
-    write(tmp_path / "elsewhere", value=60)
-    staged = tmp_path / ".policy-wrist.raw"
-    (tmp_path / "elsewhere" / "train").rename(staged)
+    staged = made(tmp_path / ".policy-wrist.raw")
     (tmp_path / "policy").mkdir()
-    (tmp_path / "policy" / "train").symlink_to(staged)
-    with pytest.raises(ValueError, match="links into"):
-        render(tmp_path / "policy", TASK)
+    (tmp_path / "policy" / "train").symlink_to(staged / "train")
+    with pytest.raises(ValueError, match="made from"):
+        render(tmp_path / "policy")
 
 
-def test_a_split_the_source_does_not_have_is_refused(tmp_path: Path) -> None:
-    from test_views import write
+def test_the_command_line_maps_onto_render(monkeypatch) -> None:
+    from jepa_agent.data.envs.maniskill import render as module
 
-    write(tmp_path / "policy", value=60)  # one split, train
-    with pytest.raises(ValueError, match=r"has no split \['vall'\]"):
-        render(tmp_path / "policy", TASK, splits=["train", "vall"])
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    with pytest.raises(ValueError, match="has no split to render"):
-        render(empty, TASK)
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(
+        module,
+        "render",
+        lambda *a, **kw: seen.update(args=a, kw=kw) or {"splits": {}, "seconds": 0},
+    )
+    module.main(["--collection-dir", "c", "--no-hide-goal", "--out-hide-goal", "--splits", "val"])
+    assert seen["args"] == (Path("c"), None)
+    assert seen["kw"]["hide_goal"] is False and seen["kw"]["out_hide_goal"] is True
+    assert seen["kw"]["image_size"] is None and seen["kw"]["splits"] == ["val"]
 
 
 @pytest.fixture(scope="module")

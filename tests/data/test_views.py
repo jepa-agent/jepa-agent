@@ -1,5 +1,6 @@
 """Camera views: the sibling-collection layout, normalization, and the loader's pairing."""
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,12 +9,20 @@ from typing import Any
 import pytest
 
 torch = pytest.importorskip("torch")
+try:
+    import torchcodec  # noqa: F401  (loads FFmpeg shared libraries at import)
+except Exception:  # RuntimeError when FFmpeg is missing, not just ImportError
+    pytest.skip("torchcodec/FFmpeg unavailable", allow_module_level=True)
+pytest.importorskip("pyarrow")
+pytest.importorskip("imageio_ffmpeg")
 
 from jepa_agent.data.collection import (  # noqa: E402
     CollectionDataset,
     CollectionWriter,
     Episode,
-    _same_states,
+    _same_episodes,
+    collection_view,
+    load_collection_slice_train_val,
     view_path,
 )
 from jepa_agent.data.transforms import default_transform  # noqa: E402
@@ -72,7 +81,7 @@ def test_discard_removes_what_an_unfinished_collection_staged(tmp_path):
     writer.add_split("train", iter([episode]), {"path": "toy"})
     (tmp_path / ".play.converting").mkdir()  # a conversion that failed partway
     writer.discard()
-    assert sorted(p.name for p in tmp_path.iterdir()) == []
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".play.lock"]  # the lock stays
 
 
 def test_a_writer_resolves_out_and_refuses_a_root(tmp_path, monkeypatch):
@@ -118,6 +127,16 @@ def test_a_sibling_with_other_episodes_is_refused(tmp_path):
         )
 
 
+def test_a_partial_render_serves_the_episodes_it_holds(tmp_path):
+    write(tmp_path / "task" / "play", value=60, lengths=(4, 5, 6))
+    write(tmp_path / "task" / "play-wrist", value=200, lengths=(4, 5), view="wrist")
+    split = tmp_path / "task" / "play" / "train"
+    two = CollectionDataset(Spec(), "toy", split, n_rollout=2, views=["side", "wrist"])
+    assert two.load_visual_frames(1, [0]).shape[0] == 1
+    with pytest.raises(ValueError, match="episode by episode"):  # the third is not rendered
+        CollectionDataset(Spec(), "toy", split, views=["side", "wrist"])
+
+
 def test_a_sibling_of_the_same_lengths_with_other_states_is_refused(tmp_path):
     # another shard of the same episode lengths copied to the sibling's place
     write(tmp_path / "task" / "play", value=60)
@@ -133,14 +152,17 @@ def test_padded_rows_of_the_source_do_not_break_the_pairing():
     a padded source holds and its render does not, are not compared."""
 
     def reader(states: Any, valid_counts: list[int]) -> Any:
-        return SimpleNamespace(column=lambda name: states, valid_counts=valid_counts)
+        return SimpleNamespace(
+            column=lambda name: states, valid_counts=valid_counts, num_episodes=len(valid_counts)
+        )
 
     source = torch.arange(2 * 5 * 3, dtype=torch.float32).view(2, 5, 3)
     render = source.clone()
     render[0, 4] = 0  # the source's padded row 4 of episode 0
-    assert _same_states(reader(source, [4, 5]), reader(render, [4, 5]))
+    assert _same_episodes(reader(source, [4, 5]), reader(render, [4, 5]), 2)
     render[1, 4] = 0  # a valid row
-    assert not _same_states(reader(source, [4, 5]), reader(render, [4, 5]))
+    assert not _same_episodes(reader(source, [4, 5]), reader(render, [4, 5]), 2)
+    assert _same_episodes(reader(source, [4, 5]), reader(render, [4, 5]), 1)  # a prefix
 
 
 def test_a_sibling_that_records_another_view_is_refused(tmp_path):
@@ -184,3 +206,102 @@ def test_a_view_the_collection_does_not_record_needs_its_sibling(tmp_path):
     write(tmp_path / "task" / "play", value=60)
     with pytest.raises(FileNotFoundError, match="records the 'side' view and has no 'top'"):
         CollectionDataset(Spec(), "toy", tmp_path / "task" / "play" / "train", views=["top"])
+
+
+# -- the writer's output -------------------------------------------------------------
+
+
+def episodes(n: int = 2, dtype=torch.float32) -> list:
+    return [
+        Episode(
+            states=torch.arange(1, 13, dtype=dtype).view(4, 3) + e,
+            actions=torch.zeros(4, 2),
+            rewards=torch.zeros(4),
+            frames=torch.full((4, 32, 32, 3), 60, dtype=torch.uint8),
+        )
+        for e in range(n)
+    ]
+
+
+def test_a_writer_refuses_an_existing_collection_unless_overwriting(tmp_path):
+    write(tmp_path / "play", value=60)
+    with pytest.raises(FileExistsError, match="pass overwrite"):
+        CollectionWriter(Spec(), "toy", tmp_path / "play")
+    writer = CollectionWriter(Spec(), "toy", tmp_path / "play", overwrite=True)
+    writer.add_split("train", iter(episodes(3)), {"path": "toy"})
+    writer.write("toy")
+    assert (
+        CollectionDataset(Spec(), "toy", tmp_path / "play" / "train").seq_lengths.tolist()
+        == [4] * 3
+    )
+
+
+def test_a_writer_refuses_outputs_that_overlap_its_inputs(tmp_path):
+    (tmp_path / "raw").mkdir()
+    for out in (tmp_path / "raw", tmp_path / "raw" / "out", tmp_path):
+        with pytest.raises(ValueError, match="made from"):
+            CollectionWriter(Spec(), "toy", out, inputs=[tmp_path / "raw"])
+    with pytest.raises(ValueError, match="symbolic link"):
+        (tmp_path / "link").symlink_to(tmp_path / "raw")
+        CollectionWriter(Spec(), "toy", tmp_path / "link")
+
+
+def test_a_second_writer_of_one_output_is_refused_until_the_first_is_done(tmp_path):
+    first = CollectionWriter(Spec(), "toy", tmp_path / "play")
+    with pytest.raises(FileExistsError, match="another writer"):
+        CollectionWriter(Spec(), "toy", tmp_path / "play")
+    first.discard()
+    CollectionWriter(Spec(), "toy", tmp_path / "play").discard()
+
+
+def test_a_writer_puts_back_a_collection_a_killed_swap_moved_aside(tmp_path):
+    write(tmp_path / "play", value=60)
+    aside = tmp_path / ".play.old-killed"
+    aside.mkdir()
+    (tmp_path / "play").rename(aside / "play")
+    with pytest.raises(FileExistsError, match="pass overwrite"):  # it is back in place
+        CollectionWriter(Spec(), "toy", tmp_path / "play")
+    assert (tmp_path / "play" / "train").is_dir() and not aside.exists()
+
+
+def test_reports_are_written_with_the_collection_and_listed_in_its_manifest(tmp_path):
+    writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
+    writer.add_split("train", iter(episodes()), {"path": "toy"})
+    writer.write("toy", extras={"summary.json": "{}"})
+    outputs = json.loads((tmp_path / "play" / "manifest.json").read_text())["outputs"]
+    assert (tmp_path / "play" / "summary.json").read_text() == "{}" and "summary.json" in outputs
+
+
+def test_a_writer_refuses_float64_states_after_float32_ones(tmp_path):
+    writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
+    mixed = [*episodes(1), *episodes(1, torch.float64)]
+    with pytest.raises(ValueError, match="float64 states after"):
+        writer.add_split("train", iter(mixed), {"path": "toy"})
+    writer.discard()
+
+
+def test_the_camera_a_collection_records_falls_back_to_its_sources_then_side():
+    def reader(manifest: dict) -> Any:
+        return SimpleNamespace(sidecar={"source_manifest": manifest})
+
+    assert collection_view(reader({"view": "wrist"})) == "wrist"
+    assert collection_view(reader({"sources": [{"view": "wrist"}, {"view": "wrist"}]})) == "wrist"
+    assert collection_view(reader({"sources": [{"path": "x"}]})) == "side"  # older collections
+    assert collection_view(reader({})) == "side"
+
+
+def test_stats_splits_normalize_from_the_named_splits_only(tmp_path):
+    writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
+    writer.add_split("train", iter(episodes(2)), {"path": "toy"})
+    writer.add_split("val", iter(episodes(2, torch.float32)[:1]), {"path": "toy"})
+    writer.write("toy")
+    _, both = load_collection_slice_train_val(Spec(), None, "toy", str(tmp_path / "play"))
+    _, train = load_collection_slice_train_val(
+        Spec(), None, "toy", str(tmp_path / "play"), stats_splits=["train"]
+    )
+    alone = CollectionDataset(Spec(), "toy", tmp_path / "play" / "train")
+    expected = alone.valid_rows(alone.states)
+    val, val_both = train["valid"], both["valid"]
+    assert isinstance(val, CollectionDataset) and isinstance(val_both, CollectionDataset)
+    torch.testing.assert_close(val.state_mean, expected.mean(0))
+    assert not torch.allclose(val_both.state_mean, val.state_mean)
