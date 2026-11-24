@@ -1,0 +1,35 @@
+# @package _global_
+# Cube (80k): the paper's 2,000 OGBench scripted-expert episodes (Hub jepa-agent/cube_paper80k),
+# SmallResNet-GeM (GroupNorm, GeM p initialised at 3, width 384), ImageNet-normalized frames,
+# actions normalized over the training split, batch 64, bf16, 50k steps.
+defaults:
+  - /common
+  - override /env: ogbench_cube_single
+  - override /dataset: ogbench_cube_single
+  - override /model/encoder: small_resnet_gem
+  - _self_
+
+dataset:
+  _target_: svreg_cube.load_cube_paper_train_val
+  data_path: hf://jepa-agent/cube_paper80k@REVISION
+  val_split: val
+  transform:
+    _target_: svreg_cube.imagenet_transform
+    img_size: ${model.image_size}
+model:
+  encoder:
+    dim: 384
+    gem_p: 3.0
+  objective:
+    losses:
+      variance_floor:
+        slice_seed: 20260909 # the paper's Cube runs
+training:
+  batch_size: 64
+  mixed_precision: bf16
+  max_steps: 50000
+  num_workers: 8
+  reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
+  validate_every_x_epoch: 0 # the paper's Cube runs never validated
+  val_batches_per_log: 0
+  save_every_x_iterations: 10000

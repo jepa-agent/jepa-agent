@@ -4,9 +4,11 @@ Paper setting:  python projects/svreg/train.py --config-name=paper/pusht/slow_sv
                 --config-name=paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>
 First person:   --config-name=paper/ego_<umaze|medium>/<svreg|slow_svreg>_<easy|hard>
 Shared recipe:  --config-name=shared_recipe/<task>/<sigreg|vicreg|svreg|slow_svreg|slow_svreg_id>
+Cube:           --config-name=paper/cube/<svreg|slow_svreg>
 """
 
 import hydra
+import svreg_cube  # noqa: F401  (the Cube paper configs' hydra targets)
 from omegaconf import DictConfig
 
 from jepa_agent.training import Trainer

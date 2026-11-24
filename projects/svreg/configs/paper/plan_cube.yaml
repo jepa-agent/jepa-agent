@@ -1,0 +1,49 @@
+# @package _global_
+# Cube CEM MPC as in the paper: 25-step goals from the held-out planning split, a 25-step horizon
+# scored on the final predicted latent, 2 replans of 25 env steps (budget 50), success if the cube
+# is within 4 cm of the goal at any env step, unbounded CEM (OGBench clips actions to [-1, 1]).
+defaults:
+  - /base/plan
+  - override /env: ogbench_cube_single
+  - override /dataset: ogbench_cube_single
+  - override /planner: cem
+  - override /objective: last
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true # run dir = hydra.run.dir, so logs.json lands next to the run
+  run:
+    dir: outputs/svreg/${hydra:job.config_name}/seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
+dataset:
+  _target_: svreg_cube.load_cube_paper_train_val
+  data_path: hf://jepa-agent/cube_paper80k@REVISION
+  val_split: planning # goals; actions normalize with the training split, as in training
+  transform:
+    _target_: svreg_cube.imagenet_transform
+    img_size: 224
+frameskip: 5
+task_source: dset
+goal_H: 25
+max_replans: 2
+n_evals: 50
+seed: 100
+success_check: every_env_step
+save_task_success: true # per-task verdicts for the >=4 cm split (svreg_cube.py)
+n_plot_samples: 0
+decode_for_viz: false
+save_latents: false
+min_start_measures: {} # every goal, including ones where the cube stays put
+min_mean_measures: {}
+agent:
+  n_taken_env_steps: 25
+planner:
+  horizon_env_steps: 25
+  topk: 30
+  num_samples: 300
+  var_scale: 1
+  opt_steps: 10
+wandb:
+  mode: disabled
