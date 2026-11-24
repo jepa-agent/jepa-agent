@@ -60,7 +60,7 @@ def _check_rgb_views(encoder: Encoder, channels: int | None) -> None:
         for name in encoder.part_names:
             part_channels = None if encoder.channels is None else encoder.channels[name]
             _check_rgb_views(encoder.part_encoder(name), part_channels)
-        if encoder.channels is not None:
+        if encoder.channels is not None:  # equal to the parent's slice (ConcatEncoder checks)
             channels = sum(encoder.channels.values())
     grids = len(token_grids(encoder))
     if channels is not None and channels != 3 * grids:

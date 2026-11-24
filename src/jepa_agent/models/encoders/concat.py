@@ -71,6 +71,12 @@ class ConcatEncoder(Encoder):
                         f"part {name!r} is a channel slice, but its ConcatEncoder takes a dict "
                         f"keyed by {list(part.part_names)}; give it channels"
                     )
+                inner = input_channels(part)
+                if inner is not None and inner != self.channels[name]:
+                    raise ValueError(
+                        f"part {name!r} is {self.channels[name]} channels, but its encoder "
+                        f"splits {inner}"
+                    )
         self.modalities = tuple(dict.fromkeys(m for part in parts for m in part.modalities))
         self._layout(parts)
         # registered last, so a part named after an attribute fails here
@@ -218,6 +224,18 @@ class ConcatEncoder(Encoder):
         # one-token latents stay one token; any others carry every token
         tokens = max(v.shape[2] for v in views)
         return torch.cat([v.expand(-1, -1, tokens, -1) for v in views], dim=3)
+
+
+def input_channels(encoder: Encoder) -> int | None:
+    """The channel count ``encoder`` splits its input into, looking through a GridPool;
+    None for an encoder that does not split channels (it takes what it is given)."""
+    from jepa_agent.models.encoders.pool import GridPool  # pool.py imports this module
+
+    while isinstance(encoder, GridPool):
+        encoder = encoder.encoder
+    if isinstance(encoder, ConcatEncoder) and encoder.channels is not None:
+        return sum(encoder.channels.values())
+    return None
 
 
 def token_grids(encoder: Encoder) -> tuple[int, ...]:
