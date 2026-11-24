@@ -37,7 +37,7 @@ from jepa_agent.data.collection import (
     staging_path,
     view_path,
 )
-from jepa_agent.data.lerobot import LeRobotV3Reader, converting_path
+from jepa_agent.data.lerobot import LeRobotV3Reader, collection_out, converting_path
 from jepa_agent.envs.maniskill.state import TASKS
 from jepa_agent.envs.maniskill.wrapper import VIEWS, WRIST_CAMERA, ManiSkillAgentEnv
 
@@ -129,10 +129,13 @@ def render(
     if view == "side" and out is None:
         raise ValueError("Re-rendering the side view writes a new collection: pass out")
     out_hide_goal = hide_goal if out_hide_goal is None else out_hide_goal
-    out = out or view_path(collection_dir / "_", view).parent
+    if max_episodes is not None and max_episodes < 1:
+        raise ValueError(f"max_episodes must be at least 1, got {max_episodes}")
+    out = collection_out(out or view_path(collection_dir / "_", view).parent)
     source = collection_dir.resolve()
     # writing out also removes the writer's staging folder and the converter's temp folder
-    for target in (p.resolve() for p in (out, staging_path(out), converting_path(out))):
+    targets = [p.resolve() for p in (out, staging_path(out), converting_path(out))]
+    for target in targets:
         if target.is_relative_to(source) or source.is_relative_to(target):
             raise ValueError(
                 f"{target} is, contains or sits inside the source collection "
@@ -147,6 +150,9 @@ def render(
     missing = sorted(set(splits or ()) - {d.name for d in sources})
     if missing or not sources:
         raise ValueError(f"{collection_dir} has no split {missing or 'to render'}")
+    for split_dir in sources:  # a split linked in from a folder the render removes
+        if any(split_dir.resolve().is_relative_to(t) for t in targets):
+            raise ValueError(f"{split_dir} links into {out} or its working folders")
     readers = [LeRobotV3Reader(d) for d in sources]
     fps = {r.fps for r in readers}
     if len(fps) > 1:

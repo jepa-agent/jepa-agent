@@ -35,7 +35,13 @@ from typing import Protocol
 import torch
 from einops import rearrange
 
-from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, converting_path, split_root
+from jepa_agent.data.lerobot import (
+    LeRobotV3Reader,
+    collection_out,
+    convert_staged,
+    converting_path,
+    split_root,
+)
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
 
@@ -133,7 +139,7 @@ def view_path(split_path: str | Path, view: str) -> Path:
 def staging_path(out: str | Path) -> Path:
     """The raw staging folder :class:`CollectionWriter` fills beside ``out`` and removes
     (an existing one, left by an interrupted run, is removed first)."""
-    out = Path(out)
+    out = collection_out(out)
     return out.parent / f".{out.name}.raw"
 
 
@@ -417,7 +423,8 @@ class CollectionWriter:
     ) -> None:
         """``view`` names the camera the frames record (the manifest keeps it, so a loader
         knows which view is the collection's own)."""
-        self.spec, self.env_name, self.final, self.fps = spec, env_name, Path(out), fps
+        self.spec, self.env_name, self.fps = spec, env_name, fps
+        self.final = collection_out(out)
         self.view = view
         self.out = staging_path(self.final)
         if self.out.exists():  # left by an interrupted run

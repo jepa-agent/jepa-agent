@@ -48,6 +48,32 @@ def test_the_output_is_never_the_source_or_an_unasked_replacement(tmp_path: Path
         render(collection, TASK)
 
 
+def test_out_is_normalized_and_never_a_root(tmp_path: Path, monkeypatch) -> None:
+    from test_views import write
+
+    write(tmp_path / "policy", value=60)
+    monkeypatch.chdir(tmp_path / "policy")
+    # "." is the source itself, though its name is empty
+    with pytest.raises(ValueError, match="source collection"):
+        render(Path("."), TASK, out=Path("."), overwrite=True)
+    with pytest.raises(ValueError, match="filesystem root"):
+        render(tmp_path / "policy", TASK, out=Path("/"), overwrite=True)
+    with pytest.raises(ValueError, match="at least 1"):
+        render(tmp_path / "policy", TASK, max_episodes=0)
+
+
+def test_a_split_linked_in_from_the_output_is_refused(tmp_path: Path) -> None:
+    from test_views import write
+
+    write(tmp_path / "elsewhere", value=60)
+    staged = tmp_path / ".policy-wrist.raw"
+    (tmp_path / "elsewhere" / "train").rename(staged)
+    (tmp_path / "policy").mkdir()
+    (tmp_path / "policy" / "train").symlink_to(staged)
+    with pytest.raises(ValueError, match="links into"):
+        render(tmp_path / "policy", TASK)
+
+
 def test_a_split_the_source_does_not_have_is_refused(tmp_path: Path) -> None:
     from test_views import write
 

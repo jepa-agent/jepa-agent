@@ -2,6 +2,7 @@
 
 import gc
 import weakref
+from pathlib import Path
 
 import pytest
 
@@ -91,3 +92,16 @@ def test_forget_videos_drops_the_decoders_under_a_replaced_folder(cache, tmp_pat
     video_io.forget_videos(tmp_path / "render")
     assert video_io.get_video_decoder(tmp_path / "render" / "a.mp4") is not old
     assert video_io.get_video_decoder(tmp_path / "source" / "b.mp4") is kept
+
+
+def test_convert_staged_forgets_the_videos_of_an_output_already_removed(monkeypatch, tmp_path):
+    from jepa_agent.data import lerobot
+
+    forgotten: list[Path] = []
+    monkeypatch.setattr(lerobot, "forget_videos", forgotten.append)
+    monkeypatch.setattr(
+        lerobot, "convert_frames", lambda staging, out, **kw: out.mkdir(parents=True) or {}
+    )
+    (tmp_path / "raw").mkdir()
+    lerobot.convert_staged(tmp_path / "raw", tmp_path / "out")  # out does not exist
+    assert forgotten == [tmp_path / "out"]
