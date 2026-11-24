@@ -141,6 +141,20 @@ class CollectionConfig:
             raise ValueError("The first split needs a seed_start")
         if self.success_only and any(self.attempts < split.episodes for split in self.splits):
             raise ValueError("success_only needs at least as many attempts as episodes")
+        # each split's scene seeds: no scene may land in two splits (train and val alike)
+        seeds: list[tuple[str, tuple[int, int]]] = []
+        start = 0
+        for split in self.splits:
+            start = start if split.seed_start is None else split.seed_start
+            stop = start + (self.attempts if self.success_only else split.episodes)
+            for name, (lo, hi) in seeds:
+                if start < hi and lo < stop:
+                    raise ValueError(
+                        f"split {split.name!r} seeds [{start}, {stop}) overlap "
+                        f"{name!r}'s [{lo}, {hi})"
+                    )
+            seeds.append((split.name, (start, stop)))
+            start = stop
         if not 0 <= self.transform_prob <= 1:
             raise ValueError("transform_prob must be a probability")
         if self.action_repeat != 2:

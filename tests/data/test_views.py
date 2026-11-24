@@ -137,6 +137,16 @@ def test_a_partial_render_serves_the_episodes_it_holds(tmp_path):
         CollectionDataset(Spec(), "toy", split, views=["side", "wrist"])
 
 
+def test_a_split_none_of_whose_episodes_are_loaded_needs_no_sibling(tmp_path):
+    write(tmp_path / "a", value=60)
+    write(tmp_path / "a-wrist", value=200, view="wrist")
+    write(tmp_path / "b", value=60)  # never rendered
+    paths = [tmp_path / "a" / "train", tmp_path / "b" / "train"]
+    CollectionDataset(Spec(), "toy", paths, n_rollout=2, views=["side", "wrist"])
+    with pytest.raises(FileNotFoundError, match="no 'wrist' sibling"):
+        CollectionDataset(Spec(), "toy", paths, views=["side", "wrist"])
+
+
 def test_a_sibling_of_the_same_lengths_with_other_states_is_refused(tmp_path):
     # another shard of the same episode lengths copied to the sibling's place
     write(tmp_path / "task" / "play", value=60)

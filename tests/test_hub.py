@@ -414,6 +414,22 @@ def test_fetch_keeps_what_was_added_to_the_old_copy_locally(tmp_path, fake_hub):
     assert (old / "task" / "play" / "train" / ".frames" / "frames.npy").read_bytes() == b"cache"
 
 
+def test_a_fetch_stopped_mid_replacement_loses_no_local_file(tmp_path, fake_hub):
+    """Stopped after the old copy moved aside: the next fetch puts it back, or hands its
+    local additions to the new copy, instead of deleting them."""
+    dest = tmp_path / "datasets"
+    aside = dest / ".pushobj.replaced"
+    (aside / "task").mkdir(parents=True)
+    (aside / "task" / "data.parquet").write_bytes(b"listed")
+    write_checksums(aside)
+    (aside / "task-wrist").mkdir()
+    (aside / "task-wrist" / "video.mp4").write_bytes(b"wrist")  # rendered locally
+    hub.fetch("pushobj", dest)
+    assert (dest / "pushobj" / "task-wrist" / "video.mp4").read_bytes() == b"wrist"
+    assert not (dest / "pushobj" / "task").exists()  # the old revision's files are gone
+    assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]
+
+
 def test_fetch_fails_loudly_and_keeps_the_old_copy_on_a_corrupt_download(tmp_path, fake_hub):
     dest = tmp_path / "datasets"
     old = dest / "pushobj"

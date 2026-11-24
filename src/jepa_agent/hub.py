@@ -420,6 +420,23 @@ def _carry_over(old: Path, new: Path) -> list[str]:
     return moved
 
 
+def _settle_replaced(target: Path) -> None:
+    """Finish replacing the copy at ``target``: the old copy, moved to
+    ``.<name>.replaced``, hands its local additions to the new one (:func:`_carry_over`)
+    and is removed; with no new copy in place (a fetch stopped between the two renames)
+    it is put back. Safe to repeat, so a fetch stopped anywhere loses no local file."""
+    replaced = target.with_name(f".{target.name}.replaced")
+    if not replaced.exists():
+        return
+    if not target.exists():
+        replaced.rename(target)
+        return
+    kept = _carry_over(replaced, target)
+    if kept:
+        log.info("Kept %d local additions to %s: %s", len(kept), target, ", ".join(kept))
+    shutil.rmtree(replaced)
+
+
 def fetch(
     name: str,
     dest: Path,
@@ -447,6 +464,7 @@ def fetch(
     if stage.exists():
         shutil.rmtree(stage)
     dest.mkdir(parents=True, exist_ok=True)
+    _settle_replaced(target)  # an earlier fetch stopped mid-replacement
     commit: str | None
     try:
         commit = commit_of(rid, revision)
@@ -477,16 +495,10 @@ def fetch(
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
-    replaced = dest / f".{name}.replaced"
-    if replaced.exists():
-        shutil.rmtree(replaced)
     if target.exists():
-        kept = _carry_over(target, stage)
-        if kept:
-            log.info("Kept %d local additions to %s: %s", len(kept), target, ", ".join(kept))
-        target.rename(replaced)
+        target.rename(target.with_name(f".{name}.replaced"))
     stage.rename(target)
-    shutil.rmtree(replaced, ignore_errors=True)
+    _settle_replaced(target)  # local additions move over only once the new copy is in place
     log.info("Fetched %s to %s (commit %s)", rid, target, record["commit"])
     return target
 

@@ -1,5 +1,7 @@
 """Rendering a camera view of a ManiSkill collection by replaying its states."""
 
+import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -176,8 +178,18 @@ def test_wrist_view_is_a_sibling_collection_the_loader_stacks(recorded: Path) ->
 @pytest.mark.gpu
 @pytest.mark.env
 def test_the_side_check_catches_the_wrong_marker_setting(recorded: Path, tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="check --hide-goal"):
+    with pytest.raises(ValueError, match="recorded with False"):  # the recording says so
         render(recorded, TASK, hide_goal=True, image_size=64, out=tmp_path / "wrist")
+    # a collection written before the setting was recorded: the pixel check catches it
+    older = tmp_path / "older"
+    shutil.copytree(recorded, older)
+    for sidecar in older.glob("*/meta/jepa_agent.json"):
+        meta = json.loads(sidecar.read_text())
+        for source in meta["source_manifest"]["sources"]:
+            source.pop("hide_goal", None)
+        sidecar.write_text(json.dumps(meta))
+    with pytest.raises(RuntimeError, match="check --hide-goal"):
+        render(older, TASK, hide_goal=True, image_size=64, out=tmp_path / "wrist")
     assert not staging_path(tmp_path / "wrist").exists()  # a failed render leaves no frames
     # re-rendering the recorded view without its marker: the same episodes, other pixels
     render(recorded, TASK, view="side", out_hide_goal=True, image_size=64, out=tmp_path / "bare")

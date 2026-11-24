@@ -150,6 +150,18 @@ def test_convert_refuses_live_padding_in_expert(raw, tmp_path):
     assert not (tmp_path / "bad").exists()
 
 
+def test_convert_refuses_a_regime_linked_in_from_its_output(raw, tmp_path):
+    root, _ = raw
+    out = tmp_path / "coll"
+    convert(root, TASK, ["expert"], out)
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / "expert").symlink_to(root / "expert")
+    (linked / "mixed-a").symlink_to(out)  # a "regime" that is the output itself
+    with pytest.raises(ValueError, match="made from"):
+        convert(linked, TASK, ["expert", "mixed-a"], out, overwrite=True)
+
+
 def test_convert_refuses_nonempty_out_without_overwrite(raw, tmp_path):
     root, _ = raw
     out = tmp_path / "coll"
