@@ -256,6 +256,24 @@ python projects/svreg/svreg_cube.py $run/plan_cem/seed10{0,1,2}  # all and >=4 c
 
 Each column averages a training seed's three task seeds, then the training seeds. The
 ≥4 cm column scores only the goals whose cube moves at least 4 cm, about 60% of them.
+The paper reported task seeds 42–44 and selected settings on seed 7. With those seeds,
+`cube_recorded` draws exactly the paper's start states, goal states and goal frames.
+
+The collection, the model, the objective and the planning protocol match the paper's
+runs. Four parts of the code path differ:
+
+1. **Simulator version.** Main's lock pins MuJoCo 3.3 (through Meta-World), and the
+   paper's data and runs used MuJoCo 3.12. Under 3.12, `ogbench_cube_single` resets to
+   the stored states and steps the stored actions exactly as the paper's environment did.
+   Under 3.3, replaying 25 stored actions moves the cube a mean 1.8 mm (at most 8.5 mm)
+   away from where the recorded episode put it.
+2. **Window order.** Main shuffles the training windows once before the epoch sampler
+   draws its permutations, so a training seed sees other batches than in the paper's run.
+   The windows and their sampling distribution are the same.
+3. **Attention at evaluation.** Main's ViT predictor uses fused attention outside training
+   and the paper's used the explicit form. The two agree up to floating-point rounding.
+4. **Slice seed.** The paper's Cube runs used slice seed 20260909, which the configs set,
+   while main's default is 20260915.
 
 ### Cube rerun with this code
 
