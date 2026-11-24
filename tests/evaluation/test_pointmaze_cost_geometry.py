@@ -196,7 +196,7 @@ def test_sampled_loader_reads_only_selected_frames(tmp_path, monkeypatch):
         proprio_stats=None,
     )
     frames, metadata = m.load_frames(
-        cfg, SimpleNamespace(encoder=SimpleNamespace(has_proprio=False)), None, args
+        cfg, SimpleNamespace(encoder=SimpleNamespace(modalities=("visual",))), None, args
     )
     assert sum(seen) == 7
     assert len(metadata["episodes"]) == 1
@@ -312,3 +312,27 @@ def test_scaled_grid_matches_scaled_coordinates_and_distances():
     np.testing.assert_array_equal(a.free, b.free)
     np.testing.assert_allclose(b.xy, 2 * a.xy)
     np.testing.assert_allclose(b.distances(b.indices[0]), 2 * a.distances(a.indices[0]))
+
+
+def test_a_model_with_proprio_encodes_its_proprio_part():
+    """The geometry helpers ask the encoder's modalities whether it fuses proprio."""
+    torch = pytest.importorskip("torch")
+    from hydra import compose, initialize_config_module
+
+    from jepa_agent.evaluation.pointmaze_geometry import encode_latent_frames
+    from jepa_agent.models import build_jepa_wm
+
+    overrides = [
+        "+model=jepa_wm",
+        "model/encoder=resnet_spatial",
+        "model.encoder.dim=8",
+        "model.image_size=32",
+        "model/head@model.heads.decoder=none",
+        "model/objective=latent",
+    ]
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(config_name="config", overrides=overrides)
+    model = build_jepa_wm(cfg.model, action_dim=2, proprio_dim=4).eval()
+    raw = np.zeros((3, 32, 32, 3), dtype=np.uint8)
+    latent = encode_latent_frames(model, None, raw, torch.device("cpu"))
+    assert set(latent) == {"visual", "proprio"} and latent["proprio"].shape[0] == 3

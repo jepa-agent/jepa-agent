@@ -124,6 +124,22 @@ results.
 
 #### Models and training
 
+- `ConcatEncoder` encodes the named parts of an input, the keys of a dict or the
+  channel slices of one tensor, and concatenates their tokens per `fusion`.
+- `GridPool` average-pools the square token grid of any encoder.
+- `model=jepa_wm_2view` is the default model on side and wrist camera views
+  through one pooled DINOv2 (`model/encoder=dino_2view_pool2`), without the pixel
+  decoder or proprio.
+- A pixel decoder on several camera views decodes each view and stacks the frames
+  on the channel axis (`ViewsDecoder`), and the training and planning plots show
+  the views side by side.
+- `model/encoder=dino_2view` encodes side and wrist views through one DINOv2, and
+  `model/encoder=dino_2view_pool2` pools each view's patch grid 2x2.
+- The model factory refuses a single-token decoder on a token grid, and a pixel
+  decoder on views that are not RGB, not square grids of one size or fused by
+  broadcast.
+- The model factory refuses a visual `ConcatEncoder` whose parts are dict keys
+  instead of `channels`.
 - The JEPA world model is built from a swappable encoder, predictor, readout
   heads and a weighted sum of loss terms, described in
   `docs/design/world-model.md` and `docs/design/objectives.md`.
@@ -285,6 +301,12 @@ results.
 - Predictor attention uses a fused kernel in evaluation and planning, which is
   faster and uses less memory; plans and checkpoints are unchanged.
 - Hydra run directories now include the Slurm job id.
+- Model cards name the encoders nested under a `ConcatEncoder` or `GridPool`
+  and keep the DINOv2 attribution for a DINOv2 among them.
+- An export's `config.json` keeps the model config's key order instead of
+  sorting it, so a `ConcatEncoder` reloads with its parts in their order.
+- A `Decoder` subclass implements `check_tokens`, which the model factory calls
+  to refuse a visual latent the decoder cannot read.
 
 #### Cluster and tooling
 
@@ -323,6 +345,11 @@ results.
   and `mean_div_proprio_emb` metrics are removed.
 - The `model/conditioning`, `model/target`, `model/regularizer`, `model/decoder`
   and `model/predictor=none` config groups and the `dummy` encoders are removed.
+- `VisualProprioEncoder` is removed, and the model's observation encoder is a
+  `ConcatEncoder` with the parts `visual` and `proprio`, whose checkpoints load
+  unchanged.
+- `model.num_proprio_repeat` is removed: every config set it to 1, and a config
+  or checkpoint with another value is refused when it builds or loads.
 
 ### Fixed
 

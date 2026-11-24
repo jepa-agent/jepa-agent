@@ -19,7 +19,6 @@ image_size: 224
 # tokens: broadcast (copied onto every token, legacy concat_dim=1) or token
 # (one extra token per frame, legacy concat_dim=0).
 fusion: broadcast
-num_proprio_repeat: 1
 action_emb_dim: 10
 proprio_emb_dim: 10
 train_encoder: true

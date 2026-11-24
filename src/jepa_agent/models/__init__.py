@@ -10,23 +10,26 @@ from jepa_agent.models.base import (
     WorldModel,
 )
 from jepa_agent.models.build import build_jepa_wm
-from jepa_agent.models.encoders import ProprioceptiveEmbedding, VisualProprioEncoder
+from jepa_agent.models.encoders import ConcatEncoder, GridPool, ProprioceptiveEmbedding
 from jepa_agent.models.heads import (
     AvgPoolHead,
     FlattenPoolHead,
     InverseDynamicsHead,
     MLPPoolHead,
     TransposedConvDecoder,
+    ViewsDecoder,
     VQVAEDecoder,
 )
 from jepa_agent.models.jepa_wm import JEPAWorldModel, JEPAWorldModelOutput
 
 __all__ = [
     "AvgPoolHead",
+    "ConcatEncoder",
     "Decoder",
     "Encoder",
     "FlattenPoolHead",
     "Fusion",
+    "GridPool",
     "Head",
     "InverseDynamicsHead",
     "JEPAWorldModel",
@@ -37,7 +40,7 @@ __all__ = [
     "ProprioceptiveEmbedding",
     "TransposedConvDecoder",
     "VQVAEDecoder",
-    "VisualProprioEncoder",
+    "ViewsDecoder",
     "WorldModel",
     "build_jepa_wm",
 ]

@@ -5,6 +5,7 @@ ran with quantization off, and on detached latents the commitment term never
 produced a gradient anyway.
 """
 
+import math
 from collections.abc import Mapping
 from types import SimpleNamespace
 from typing import Any
@@ -131,13 +132,17 @@ class VQVAEDecoder(Decoder):
             decoder_emb_dim, in_channel, channel, n_res_block, n_res_channel, stride=4
         )
 
+    def check_tokens(self, num_tokens: int) -> None:
+        side = math.isqrt(num_tokens)
+        if side * side != num_tokens:
+            raise ValueError(f"VQVAEDecoder needs a square token grid, got {num_tokens} tokens")
+
     def forward(self, z: Mapping[Modality, torch.Tensor]) -> torch.Tensor:
         """visual (b, t, h*w, emb_dim) -> (b, t, 3, H, W)."""
         tokens = z[Modality.VISUAL]
         b, t, num_patches = tokens.shape[:3]
-        side = int(num_patches**0.5)
-        if side * side != num_patches:
-            raise ValueError(f"VQVAEDecoder needs a square token grid, got {num_patches} tokens")
+        self.check_tokens(num_patches)
+        side = math.isqrt(num_patches)
         x = rearrange(tokens, "b t (h w) e -> (b t) e h w", h=side, w=side)
         if self.proj_decoder is not None:
             x = self.proj_decoder(x)

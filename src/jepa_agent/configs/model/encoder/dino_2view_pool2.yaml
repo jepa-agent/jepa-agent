@@ -1,0 +1,14 @@
+# dino_2view with each view's patch grid average-pooled 2x2 before the concatenation,
+# a quarter of dino_2view's tokens: 14x14 to 7x7, 2 x 49 = 98 per frame at 224 px.
+# A pixel decoder decodes each view; model=jepa_wm_2view selects it without one.
+_target_: jepa_agent.models.encoders.ConcatEncoder
+channels: {side: 3, wrist: 3} # the views, in their order on the channel axis
+fusion: token # the views' tokens one after the other
+encoder:
+  _target_: jepa_agent.models.encoders.GridPool
+  pool: 2
+  encoder:
+    _target_: jepa_agent.models.encoders.DinoV2Encoder
+    name: dinov2_vits14
+    feature_key: x_norm_patchtokens
+    image_size: ${model.image_size}

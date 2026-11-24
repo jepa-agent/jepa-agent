@@ -13,10 +13,10 @@ pytest.importorskip("accelerate")
 from training_helpers import SmokeEncoder, smoke_train_cfg  # noqa: E402
 
 from jepa_agent.models import (  # noqa: E402
+    ConcatEncoder,
     InverseDynamicsHead,
     JEPAWorldModel,
     Modality,
-    VisualProprioEncoder,
     build_jepa_wm,
 )
 from jepa_agent.models.checkpoint import load_model, save_checkpoint  # noqa: E402
@@ -61,7 +61,7 @@ def test_config_creates_head_and_id_alone_trains_visual_encoder(objective, fusio
     wm = build_jepa_wm(cfg.model, action_dim=6, proprio_dim=2)
     head = wm.heads["action_probe"]
     assert isinstance(head, InverseDynamicsHead)
-    assert isinstance(wm.encoder, VisualProprioEncoder)
+    assert isinstance(wm.encoder, ConcatEncoder)
     assert isinstance(wm.encoder.visual, SmokeEncoder)
     assert head.mlp[0].in_features == 2 * wm.encoder.visual.emb_dim
     assert head.mlp[0].out_features == 17
@@ -282,15 +282,14 @@ def test_recipe_declares_head_and_preserves_default_architecture(tmp_path):
     }
     assert "hidden_dim" not in resolved["objective"]["losses"]["inverse_dynamics"]
     wm = build_jepa_wm(cfg.model, action_dim=6, proprio_dim=2)
-    assert isinstance(wm.encoder, VisualProprioEncoder)
-    expected = InverseDynamicsHead(wm.encoder.visual.emb_dim, 6, hidden_dim=512)
+    assert isinstance(wm.encoder, ConcatEncoder)
+    emb_dim = wm.encoder.part_encoder("visual").emb_dim
+    expected = InverseDynamicsHead(emb_dim, 6, hidden_dim=512)
     actual = wm.heads["inverse_dynamics"]
     assert {k: v.shape for k, v in actual.state_dict().items()} == {
         k: v.shape for k, v in expected.state_dict().items()
     }
-    assert sum(p.numel() for p in actual.parameters()) == (
-        (2 * wm.encoder.visual.emb_dim + 1) * 512 + (512 + 1) * 6
-    )
+    assert sum(p.numel() for p in actual.parameters()) == ((2 * emb_dim + 1) * 512 + (512 + 1) * 6)
     assert {k for k in wm.state_dict() if k.startswith("heads.inverse_dynamics.")} == {
         f"heads.inverse_dynamics.{k}" for k in expected.state_dict()
     }
