@@ -162,6 +162,22 @@ def test_convert_refuses_a_regime_linked_in_from_its_output(raw, tmp_path):
         convert(linked, TASK, ["expert", "mixed-a"], out, overwrite=True)
 
 
+def test_convert_refuses_a_raw_file_linked_in_from_its_output(raw, tmp_path):
+    root, _ = raw
+    out = tmp_path / "coll"
+    convert(root, TASK, ["expert"], out)
+    linked = tmp_path / "linked" / "expert"
+    linked.mkdir(parents=True)
+    for f in (root / "expert").iterdir():  # the regime folder is outside the output ...
+        (linked / f.name).symlink_to(f)
+    kept = out / "kept.pt"  # ... but one of its files lives in it
+    kept.write_bytes((root / "expert" / f"{TASK}.pt").read_bytes())
+    (linked / f"{TASK}.pt").unlink()
+    (linked / f"{TASK}.pt").symlink_to(kept)
+    with pytest.raises(ValueError, match="made from"):
+        convert(tmp_path / "linked", TASK, ["expert"], out, overwrite=True)
+
+
 def test_convert_refuses_nonempty_out_without_overwrite(raw, tmp_path):
     root, _ = raw
     out = tmp_path / "coll"
