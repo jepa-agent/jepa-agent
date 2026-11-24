@@ -292,6 +292,14 @@ def test_reports_are_written_with_the_collection_and_listed_in_its_manifest(tmp_
     assert (tmp_path / "play" / "summary.json").read_text() == "{}" and "summary.json" in outputs
 
 
+@pytest.mark.parametrize("split", ["", ".", "..", "../out", "/abs", "a/b", ".hidden"])
+def test_a_split_name_is_one_folder_name(tmp_path, split):
+    writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
+    with pytest.raises(ValueError, match="one folder name"):
+        writer.add_split(split, iter(episodes()), {"path": "toy"})
+    writer.discard()
+
+
 def test_a_writer_refuses_float64_states_after_float32_ones(tmp_path):
     writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
     mixed = [*episodes(1), *episodes(1, torch.float64)]

@@ -432,6 +432,33 @@ def test_a_local_directory_the_new_revision_also_has_is_merged(tmp_path, fake_hu
     assert (old / "obses.bin").read_bytes() == b"frames"  # the new revision's file wins
 
 
+def test_local_files_the_new_revision_has_no_room_for_stay_aside(tmp_path, fake_hub):
+    """The new revision holds a file where a local addition sat: it is kept aside, not
+    deleted, and later fetches go on."""
+    dest = tmp_path / "datasets"
+    old = dest / "pushobj"
+    (old / "obses.bin").mkdir(parents=True)  # a folder then, a file in the new revision
+    (old / "obses.bin" / "listed.txt").write_bytes(b"listed")
+    write_checksums(old)
+    (old / "obses.bin" / "mine.txt").write_bytes(b"local")
+    hub.fetch("pushobj", dest)
+    assert (old / "obses.bin").read_bytes() == b"frames"
+    (aside,) = dest.glob(".pushobj.local-*")
+    assert (aside / "obses.bin" / "mine.txt").read_bytes() == b"local"
+    hub.fetch("pushobj", dest)  # nothing left to settle: a later fetch goes through
+
+
+def test_verify_leaves_out_a_collection_written_beside_the_listed_ones(tmp_path):
+    _collection(tmp_path)
+    write_checksums(tmp_path)
+    (tmp_path / "states-wrist").mkdir()  # a rendered sibling, its own collection
+    (tmp_path / "states-wrist" / "manifest.json").write_text("{}")
+    (tmp_path / "states-wrist" / "video.mp4").write_bytes(b"wrist")
+    assert verify_checksums(tmp_path) == []
+    (tmp_path / "stray.bin").write_bytes(b"x")  # anything else is still reported
+    assert verify_checksums(tmp_path) == ["unlisted: stray.bin"]
+
+
 def test_a_fetch_stopped_mid_replacement_loses_no_local_file(tmp_path, fake_hub):
     """Stopped after the old copy moved aside: the next fetch puts it back, or hands its
     local additions to the new copy, instead of deleting them."""

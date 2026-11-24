@@ -39,6 +39,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -327,8 +328,18 @@ def verify_checksums(root: Path) -> list[str]:
             problems.append(f"missing: {rel}")
         elif sha256_file(path) != digest:
             problems.append(f"altered: {rel}")
+    # a collection written locally beside the listed files (a rendered camera view, with
+    # its own manifest.json and nothing listed inside) is its own, not this one's
+    local = {
+        m.parent.relative_to(root)
+        for m in root.rglob("manifest.json")
+        if m.parent != root
+        and not any(rel.startswith(f"{m.parent.relative_to(root).as_posix()}/") for rel in entries)
+    }
     for p in sorted(root.rglob("*")):
         rel_path = p.relative_to(root)
+        if any(rel_path == d or d in rel_path.parents for d in local):
+            continue
         if p.is_symlink() and p.is_dir():  # a door out of the collection no list covers
             problems.append(f"symlinked directory: {rel_path.as_posix()}")
             continue
@@ -388,20 +399,22 @@ def lfs_sha256(rid: str, revision: str | None, filename: str) -> str:
     raise ValueError(f"{rid}@{revision} holds no {filename}")
 
 
-def _carry_over(old: Path, new: Path) -> list[str]:
+def _carry_over(old: Path, new: Path) -> tuple[list[str], list[str]]:
     """Move what was added locally to the copy at ``old`` into the fetched copy at
     ``new``: every file or directory the old copy's checksums do not list (a rendered
     camera view, a frame or feature cache). A local directory the new copy also has is
-    merged into it entry by entry; a local file at a path the new copy holds stays out,
-    the new revision's file winning. Without a checksum list nothing is known to be
-    local, so nothing moves. Returns the moved paths."""
+    merged into it entry by entry. Returns the moved paths, and the local ones the new
+    copy has no room for (it holds a file at that path, or at a directory on the way),
+    which stay in ``old``. Without a checksum list nothing is known to be local, so
+    nothing moves."""
     tracked = set(read_checksums(old)) if (old / CHECKSUMS).is_file() else None
     if not tracked:
-        return []
+        return [], []
     covered = {
         Path(rel).parents[i].as_posix() for rel in tracked for i in range(len(Path(rel).parts) - 1)
     }
-    moved = []
+    moved: list[str] = []
+    stranded: list[str] = []
 
     def walk(rel: Path) -> None:
         for entry in sorted((old / rel).iterdir()):
@@ -410,16 +423,24 @@ def _carry_over(old: Path, new: Path) -> list[str]:
             if key in (CHECKSUMS, CARD, FETCH_RECORD) or key in tracked:
                 continue
             target = new / path
+            free = not target.exists() and not target.is_symlink()
             merge_into = target.is_dir() and not target.is_symlink()
             if entry.is_dir() and not entry.is_symlink() and (key in covered or merge_into):
-                walk(path)  # holds tracked files, or the new copy has it: go inside
-            elif not target.exists() and not target.is_symlink():
+                if merge_into or free:
+                    walk(path)  # holds tracked files, or the new copy has it: go inside
+                else:
+                    stranded.append(key)  # the new copy holds a file where it was
+            elif free and all(
+                not (new / up).exists() or (new / up).is_dir() for up in path.parents
+            ):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 entry.rename(target)
                 moved.append(key)
+            elif not (entry.is_dir() and key in covered):
+                stranded.append(key)
 
     walk(Path())
-    return moved
+    return moved, stranded
 
 
 def _settle_replaced(target: Path) -> None:
@@ -433,9 +454,20 @@ def _settle_replaced(target: Path) -> None:
     if not target.exists():
         replaced.rename(target)
         return
-    kept = _carry_over(replaced, target)
+    kept, stranded = _carry_over(replaced, target)
     if kept:
         log.info("Kept %d local additions to %s: %s", len(kept), target, ", ".join(kept))
+    if stranded:  # never deleted: the old copy stays aside, holding them
+        aside = target.with_name(f".{target.name}.local-{time.time_ns()}")
+        replaced.rename(aside)
+        log.warning(
+            "The new %s has no room for %d local files (%s); they stay in %s",
+            target,
+            len(stranded),
+            ", ".join(stranded),
+            aside,
+        )
+        return
     shutil.rmtree(replaced)
 
 

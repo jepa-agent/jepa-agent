@@ -478,7 +478,10 @@ class CollectionWriter:
         self.image_size: int | None = None
 
     def add_split(self, split: str, episodes: Iterable[Episode], source: Mapping) -> None:
-        """Append every episode of ``split`` (in order; it fixes the global numbering)."""
+        """Append every episode of ``split`` (in order; it fixes the global numbering).
+        ``split`` names a folder of the collection: one plain name, not hidden."""
+        if not split or split.startswith(".") or Path(split).name != split or "\\" in split:
+            raise ValueError(f"a split name is one folder name, got {split!r}")
         first = len(self.states)
         (self.out / "obses").mkdir(parents=True, exist_ok=True)
         for episode in episodes:
