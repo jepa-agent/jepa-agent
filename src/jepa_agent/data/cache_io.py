@@ -201,6 +201,21 @@ class NpyWriter:
             self._file.close()
 
 
+def read_meta(meta_path: Path, form: str, fields: tuple[str, ...]) -> dict[str, Any]:
+    """A cache's ``meta.json``, refused (``ValueError``, which a rebuild treats as stale)
+    unless it is a JSON object of format ``form`` holding every one of ``fields``."""
+    meta = json.loads(meta_path.read_text())  # a JSONDecodeError is a ValueError
+    root = meta_path.parent
+    if not isinstance(meta, dict):
+        raise ValueError(f"{root}: {meta_path.name} is not a JSON object")
+    if meta.get("format") != form:
+        raise ValueError(f"{root}: format {meta.get('format')!r}, expected {form!r}")
+    missing = [f for f in fields if f not in meta]
+    if missing:
+        raise ValueError(f"{root}: {meta_path.name} lacks {missing}; rebuild the cache")
+    return meta
+
+
 def episode_rows(offsets: np.ndarray, episode: int, frames: list[int]) -> np.ndarray:
     """The rows of ``frames`` of ``episode`` in an array of every episode's rows in order
     (``offsets``: each episode's first row, then the total), refused unless each frame lies

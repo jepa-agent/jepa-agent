@@ -41,7 +41,14 @@ import numpy as np
 import torch
 from omegaconf import OmegaConf
 
-from jepa_agent.data.cache_io import BuildGuard, NpyRows, NpyWriter, building, episode_rows
+from jepa_agent.data.cache_io import (
+    BuildGuard,
+    NpyRows,
+    NpyWriter,
+    building,
+    episode_rows,
+    read_meta,
+)
 from jepa_agent.data.visual_obs import VisualObs, finish_frames, require_one_camera
 
 log = logging.getLogger(__name__)
@@ -91,9 +98,9 @@ class FeatureCache:
                 f"no feature cache {name!r} at {root}; "
                 "build it with scripts/build_cache.py features"
             )
-        meta = json.loads(meta_path.read_text())
-        if meta.get("format") != FORMAT:
-            raise ValueError(f"{root}: format {meta.get('format')!r}, expected {FORMAT!r}")
+        meta = read_meta(meta_path, FORMAT, ("episode_lengths", "shape", "shards", "encoder"))
+        if any(not {"file", "first_row", "rows"} <= set(s) for s in meta["shards"]):
+            raise ValueError(f"{root}: a shard record lacks file, first_row or rows; rebuild it")
         if (
             list(meta["episode_lengths"]) != [int(n) for n in valid_counts]
             or meta.get("episodes_sha256") != fingerprint

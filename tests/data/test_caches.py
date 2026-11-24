@@ -1540,3 +1540,25 @@ def test_a_split_n_rollout_leaves_out_needs_no_cache(tmp_path):
     assert [r.root for r in cached.loaded_readers] == [first]
     with pytest.raises(FileNotFoundError, match="no frame cache"):
         CollectionDataset(Spec(), "toy", [first, second], frame_cache=True)
+
+
+def test_skip_existing_rebuilds_a_cache_whose_record_lacks_a_field(collection, tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "build_cache", Path(__file__).parents[2] / "scripts" / "build_cache.py"
+    )
+    assert spec is not None and spec.loader is not None
+    build_cache = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build_cache)
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    meta_path = frame_cache_dir(copy / "train") / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    del meta["shape"]
+    meta_path.write_text(json.dumps(meta))
+    reader = LeRobotV3Reader(copy / "train")
+    with pytest.raises(ValueError, match=r"lacks \['shape'\]"):
+        FrameCache.open(copy / "train", reader.episode_lengths, reader.episode_fingerprint())
+    build_cache.main(["frames", "--skip-existing", str(copy / "train")])
+    FrameCache.open(copy / "train", reader.episode_lengths, reader.episode_fingerprint()).verify()

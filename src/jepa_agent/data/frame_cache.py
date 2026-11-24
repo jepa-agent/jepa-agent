@@ -37,7 +37,14 @@ from typing import Any, Protocol
 import numpy as np
 import torch
 
-from jepa_agent.data.cache_io import BuildGuard, NpyRows, NpyWriter, building, episode_rows
+from jepa_agent.data.cache_io import (
+    BuildGuard,
+    NpyRows,
+    NpyWriter,
+    building,
+    episode_rows,
+    read_meta,
+)
 from jepa_agent.data.video_io import decoder_versions
 
 FORMAT = "jepa-agent/frame-cache/v1"
@@ -67,9 +74,7 @@ class FrameCache:
             raise FileNotFoundError(
                 f"no frame cache at {root}; build it with scripts/build_cache.py frames"
             )
-        meta = json.loads(meta_path.read_text())
-        if meta.get("format") != FORMAT:
-            raise ValueError(f"{root}: format {meta.get('format')!r}, expected {FORMAT!r}")
+        meta = read_meta(meta_path, FORMAT, ("episode_lengths", "shape"))
         if (
             list(meta["episode_lengths"]) != [int(n) for n in episode_lengths]
             or meta.get("episodes_sha256") != fingerprint
