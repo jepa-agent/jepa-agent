@@ -215,7 +215,7 @@ for both columns.
 | Slow SVReg | 30 | 1/30 | 1e-4 | 89.1 ± 1.6 | 81.9 ± 2.5 |
 
 **Data.** The configs read the paper's own Cube data from the public collection
-`hf://jepa-agent/cube_paper80k@REVISION`, so no `$DATASET_DIR` entry is needed. Its
+`hf://jepa-agent/cube_paper80k@77e8f4cf`, so no `$DATASET_DIR` entry is needed. Its
 episodes come unchanged from LeWM's `cube_single_expert` collection
 (`quentinll/lewm-cube`, MIT), OGBench's scripted expert on `cube-single`, 201 env steps
 per episode. The `train` split holds LeWM episodes 0–1999 (80k frames at frameskip 5),
