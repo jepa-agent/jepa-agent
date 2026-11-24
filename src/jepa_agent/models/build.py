@@ -18,6 +18,7 @@ from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Pre
 from jepa_agent.models.encoders.concat import ConcatEncoder
 from jepa_agent.models.encoders.pool import GridPool
 from jepa_agent.models.heads.inverse_dynamics import InverseDynamicsHead
+from jepa_agent.models.heads.transposed_conv import TransposedConvDecoder
 from jepa_agent.models.heads.views import ViewsDecoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.models.objectives.base import Objective
@@ -32,9 +33,17 @@ def decoded_views(visual: Encoder) -> int:
     decoders read one square token grid per RGB view; any other layout is refused,
     looking through a :class:`GridPool`, which keeps its encoder's views."""
     hint = "drop the decoder with model/head@model.heads.decoder=none model/objective=latent"
-    inner = visual
-    while isinstance(inner, GridPool):
-        inner = inner.encoder
+    inner = visual  # through the wrappers that keep their encoder's views
+    while True:
+        if isinstance(inner, GridPool):
+            inner = inner.encoder
+        elif isinstance(inner, ConcatEncoder) and len(inner.part_names) == 1:
+            part = inner.part_encoder(inner.part_names[0])
+            if not isinstance(part, ConcatEncoder | GridPool):
+                break
+            inner = part
+        else:
+            break
     views = 1
     if isinstance(inner, ConcatEncoder):
         if inner.channels is not None and set(inner.channels.values()) != {3}:
@@ -93,7 +102,14 @@ def build_head(
             kwargs["projector_cfg"] = projector_cfg
             log.info("Passing projector_cfg to the decoder")
     head = hydra.utils.instantiate(head_cfg, _recursive_=False, **kwargs)
-    views = 1 if visual is None or not isinstance(head, Decoder) else decoded_views(visual)
+    if visual is None or not isinstance(head, Decoder):
+        return head
+    views = decoded_views(visual)
+    if isinstance(head, TransposedConvDecoder) and visual.num_tokens != views:
+        raise ValueError(
+            f"{type(head).__name__} decodes one token per view, but the visual encoder emits "
+            f"{visual.num_tokens // views}; a token grid takes model/head@model.heads.decoder=vqvae"
+        )
     return ViewsDecoder(head, views) if views > 1 else head
 
 

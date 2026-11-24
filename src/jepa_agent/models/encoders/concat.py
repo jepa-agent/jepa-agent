@@ -74,18 +74,6 @@ class ConcatEncoder(Encoder):
             self.emb_dim, self.num_tokens = parts[0].emb_dim, sum(self.counts.values())
             sizes = list(self.counts.values())
         else:
-            # a part that fuses modalities on the token axis splits into fewer tokens per
-            # modality, which no longer line up with the other parts' tokens
-            for n, p in zip(self.part_names, parts, strict=True):
-                if (
-                    isinstance(p, ConcatEncoder)
-                    and p.fusion is Fusion.TOKEN
-                    and len(p.modalities) > 1
-                ):
-                    raise ValueError(
-                        f"BROADCAST fusion cannot take part {n!r}, which fuses {p.modalities} "
-                        "on the token axis"
-                    )
             grids = set(self.counts.values()) - {1}
             if len(grids) > 1:
                 raise ValueError(f"BROADCAST fusion needs one token count, got {self.counts}")
@@ -95,6 +83,37 @@ class ConcatEncoder(Encoder):
         self.part_slices = {
             n: slice(s, s + size) for n, s, size in zip(self.part_names, starts, sizes, strict=True)
         }
+        self.split_layout = self._split_layout(parts)
+
+    def _split_layout(self, parts: list[Any]) -> dict[Modality, tuple[int, int]]:
+        """``(tokens, width)`` of each modality's latent in :meth:`split`, refusing parts
+        whose latents of one modality cannot be joined: ``TOKEN`` stacks them on the
+        token axis, so they need one width; ``BROADCAST`` puts them side by side on every
+        token, so each has this encoder's tokens or one token to copy."""
+        views: dict[Modality, list[tuple[int, int]]] = {}
+        for part in parts:
+            for modality, layout in _split_layout(part).items():
+                views.setdefault(modality, []).append(layout)
+        joined = {}
+        for modality, layouts in views.items():
+            counts, widths = [k for k, _ in layouts], [w for _, w in layouts]
+            if len(layouts) == 1:
+                joined[modality] = layouts[0]
+            elif self.fusion is Fusion.TOKEN:
+                if len(set(widths)) > 1:
+                    raise ValueError(
+                        f"TOKEN fusion stacks the {modality} latents of its parts, but their "
+                        f"widths differ: {widths}"
+                    )
+                joined[modality] = (sum(counts), widths[0])
+            else:
+                if set(counts) - {1, self.num_tokens}:
+                    raise ValueError(
+                        f"BROADCAST fusion joins the {modality} latents of its parts on every "
+                        f"token, but they have {counts} tokens, not {self.num_tokens} or 1"
+                    )
+                joined[modality] = (max(counts), sum(widths))
+        return joined
 
     def part_encoder(self, name: str) -> Encoder:
         part = self.encoder if self.shared else getattr(self, name)
@@ -143,4 +162,16 @@ class ConcatEncoder(Encoder):
     def _join(self, views: list[torch.Tensor]) -> torch.Tensor:
         if self.fusion is Fusion.TOKEN:
             return torch.cat(views, dim=2)
-        return torch.cat([v.expand(-1, -1, self.num_tokens, -1) for v in views], dim=3)
+        # one-token latents stay one token; any others carry every token
+        tokens = max(v.shape[2] for v in views)
+        return torch.cat([v.expand(-1, -1, tokens, -1) for v in views], dim=3)
+
+
+def _split_layout(encoder: Encoder) -> dict[Modality, tuple[int, int]]:
+    """``(tokens, width)`` per modality of ``encoder.split``: a ConcatEncoder's own record,
+    or the whole latent of a one-modality encoder."""
+    if isinstance(encoder, ConcatEncoder):
+        return encoder.split_layout
+    if len(encoder.modalities) == 1:
+        return {encoder.modalities[0]: (int(encoder.num_tokens), int(encoder.emb_dim))}
+    return {}  # another fused encoder: its split is its own

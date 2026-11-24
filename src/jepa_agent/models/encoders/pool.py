@@ -21,14 +21,17 @@ class GridPool(Encoder):
         if len(encoder.modalities) != 1:
             # pooled tokens mix the modalities a fused encoder's split() would take apart
             raise ValueError(f"GridPool pools one modality, got {encoder.modalities}")
+        inner = encoder  # a single-part ConcatEncoder passes its part's tokens through
+        while isinstance(inner, ConcatEncoder) and len(inner.part_names) == 1:
+            inner = inner.part_encoder(inner.part_names[0])
         if (
-            isinstance(encoder, ConcatEncoder)
-            and encoder.fusion is Fusion.TOKEN
-            and len(encoder.part_names) > 1
+            isinstance(inner, ConcatEncoder)
+            and inner.fusion is Fusion.TOKEN
+            and len(inner.part_names) > 1
         ):
             # views one after the other are several grids, not one: pool each view instead
             raise ValueError(
-                f"GridPool pools one token grid, but {list(encoder.part_names)} follow one "
+                f"GridPool pools one token grid, but {list(inner.part_names)} follow one "
                 "another: pool each part (ConcatEncoder(encoder=GridPool(...)))"
             )
         if pool < 1 or grid % pool:
