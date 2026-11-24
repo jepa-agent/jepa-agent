@@ -250,6 +250,10 @@ class PlanningSession:
         # per-replan records stream in as each replan finishes (_stream_replan)
         with contextlib.suppress(FileNotFoundError):
             os.remove(self.per_iter_filename)
+        # a reused run directory must not keep another run's actions beside
+        # this run's task_spec.npz (save_episodes off, or a run that dies early)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove("episodes.npz")
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
             action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])

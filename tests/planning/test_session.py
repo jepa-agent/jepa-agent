@@ -113,8 +113,11 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
     assert saved["success"].all() and saved["success_any_env_step"].all()
 
 
-def test_session_save_episodes_off_writes_no_file(env, tmp_path, monkeypatch):
+def test_session_save_episodes_off_leaves_no_file(env, tmp_path, monkeypatch):
+    """Off writes nothing, and removes a file an earlier run left in the
+    directory: its rows would not belong to this run's task_spec.npz."""
     monkeypatch.chdir(tmp_path)
+    (tmp_path / "episodes.npz").write_bytes(b"an earlier run's")
     session = PlanningSession(
         make_cfg(save_episodes=False),
         wm=ph.LinearWorldModel(),
