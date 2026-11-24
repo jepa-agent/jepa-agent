@@ -410,10 +410,12 @@ def _carry_over(old: Path, new: Path) -> tuple[list[str], list[str]]:
     camera view, a frame or feature cache). A local directory the new copy also has is
     merged into it entry by entry. Returns the moved paths, and the local ones the new
     copy has no room for (it holds a file at that path, or at a directory on the way),
-    which stay in ``old``. Without a checksum list nothing is known to be local, so
-    nothing moves."""
+    which stay in ``old``. Without a checksum list (a copy fetched unverified) local files
+    cannot be told from the old revision's: nothing moves, and the copy is replaced whole,
+    as a fetch always did."""
     tracked = set(read_checksums(old)) if (old / CHECKSUMS).is_file() else None
     if not tracked:
+        log.warning("%s has no %s: replaced whole, local additions included", old, CHECKSUMS)
         return [], []
     covered = {
         Path(rel).parents[i].as_posix() for rel in tracked for i in range(len(Path(rel).parts) - 1)
