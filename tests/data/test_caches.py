@@ -1512,6 +1512,8 @@ def test_a_coin_flip_transform_is_refused_for_a_feature_cache(collection, tmp_pa
     _, trajs = collection.load()
     dset = trajs["train"]
     dset.transform = lambda x: x.flip(-1) if torch.rand(()) < 0.5 else x
+    blank = dset.load_raw_frames  # blank frames: a flip leaves them unchanged
+    dset.load_raw_frames = lambda e, idx: torch.zeros_like(blank(e, idx))
     with pytest.raises(ValueError, match="transform is random"):
         write_feature_cache(dset, dset.readers[0], dino(), tmp_path / "toy", meta={}, device="cpu")
 

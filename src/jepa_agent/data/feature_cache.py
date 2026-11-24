@@ -314,8 +314,11 @@ def _encode(
 
 def _refuse_random(frame: torch.Tensor, transform: Callable) -> None:
     """Refuse a transform that is random: a feature cache would keep one draw of it for
-    every epoch. Probed under 16 seeds (a coin flip passes them all with chance 2**-15),
-    without touching the caller's random state."""
+    every epoch. Probed on fixed noise of ``frame``'s shape (a real frame can be blank,
+    and a blank frame flipped or cropped looks the same) under 16 seeds (a coin flip
+    passes them all with chance 2**-15), without touching the caller's random state."""
+    noise = torch.randint(0, 256, frame.shape, generator=torch.Generator().manual_seed(0))
+    frame = noise.to(dtype=frame.dtype, device=frame.device)
     with torch.random.fork_rng(devices=[frame.device] if frame.is_cuda else []):
         draws = []
         for seed in range(16):
