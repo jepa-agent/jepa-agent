@@ -260,7 +260,7 @@ The paper reported task seeds 42–44 and selected settings on seed 7. With thos
 `cube_recorded` draws exactly the paper's start states, goal states and goal frames.
 
 The collection, the model, the objective and the planning protocol match the paper's
-runs. Four parts of the code path differ:
+runs. Three parts of the code path differ:
 
 1. **Simulator version.** Main's lock pins MuJoCo 3.3 (through Meta-World), and the
    paper's data and runs used MuJoCo 3.12. Under 3.12, `ogbench_cube_single` resets to
@@ -272,8 +272,6 @@ runs. Four parts of the code path differ:
    The windows and their sampling distribution are the same.
 3. **Attention at evaluation.** Main's ViT predictor uses fused attention outside training
    and the paper's used the explicit form. The two agree up to floating-point rounding.
-4. **Slice seed.** The paper's Cube runs used slice seed 20260909, which the configs set,
-   while main's default is 20260915.
 
 ### Cube rerun with this code
 
