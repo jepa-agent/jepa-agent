@@ -1193,15 +1193,16 @@ def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     return summary
 
 
-def lock_beside(out: Path) -> int:
+def lock_beside(out: Path, *, wait: bool = False) -> int:
     """An exclusive lock on ``.<name>.lock`` beside ``out``, for whatever writes ``out``:
     the descriptor to close when done (the file stays, hidden). ``flock`` conflicts
     between two opens even in one process, and the system releases it when the process
     ends, even when killed, so a preempted writer never blocks a rerun. The file is
-    created group-writable under the umask, so anyone who may write ``out`` may lock it."""
+    created group-writable under the umask, so anyone who may write ``out`` may lock it.
+    A lock held elsewhere is refused, or with ``wait`` waited for."""
     fd = os.open(out.with_name(f".{out.name}.lock"), os.O_CREAT | os.O_RDWR, 0o666)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:  # held: not an unsupported filesystem or another error
         os.close(fd)
         raise FileExistsError(f"another writer of {out} is running") from None
@@ -1224,6 +1225,7 @@ def replace_dir(new: Path, out: Path) -> None:
         new.rename(out)
     except BaseException:
         old.rename(out)
+        old.parent.rmdir()  # empty again: no stray folder beside out
         raise
     shutil.rmtree(old.parent, ignore_errors=True)
 
@@ -1239,6 +1241,7 @@ def recover_replaced(out: Path) -> None:
         for parent in reversed(olds):  # the newest old copy was the last one in place
             if (parent / out.name).is_dir():
                 (parent / out.name).rename(out)
+                log.warning("put back %s, which an interrupted replace left in %s", out, parent)
                 break
     for parent in olds:
         shutil.rmtree(parent, ignore_errors=True)
