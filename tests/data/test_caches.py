@@ -1562,3 +1562,11 @@ def test_skip_existing_rebuilds_a_cache_whose_record_lacks_a_field(collection, t
         FrameCache.open(copy / "train", reader.episode_lengths, reader.episode_fingerprint())
     build_cache.main(["frames", "--skip-existing", str(copy / "train")])
     FrameCache.open(copy / "train", reader.episode_lengths, reader.episode_fingerprint()).verify()
+
+
+def test_a_batch_dependent_transform_is_refused_for_a_feature_cache(collection, tmp_path):
+    _, trajs = collection.load()
+    dset = trajs["train"]
+    dset.transform = lambda x: x - x.mean(0, keepdim=True)  # statistics over the frames given
+    with pytest.raises(ValueError, match="depends on the other frames"):
+        write_feature_cache(dset, dset.readers[0], dino(), tmp_path / "toy", meta={}, device="cpu")

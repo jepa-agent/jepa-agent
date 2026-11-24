@@ -286,7 +286,7 @@ def _encode(
         for (episode, _lo, _hi), raw in zip(chunks.items, loader, strict=True):
             frames = raw.to(device, non_blocking=True).permute(0, 3, 1, 2)
             if not row_shape and transform is not None:  # once, on the first frame
-                _refuse_random(frames[:1], transform)
+                _require_per_frame_transform(frames[:1], transform)
             x = finish_frames(frames, transform)[None]  # as a training step finishes them
             with cast:
                 z = encoder.frozen_features(x)[0].float()  # (t, tokens, dim)
@@ -319,22 +319,33 @@ def _encode(
     return {"rows": total, "shape": row_shape, "max_abs": peak, "shards": shards}
 
 
-def _refuse_random(frame: torch.Tensor, transform: Callable) -> None:
-    """Refuse a transform that is random: a feature cache would keep one draw of it for
-    every epoch. Probed on fixed noise of ``frame``'s shape (a real frame can be blank,
-    and a blank frame flipped or cropped looks the same) under 16 seeds (a coin flip
-    passes them all with chance 2**-15), without touching the caller's random state."""
-    noise = torch.randint(0, 256, frame.shape, generator=torch.Generator().manual_seed(0))
-    frame = noise.to(dtype=frame.dtype, device=frame.device)
-    with torch.random.fork_rng(devices=[frame.device] if frame.is_cuda else []):
+def _require_per_frame_transform(frame: torch.Tensor, transform: Callable) -> None:
+    """Refuse a transform a feature cache cannot hold: a random one (the cache would keep
+    one draw of it for every epoch) or one that depends on the other frames it is given
+    (a build transforms chunks of frames, a training step one item's). Probed on fixed
+    noise of ``frame``'s shape (a real frame can be blank, and a blank frame flipped or
+    cropped looks the same): under 16 seeds (a coin flip passes them all with chance
+    2**-15), and for two frames together against each alone, without touching the
+    caller's random state."""
+    gen = torch.Generator().manual_seed(0)
+    noise = torch.randint(0, 256, (2, *frame.shape[1:]), generator=gen)
+    pair = noise.to(dtype=frame.dtype, device=frame.device)
+    with torch.random.fork_rng(devices=[pair.device] if pair.is_cuda else []):
         draws = []
         for seed in range(16):
             torch.manual_seed(seed)
-            draws.append(finish_frames(frame, transform))
+            draws.append(finish_frames(pair[:1], transform))
+        together = finish_frames(pair, transform)
+        alone = torch.cat([finish_frames(pair[k : k + 1], transform) for k in range(2)])
     if any(not torch.equal(draws[0], d) for d in draws[1:]):
         raise ValueError(
             "the dataset's frame transform is random, and a feature cache would keep one "
             "draw of it for every epoch; train on frames instead"
+        )
+    if together.shape != alone.shape or not torch.allclose(together, alone, atol=1e-6):
+        raise ValueError(
+            "the dataset's frame transform depends on the other frames it is given, and a "
+            "feature cache is built from chunks of frames; train on frames instead"
         )
 
 
