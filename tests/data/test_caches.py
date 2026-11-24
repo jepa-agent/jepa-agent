@@ -61,11 +61,11 @@ from jepa_agent.data.lerobot import (  # noqa: E402
     LeRobotV3Reader,
     convert_frames,
     convert_mp4,
-    lock_beside,
     replace_dir,
 )
 from jepa_agent.data.transforms import default_transform  # noqa: E402
 from jepa_agent.data.visual_obs import finish_frames, require_frames  # noqa: E402
+from jepa_agent.hub import lock_beside  # noqa: E402
 from jepa_agent.models.base import FROZEN_FEATURES, Encoder  # noqa: E402
 from jepa_agent.models.encoders.concat import ConcatEncoder  # noqa: E402
 from jepa_agent.models.encoders.dino import DinoV2Encoder  # noqa: E402

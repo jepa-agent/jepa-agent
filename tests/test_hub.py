@@ -1,6 +1,7 @@
 """jepa_agent.hub: Hub references, checksums, exported models, and the CLI over a fake Hub."""
 
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -230,7 +231,8 @@ def _publish(src: Path) -> None:
 
 @pytest.fixture
 def fake_hub(tmp_path, monkeypatch):
-    """A remote repo: snapshot_download copies it into local_dir, dataset_info names its commit."""
+    """A remote repo: snapshot_download copies it into local_dir with the files the real
+    one adds (``.gitattributes``, ``.cache/huggingface``), dataset_info names its commit."""
     import huggingface_hub
 
     repo = tmp_path / "remote"
@@ -240,15 +242,20 @@ def fake_hub(tmp_path, monkeypatch):
     def snapshot_download(repo_id, *, repo_type, revision, local_dir):
         calls.append((repo_id, repo_type, revision, Path(local_dir)))
         shutil.copytree(repo, local_dir, dirs_exist_ok=True)
+        (Path(local_dir) / ".gitattributes").write_text("*.bin filter=lfs\n")
+        (Path(local_dir) / ".cache" / "huggingface").mkdir(parents=True, exist_ok=True)
+        (Path(local_dir) / ".cache" / "huggingface" / ".gitignore").write_text("*\n")
         return str(local_dir)
+
+    commit = SimpleNamespace(sha="c0ffee")
 
     class Api:
         def dataset_info(self, repo_id, *, revision=None):
-            return SimpleNamespace(private=True, sha="c0ffee")
+            return SimpleNamespace(private=True, sha=commit.sha)
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
     monkeypatch.setattr(huggingface_hub, "HfApi", Api)
-    return SimpleNamespace(repo=repo, calls=calls)
+    return SimpleNamespace(repo=repo, calls=calls, commit=commit)
 
 
 def test_fetch_downloads_the_named_revision_when_the_hub_cannot_be_asked(
@@ -375,7 +382,8 @@ def test_fetch_downloads_into_dest_name_verifies_and_records_the_commit(tmp_path
     assert verify_checksums(got) == []
     record = json.loads((got / FETCH_RECORD).read_text())
     assert (record["repo"], record["revision"], record["commit"]) == (rid, "v1", "c0ffee")
-    assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]  # no staging leftovers
+    # no staging leftovers, only the lock file
+    assert sorted(p.name for p in dest.iterdir()) == [".pushobj.lock", "pushobj"]
 
 
 def test_fetch_replaces_an_older_copy_and_drops_its_stale_files(tmp_path, fake_hub):
@@ -384,10 +392,83 @@ def test_fetch_replaces_an_older_copy_and_drops_its_stale_files(tmp_path, fake_h
     old.mkdir(parents=True)
     (old / "shapes.pkl").write_bytes(b"from v1")
     (old / "obses.bin").write_bytes(b"old frames")
+    write_checksums(old)
     hub.fetch("pushobj", dest)
     assert (old / "obses.bin").read_bytes() == b"frames"
     assert not (old / "shapes.pkl").exists()
-    assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]
+    assert sorted(p.name for p in dest.iterdir()) == [".pushobj.lock", "pushobj"]
+
+
+def test_a_second_fetch_keeps_no_copy_of_the_first(tmp_path, fake_hub):
+    """The downloader's own files in the old copy are not local additions: with nothing
+    added locally, the old copy is removed, however often the collection is fetched."""
+    dest = tmp_path / "datasets"
+    for _ in range(3):
+        hub.fetch("pushobj", dest)
+    assert sorted(p.name for p in dest.iterdir()) == [".pushobj.lock", "pushobj"]
+
+
+@pytest.mark.parametrize("checksums", [None, ""])
+def test_an_old_copy_without_a_checksum_list_stays_aside(tmp_path, fake_hub, checksums):
+    """No list, or an empty one: local files cannot be told from the old revision's, so
+    nothing of the old copy is deleted."""
+    dest = tmp_path / "datasets"
+    old = dest / "pushobj"
+    (old / "task-wrist").mkdir(parents=True)
+    (old / "task-wrist" / "video.mp4").write_bytes(b"wrist")
+    if checksums is not None:
+        (old / CHECKSUMS).write_text(checksums)
+    hub.fetch("pushobj", dest)
+    assert (old / "obses.bin").read_bytes() == b"frames"
+    (aside,) = dest.glob(".pushobj.local-*")
+    assert (aside / "task-wrist" / "video.mp4").read_bytes() == b"wrist"
+    hub.fetch("pushobj", dest)  # and later fetches go on, keeping nothing more
+    assert len(list(dest.glob(".pushobj.local-*"))) == 1
+
+
+def test_fetch_refuses_a_linked_or_non_directory_destination(tmp_path, fake_hub):
+    dest = tmp_path / "datasets"
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "mine.txt").write_bytes(b"local")
+    dest.mkdir()
+    (dest / "pushobj").symlink_to(shared, target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic link"):
+        hub.fetch("pushobj", dest)
+    assert (dest / "pushobj").is_symlink() and (shared / "mine.txt").read_bytes() == b"local"
+    (dest / "pushobj").unlink()
+    (dest / "pushobj").write_bytes(b"a file")
+    with pytest.raises(ValueError, match="not a directory"):
+        hub.fetch("pushobj", dest)
+    assert fake_hub.calls == [] and sorted(p.name for p in dest.iterdir()) == ["pushobj"]
+
+
+def test_a_second_fetch_waits_for_the_first(tmp_path, fake_hub):
+    dest = tmp_path / "datasets"
+    dest.mkdir()
+    held = hub.lock_beside(dest / "pushobj")  # a fetch in progress holds this lock
+    second = threading.Thread(target=hub.fetch, args=("pushobj", dest))
+    second.start()
+    second.join(timeout=0.5)
+    assert second.is_alive() and fake_hub.calls == []  # waiting, staging untouched
+    os.close(held)
+    second.join(timeout=30)
+    assert not second.is_alive() and verify_checksums(dest / "pushobj") == []
+
+
+def test_fetch_says_when_kept_additions_come_from_another_revision(tmp_path, fake_hub, caplog):
+    dest = tmp_path / "datasets"
+    got = hub.fetch("pushobj", dest)
+    (got / "task-wrist").mkdir()
+    (got / "task-wrist" / "video.mp4").write_bytes(b"wrist")
+    with caplog.at_level("WARNING"):
+        hub.fetch("pushobj", dest)  # the same commit: the view still matches its source
+    assert not any("previous revision" in r.message for r in caplog.records)
+    fake_hub.commit.sha = "decaf"
+    with caplog.at_level("WARNING"):
+        hub.fetch("pushobj", dest)
+    assert any("previous revision" in r.message for r in caplog.records)
+    assert (got / "task-wrist" / "video.mp4").read_bytes() == b"wrist"
 
 
 def test_fetch_keeps_what_was_added_to_the_old_copy_locally(tmp_path, fake_hub):
@@ -507,7 +588,7 @@ def test_a_fetch_stopped_mid_replacement_loses_no_local_file(tmp_path, fake_hub)
     hub.fetch("pushobj", dest)
     assert (dest / "pushobj" / "task-wrist" / "video.mp4").read_bytes() == b"wrist"
     assert not (dest / "pushobj" / "task").exists()  # the old revision's files are gone
-    assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]
+    assert sorted(p.name for p in dest.iterdir()) == [".pushobj.lock", "pushobj"]
 
 
 def test_fetch_fails_loudly_and_keeps_the_old_copy_on_a_corrupt_download(tmp_path, fake_hub):
@@ -521,7 +602,7 @@ def test_fetch_fails_loudly_and_keeps_the_old_copy_on_a_corrupt_download(tmp_pat
     with pytest.raises(RuntimeError, match=r"altered: obses\.bin"):
         hub.fetch("pushobj", dest)
     assert (old / "obses.bin").read_bytes() == b"old frames"
-    assert sorted(p.name for p in dest.iterdir()) == ["pushobj"]
+    assert sorted(p.name for p in dest.iterdir()) == [".pushobj.lock", "pushobj"]
 
 
 def test_fetch_refuses_a_repo_without_checksums_unless_allowed(tmp_path, fake_hub, caplog):

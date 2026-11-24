@@ -58,7 +58,6 @@ becomes zero and remains valid, matching the raw collection.
 """
 
 import argparse
-import fcntl
 import glob
 import hashlib
 import json
@@ -1294,31 +1293,6 @@ def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     tmp.rmdir()
     shutil.rmtree(staging)
     return summary
-
-
-def lock_beside(out: Path, *, wait: bool = False, shared: bool = False) -> int:
-    """An exclusive lock on ``.<name>.lock`` beside ``out``, for whatever writes ``out``:
-    the descriptor to close when done (the file stays, hidden). ``flock`` conflicts
-    between two opens even in one process, and the system releases it when the process
-    ends, even when killed, so a preempted writer never blocks a rerun. The file is
-    created group-writable under the umask, so anyone who may write ``out`` may lock it.
-    A lock held elsewhere is refused, or with ``wait`` waited for.
-
-    With ``shared``, the lock of whatever needs ``out`` to stay as it is while it works (a
-    cache build inside it): any number hold it together, and it conflicts only with a
-    writer's exclusive one."""
-    flags = os.O_CREAT | (os.O_RDONLY if shared else os.O_RDWR)
-    fd = os.open(out.with_name(f".{out.name}.lock"), flags, 0o666)
-    try:
-        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
-        fcntl.flock(fd, mode | (0 if wait else fcntl.LOCK_NB))
-    except BlockingIOError:  # held: not an unsupported filesystem or another error
-        os.close(fd)
-        raise FileExistsError(f"another writer of {out} is running") from None
-    except BaseException:
-        os.close(fd)
-        raise
-    return fd
 
 
 def replace_dir(new: Path, out: Path) -> None:

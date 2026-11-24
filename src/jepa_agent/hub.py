@@ -31,6 +31,7 @@ This module imports no torch, so it works from a core install.
 """
 
 import argparse
+import fcntl
 import hashlib
 import json
 import logging
@@ -54,6 +55,8 @@ HF_PREFIX = "hf://"
 CHECKSUMS = "checksums.sha256"
 CARD = "README.md"  # the dataset card, edited on the Hub, so never checksummed
 FETCH_RECORD = ".jepa-agent-fetch.json"
+# what snapshot_download writes into a download besides the repo's files
+_DOWNLOAD_FILES = (".gitattributes", ".cache")
 # the two files of an export directory (jepa_agent.models.export writes them);
 # hub.py owns the names so it can validate one without importing torch
 WEIGHTS_FILE = "model.safetensors"
@@ -411,13 +414,13 @@ def _carry_over(old: Path, new: Path) -> tuple[list[str], list[str]]:
     camera view, a frame or feature cache). A local directory the new copy also has is
     merged into it entry by entry. Returns the moved paths, and the local ones the new
     copy has no room for (it holds a file at that path, or at a directory on the way),
-    which stay in ``old``. Without a checksum list (a copy fetched unverified) local files
-    cannot be told from the old revision's: nothing moves, and the copy is replaced whole,
-    as a fetch always did."""
+    which stay in ``old``. The downloader's own files (``.gitattributes``, ``.cache``) are
+    the old download's, not local. Without a checksum list that names files (a copy
+    fetched unverified, or made by hand) local files cannot be told from the old
+    revision's, which is a ``ValueError``."""
     tracked = set(read_checksums(old)) if (old / CHECKSUMS).is_file() else None
     if not tracked:
-        log.warning("%s has no %s: replaced whole, local additions included", old, CHECKSUMS)
-        return [], []
+        raise ValueError(f"no {CHECKSUMS} that lists its files")
     covered = {
         Path(rel).parents[i].as_posix() for rel in tracked for i in range(len(Path(rel).parts) - 1)
     }
@@ -429,7 +432,7 @@ def _carry_over(old: Path, new: Path) -> tuple[list[str], list[str]]:
             path = rel / entry.name
             key = path.as_posix()
             listed_file = key in tracked and not (entry.is_dir() and not entry.is_symlink())
-            if key in (CHECKSUMS, CARD, FETCH_RECORD) or listed_file:
+            if key in (CHECKSUMS, CARD, FETCH_RECORD, *_DOWNLOAD_FILES) or listed_file:
                 continue  # the old revision's file (a directory there now is local)
             target = new / path
             free = not target.exists() and not target.is_symlink()
@@ -452,11 +455,22 @@ def _carry_over(old: Path, new: Path) -> tuple[list[str], list[str]]:
     return moved, stranded
 
 
+def _fetched_commit(root: Path) -> str | None:
+    """The commit the fetch record of the copy at ``root`` names, if it has one."""
+    try:
+        commit = json.loads((root / FETCH_RECORD).read_text()).get("commit")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return commit if isinstance(commit, str) else None
+
+
 def _settle_replaced(target: Path) -> None:
     """Finish replacing the copy at ``target``: the old copy, moved to
     ``.<name>.replaced``, hands its local additions to the new one (:func:`_carry_over`)
     and is removed; with no new copy in place (a fetch stopped between the two renames)
-    it is put back. Safe to repeat, so a fetch stopped anywhere loses no local file."""
+    it is put back. An old copy whose local files cannot be told apart, or cannot all
+    move, stays aside whole in ``.<name>.local-*``. Safe to repeat, so a fetch stopped
+    anywhere loses no local file."""
     replaced = target.with_name(f".{target.name}.replaced")
     if not replaced.exists():
         return
@@ -465,10 +479,18 @@ def _settle_replaced(target: Path) -> None:
         return
     try:
         kept, stranded = _carry_over(replaced, target)
-    except ValueError as err:  # an unreadable checksum list: local files cannot be told apart
+    except ValueError as err:  # no usable checksum list: local files cannot be told apart
         kept, stranded = [], [f"all of it ({err})"]
     if kept:
         log.info("Kept %d local additions to %s: %s", len(kept), target, ", ".join(kept))
+        if _fetched_commit(replaced) is None or _fetched_commit(replaced) != _fetched_commit(
+            target
+        ):
+            log.warning(
+                "They were made from the previous revision of %s; render a view again "
+                "if the new revision changed its source frames",
+                target,
+            )
     if stranded:  # never deleted: the old copy stays aside, holding them
         aside = target.with_name(f".{target.name}.local-{time.time_ns()}")
         replaced.rename(aside)
@@ -498,18 +520,59 @@ def fetch(
     so an interrupted or corrupt download never leaves a half-updated
     collection, and files the new revision dropped do not linger. What was added
     to the old copy locally (rendered views, caches: anything its checksums do not
-    list) moves into the new one (:func:`_carry_over`). The
-    revision's commit is recorded in ``.jepa-agent-fetch.json``."""
-    from huggingface_hub import snapshot_download
-
+    list) moves into the new one (:func:`_carry_over`); an old copy with no checksum
+    list to tell them by stays aside whole. The
+    revision's commit is recorded in ``.jepa-agent-fetch.json``. A destination that is
+    a symbolic link or not a directory is refused, and a second fetch of the same
+    collection waits for the first."""
     _check_name(name)
     dest = Path(dest)
+    target = dest / name
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise ValueError(f"{target} is a symbolic link or not a directory; fetch replaces a folder")
+    dest.mkdir(parents=True, exist_ok=True)
+    lock = lock_beside(target, wait=True)  # two fetches share the staging names
+    try:
+        return _fetch_locked(name, dest, revision, repo, require_checksums)
+    finally:
+        os.close(lock)
+
+
+def lock_beside(out: Path, *, wait: bool = False, shared: bool = False) -> int:
+    """An exclusive lock on ``.<name>.lock`` beside ``out``, for whatever writes ``out``:
+    the descriptor to close when done (the file stays, hidden). ``flock`` conflicts
+    between two opens even in one process, and the system releases it when the process
+    ends, even when killed, so a preempted writer never blocks a rerun. The file is
+    created group-writable under the umask, so anyone who may write ``out`` may lock it.
+    A lock held elsewhere is refused, or with ``wait`` waited for.
+
+    With ``shared``, the lock of whatever needs ``out`` to stay as it is while it works (a
+    cache build inside it): any number hold it together, and it conflicts only with a
+    writer's exclusive one."""
+    flags = os.O_CREAT | (os.O_RDONLY if shared else os.O_RDWR)
+    fd = os.open(out.with_name(f".{out.name}.lock"), flags, 0o666)
+    try:
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(fd, mode | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:  # held: not an unsupported filesystem or another error
+        os.close(fd)
+        raise FileExistsError(f"another writer of {out} is running") from None
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _fetch_locked(
+    name: str, dest: Path, revision: str | None, repo: str | None, require_checksums: bool
+) -> Path:
+    from huggingface_hub import snapshot_download
+
     target = dest / name
     stage = dest / f".{name}.partial"
     rid = repo or repo_id(name)
     if stage.exists():
         shutil.rmtree(stage)
-    dest.mkdir(parents=True, exist_ok=True)
     _settle_replaced(target)  # an earlier fetch stopped mid-replacement
     commit: str | None
     try:

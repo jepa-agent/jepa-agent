@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 from jepa_agent.data.collection import CollectionWriter, Episode
+from jepa_agent.data.lerobot import collection_out
 from jepa_agent.envs.isaaclab import require_isaaclab
 from jepa_agent.envs.isaaclab.rope import state as rope_state
 from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
@@ -109,7 +110,7 @@ def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> 
     """Collect whole episodes, split 90/10, and publish only after staged conversion."""
     if episodes < 2 or pushes < 1 or seed < 0:
         raise ValueError("episodes must be >= 2, pushes positive and seed non-negative")
-    out = Path(out)
+    out = collection_out(out)  # resolved once: the claim and the staging folders sit beside it
     with _claim_output(out):
         require_isaaclab()
         env = cast(RopeAgentEnv, make_env("isaaclab_rope"))

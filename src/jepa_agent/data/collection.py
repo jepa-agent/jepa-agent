@@ -40,14 +40,13 @@ from jepa_agent.data.lerobot import (
     collection_out,
     convert_staged,
     converting_path,
-    lock_beside,
     recover_replaced,
     split_root,
     staging_path,
 )
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.data.visual_obs import VisualObs
-from jepa_agent.hub import resolve_data_path
+from jepa_agent.hub import lock_beside, resolve_data_path
 
 log = logging.getLogger(__name__)
 

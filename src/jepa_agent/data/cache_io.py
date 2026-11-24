@@ -27,7 +27,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import DTypeLike
 
-from jepa_agent.data.lerobot import lock_beside, recover_replaced, replace_dir
+from jepa_agent.data.lerobot import recover_replaced, replace_dir
+from jepa_agent.hub import lock_beside
 
 log = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ def building(
     """A new directory beside ``out`` to build a cache in, swapped in for ``out`` when the
     block completes (:func:`~jepa_agent.data.lerobot.replace_dir`) and removed if it
     fails, under the lock a collection writer takes
-    (:func:`~jepa_agent.data.lerobot.lock_beside`): a second build of the same cache is
+    (:func:`~jepa_agent.hub.lock_beside`): a second build of the same cache is
     refused, the system releases the lock when its process ends, so a killed build never
     blocks a rerun, and an overwrite puts the old cache back if the swap fails. Holding the
     lock, it first puts right what killed builds left (the cache a killed swap moved aside,
