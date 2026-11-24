@@ -37,7 +37,7 @@ from omegaconf import OmegaConf  # noqa: E402
 from torch import nn  # noqa: E402
 
 from jepa_agent.data import cache_io  # noqa: E402
-from jepa_agent.data.cache_io import NpyRows, NpyWriter, building  # noqa: E402
+from jepa_agent.data.cache_io import NpyRows, NpyWriter, building, episode_rows  # noqa: E402
 from jepa_agent.data.collection import (  # noqa: E402
     CollectionDataset,
     CollectionWriter,
@@ -1007,10 +1007,42 @@ def test_frame_caches_serve_every_camera_view_and_a_feature_cache_only_one(tmp_p
     assert not out.exists()
 
 
-@pytest.mark.parametrize("name", ["", ".", "..", "../videos", "a/b", "toy*", "t?y", "[t]oy"])
+@pytest.mark.parametrize(
+    "name", ["", ".", "..", "../videos", "a/b", "toy*", "t?y", "[t]oy", ".toy", ".x.tmp-1"]
+)
 def test_a_feature_cache_name_is_one_folder_name(name):
     with pytest.raises(ValueError, match="one folder name"):
         feature_cache_dir("split", name)
+
+
+def test_a_negative_episode_reads_no_cached_rows():
+    offsets = np.array([0, 3, 5])
+    np.testing.assert_array_equal(episode_rows(offsets, 1, [0, 1]), [3, 4])
+    for episode in (-1, 2):
+        with pytest.raises(IndexError, match="outside a cache of 2 episodes"):
+            episode_rows(offsets, episode, [0])
+
+
+def test_a_batch_draws_a_random_transform_per_item():
+    def jitter(x):  # one random offset per call
+        return x + torch.rand(())
+
+    frames = torch.zeros(2, 3, 3, 4, 4, dtype=torch.uint8)  # (B, T, C, H, W)
+    out = finish_frames(frames, jitter)
+    assert out.shape == (2, 3, 3, 4, 4)
+    for item in out:  # one draw for an item's frames ...
+        assert torch.equal(item, item[:1].expand_as(item))
+    assert not torch.equal(out[0], out[1])  # ... and another for the next item
+    one = finish_frames(frames[0], jitter)  # an item alone: one call
+    assert torch.equal(one, one[:1].expand_as(one))
+
+
+def test_a_random_frame_transform_is_refused_for_a_feature_cache(collection, tmp_path):
+    _, trajs = collection.load()
+    dset = trajs["train"]
+    dset.transform = lambda x: x + torch.rand(())  # random: a cache would freeze one draw
+    with pytest.raises(ValueError, match="transform is random"):
+        write_feature_cache(dset, dset.readers[0], dino(), tmp_path / "toy", meta={}, device="cpu")
 
 
 def test_cached_tokens_take_the_encoders_dtype():

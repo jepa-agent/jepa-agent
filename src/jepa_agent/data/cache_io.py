@@ -204,7 +204,10 @@ class NpyWriter:
 def episode_rows(offsets: np.ndarray, episode: int, frames: list[int]) -> np.ndarray:
     """The rows of ``frames`` of ``episode`` in an array of every episode's rows in order
     (``offsets``: each episode's first row, then the total), refused unless each frame lies
-    inside the episode (one past it would read the next episode's row)."""
+    inside the episode (one past it would read the next episode's row). ``episode`` counts
+    from 0: a negative one, which numpy would read from the end, is refused too."""
+    if not 0 <= episode < len(offsets) - 1:
+        raise IndexError(f"episode {episode} outside a cache of {len(offsets) - 1} episodes")
     length = int(offsets[episode + 1] - offsets[episode])
     positions = np.asarray(frames, dtype=np.int64)
     if positions.size and (positions.min() < 0 or positions.max() >= length):

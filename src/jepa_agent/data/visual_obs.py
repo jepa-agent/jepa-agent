@@ -12,13 +12,19 @@ from jepa_agent.models.base import FROZEN_FEATURES
 
 
 def finish_frames(frames: torch.Tensor, transform: Callable | None) -> torch.Tensor:
-    """uint8 frames ``(..., C, H, W)`` scaled to ``[0, 1]`` and transformed, on their device."""
+    """uint8 frames ``(..., C, H, W)`` scaled to ``[0, 1]`` and transformed, on their device.
+    Transforms take ``(N, C, H, W)``: one item's frames (``(T, C, H, W)``) go through in one
+    call, and a batch ``(B, T, C, H, W)`` item by item, so a random transform draws once
+    per item, as it does when each item is finished on its own."""
     visual = frames / 255.0
     if transform is None:
         return visual
-    lead = visual.shape[:-3]
-    visual = transform(visual.reshape(-1, *visual.shape[-3:]))  # transforms take (N, C, H, W)
-    return visual.reshape(*lead, *visual.shape[-3:])
+    if visual.ndim <= 4:  # one frame, or one item's frames
+        out = transform(visual.reshape(-1, *visual.shape[-3:]))
+        return out.reshape(*visual.shape[:-3], *out.shape[-3:])
+    items = visual.reshape(visual.shape[0], -1, *visual.shape[-3:])
+    done = torch.stack([transform(item) for item in items])
+    return done.reshape(*visual.shape[:-3], *done.shape[-3:])
 
 
 class VisualObs:

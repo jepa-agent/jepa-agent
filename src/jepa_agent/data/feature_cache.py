@@ -60,7 +60,8 @@ def feature_cache_dir(split: str | Path, name: str) -> Path:
     the leftovers of killed builds are found by pattern, so a glob character could match
     another cache's."""
     if (
-        name in ("", ".", "..")
+        not name
+        or name.startswith(".")  # hidden names are the build's own (.<name>.tmp-*, .lock)
         or Path(name).name != name
         or "\\" in name
         or set(name) & set("*?[]")
@@ -277,6 +278,15 @@ def _encode(
     with torch.inference_mode(), ExitStack() as files:
         for (episode, _lo, _hi), raw in zip(chunks.items, loader, strict=True):
             frames = raw.to(device, non_blocking=True).permute(0, 3, 1, 2)
+            if not row_shape and transform is not None:  # once, on the first frame
+                probe = frames[:1]
+                if not torch.equal(
+                    finish_frames(probe, transform), finish_frames(probe, transform)
+                ):
+                    raise ValueError(
+                        "the dataset's frame transform is random, and a feature cache would "
+                        "keep one draw of it for every epoch; train on frames instead"
+                    )
             x = finish_frames(frames, transform)[None]  # as a training step finishes them
             with cast:
                 z = encoder.frozen_features(x)[0].float()  # (t, tokens, dim)
