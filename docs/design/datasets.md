@@ -120,8 +120,10 @@ decoder probe need pixels, so they need that pair and refuse a dataset that
 serves features without frames. The TD-MPC2 trainer reads frames only: it uses a
 frame cache and refuses a feature cache.
 
-A collection read with several camera views (`views`) reads each view's frames
-from that view's own collection, so build a frame cache for every view's split.
+A collection read with camera views (`views`) reads each view's frames from
+that view's own collection, so build a frame cache for the split of every view
+it names. The collection's own split needs one only when `views` names its
+camera.
 A feature cache holds one camera's frozen features, so a dataset refuses one when
 its views name another camera, and `scripts/build_cache.py features` refuses to
 build one with such views.
@@ -158,9 +160,15 @@ A build writes the cache into a folder beside it and swaps it in when complete,
 as a collection writer does, holding the same kind of lock, `.<name>.lock`. The
 system releases the lock when its process ends, so a killed build never blocks
 a rerun, and the next build puts back an old cache that a killed swap had moved
-aside. An overwrite replaces the old cache only once the new one is done, and
-puts it back if the swap fails. The folder and its files take their mode from
-your umask, so a group that may read the collection may read its caches. A run
+aside. A build also holds the lock of the collection its split belongs to,
+shared with other cache builds, so a collection writer refuses to replace the
+collection while a cache of it is being built, and a build refuses to start
+(with `--skip-existing`, waits) while the collection is being written. An
+overwrite replaces the old cache only once the new one is done, and puts it
+back if the swap fails. The folder, its files and the folder that holds the old
+cache during a swap take their mode from your umask, so a group that may read
+the collection may read its caches, and one that may write it may recover a
+killed swap. A run
 that finds its cache rebuilt while in use stops rather than mix files of two
 builds.
 

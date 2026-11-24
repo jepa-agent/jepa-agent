@@ -61,6 +61,7 @@ from jepa_agent.data.lerobot import (  # noqa: E402
     LeRobotV3Reader,
     convert_frames,
     convert_mp4,
+    lock_beside,
     replace_dir,
 )
 from jepa_agent.data.transforms import default_transform  # noqa: E402
@@ -1005,6 +1006,17 @@ def test_frame_caches_serve_every_camera_view_and_a_feature_cache_only_one(tmp_p
     with pytest.raises(ValueError, match="one camera"):
         write_feature_cache(wrist_only, wrist_only.readers[0], dino(), out, meta={}, device="cpu")
     assert not out.exists()
+    # views that leave out the collection's own camera read the sibling's frame cache
+    # alone: the side split's is not needed
+    shutil.rmtree(frame_cache_dir(side))
+    wrist_cached = CollectionDataset(Spec(), "toy", side, views=["wrist"], frame_cache=True)
+    assert wrist_cached.readers[0].frame_cache is None
+    assert wrist_cached.view_readers[0][0].frame_cache is not None
+    for e in range(len(wrist_only)):
+        n = wrist_only.get_seq_length(e)
+        assert torch.equal(
+            wrist_cached.load_visual_frames(e, range(n)), wrist_only.load_visual_frames(e, range(n))
+        )
 
 
 @pytest.mark.parametrize(
@@ -1570,3 +1582,65 @@ def test_a_batch_dependent_transform_is_refused_for_a_feature_cache(collection, 
     dset.transform = lambda x: x - x.mean(0, keepdim=True)  # statistics over the frames given
     with pytest.raises(ValueError, match="depends on the other frames"):
         write_feature_cache(dset, dset.readers[0], dino(), tmp_path / "toy", meta={}, device="cpu")
+
+
+def test_a_feature_cache_whose_record_lacks_its_transform_is_refused(collection, tmp_path):
+    """A record without ``transform`` would otherwise equal a run with no transform."""
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    meta_path = feature_cache_dir(copy / "train", "toy") / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    del meta["transform"]
+    meta_path.write_text(json.dumps(meta))
+    reader = LeRobotV3Reader(copy / "train")
+    with pytest.raises(ValueError, match=r"lacks \['transform'\]"):
+        FeatureCache.open(copy / "train", "toy", reader.valid_counts, reader.episode_fingerprint())
+
+
+def test_a_cache_build_and_a_collection_writer_never_run_at_once(collection, tmp_path):
+    """A build holds its collection's lock, shared with other builds: a writer replacing
+    the collection is refused while one runs, and a build while a writer holds it."""
+    copy = tmp_path / "copy"
+    shutil.copytree(collection.root, copy)
+    reader = LeRobotV3Reader(copy / "train")
+    frames, features = frame_cache_dir(copy / "train"), feature_cache_dir(copy / "train", "toy")
+    with building(frames, overwrite=True, collection=copy) as tmp:
+        assert tmp is not None
+        shutil.copytree(frames, tmp, dirs_exist_ok=True)
+        with pytest.raises(FileExistsError, match="another writer"):
+            CollectionWriter(Spec(), "toy", copy, overwrite=True)
+        # a build of another cache of the collection shares the lock
+        with building(features, overwrite=True, collection=copy) as other:
+            assert other is not None
+            shutil.copytree(features, other, dirs_exist_ok=True)
+    writer = lock_beside(copy)  # as a CollectionWriter holds it
+    try:
+        with pytest.raises(FileExistsError, match="another writer"):
+            write_frame_cache(reader, overwrite=True)
+    finally:
+        os.close(writer)
+    write_frame_cache(reader, overwrite=True)  # released: the build proceeds
+    CollectionWriter(Spec(), "toy", copy, overwrite=True).discard()  # and so does a writer
+
+
+def test_a_replaced_folder_is_moved_aside_under_the_umask(tmp_path, monkeypatch):
+    """The folder holding the old copy during a swap is as writable as its neighbours, so
+    another user of a shared folder can recover a swap killed partway."""
+    out, new = tmp_path / "cache", tmp_path / "new"
+    out.mkdir()
+    new.mkdir()
+    real, modes = Path.rename, []
+
+    def rename(self, target):
+        if self == out:
+            modes.append(Path(target).parent.stat().st_mode & 0o777)
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    previous = os.umask(0o002)
+    try:
+        replace_dir(new, out)
+    finally:
+        os.umask(previous)
+    assert modes == [0o775]
+    assert [p.name for p in tmp_path.iterdir()] == ["cache"]

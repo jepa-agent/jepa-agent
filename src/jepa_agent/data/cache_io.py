@@ -232,7 +232,11 @@ def episode_rows(offsets: np.ndarray, episode: int, frames: list[int]) -> np.nda
 
 @contextmanager
 def building(
-    out: Path, *, overwrite: bool, skip_if: Callable[[], bool] | None = None
+    out: Path,
+    *,
+    overwrite: bool,
+    skip_if: Callable[[], bool] | None = None,
+    collection: Path | None = None,
 ) -> Iterator[Path | None]:
     """A new directory beside ``out`` to build a cache in, swapped in for ``out`` when the
     block completes (:func:`~jepa_agent.data.lerobot.replace_dir`) and removed if it
@@ -243,13 +247,21 @@ def building(
     lock, it first puts right what killed builds left (the cache a killed swap moved aside,
     their unfinished directories).
 
-    With ``skip_if``, a build waits for the lock instead of refusing it, then yields None,
+    ``collection`` is the collection whose split the cache sits in. The build holds its
+    lock too, shared with other cache builds, so a writer replacing the collection
+    (:class:`~jepa_agent.data.collection.CollectionWriter`) and a build never run at once:
+    a cache is never stamped for data replaced while it was built, nor swapped into a
+    collection moved aside.
+
+    With ``skip_if``, a build waits for the locks instead of refusing them, then yields None,
     building nothing, when ``skip_if()`` finds the cache (as the lock leaves it) valid.
     The directory is made under the umask, as ``out`` would be, so a cache one user builds
     others can read and, as the umask allows, rebuild."""
-    out.parent.mkdir(parents=True, exist_ok=True)
-    lock = lock_beside(out, wait=skip_if is not None)
+    wait = skip_if is not None
+    locks = [] if collection is None else [lock_beside(collection, wait=wait, shared=True)]
     try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        locks.append(lock_beside(out, wait=wait))
         recover_replaced(out)
         for leftover in out.parent.glob(f".{glob.escape(out.name)}.tmp-*"):
             shutil.rmtree(leftover, ignore_errors=True)  # a killed build's directory
@@ -266,4 +278,5 @@ def building(
         finally:
             shutil.rmtree(tmp, ignore_errors=True)  # gone after the swap; left on failure
     finally:
-        os.close(lock)  # releases the lock
+        for lock in reversed(locks):
+            os.close(lock)  # releases the lock

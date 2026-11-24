@@ -344,6 +344,15 @@ class CollectionDataset(VisualObs, TrajDataset):
         """The splits with episodes ``n_rollout`` keeps."""
         return [r for r in self.readers if any(owner is r for owner, _ in self._episodes)]
 
+    @property
+    def frame_readers(self) -> list[LeRobotV3Reader]:
+        """Each view's reader of every loaded split: with ``views``, the splits' own
+        readers serve frames only for the view they record."""
+        if not self.view_readers:
+            return self.loaded_readers
+        loaded = [k for k, r in enumerate(self.readers) if any(r is q for q in self.loaded_readers)]
+        return [readers[k] for readers in self.view_readers for k in loaded]
+
     def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
         return self._episodes[idx]
 

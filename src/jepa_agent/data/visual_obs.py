@@ -46,19 +46,17 @@ class VisualObs:
     frames_uint8: bool = False
 
     def attach_caches(self, *, frame_cache: bool, frozen_features: str | None) -> None:
-        """Read every split's frames from its frame cache (and every other camera's from
-        its own), and/or its feature cache ``frozen_features``: the splits it loads episodes
-        from, so a split ``n_rollout`` leaves out needs no cache. A dataset calls it once
-        its splits are validated and its episodes chosen."""
+        """Read the frames from the frame cache of every split they come from
+        (:attr:`frame_readers`), and/or every loaded split's feature cache
+        ``frozen_features``. A split ``n_rollout`` leaves out needs no cache, nor does one
+        whose own camera the views leave out. A dataset calls it once its splits are
+        validated and its episodes chosen."""
         if frozen_features is not None:
             require_one_camera(self)
-        for reader in self.loaded_readers:
-            if frame_cache:
-                reader.attach_frame_cache()
-            if frozen_features is not None:
+            for reader in self.loaded_readers:
                 reader.attach_feature_cache(frozen_features)
         if frame_cache:
-            for reader in self.other_view_readers:
+            for reader in self.frame_readers:
                 reader.attach_frame_cache()
 
     @property
@@ -66,6 +64,12 @@ class VisualObs:
         """The splits the dataset reads episodes from: every one of ``readers``, unless a
         dataset over several leaves some out."""
         return list(self.readers)
+
+    @property
+    def frame_readers(self) -> list[Any]:
+        """The splits :meth:`load_raw_frames` reads frames from: the loaded ones, unless
+        the dataset reads camera views."""
+        return self.loaded_readers
 
     @property
     def other_view_readers(self) -> list[Any]:

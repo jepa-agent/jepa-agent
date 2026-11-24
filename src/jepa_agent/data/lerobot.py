@@ -69,6 +69,7 @@ import pickle
 import shutil
 import subprocess
 import tempfile
+import uuid
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
@@ -1295,16 +1296,22 @@ def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     return summary
 
 
-def lock_beside(out: Path, *, wait: bool = False) -> int:
+def lock_beside(out: Path, *, wait: bool = False, shared: bool = False) -> int:
     """An exclusive lock on ``.<name>.lock`` beside ``out``, for whatever writes ``out``:
     the descriptor to close when done (the file stays, hidden). ``flock`` conflicts
     between two opens even in one process, and the system releases it when the process
     ends, even when killed, so a preempted writer never blocks a rerun. The file is
     created group-writable under the umask, so anyone who may write ``out`` may lock it.
-    A lock held elsewhere is refused, or with ``wait`` waited for."""
-    fd = os.open(out.with_name(f".{out.name}.lock"), os.O_CREAT | os.O_RDWR, 0o666)
+    A lock held elsewhere is refused, or with ``wait`` waited for.
+
+    With ``shared``, the lock of whatever needs ``out`` to stay as it is while it works (a
+    cache build inside it): any number hold it together, and it conflicts only with a
+    writer's exclusive one."""
+    flags = os.O_CREAT | (os.O_RDONLY if shared else os.O_RDWR)
+    fd = os.open(out.with_name(f".{out.name}.lock"), flags, 0o666)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(fd, mode | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:  # held: not an unsupported filesystem or another error
         os.close(fd)
         raise FileExistsError(f"another writer of {out} is running") from None
@@ -1317,11 +1324,15 @@ def lock_beside(out: Path, *, wait: bool = False) -> int:
 def replace_dir(new: Path, out: Path) -> None:
     """Rename ``new`` to ``out``. An existing ``out`` is moved aside first and removed
     only once ``new`` is in place; if that rename fails, it is put back. A process killed
-    in between leaves it in ``.<name>.old-*``, which :func:`recover_replaced` restores."""
+    in between leaves it in ``.<name>.old-*``, which :func:`recover_replaced` restores.
+    That folder is made under the umask, as ``out`` is, so whoever may write ``out`` may
+    recover it."""
     if not out.exists():
         new.rename(out)
         return
-    old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent)) / out.name
+    holder = out.with_name(f".{out.name}.old-{uuid.uuid4().hex}")
+    holder.mkdir()  # 0o777 under the umask, unlike tempfile.mkdtemp's 0o700
+    old = holder / out.name
     out.rename(old)
     try:
         new.rename(out)

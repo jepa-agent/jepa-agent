@@ -126,7 +126,10 @@ def write_frame_cache(
     lengths = [int(n) for n in reader.episode_lengths]
     if not sum(lengths):
         raise ValueError(f"{reader.root} has no frames to cache")
-    with building(root, overwrite=overwrite, skip_if=skip_if) as tmp, ExitStack() as files:
+    with (
+        building(root, overwrite=overwrite, skip_if=skip_if, collection=reader.root.parent) as tmp,
+        ExitStack() as files,
+    ):
         if tmp is None:
             return None
         out: NpyWriter | None = None

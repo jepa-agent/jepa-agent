@@ -98,7 +98,9 @@ class FeatureCache:
                 f"no feature cache {name!r} at {root}; "
                 "build it with scripts/build_cache.py features"
             )
-        meta = read_meta(meta_path, FORMAT, ("episode_lengths", "shape", "shards", "encoder"))
+        meta = read_meta(
+            meta_path, FORMAT, ("episode_lengths", "shape", "shards", "encoder", "transform")
+        )
         if any(not {"file", "first_row", "rows"} <= set(s) for s in meta["shards"]):
             raise ValueError(f"{root}: a shard record lacks file, first_row or rows; rebuild it")
         if (
@@ -203,7 +205,8 @@ def write_feature_cache(
 ) -> Path | None:
     """Encode every valid frame of the split ``reader`` (one of ``dataset.readers``), as
     ``dataset`` serves it, with the frozen part of ``encoder`` and write the cache to
-    ``out``; ``meta`` adds fields to its ``meta.json``.
+    ``out``; ``meta`` adds fields to its ``meta.json``, among them ``transform``, the config
+    of the dataset's frame transform, which a run's must equal (none unless given).
 
     ``encoder`` is the model's visual encoder (a
     :class:`~jepa_agent.models.encoders.DinoV2Encoder` or a subclass): its
@@ -225,7 +228,7 @@ def write_feature_cache(
         raise ValueError(f"{reader.root} has no frames to encode")
     on_cuda = torch.device(device).type == "cuda"
     cast = autocast_dtype if on_cuda else None  # a CPU build runs in float32
-    with building(out, overwrite=overwrite, skip_if=skip_if) as tmp:
+    with building(out, overwrite=overwrite, skip_if=skip_if, collection=reader.root.parent) as tmp:
         if tmp is None:
             return None
         encoded = _encode(
@@ -240,6 +243,7 @@ def write_feature_cache(
             progress=progress,
         )
         record = {
+            "transform": None,  # no frame transform, unless meta names one
             **meta,
             "format": FORMAT,
             "encoder": identity,

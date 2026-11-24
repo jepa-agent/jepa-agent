@@ -839,16 +839,34 @@ def test_loader_workers_serve_uint8_frames_the_trainer_finishes_on_the_device(
         return finish(frames, transform)
 
     monkeypatch.setattr(train_module, "finish_frames", recording_finish)
+    probes: dict[int, int] = {}
+    val_probe = Trainer._val_probe
+
+    def counting_probe(self):
+        workers = int(self.cfg.training.num_workers)
+        probes[workers] = probes.get(workers, 0) + 1
+        return val_probe(self)
+
+    monkeypatch.setattr(Trainer, "_val_probe", counting_probe)
     seen: dict[int, list] = {}
     for workers in (0, 1):
         (tmp_path / str(workers)).mkdir()
         monkeypatch.chdir(tmp_path / str(workers))  # its own run directory: no resume
-        cfg = make_cfg(["training.max_steps=3", f"training.num_workers={workers}"])
+        cfg = make_cfg(
+            [
+                "training.max_steps=3",
+                f"training.num_workers={workers}",
+                # a mid-epoch validation probe too, which reads the valid loader's batches
+                "training.log_every_x_iterations=2",
+                "training.val_batches_per_log=1",
+            ]
+        )
         cfg.dataset = {"_target_": "training_helpers.load_synthetic_frame_dataset"}
         trainer = Trainer(cfg)
         spy = spy_frames(trainer.model.forward, seen.setdefault(workers, []))
         monkeypatch.setattr(trainer.model, "forward", spy)
         trainer.run()
+        assert probes.get(workers)  # the run made a validation probe
         # the main process's dataset, read by open-loop rollouts, still serves finished frames
         assert not trainer.train_traj_dset.frames_uint8
     assert len(seen[1]) == len(seen[0]) > 3  # training batches, then validation
