@@ -131,6 +131,17 @@ def test_a_split_linked_in_from_the_output_is_refused(tmp_path: Path) -> None:
         render(tmp_path / "policy", splits=["val"], out=out, overwrite=True)
 
 
+def test_a_file_linked_into_a_split_from_the_output_is_refused(tmp_path: Path) -> None:
+    collection = made(tmp_path / "policy")
+    out = made(tmp_path / "out")
+    info = collection / "train" / "meta" / "info.json"
+    (out / "kept.json").write_text(info.read_text())
+    info.unlink()
+    info.symlink_to(out / "kept.json")  # the split is outside out, one of its files is in it
+    with pytest.raises(ValueError, match="made from"):
+        render(collection, out=out, overwrite=True)
+
+
 def test_the_command_line_maps_onto_render(monkeypatch) -> None:
     from jepa_agent.data.envs.maniskill import render as module
 
