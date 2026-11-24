@@ -86,6 +86,9 @@ class SyntheticTrajDataset(TrajDataset):
     the stats attributes planning/goal code reads. ``channels=6`` stacks two
     camera views on the channel axis."""
 
+    #: the checkpoint statistics the loader was handed on resume (None: a fresh run)
+    norm_stats_received: dict | None = None
+
     def __init__(
         self, n_traj: int = 4, traj_len: int = 12, seed: int = 0, data_path=None, channels: int = 3
     ):
@@ -124,11 +127,15 @@ def load_synthetic_dataset(
     traj_len: int = 12,
     data_path: str | None = None,
     channels: int = 3,
+    norm_stats=None,
 ):
     """Hydra-callable stand-in for a dataset loader (same return contract,
-    ``data_path`` included — accepted, stored, and otherwise ignored)."""
+    ``data_path`` and a checkpoint's ``norm_stats`` included — accepted, stored
+    on the datasets, and otherwise ignored)."""
     train = SyntheticTrajDataset(n_traj, traj_len, seed=0, data_path=data_path, channels=channels)
     val = SyntheticTrajDataset(2, traj_len, seed=1, data_path=data_path, channels=channels)
+    for dset in (train, val):
+        dset.norm_stats_received = norm_stats
     num_frames = num_hist + num_pred
     slicers = {
         "train": TrajSlicerDataset(train, num_frames, frameskip),
@@ -152,6 +159,7 @@ def load_synthetic_dataset64(
     frameskip: int = 1,
     n_traj: int = 3,
     traj_len: int = 14,
+    norm_stats=None,
 ):
     """Hydra-callable loader over 64px synthetic trajectories."""
     dset = SyntheticTrajDataset64(n_traj=n_traj, traj_len=traj_len)

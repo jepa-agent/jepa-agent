@@ -30,6 +30,7 @@ from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import Dataset
 from tqdm import tqdm
 
+from jepa_agent.data.stats import stats_of
 from jepa_agent.data.traj_dataset import read_episode_window
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
@@ -188,9 +189,19 @@ class TDMPC2Trainer:
         seed_everything(int(training.seed))
 
         log.info("Loading dataset ...")
+        resume_ckpt = load_checkpoint(LATEST_CKPT) if Path(LATEST_CKPT).exists() else None
         _slicers, traj_dsets = hydra.utils.call(
-            cfg.dataset, num_hist=1, num_pred=0, frameskip=cfg.frameskip
+            cfg.dataset,
+            num_hist=1,
+            num_pred=0,
+            frameskip=cfg.frameskip,
+            **(
+                {"norm_stats": resume_ckpt.norm_stats}
+                if resume_ckpt is not None and resume_ckpt.norm_stats is not None
+                else {}
+            ),
         )
+        self.norm_stats = stats_of(traj_dsets["train"])
         self.horizon = int(training.horizon)
         reward_fn = make_reward_fn(
             training.reward,
@@ -229,8 +240,8 @@ class TDMPC2Trainer:
         self.epoch = 0
         wandb_run_id = None
         optim_states = None
-        if Path(LATEST_CKPT).exists():
-            ckpt = load_checkpoint(LATEST_CKPT)
+        if resume_ckpt is not None:
+            ckpt = resume_ckpt
             for name, state_dict in ckpt.state_dicts.items():
                 getattr(model, name).load_state_dict(state_dict, strict=True)
             optim_states = ckpt.optim_state_dicts
@@ -418,6 +429,7 @@ class TDMPC2Trainer:
                 optimizers=self.optimizers,
                 meta=meta,
                 kind="tdmpc2",
+                norm_stats=self.norm_stats,
             )
         log.info("Saved checkpoint to %s", path)
         return path

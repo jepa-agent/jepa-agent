@@ -210,6 +210,16 @@ results.
 
 ### Changed
 
+- Normalization statistics come from the training split only, and checkpoints
+  carry them. Every loader factory computes action, state and proprio mean/std
+  over its train split and normalizes val with the same numbers (before: both
+  splits together; PushT: fixed DINO-WM constants). The trainers save the six
+  statistics as `norm_stats` in every checkpoint and export; planning, resume
+  and the decoder probe pass them to the loader, which adopts them and warns
+  when the data's own differ. Checkpoints from before this carry none: plan
+  them with `dataset.stats_from=train_val` (PushT: `constants`) to reproduce
+  what they trained under; otherwise their numbers shift slightly.
+
 - Change the Isaac Lab rope observation camera for collection, planning and
   evaluation: eye `(1.35, -0.75, 1.0)` → `(1.15, -0.85, 0.9)`, target
   `(0.5, 0, 0.02)` → `(0.42, 0, 0.18)`, vertical FOV 26° → 45°.

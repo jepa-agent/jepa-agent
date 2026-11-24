@@ -35,6 +35,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
+from jepa_agent.data.stats import stats_of
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
 from jepa_agent.models.base import Encoder, Modality, WorldModel
@@ -112,8 +113,16 @@ class DecoderProbeTrainer:
         self.objective = objective
 
         log.info("Loading dataset ...")
-        slicers, _traj = hydra.utils.call(
-            cfg.dataset, num_hist=self.num_hist, num_pred=self.horizon, frameskip=self.frameskip
+        # the probe sees data scaled as the base checkpoint's training data was
+        slicers, traj = hydra.utils.call(
+            cfg.dataset,
+            num_hist=self.num_hist,
+            num_pred=self.horizon,
+            frameskip=self.frameskip,
+            **({"norm_stats": ckpt.norm_stats} if ckpt.norm_stats is not None else {}),
+        )
+        self.norm_stats = (
+            ckpt.norm_stats if ckpt.norm_stats is not None else stats_of(traj["train"])
         )
         num_workers = int(training.get("num_workers", 0))
         self.dataloaders = {
@@ -214,6 +223,7 @@ class DecoderProbeTrainer:
                 optimizers={DECODER: self.optimizer},
                 meta=meta,
                 kind=self.kind,
+                norm_stats=self.norm_stats,
             )
         log.info("Saved checkpoint to %s", path)
         return path

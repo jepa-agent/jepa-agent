@@ -65,9 +65,16 @@ def run_planning(cfg: DictConfig) -> dict:
     fill_planner_discount(cfg.planner, ckpt.meta)
 
     seed_everything(cfg.seed)
+    if ckpt.norm_stats is None:
+        log.warning(
+            "%s records no normalization statistics (trained before they were saved); "
+            "the dataset's are recomputed with the current rule. Set dataset.stats_from "
+            "to what the run trained under (train_val, or constants for PushT) if it differs.",
+            cfg.ckpt_path,
+        )
     if cfg.task_source == "segments":
         # Segment targets carry states+actions; no training data needed at eval time.
-        dset = make_pusht_stats_stub(default_transform(ckpt.config.image_size))
+        dset = make_pusht_stats_stub(default_transform(ckpt.config.image_size), ckpt.norm_stats)
     else:
         # Non-JEPA checkpoints (e.g. tdmpc2) have no predictor window in their config.
         predictor_cfg = ckpt.config.get("predictor") or {}
@@ -76,6 +83,8 @@ def run_planning(cfg: DictConfig) -> dict:
             num_hist=predictor_cfg.get("num_hist", 1),
             num_pred=predictor_cfg.get("num_pred", 0),
             frameskip=frameskip,
+            # the checkpoint's statistics scale the planner's actions and proprio
+            **({"norm_stats": ckpt.norm_stats} if ckpt.norm_stats is not None else {}),
         )
         dset = traj_dsets["valid"]
 

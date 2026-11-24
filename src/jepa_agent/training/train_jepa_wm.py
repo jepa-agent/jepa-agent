@@ -47,6 +47,7 @@ from torch.utils.data import Sampler
 from tqdm import tqdm
 
 import jepa_agent
+from jepa_agent.data.stats import stats_of
 from jepa_agent.helpers import seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
@@ -266,17 +267,29 @@ class Trainer:
                 broadcast_object_list(shared)
             assert shared[0] is not None
             resolved = resolve_data_path(shared[0])
+        # a resumed run normalizes with the statistics its checkpoint recorded,
+        # not statistics recomputed over whatever the data is now (the loader
+        # warns when the two differ)
+        resume_ckpt = load_checkpoint(LATEST_CKPT) if Path(LATEST_CKPT).exists() else None
         self.datasets, traj_dsets = hydra.utils.call(
             cfg.dataset,
             num_hist=cfg.model.predictor.num_hist,
             num_pred=cfg.model.predictor.num_pred,
             frameskip=cfg.frameskip,
             **({"data_path": str(resolved)} if resolved is not None else {}),
+            **(
+                {"norm_stats": resume_ckpt.norm_stats}
+                if resume_ckpt is not None and resume_ckpt.norm_stats is not None
+                else {}
+            ),
         )
         self.train_traj_dset = traj_dsets["train"]
         self.val_traj_dset = traj_dsets["valid"]
         self.action_dim = self.datasets["train"].action_dim
         self.proprio_dim = self.datasets["train"].proprio_dim
+        # the statistics the data was scaled with: saved in every checkpoint, so
+        # planning and resume scale the same way without rebuilding the dataset
+        self.norm_stats = stats_of(self.train_traj_dset)
         # what the run is: recorded in every checkpoint and carried into exports
         self.git_commit = _git_commit()
         self.dataset_prov = dataset_provenance(data_path, resolved=resolved)
@@ -338,8 +351,8 @@ class Trainer:
         # resume from the run directory if a checkpoint is present
         optim_states: dict[str, Any] | None = None
         wandb_run_id: str | None = None
-        if Path(LATEST_CKPT).exists():
-            ckpt = load_checkpoint(LATEST_CKPT)
+        if resume_ckpt is not None:
+            ckpt = resume_ckpt
             for name, state_dict in ckpt.state_dicts.items():
                 load_component_state(getattr(model, name), state_dict)
             optim_states = ckpt.optim_state_dicts
@@ -455,6 +468,7 @@ class Trainer:
                 proprio_dim=self.proprio_dim,
                 optimizers=optimizers,
                 meta=meta,
+                norm_stats=self.norm_stats,
             )
         log.info("Saved checkpoint to %s", path)
         return path
