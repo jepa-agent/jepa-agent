@@ -29,7 +29,7 @@ uv run python projects/temporal-straightening/train.py --config-name=straighten 
 
 | Group | Options |
 |---|---|
-| `model/encoder` | `dino`, `dino_cls`, `dino_global`, `dino_channel`, `resnet18`, `resnet_spatial`, `small_resnet`, `small_resnet_gem`, `vit_tiny` |
+| `model/encoder` | `dino`, `dino_cls`, `dino_global`, `dino_channel`, `dino_2view`, `dino_2view_pool2`, `resnet18`, `resnet_spatial`, `small_resnet`, `small_resnet_gem`, `vit_tiny` |
 | `model/predictor` | `vit`, `adaln` |
 | `model/action_encoder` | `proprio`, `action_embedder` |
 | `model/proprio_encoder` | `proprio`, `none` |
@@ -37,8 +37,37 @@ uv run python projects/temporal-straightening/train.py --config-name=straighten 
 | `model/objective` | `jepa`, `latent`, `lewm` |
 
 The DINOv2 encoders are the frozen backbone used by DINO-WM, read as a patch
-grid, a CLS token or a projected feature. `resnet18` starts from ImageNet
-weights, and the other ResNet encoders and the ViT train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and
+grid, a CLS token or a projected feature. Two encoders compose with any of
+them. `ConcatEncoder` runs the named parts of an input through their encoders and
+concatenates the tokens (see the next section). With `channels`, its parts are
+slices of one frame's channel axis, such as two camera views, and one shared
+encoder can run them all. `GridPool` average-pools an encoder's square token
+grid. `dino_2view` is two views through one DINOv2 (392 tokens at 224 px), and
+`dino_2view_pool2` pools each view 2x2 first (98 tokens).
+
+A pixel decoder on these encoders decodes each view's token grid by itself and
+stacks the frames on the channel axis in view order, as the views stack in the
+observation (`ViewsDecoder`, wrapped around the decoder at build time).
+`model=jepa_wm_2view` is the default model with the pooled two-view encoder, no
+decoder, no proprio and the `latent` objective, as in the ManiSkill side + wrist
+runs (add `model/encoder=dino_2view` for the unpooled views, or
+`model/proprio_encoder=proprio` for proprio). `model=jepa_wm
+model/encoder=dino_2view_pool2` keeps the default decoder.
+
+The factory refuses at build time, not at the first training step, a model whose
+decoder cannot read the visual tokens:
+
+- a single-token decoder (`transposed_conv`) on a token grid,
+- a pixel decoder on tokens that are not square grids of one size, one per view,
+- a pixel decoder on views that are not RGB, 3 channels each (a depth view, say),
+- a pixel decoder on views fused on the embedding axis (`fusion: broadcast`), where
+  every token carries all views.
+
+The visual encoder receives the frames as one tensor, so a `ConcatEncoder` there
+needs `channels`. One whose parts are the keys of a dict is refused.
+
+`resnet18` starts from ImageNet weights, and the other ResNet encoders and the ViT
+train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and
 `model=lewm` selects the whole LeWM model, which you train with
 `training=lewm`. The defaults in `model/jepa_wm.yaml` are a `dino` encoder, a
 `vit` predictor and a `vqvae` decoder head.
@@ -53,6 +82,11 @@ encoder and the predictor.
 - `broadcast` copies the vector onto every image token, which makes each token
   wider. This is the default.
 - `token` adds the vector as one extra token per frame.
+
+The observation side is a `ConcatEncoder` with two parts, `visual` (the
+`model/encoder` choice) and `proprio`. Its parts are attributes of those names, such
+as `encoder.visual`, and `encoder.split(z)` returns one latent per modality for the
+heads, losses and planners.
 
 The latent itself never contains the action. To train without proprio, set
 `model/proprio_encoder=none`. Everything downstream still works without it. A

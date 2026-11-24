@@ -351,6 +351,9 @@ def upgrade_v1_config(old: dict[str, Any]) -> dict[str, Any]:
         )
     conditioning = old.get("conditioning") or {}
     fusion = _V1_CONDITIONING_TO_FUSION[_class_name(conditioning["_target_"])]
+    if (repeat := int(conditioning.get("num_proprio_repeat", 1))) != 1:
+        # v2 no longer repeats the proprio embedding, so the predictor width would differ
+        raise ValueError(f"Cannot upgrade v1 checkpoint: num_proprio_repeat={repeat}")
     target_mode = _V1_TARGET_TO_MODE[_class_name((old.get("target") or {})["_target_"])]
     image_size = int(old["image_size"])
 
@@ -418,7 +421,6 @@ def upgrade_v1_config(old: dict[str, Any]) -> dict[str, Any]:
         "objective": {"_target_": f"{_LOSSES}.Objective", "losses": losses},
         "image_size": image_size,
         "fusion": fusion,
-        "num_proprio_repeat": int(conditioning.get("num_proprio_repeat", 1)),
         "action_emb_dim": int(old["action_emb_dim"]),
         "proprio_emb_dim": int(old["proprio_emb_dim"]),
         "train_encoder": bool(old.get("train_encoder", True)),

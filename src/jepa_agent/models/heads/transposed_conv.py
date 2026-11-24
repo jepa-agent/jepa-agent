@@ -59,13 +59,17 @@ class TransposedConvDecoder(Decoder):
         )
         self.network.apply(_initialize_weights)
 
+    def check_tokens(self, num_tokens: int) -> None:
+        if num_tokens != 1:
+            raise ValueError(
+                f"TransposedConvDecoder decodes one token per frame, got {num_tokens}; a token "
+                "grid takes a grid decoder such as VQVAEDecoder"
+            )
+
     def forward(self, z: Mapping[Modality, torch.Tensor]) -> torch.Tensor:
         """visual (b, t, 1, emb_dim) -> (b, t, 3, H, W)."""
         tokens = z[Modality.VISUAL]
-        if tokens.shape[2] != 1:
-            raise ValueError(
-                f"TransposedConvDecoder needs one token per frame, got {tokens.shape[2]}"
-            )
+        self.check_tokens(tokens.shape[2])
         b, t = tokens.shape[:2]
         x = self.network(tokens.reshape(-1, self.emb_dim))
         return x.reshape(b, t, *self.observation_shape)

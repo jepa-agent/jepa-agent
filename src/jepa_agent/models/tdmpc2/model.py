@@ -235,7 +235,8 @@ def build_tdmpc2(config: DictConfig | dict[str, Any], action_dim: int, proprio_d
     predictor (the identity tokenizer keeps the action width, it only rescales
     by ``action_scale``); ``heads`` nodes
     (``model/head`` recipes by name) go through the shared head factory, which
-    sizes a decoder from the encoder's ``emb_dim`` (= ``latent_dim``) — so
+    sizes a decoder from the encoder's ``emb_dim`` (= ``latent_dim``) and checks
+    that it reads the encoder's tokens, as when the decoder probe fitted it — so
     component configs carry only their own hyperparameters. Every remaining key
     is a :class:`TDMPC2` hyperparameter, forwarded as-is so the model signature
     stays the single source of their defaults.
@@ -259,7 +260,11 @@ def build_tdmpc2(config: DictConfig | dict[str, Any], action_dim: int, proprio_d
     )
     heads = {
         name: build_head(
-            head_cfg, emb_dim=encoder.emb_dim, encoder_cfg=config["encoder"], action_dim=action_dim
+            head_cfg,
+            emb_dim=encoder.emb_dim,
+            encoder_cfg=config["encoder"],
+            visual=encoder,
+            action_dim=action_dim,
         )
         for name, head_cfg in (config.get("heads") or {}).items()
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node

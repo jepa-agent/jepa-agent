@@ -1,4 +1,5 @@
-"""`build_jepa_wm` applies the train_* flags: requires_grad is decided before composition."""
+"""`build_jepa_wm` applies the train_* flags (requires_grad is decided before
+composition) and refuses the removed proprio repeat."""
 
 import pytest
 
@@ -35,3 +36,11 @@ def test_train_predictor_freezes_the_predictor():
     wm = build("model.train_predictor=false")
     assert not any(trainable(wm.predictor))
     assert all(trainable(wm.encoder))
+
+
+def test_a_proprio_repeat_other_than_one_is_refused():
+    """Configs saved before the repeat was removed carry num_proprio_repeat: 1 loads, any
+    other value is refused instead of building a narrower model."""
+    assert build("+model.num_proprio_repeat=1").encoder.part_names == ("visual", "proprio")
+    with pytest.raises(ValueError, match="num_proprio_repeat=2"):
+        build("+model.num_proprio_repeat=2")

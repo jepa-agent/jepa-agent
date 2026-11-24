@@ -71,6 +71,10 @@ class SmokeDecoder(Decoder):
         super().__init__(trainable=trainable)
         self.linear = nn.Linear(emb_dim, 3 * IMG * IMG // 4)
 
+    def check_tokens(self, num_tokens: int) -> None:
+        if num_tokens != 4:
+            raise ValueError(f"SmokeDecoder reads a 2x2 token grid, got {num_tokens} tokens")
+
     def forward(self, z):
         v = z[Modality.VISUAL]
         b, t = v.shape[:2]
@@ -79,9 +83,12 @@ class SmokeDecoder(Decoder):
 
 class SyntheticTrajDataset(TrajDataset):
     """In-memory trajectories with the (obs, act, state, params) contract and
-    the stats attributes planning/goal code reads."""
+    the stats attributes planning/goal code reads. ``channels=6`` stacks two
+    camera views on the channel axis."""
 
-    def __init__(self, n_traj: int = 4, traj_len: int = 12, seed: int = 0, data_path=None):
+    def __init__(
+        self, n_traj: int = 4, traj_len: int = 12, seed: int = 0, data_path=None, channels: int = 3
+    ):
         g = torch.Generator().manual_seed(seed)
         self.data_path = data_path  # the root the loader was handed, like real datasets
         self.action_dim = 2
@@ -94,7 +101,7 @@ class SyntheticTrajDataset(TrajDataset):
         self.proprio_mean = torch.zeros(2)
         self.proprio_std = torch.ones(2)
         self.transform = identity_transform
-        self.obses = torch.rand(n_traj, traj_len, 3, IMG, IMG, generator=g)
+        self.obses = torch.rand(n_traj, traj_len, channels, IMG, IMG, generator=g)
         self.actions = torch.rand(n_traj, traj_len, 2, generator=g) * 0.2 - 0.1
         self.states = torch.cumsum(self.actions, dim=1)
 
@@ -116,11 +123,12 @@ def load_synthetic_dataset(
     n_traj: int = 4,
     traj_len: int = 12,
     data_path: str | None = None,
+    channels: int = 3,
 ):
     """Hydra-callable stand-in for a dataset loader (same return contract,
     ``data_path`` included — accepted, stored, and otherwise ignored)."""
-    train = SyntheticTrajDataset(n_traj=n_traj, traj_len=traj_len, seed=0, data_path=data_path)
-    val = SyntheticTrajDataset(n_traj=2, traj_len=traj_len, seed=1, data_path=data_path)
+    train = SyntheticTrajDataset(n_traj, traj_len, seed=0, data_path=data_path, channels=channels)
+    val = SyntheticTrajDataset(2, traj_len, seed=1, data_path=data_path, channels=channels)
     num_frames = num_hist + num_pred
     slicers = {
         "train": TrajSlicerDataset(train, num_frames, frameskip),
