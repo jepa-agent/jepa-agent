@@ -96,9 +96,11 @@ class DinoV2Encoder(Encoder):
         }
 
     def _weights_sha256(self) -> str:
-        """Computed each time: a checkpoint may load other weights after construction."""
+        """Computed each time: a checkpoint may load other weights after construction. The
+        raw bytes of each tensor, so bf16 weights, which numpy cannot hold, hash too."""
         digest = hashlib.sha256()
         for key, value in sorted(self.base_model.state_dict().items()):
             digest.update(key.encode())
-            digest.update(value.detach().cpu().contiguous().numpy().tobytes())
+            raw = value.detach().cpu().contiguous().reshape(-1).view(torch.uint8)
+            digest.update(raw.numpy().tobytes())
         return digest.hexdigest()

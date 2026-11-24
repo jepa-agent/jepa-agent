@@ -50,7 +50,12 @@ class PointMazeEgoDataset(PointMazeDataset):
 
     def __init__(self, data_path: str | Path, **kwargs: Any) -> None:
         super().__init__(data_path=data_path, normalize_action=False, **kwargs)
-        sidecar = self._lerobot.sidecar
+
+    def _load(self, n_rollout: int | None) -> None:
+        """The split as :class:`PointMazeDataset` loads it, checked against its collector
+        manifest (before any cache is attached)."""
+        super()._load(n_rollout)
+        sidecar = self.readers[0].sidecar
         source = sidecar.get("source_manifest") or {}
         if source.get("format") != PACK_FORMAT:
             raise ValueError(
@@ -60,9 +65,9 @@ class PointMazeEgoDataset(PointMazeDataset):
         self.manifest = validate_fields(source["splits"][sidecar["split"]])
         self.action_low = np.asarray(self.manifest["action_low"], dtype=np.float64)
         self.action_high = np.asarray(self.manifest["action_high"], dtype=np.float64)
-        if self.action_dim != 2 * self.manifest["frameskip"]:
+        if self.actions.shape[-1] != 2 * self.manifest["frameskip"]:
             raise ValueError("manifest frameskip disagrees with action width")
-        if self.state_dim != 7:
+        if self.states.shape[-1] != 7:
             raise ValueError("expected seven-column egocentric states")
         packed = torch.cat(
             [self.actions[i, : int(n)] for i, n in enumerate(self.seq_lengths)]

@@ -281,6 +281,10 @@ results.
   `python -m jepa_agent.data.envs.maniskill.convert`, in the new
   `jepa_agent.data.envs.maniskill` package (#142).
 - OGBench cube models now train on the arm's proprioception.
+- The JEPA trainer's loader workers now serve frames as uint8, and the trainer
+  scales and transforms each batch on the GPU, so a batch crosses processes at a
+  quarter of the bytes. Datasets built on `jepa_agent.data.visual_obs.VisualObs`
+  (every shipped loader) do this; others keep serving finished frames.
 
 #### Planning and evaluation
 
@@ -331,6 +335,10 @@ results.
   sorting it, so a `ConcatEncoder` reloads with its parts in their order.
 - A `Decoder` subclass implements `check_tokens`, which the model factory calls
   to refuse a visual latent the decoder cannot read.
+- `DinoV2Encoder.features()` is gone. `frozen_features(x)` maps frames
+  `(b, t, 3, H, W)` to the backbone's tokens, `encode_frozen(z)` runs the
+  trainable part on them, and a subclass overrides `project(emb)` (as
+  `ProjectedDinoV2Encoder` does) instead of `features`.
 
 #### Cluster and tooling
 

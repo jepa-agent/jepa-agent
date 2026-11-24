@@ -9,15 +9,15 @@ observation key, skips the backbone, and still trains whatever follows it
 whole encoder, so planning encodes pixels as before.
 
 A cache sits beside the split it encodes, at ``<split>/.frozen_features/<name>/``, hidden so
-that ``ja data verify`` and ``ja data push`` leave it out of the collection; a cache goes to
-the Hub in a dataset repo of its own:
+that ``ja data verify`` and ``ja data push`` leave it out of the collection:
 
 - ``tokens-NNNNN.npy``: every valid frame's frozen features, the split's episodes in order,
-  in shards of whole episodes (a few GB each, so a cache uploads to the Hub file by file),
-  ``(frames, tokens, dim)`` float16, read with positional reads
-  (:class:`~jepa_agent.data.frame_cache.NpyRows`);
+  ``(rows, tokens, dim)`` float16, in shards of consecutive rows of about ``shard_bytes``
+  each (an episode may span two), read with positional reads
+  (:class:`~jepa_agent.data.cache_io.NpyRows`);
 - ``meta.json``: what produced it: the backbone's identity, the frame transform, the
-  autocast precision, the episode lengths and fingerprint, and the shards.
+  precision it was encoded at, the episode lengths and fingerprint, the row count and
+  the shape of one row, and each shard's file, first row and row count.
 
 Build one with ``scripts/build_cache.py features``; a dataset reads it with
 ``frozen_features=<name>``
@@ -31,7 +31,7 @@ import json
 import logging
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,22 +41,31 @@ import numpy as np
 import torch
 from omegaconf import OmegaConf
 
-from jepa_agent.data.frame_cache import BuildGuard, NpyRows, building, episode_rows
-from jepa_agent.models.base import FROZEN_FEATURES
+from jepa_agent.data.cache_io import BuildGuard, NpyRows, NpyWriter, building, episode_rows
+from jepa_agent.data.visual_obs import VisualObs, finish_frames, require_one_camera
 
 log = logging.getLogger(__name__)
 
-FORMAT = "jepa-agent/feature-cache/v1"
+FORMAT = "jepa-agent/feature-cache/v2"
 META = "meta.json"
+#: the autocast dtype of each ``training.mixed_precision`` that has one
+AUTOCAST = {"bf16": torch.bfloat16, "fp16": torch.float16}
 _TOKEN_DTYPE = np.dtype(np.float16)
 _FP16_MAX = float(np.finfo(np.float16).max)
 
 
 def feature_cache_dir(split: str | Path, name: str) -> Path:
     """Where the cache ``name`` of one split lives. ``name`` is one folder name: a rebuild
-    removes the folder it names, so ``..`` or a path would reach outside the caches."""
-    if name in ("", ".", "..") or Path(name).name != name or "\\" in name:
-        raise ValueError(f"a feature cache name is one folder name, got {name!r}")
+    removes the folder it names, so ``..`` or a path would reach outside the caches, and
+    the leftovers of killed builds are found by pattern, so a glob character could match
+    another cache's."""
+    if (
+        name in ("", ".", "..")
+        or Path(name).name != name
+        or "\\" in name
+        or set(name) & set("*?[]")
+    ):
+        raise ValueError(f"a feature cache name is one folder name without */?/[ ], got {name!r}")
     return Path(split) / ".frozen_features" / name
 
 
@@ -67,7 +76,7 @@ class FeatureCache:
     root: Path
     meta: dict[str, Any]
     offsets: np.ndarray  # first row of every episode, then the total
-    shard_first: np.ndarray  # first episode of every shard
+    shard_starts: np.ndarray  # first row of every shard
     _shards: list[NpyRows] = field(repr=False)
 
     @classmethod
@@ -90,14 +99,26 @@ class FeatureCache:
         ):
             raise ValueError(f"{root} was built from other episodes than {split} holds")
         offsets = np.concatenate([[0], np.cumsum(meta["episode_lengths"])]).astype(np.int64)
-        shard_first = np.asarray([s["episodes"][0] for s in meta["shards"]], dtype=np.int64)
-        token_shape = tuple(meta["shape"][1:])
+        starts = np.asarray([s["first_row"] for s in meta["shards"]], dtype=np.int64)
+        counts = np.asarray([s["rows"] for s in meta["shards"]], dtype=np.int64)
+        stops = starts + counts
+        if (
+            not len(starts)
+            or starts[0] != 0
+            or (counts < 1).any()
+            or (starts[1:] != stops[:-1]).any()
+            or stops[-1] != offsets[-1]
+        ):
+            spans = [(int(a), int(b)) for a, b in zip(starts, stops, strict=True)]
+            raise ValueError(
+                f"{root}: its shards hold the rows {spans}, not rows 0 to {offsets[-1]} in turn"
+            )
         guard = BuildGuard(meta_path, meta.get("build_id"))
         shards = [
-            NpyRows(root / s["file"], token_shape, _TOKEN_DTYPE, guard, int(s["rows"]))
+            NpyRows(root / s["file"], tuple(meta["shape"]), _TOKEN_DTYPE, guard, int(s["rows"]))
             for s in meta["shards"]
         ]
-        return cls(root=root, meta=meta, offsets=offsets, shard_first=shard_first, _shards=shards)
+        return cls(root=root, meta=meta, offsets=offsets, shard_starts=starts, _shards=shards)
 
     def verify(self) -> None:
         """Check that every token shard holds all its rows (:meth:`NpyRows.verify`)."""
@@ -105,93 +126,29 @@ class FeatureCache:
             shard.verify()
 
     def rows(self, episode: int, frames: list[int]) -> torch.Tensor:
-        """The frozen features of ``frames`` of ``episode``: float16 ``(frames, tokens, dim)``."""
+        """The frozen features of ``frames`` of ``episode``: float16 ``(frames, tokens, dim)``,
+        read from each shard that holds some of them."""
         rows = episode_rows(self.offsets, episode, frames)  # in the whole split
-        k = int(np.searchsorted(self.shard_first, episode, side="right")) - 1
-        first_row = self.offsets[self.shard_first[k]]  # the shard's first row in the split
-        return torch.from_numpy(self._shards[k].read(rows - first_row))
-
-
-def finish_frames(frames: torch.Tensor, transform: Callable | None) -> torch.Tensor:
-    """uint8 frames ``(..., C, H, W)`` scaled to ``[0, 1]`` and transformed, on their device."""
-    visual = frames / 255.0
-    if transform is None:
-        return visual
-    lead = visual.shape[:-3]
-    visual = transform(visual.reshape(-1, *visual.shape[-3:]))  # transforms take (N, C, H, W)
-    return visual.reshape(*lead, *visual.shape[-3:])
-
-
-class CachedVisualObs:
-    """Visual observations of a dataset whose episodes live in LeRobot splits
-    (``readers``). Frames come under ``visual`` and the frozen features of a feature cache
-    under ``frozen_features``: frames only without a feature cache, features only with one,
-    and both with a feature cache and a frame cache, read from the two caches. A dataset
-    supplies ``readers``, ``transform`` and ``load_raw_frames``; one over several splits also
-    overrides :meth:`_reader_episode`.
-
-    With ``frames_uint8`` set, ``visual`` holds the raw frames, uint8 ``(T, C, H, W)``, and
-    whoever reads them finishes them with :func:`finish_frames`: a training loop sets it in
-    its loader workers and finishes each batch on the GPU, a quarter of the bytes to pass
-    between processes and copy to the device."""
-
-    readers: list[Any]
-    transform: Callable | None
-    frames_uint8: bool = False
-
-    def attach_caches(self, *, frame_cache: bool, frozen_features: str | None) -> None:
-        """Read every split's frames from its frame cache, and/or its feature cache
-        ``frozen_features``."""
-        for reader in self.readers:
-            if frame_cache:
-                reader.attach_frame_cache()
-            if frozen_features is not None:
-                reader.attach_feature_cache(frozen_features)
-
-    def _reader_episode(self, idx: int) -> tuple[Any, int]:
-        """The split and the episode in it that item ``idx`` is: for a dataset over one
-        split, its episode ``idx``."""
-        return self.readers[0], idx
-
-    def load_raw_frames(self, episode_idx: int, frame_indices: Any) -> torch.Tensor:
-        """The frames of one episode at ``frame_indices``, uint8 ``(T, H, W, C)``."""
-        raise NotImplementedError
-
-    def load_visual_frames(self, episode_idx: int, frame_indices: Any) -> torch.Tensor:
-        """The frames at ``frame_indices`` as the model reads them, ``(T, C, H, W)``:
-        scaled and transformed, or raw uint8 with ``frames_uint8``."""
-        frames = self.load_raw_frames(episode_idx, frame_indices).permute(0, 3, 1, 2)
-        return frames if self.frames_uint8 else finish_frames(frames, self.transform)
-
-    def load_visual_obs(self, episode_idx: int, frame_indices: Any) -> dict[str, torch.Tensor]:
-        """``{"visual": frames}``, ``{"frozen_features": features}``, or both (see the class)."""
-        reader, episode = self._reader_episode(episode_idx)
-        obs = {}
-        if reader.feature_cache is not None:
-            obs[FROZEN_FEATURES] = reader.feature_cache.rows(episode, list(frame_indices))
-        if reader.feature_cache is None or reader.frame_cache is not None:
-            obs["visual"] = self.load_visual_frames(episode_idx, frame_indices)
-        return obs
-
-    @property
-    def feature_metas(self) -> list[dict[str, Any]]:
-        """The records of the attached feature caches, one per split; empty without them."""
-        return [r.feature_cache.meta for r in self.readers if r.feature_cache is not None]
-
-    @property
-    def serves_frames(self) -> bool:
-        """Whether every item carries its frames (``visual``): not when a split serves
-        frozen features without a frame cache."""
-        return all(r.feature_cache is None or r.frame_cache is not None for r in self.readers)
+        shard = np.searchsorted(self.shard_starts, rows, side="right") - 1
+        held = np.unique(shard)
+        if len(held) == 1:  # the usual case: one read, no copy
+            k = int(held[0])
+            return torch.from_numpy(self._shards[k].read(rows - self.shard_starts[k]))
+        out = np.empty((len(rows), *self.meta["shape"]), dtype=_TOKEN_DTYPE)
+        for k in held:
+            mine = shard == k
+            out[mine] = self._shards[k].read(rows[mine] - self.shard_starts[k])
+        return torch.from_numpy(out)
 
 
 class _Chunks(torch.utils.data.Dataset):
     """Every episode of one split ``reader`` of ``dataset``, in the split's order, as
-    chunks of at most ``chunk`` frames served as the dataset serves its frames
-    (``load_visual_frames``: decoded, scaled, transformed), so a DataLoader prepares them
-    in parallel workers without passing whole episodes between processes."""
+    chunks of at most ``chunk`` frames served raw (``load_raw_frames``: uint8
+    ``(t, H, W, C)``), so a DataLoader reads or decodes them in parallel workers and
+    passes a quarter of the bytes float frames would take; the encoder's side finishes
+    them on its device, as a training loop does."""
 
-    def __init__(self, dataset: CachedVisualObs, reader: Any, chunk: int) -> None:
+    def __init__(self, dataset: VisualObs, reader: Any, chunk: int) -> None:
         self.dataset = dataset
         by_episode = {}
         for idx in range(len(dataset)):  # type: ignore[arg-type]
@@ -217,11 +174,11 @@ class _Chunks(torch.utils.data.Dataset):
 
     def __getitem__(self, k: int) -> torch.Tensor:
         episode, lo, hi = self.items[k]
-        return self.dataset.load_visual_frames(self.indices[episode], range(lo, hi))
+        return self.dataset.load_raw_frames(self.indices[episode], range(lo, hi))
 
 
 def write_feature_cache(
-    dataset: CachedVisualObs,
+    dataset: VisualObs,
     reader: Any,
     encoder: Any,
     out: Path,
@@ -233,8 +190,9 @@ def write_feature_cache(
     num_workers: int = 8,
     shard_bytes: float = 4e9,
     overwrite: bool = False,
+    skip_if: Callable[[], bool] | None = None,
     progress: Callable[[str], None] = print,
-) -> Path:
+) -> Path | None:
     """Encode every valid frame of the split ``reader`` (one of ``dataset.readers``), as
     ``dataset`` serves it, with the frozen part of ``encoder`` and write the cache to
     ``out``; ``meta`` adds fields to its ``meta.json``.
@@ -242,26 +200,31 @@ def write_feature_cache(
     ``encoder`` is the model's visual encoder (a
     :class:`~jepa_agent.models.encoders.DinoV2Encoder` or a subclass): its
     ``frozen_features`` map ``(1, t, C, H, W)`` frames to ``(1, t, tokens, dim)`` frozen
-    features. Frames run under ``autocast_dtype`` on CUDA, the precision training encodes
-    them at. The cache is built in a private temporary directory and renamed into place
-    (:func:`~jepa_agent.data.frame_cache.building`), so an interrupted or concurrent build
-    leaves no cache that looks finished.
+    features. Loader workers read the frames raw, and the frames are scaled, transformed
+    and encoded on ``device``, under ``autocast_dtype`` on CUDA, as training does. The
+    features go to disk as they are encoded, a chunk at a time, so neither the device nor
+    the host holds more than ``batch_frames`` of them however long an episode is. The
+    cache is built beside ``out`` and swapped in
+    (:func:`~jepa_agent.data.cache_io.building`, which also takes ``overwrite`` and
+    ``skip_if``), so an interrupted or concurrent build leaves no cache that looks
+    finished. Returns ``out``, or None when ``skip_if`` found the cache valid and nothing
+    was built.
     """
     identity = cache_identity(encoder)  # an encoder without a frozen part fails here
-    others = getattr(dataset, "other_view_readers", [])
-    if others:
-        raise ValueError(
-            f"a feature cache holds the camera of the split it sits in, but the dataset reads "
-            f"{', '.join(str(r.root) for r in others)} too; build it without views"
-        )
+    require_one_camera(dataset)
     chunks = _Chunks(dataset, reader, batch_frames)
+    if not sum(chunks.lengths):
+        raise ValueError(f"{reader.root} has no frames to encode")
     on_cuda = torch.device(device).type == "cuda"
     cast = autocast_dtype if on_cuda else None  # a CPU build runs in float32
-    with building(out, overwrite=overwrite) as tmp:
+    with building(out, overwrite=overwrite, skip_if=skip_if) as tmp:
+        if tmp is None:
+            return None
         encoded = _encode(
             chunks,
             encoder.to(device).eval(),
             tmp,
+            transform=dataset.transform,
             device=device,
             autocast_dtype=cast,
             num_workers=num_workers,
@@ -279,9 +242,7 @@ def write_feature_cache(
             "build_id": uuid.uuid4().hex,
             **encoded,
             # the precision the features were encoded at, as a run names it
-            "mixed_precision": (
-                "no" if cast is None else {torch.bfloat16: "bf16", torch.float16: "fp16"}[cast]
-            ),
+            "mixed_precision": next((k for k, v in AUTOCAST.items() if v == cast), "no"),
             "created": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         (tmp / META).write_text(json.dumps(record, indent=1))
@@ -293,63 +254,59 @@ def _encode(
     encoder: Any,
     tmp: Path,
     *,
+    transform: Callable | None,
     device: str | torch.device,
     autocast_dtype: torch.dtype | None,
     num_workers: int,
     shard_bytes: float,
     progress: Callable[[str], None],
 ) -> dict[str, Any]:
-    """Encode ``chunks`` into float16 token shards of whole episodes in ``tmp``, under
-    ``autocast_dtype`` when given; returns the shards and what the encoding measured."""
-    lengths = chunks.lengths
+    """Encode ``chunks`` into float16 token shards in ``tmp``, each about ``shard_bytes``
+    of consecutive rows, under ``autocast_dtype`` when given; returns the shards and what
+    the encoding measured. Reports progress every twentieth of the frames, and at the end."""
+    total = sum(chunks.lengths)
+    on_cuda = torch.device(device).type == "cuda"
     loader = torch.utils.data.DataLoader(
-        chunks, batch_size=None, num_workers=num_workers, pin_memory=autocast_dtype is not None
+        chunks, batch_size=None, num_workers=num_workers, pin_memory=on_cuda
     )
     cast = torch.autocast("cuda", dtype=autocast_dtype) if autocast_dtype else nullcontext()
     shards: list[dict[str, Any]] = []
-    buffer: list[np.ndarray] = []  # finished episodes of the shard being filled
-    first_episode, buffered, peak = 0, 0, 0.0
-
-    def flush(stop: int) -> None:
-        nonlocal buffer, buffered, first_episode
-        name = f"tokens-{len(shards):05d}.npy"
-        block = np.concatenate(buffer)
-        np.save(tmp / name, block)
-        shards.append({"file": name, "episodes": [first_episode, stop], "rows": len(block)})
-        buffer, buffered, first_episode = [], 0, stop
-
-    # the chunks of the episode being encoded, moved to the host as float16 one by one so
-    # the device holds one chunk however long the episode
-    parts: list[np.ndarray] = []
-    with torch.inference_mode():
-        for (episode, _lo, hi), frames in zip(chunks.items, loader, strict=True):
+    shard: NpyWriter | None = None  # the shard being filled
+    done, peak, report_at = 0, 0.0, 0
+    row_shape: list[int] = []  # (tokens, dim), from the first encoded chunk
+    with torch.inference_mode(), ExitStack() as files:
+        for (episode, _lo, _hi), raw in zip(chunks.items, loader, strict=True):
+            frames = raw.to(device, non_blocking=True).permute(0, 3, 1, 2)
+            x = finish_frames(frames, transform)[None]  # as a training step finishes them
             with cast:
-                x = frames.to(device, non_blocking=True)[None]
                 z = encoder.frozen_features(x)[0].float()  # (t, tokens, dim)
             if not torch.isfinite(z).all():
                 raise ValueError(f"episode {episode} encodes to non-finite features")
             peak = max(peak, float(z.abs().max()))
             if peak > _FP16_MAX:
                 raise ValueError(f"features reach {peak}, beyond float16's range")
-            parts.append(z.cpu().numpy().astype(np.float16))
-            if hi < lengths[episode]:
-                continue  # more chunks of this episode to come
-            rows = np.concatenate(parts)
-            parts = []
-            buffer.append(rows)
-            buffered += len(rows)
-            if buffered * rows[0].size * 2 >= shard_bytes:  # float16 rows
-                flush(episode + 1)
-            if episode % 100 == 0:
-                progress(f"episode {episode}/{len(lengths)}")
-    if buffer:
-        flush(len(lengths))
-    rows = sum(s["rows"] for s in shards)
-    if rows != sum(lengths):
-        raise RuntimeError(f"encoded {rows} frames, expected {sum(lengths)}")
-    token_shape = np.load(tmp / shards[0]["file"], mmap_mode="r").shape[1:]
-    autocast = str(autocast_dtype).removeprefix("torch.") if autocast_dtype else None
-    return {"shape": [rows, *token_shape], "max_abs": peak, "shards": shards, "autocast": autocast}
+            rows = z.cpu().numpy().astype(np.float16)
+            while len(rows):  # into the current shard, and the next once it is full
+                if shard is None:
+                    count = min(max(int(shard_bytes // rows[0].nbytes), 1), total - done)
+                    name = f"tokens-{len(shards):05d}.npy"
+                    shard = files.enter_context(
+                        NpyWriter(tmp / name, count, rows.shape[1:], _TOKEN_DTYPE)
+                    )
+                    shards.append({"file": name, "first_row": done, "rows": count})
+                    row_shape = [int(v) for v in rows.shape[1:]]
+                take = min(len(rows), shard.rows - shard.written)
+                shard.write(rows[:take])
+                rows, done = rows[take:], done + take
+                if shard.written == shard.rows:
+                    shard.close()
+                    shard = None
+            if done >= report_at or done == total:
+                progress(f"{done}/{total} frames")
+                report_at = done + max(total // 20, 1)
+    if done != total or shard is not None:
+        raise RuntimeError(f"encoded {done} frames, expected {total}")
+    return {"rows": total, "shape": row_shape, "max_abs": peak, "shards": shards}
 
 
 def check_feature_caches(datasets: Iterable[Any], cfg: Any, encoder: Any) -> list[dict[str, Any]]:
@@ -378,17 +335,6 @@ def check_feature_caches(datasets: Iterable[Any], cfg: Any, encoder: Any) -> lis
     return metas
 
 
-def require_frames(datasets: Iterable[Any], trainer: str) -> None:
-    """Refuse datasets whose items lack frames (frozen features without a frame cache) to
-    ``trainer``, which needs the frames themselves."""
-    if not all(getattr(d, "serves_frames", True) for d in datasets):
-        raise ValueError(
-            f"the {trainer} needs frames, but the dataset serves frozen features only; add a "
-            "frame cache (+dataset.frame_cache=true) to serve both, or drop "
-            "+dataset.frozen_features"
-        )
-
-
 def cache_identity(encoder: Any) -> dict[str, Any]:
     """What a feature cache ``encoder`` reads must have been built with
     (``encoder.cache_identity()``); refused for an encoder without a frozen part."""
@@ -415,13 +361,12 @@ def check_feature_meta(
 
 
 __all__ = [
+    "AUTOCAST",
     "FORMAT",
-    "CachedVisualObs",
     "FeatureCache",
     "cache_identity",
     "check_feature_caches",
     "check_feature_meta",
     "feature_cache_dir",
-    "require_frames",
     "write_feature_cache",
 ]

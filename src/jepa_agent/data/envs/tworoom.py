@@ -12,22 +12,21 @@ from pathlib import Path
 
 import torch
 
-from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
 
-class TwoRoomDataset(CachedVisualObs, TrajDataset):
+class TwoRoomDataset(VisualObs, TrajDataset):
     states: torch.Tensor
     actions: torch.Tensor
     proprios: torch.Tensor
     door_locations: torch.Tensor
     wall_locations: torch.Tensor
     n_rollout: int | None
-    _lerobot: LeRobotV3Reader
     _lerobot_source_episodes: list[int] | None
 
     def __init__(
@@ -74,7 +73,6 @@ class TwoRoomDataset(CachedVisualObs, TrajDataset):
         reader = LeRobotV3Reader(self.data_path)
         n = self.n_rollout or reader.num_episodes
         episodes = list(range(reader.num_episodes))[:n]
-        self._lerobot = reader
         self.readers = [reader]
         sources = reader.episode_field("source_episode")
         # per loaded episode, its index in the source dataset; None when the
@@ -130,9 +128,6 @@ class TwoRoomDataset(CachedVisualObs, TrajDataset):
             T = self.get_seq_length(i)
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
-
-    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        return self._lerobot.frames(episode_idx, list(frame_indices))
 
     def get_frames(self, idx: int, frames):
         act = self.actions[idx, frames]

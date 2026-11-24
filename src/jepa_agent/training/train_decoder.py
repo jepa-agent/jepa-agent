@@ -35,7 +35,8 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
-from jepa_agent.data.feature_cache import check_feature_caches, require_frames
+from jepa_agent.data.feature_cache import check_feature_caches
+from jepa_agent.data.visual_obs import require_frames
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
 from jepa_agent.models.base import Encoder, Modality, WorldModel
@@ -116,7 +117,7 @@ class DecoderProbeTrainer:
         slicers, trajs = hydra.utils.call(
             cfg.dataset, num_hist=self.num_hist, num_pred=self.horizon, frameskip=self.frameskip
         )
-        require_frames(trajs.values(), "decoder probe")  # it reconstructs pixels
+        require_frames(trajs.values(), "the decoder probe reconstructs frames")
         check_feature_caches(trajs.values(), cfg, self.model.encoder)  # vs the checkpoint
         num_workers = int(training.get("num_workers", 0))
         self.dataloaders = {

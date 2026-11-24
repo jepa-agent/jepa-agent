@@ -72,6 +72,25 @@ def video_decoder_cls() -> Any:
     return VideoDecoder
 
 
+def decoder_versions() -> dict[str, str | None]:
+    """The torchcodec and FFmpeg versions that decode in this process, for a record of
+    what produced decoded frames (another FFmpeg may decode a few pixels differently).
+    FFmpeg's is None where torchcodec's private call that reports it has moved."""
+    video_decoder_cls()  # FFmpeg loaded, or the RuntimeError that says how to get it
+    import torchcodec
+
+    try:
+        from torchcodec._core import get_ffmpeg_library_versions
+
+        ffmpeg = get_ffmpeg_library_versions().get("ffmpeg_version")
+    except (ImportError, AttributeError):
+        ffmpeg = None
+    return {
+        "torchcodec": str(torchcodec.__version__),
+        "ffmpeg": None if ffmpeg is None else str(ffmpeg),
+    }
+
+
 def forget_videos(root: str | Path) -> None:
     """Drop this process's cached decoders of the videos under ``root``, whose files
     are being replaced: a cached decoder would keep serving the old frames."""

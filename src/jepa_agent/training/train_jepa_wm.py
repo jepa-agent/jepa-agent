@@ -22,7 +22,7 @@ optional ``training.lr_schedule`` scales each group's lr by a warmup-cosine
 factor advanced per optimizer step.
 
 Loader workers serve frames as uint8 and the trainer scales and transforms each
-batch on the device (:func:`~jepa_agent.data.feature_cache.finish_frames`), so a
+batch on the device (:func:`~jepa_agent.data.visual_obs.finish_frames`), so a
 batch crosses processes and the host-to-device copy at a quarter of the bytes;
 the copy itself does not block.
 
@@ -56,8 +56,9 @@ from torch.utils.data import Sampler
 from tqdm import tqdm
 
 import jepa_agent
-from jepa_agent.data.feature_cache import check_feature_caches, finish_frames
+from jepa_agent.data.feature_cache import check_feature_caches
 from jepa_agent.data.traj_dataset import resolve_episode
+from jepa_agent.data.visual_obs import finish_frames, require_frames
 from jepa_agent.helpers import seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
@@ -305,6 +306,12 @@ class Trainer:
         # what the run is: recorded in every checkpoint and carried into exports
         self.git_commit = _git_commit()
         self.dataset_prov = dataset_provenance(data_path, resolved=resolved)
+        #: the cache builds the items are read from (VisualObs.cache_records)
+        self.cache_prov = [
+            record
+            for dset in (self.train_traj_dset, self.val_traj_dset)
+            for record in getattr(dset, "cache_records", [])
+        ]
 
         num_workers = int(training.get("num_workers", 0))
         dataloaders = {
@@ -436,12 +443,8 @@ class Trainer:
         metas = check_feature_caches(dsets, cfg, model.encoder)
         if not metas:
             return
-        if DECODER in model.heads and not all(getattr(d, "serves_frames", True) for d in dsets):
-            raise ValueError(
-                "the dataset serves frozen features without frames, so the decoder has nothing "
-                "to reconstruct; add a frame cache (+dataset.frame_cache=true) or drop the "
-                "decoder (model/head@model.heads.decoder=none model/objective=latent)"
-            )
+        if DECODER in model.heads:
+            require_frames(dsets, "the decoder head reconstructs frames")
         log.info(
             "Training on frozen features of splits %s", ", ".join(str(m["split"]) for m in metas)
         )
@@ -483,6 +486,8 @@ class Trainer:
             meta["git_commit"] = self.git_commit
         if self.dataset_prov:
             meta["dataset"] = self.dataset_prov
+        if self.cache_prov:
+            meta["caches"] = self.cache_prov
         optimizers = {name: getattr(opt, "optimizer", opt) for name, opt in self.optimizers.items()}
         path = Path(f"checkpoints/model_{self.epoch}.pt")
         for target in (path, Path(LATEST_CKPT)):

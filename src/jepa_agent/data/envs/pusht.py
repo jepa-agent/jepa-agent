@@ -17,9 +17,9 @@ from typing import Any
 
 import torch
 
-from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ PROPRIO_MEAN = torch.tensor([236.6155, 264.5674, -2.93032027, 2.54307914])
 PROPRIO_STD = torch.tensor([101.1202, 87.0112, 74.84556075, 74.14009094])
 
 
-class PushTDataset(CachedVisualObs, TrajDataset):
+class PushTDataset(VisualObs, TrajDataset):
     states: torch.Tensor
     actions: torch.Tensor
     proprios: torch.Tensor
@@ -41,7 +41,6 @@ class PushTDataset(CachedVisualObs, TrajDataset):
     seq_lengths: list[int]
     shapes: list[str]
     n_rollout: int | None
-    _lerobot: LeRobotV3Reader
 
     def __init__(
         self,
@@ -93,7 +92,6 @@ class PushTDataset(CachedVisualObs, TrajDataset):
         self.n_rollout = n_rollout
         n = self.n_rollout if self.n_rollout else reader.num_episodes
         episodes = list(range(reader.num_episodes))[:n]
-        self._lerobot = reader
         self.readers = [reader]
 
         states = reader.column("observation.state")[episodes].float()
@@ -127,12 +125,6 @@ class PushTDataset(CachedVisualObs, TrajDataset):
             T = self.seq_lengths[i]
             result.append(self.actions[i, :T, :])
         return torch.cat(result, dim=0)
-
-    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        """Decode only the requested frames (the slicer's frameskip-subsampled
-        indices) — decoding the full window and discarding 4/5 of it starves
-        the GPU during training."""
-        return self._lerobot.frames(episode_idx, list(frame_indices))
 
     def get_frames(self, idx: int, frames):
         act = self.actions[idx, frames]

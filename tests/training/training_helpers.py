@@ -8,8 +8,8 @@ import torch
 from torch import nn
 from torchvision import transforms
 
-from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.models import Decoder, Encoder, Modality
 
 IMG = 32
@@ -168,7 +168,7 @@ def load_synthetic_dataset64(
     return datasets, {"train": dset, "valid": dset}
 
 
-class SyntheticFrameDataset(CachedVisualObs, SyntheticTrajDataset):
+class SyntheticFrameDataset(VisualObs, SyntheticTrajDataset):
     """Synthetic trajectories whose frames load like a LeRobot dataset's: stored uint8,
     scaled and transformed on read, or served raw with ``frames_uint8``."""
 

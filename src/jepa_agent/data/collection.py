@@ -35,7 +35,6 @@ from typing import Protocol
 
 import torch
 
-from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import (
     LeRobotV3Reader,
     collection_out,
@@ -47,6 +46,7 @@ from jepa_agent.data.lerobot import (
     staging_path,
 )
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
@@ -168,7 +168,7 @@ def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
     return sibling
 
 
-class CollectionDataset(CachedVisualObs, TrajDataset):
+class CollectionDataset(VisualObs, TrajDataset):
     """Named splits of a collection, concatenated in the given order, at the task's
     real widths (``spec``; None keeps the stored widths). ``dset[i]`` is the whole
     episode.
@@ -217,7 +217,6 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
             for own, other, count in zip(self.readers, readers, loaded, strict=True):
                 if other is not own and not _same_episodes(own, other, count):
                     raise ValueError(f"{other.root} does not match {own.root} episode by episode")
-        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:
             proprio_key = "observation.proprio"
@@ -273,6 +272,7 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
         self.states, self.actions, self.proprios = states, actions, proprios
         self.seq_lengths = torch.tensor(lengths[:n])
         log.info("Loaded %d rollouts from %s", len(self.seq_lengths), ", ".join(map(str, paths)))
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -328,20 +328,6 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
             if all(v is not r for r in self.readers)
         ]
 
-    def attach_caches(self, *, frame_cache: bool, frozen_features: str | None) -> None:
-        """The caches of every split, as :class:`CachedVisualObs` attaches them, and the
-        frame caches of the other views' splits too."""
-        others = self.other_view_readers
-        if frozen_features is not None and others:
-            raise ValueError(
-                f"a feature cache holds one camera's frozen features, but views={self.views} "
-                "names other cameras too; train on frames (a frame cache serves every view)"
-            )
-        super().attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
-        if frame_cache:
-            for reader in others:
-                reader.attach_frame_cache()
-
     def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
         return self._episodes[idx]
 
@@ -356,7 +342,7 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
         return len(self.seq_lengths)
 
     def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        reader, episode = self._episodes[episode_idx]
+        reader, episode = self._reader_episode(episode_idx)
         indices = list(frame_indices)
         if self.view_readers:  # every view's RGB, stacked on the channel axis
             index = self.readers.index(reader)

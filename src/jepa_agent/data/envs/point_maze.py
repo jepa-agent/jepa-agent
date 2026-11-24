@@ -12,21 +12,20 @@ from typing import Any
 
 import torch
 
-from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
 
-class PointMazeDataset(CachedVisualObs, TrajDataset):
+class PointMazeDataset(VisualObs, TrajDataset):
     states: torch.Tensor
     actions: torch.Tensor
     proprios: torch.Tensor
     seq_lengths: Any  # tensor of valid row counts
     n_rollout: int | None
-    _lerobot: LeRobotV3Reader
     _lerobot_source_episodes: list[int] | None
 
     def __init__(
@@ -72,7 +71,6 @@ class PointMazeDataset(CachedVisualObs, TrajDataset):
         self.n_rollout = n_rollout
         n = self.n_rollout or reader.num_episodes
         episodes = list(range(reader.num_episodes))[:n]
-        self._lerobot = reader
         self.readers = [reader]
         sources = reader.episode_field("source_episode")
         # per loaded episode, its index in the source dataset; None when the
@@ -143,9 +141,6 @@ class PointMazeDataset(CachedVisualObs, TrajDataset):
 
     def __len__(self) -> int:
         return len(self.seq_lengths)
-
-    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        return self._lerobot.frames(episode_idx, list(frame_indices))
 
 
 def load_point_maze_slice_train_val(

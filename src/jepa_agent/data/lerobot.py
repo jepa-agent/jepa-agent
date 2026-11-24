@@ -82,7 +82,7 @@ import pyarrow.parquet as pq
 import torch
 
 from jepa_agent.data.video_io import forget_videos, get_video_decoder, video_decoder_cls
-from jepa_agent.hub import resolve_data_path
+from jepa_agent.hub import CHECKSUMS, read_checksums, resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -282,8 +282,10 @@ class LeRobotV3Reader:
         records it, and is refused by a split with another fingerprint, so a collection
         re-rendered or re-converted in place, whose episodes keep their numbering, does not
         pair with its old caches. A re-encode rewrites a video's container header and index,
-        which sit at its ends, so the ends stand in for hashing whole videos; modification
-        times, which a copy resets, are left out."""
+        which sit at its ends, so the ends stand in for hashing whole videos; the whole-file
+        sha256 the collection records for them (:meth:`_recorded_video_digests`), which a
+        re-render rewrites, joins them when there is one. Modification times, which a copy
+        resets, are left out."""
         if self._fingerprint is not None:  # the split's files do not change under a reader
             return self._fingerprint
         record = {
@@ -296,8 +298,35 @@ class LeRobotV3Reader:
             "video_positions": [list(v) for v in self._video],
             "videos": {f: _file_ends(self.root / f) for f in self.video_files()},
         }
+        if recorded := self._recorded_video_digests():  # absent: older fingerprints hold
+            record["recorded_video_sha256"] = recorded
         self._fingerprint = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
         return self._fingerprint
+
+    def _recorded_video_digests(self) -> dict[str, list[str]]:
+        """The sha256 of this split's videos as its collection records them, in
+        ``checksums.sha256`` (which a published or fetched collection carries) and in the
+        converter's ``outputs`` in ``manifest.json``: per video, the distinct digests the
+        records give. Both are written with the videos, so reading them costs nothing; a
+        record that agrees with the other (a push adding checksums) changes nothing, and an
+        unreadable one counts as absent. Empty for a split outside such a collection."""
+        collection = self.root.parent
+        wanted = {f"{self.root.name}/{f}" for f in self.video_files()}
+        try:
+            checksums = read_checksums(collection) if (collection / CHECKSUMS).is_file() else {}
+        except (OSError, ValueError):
+            checksums = {}
+        try:
+            manifest = json.loads((collection / "manifest.json").read_text())
+            outputs = manifest.get("outputs") if isinstance(manifest, dict) else None
+        except (OSError, ValueError):
+            outputs = None
+        found: dict[str, set[str]] = {}
+        for digests in (checksums, outputs):
+            if isinstance(digests, dict):
+                for rel in wanted & set(digests):
+                    found.setdefault(rel, set()).add(str(digests[rel]))
+        return {rel: sorted(found[rel]) for rel in sorted(found)}
 
     def attach_frame_cache(self) -> None:
         """Read frames from the split's frame cache (data/frame_cache.py) from now on."""
@@ -1266,15 +1295,16 @@ def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     return summary
 
 
-def lock_beside(out: Path) -> int:
+def lock_beside(out: Path, *, wait: bool = False) -> int:
     """An exclusive lock on ``.<name>.lock`` beside ``out``, for whatever writes ``out``:
     the descriptor to close when done (the file stays, hidden). ``flock`` conflicts
     between two opens even in one process, and the system releases it when the process
     ends, even when killed, so a preempted writer never blocks a rerun. The file is
-    created group-writable under the umask, so anyone who may write ``out`` may lock it."""
+    created group-writable under the umask, so anyone who may write ``out`` may lock it.
+    A lock held elsewhere is refused, or with ``wait`` waited for."""
     fd = os.open(out.with_name(f".{out.name}.lock"), os.O_CREAT | os.O_RDWR, 0o666)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:  # held: not an unsupported filesystem or another error
         os.close(fd)
         raise FileExistsError(f"another writer of {out} is running") from None
@@ -1297,6 +1327,7 @@ def replace_dir(new: Path, out: Path) -> None:
         new.rename(out)
     except BaseException:
         old.rename(out)
+        old.parent.rmdir()  # empty again: no stray folder beside out
         raise
     shutil.rmtree(old.parent, ignore_errors=True)
 
@@ -1312,6 +1343,7 @@ def recover_replaced(out: Path) -> None:
         for parent in reversed(olds):  # the newest old copy was the last one in place
             if (parent / out.name).is_dir():
                 (parent / out.name).rename(out)
+                log.warning("put back %s, which an interrupted replace left in %s", out, parent)
                 break
     for parent in olds:
         shutil.rmtree(parent, ignore_errors=True)

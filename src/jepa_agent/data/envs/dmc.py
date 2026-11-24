@@ -15,9 +15,9 @@ from typing import Any
 
 import torch
 
-from jepa_agent.data.feature_cache import CachedVisualObs
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.envs.dmc.spec import DMCTaskSpec, get_task_spec
 from jepa_agent.hub import resolve_data_path
 
@@ -81,7 +81,7 @@ def _mean_std(rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     return mean, std
 
 
-class DMControlDataset(CachedVisualObs, TrajDataset):
+class DMControlDataset(VisualObs, TrajDataset):
     """Random-policy DM Control episodes: one split folder of a collection."""
 
     def __init__(
@@ -99,11 +99,9 @@ class DMControlDataset(CachedVisualObs, TrajDataset):
         self.transform = transform
         reader = LeRobotV3Reader(self.data_path)
         self.readers = [reader]
-        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
         manifest = reader.sidecar.get("source_manifest")
         if not isinstance(manifest, dict):
             raise ValueError(f"{self.data_path}: its sidecar has no DM Control manifest")
-        self._lerobot = reader
         states = reader.column("observation.state")
         actions = reader.column("action")
         seq_lengths = torch.tensor(reader.valid_counts)
@@ -158,6 +156,7 @@ class DMControlDataset(CachedVisualObs, TrajDataset):
         self.state_dim = spec.state_dim
         self.proprio_dim = spec.state_dim
         log.info("Loaded %d %s episodes from %s", n, spec.env_name, self.data_path)
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
 
         if normalize_action:
             self.set_normalization_stats(
@@ -215,9 +214,6 @@ class DMControlDataset(CachedVisualObs, TrajDataset):
         return torch.cat(
             [self.actions[i, : self.get_seq_length(i)] for i in range(len(self))], dim=0
         )
-
-    def load_raw_frames(self, episode_idx: int, frame_indices: Sequence[int]) -> torch.Tensor:
-        return self._lerobot.frames(episode_idx, list(frame_indices))
 
     def get_frames(self, idx: int, frames: Sequence[int]):
         frame_indices = list(frames)
