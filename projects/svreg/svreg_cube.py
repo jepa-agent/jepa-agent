@@ -42,19 +42,25 @@ def imagenet_transform(img_size: int = 224) -> transforms.Compose:
 
 def load_cube_paper_train_val(
     transform: Callable | None,
+    env_name: str,
     data_path: str,
     val_split: str = "val",
+    n_rollout: int | None = None,
+    normalize_action: bool = True,
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 5,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The ``train`` split and ``val_split`` of a Cube collection, both with
     actions normalized by the training split's statistics (states and proprio
-    stay raw)."""
+    stay raw). The other arguments are those of ``load_ogbench_slice_train_val``."""
+    if not normalize_action:
+        raise ValueError("the paper's Cube runs normalize actions")
     slicers, datasets = load_ogbench_slice_train_val(
         transform,
-        "ogbench_cube_single",
+        env_name,
         data_path,
+        n_rollout=n_rollout,
         normalize_action=False,
         train_splits=("train",),
         val_splits=(val_split,),
