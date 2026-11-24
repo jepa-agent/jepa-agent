@@ -11,6 +11,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 
 from jepa_agent.data.envs.pusht import make_pusht_stats_stub
+from jepa_agent.data.stats import require_stats_source
 from jepa_agent.data.transforms import default_transform
 from jepa_agent.envs.registration import make_env
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
@@ -65,13 +66,8 @@ def run_planning(cfg: DictConfig) -> dict:
     fill_planner_discount(cfg.planner, ckpt.meta)
 
     seed_everything(cfg.seed)
-    if ckpt.norm_stats is None:
-        log.warning(
-            "%s records no normalization statistics (trained before they were saved); "
-            "the dataset's are recomputed with the current rule. Set dataset.stats_from "
-            "to what the run trained under (train_val, or constants for PushT) if it differs.",
-            cfg.ckpt_path,
-        )
+    if cfg.task_source != "segments":
+        require_stats_source(ckpt.norm_stats, cfg.dataset, str(cfg.ckpt_path))
     if cfg.task_source == "segments":
         # Segment targets carry states+actions; no training data needed at eval time.
         dset = make_pusht_stats_stub(default_transform(ckpt.config.image_size), ckpt.norm_stats)

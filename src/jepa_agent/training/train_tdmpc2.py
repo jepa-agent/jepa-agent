@@ -30,7 +30,7 @@ from omegaconf import DictConfig, OmegaConf
 from torch.utils.data import Dataset
 from tqdm import tqdm
 
-from jepa_agent.data.stats import stats_of
+from jepa_agent.data.stats import require_stats_source, stats_of
 from jepa_agent.data.traj_dataset import read_episode_window
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
@@ -190,6 +190,8 @@ class TDMPC2Trainer:
 
         log.info("Loading dataset ...")
         resume_ckpt = load_checkpoint(LATEST_CKPT) if Path(LATEST_CKPT).exists() else None
+        if resume_ckpt is not None:
+            require_stats_source(resume_ckpt.norm_stats, cfg.dataset, LATEST_CKPT)
         _slicers, traj_dsets = hydra.utils.call(
             cfg.dataset,
             num_hist=1,

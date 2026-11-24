@@ -75,9 +75,9 @@ def check_manifest(
     return spec
 
 
-def _mean_std(rows: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+def _mean_std(rows: torch.Tensor, strict: bool = True) -> tuple[torch.Tensor, torch.Tensor]:
     mean, std = rows.mean(dim=0), rows.std(dim=0)
-    if torch.any(std == 0):
+    if strict and torch.any(std == 0):
         raise ValueError("Cannot normalize a DM Control collection with a constant column")
     return mean, std
 
@@ -269,7 +269,7 @@ def load_dmc_slice_train_val(
         )
         for key, folder in (("train", "train"), ("valid", "val"))
     }
-    if normalize_action:
+    if normalize_action or norm_stats is not None:
         sides = [splits["train"]] if stats_from == "train" else list(splits.values())
         # every episode in collection order, the order the statistics reduce in
         entries = sorted(
@@ -280,12 +280,15 @@ def load_dmc_slice_train_val(
             ),
             key=lambda entry: entry[0],
         )
-        computed: dict[str, torch.Tensor] = {}
-        for kind, attr in STATS_KINDS:
-            mean, std = _mean_std(
-                torch.cat([d._valid_rows(getattr(d, attr), [i]) for _, d, i in entries])
-            )
-            computed[f"{kind}_mean"], computed[f"{kind}_std"] = mean, std
+        computed: dict[str, torch.Tensor] | None = None
+        if normalize_action:
+            computed = {}
+            for kind, attr in STATS_KINDS:
+                rows = torch.cat([d._valid_rows(getattr(d, attr), [i]) for _, d, i in entries])
+                # a constant column is an error only when these statistics are the
+                # ones applied; against a checkpoint's they are a comparison
+                mean, std = _mean_std(rows, strict=norm_stats is None)
+                computed[f"{kind}_mean"], computed[f"{kind}_std"] = mean, std
         stats = by_kind(resolve_stats(computed, norm_stats, env_name or "dmc"))
         for d in splits.values():
             d.set_normalization_stats(**stats)

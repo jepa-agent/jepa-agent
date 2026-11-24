@@ -181,13 +181,15 @@ def load_tworoom_slice_train_val(
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
     dset_train = TwoRoomDataset(n_rollout=n_rollout, transform=transform, data_path=root / "train")
     dset_val = TwoRoomDataset(n_rollout=n_rollout, transform=transform, data_path=root / "val")
-    if normalize_action:
+    if normalize_action or norm_stats is not None:
         sides = (dset_train,) if stats_from == "train" else (dset_train, dset_val)
-        computed = {
-            f"{kind}_{which}": value
-            for kind, (mean, std) in _combined_stats(sides).items()
-            for which, value in (("mean", mean), ("std", std))
-        }
+        computed = None
+        if normalize_action:
+            computed = {
+                f"{kind}_{which}": value
+                for kind, (mean, std) in _combined_stats(sides).items()
+                for which, value in (("mean", mean), ("std", std))
+            }
         stats = by_kind(resolve_stats(computed, norm_stats, "tworoom"))
         dset_train.set_normalization_stats(**stats)
         dset_val.set_normalization_stats(**stats)

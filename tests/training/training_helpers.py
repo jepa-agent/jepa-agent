@@ -128,6 +128,8 @@ def load_synthetic_dataset(
     data_path: str | None = None,
     channels: int = 3,
     norm_stats=None,
+    normalize_action: bool = False,
+    stats_from: str = "train",
 ):
     """Hydra-callable stand-in for a dataset loader (same return contract,
     ``data_path`` and a checkpoint's ``norm_stats`` included — accepted, stored
@@ -163,6 +165,7 @@ def load_synthetic_dataset64(
 ):
     """Hydra-callable loader over 64px synthetic trajectories."""
     dset = SyntheticTrajDataset64(n_traj=n_traj, traj_len=traj_len)
+    dset.norm_stats_received = norm_stats
     num_frames = max(num_hist + num_pred, 1)
     datasets = {
         "train": TrajSlicerDataset(dset, num_frames, frameskip),

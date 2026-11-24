@@ -47,7 +47,7 @@ from torch.utils.data import Sampler
 from tqdm import tqdm
 
 import jepa_agent
-from jepa_agent.data.stats import stats_of
+from jepa_agent.data.stats import require_stats_source, stats_of
 from jepa_agent.helpers import seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
@@ -271,6 +271,8 @@ class Trainer:
         # not statistics recomputed over whatever the data is now (the loader
         # warns when the two differ)
         resume_ckpt = load_checkpoint(LATEST_CKPT) if Path(LATEST_CKPT).exists() else None
+        if resume_ckpt is not None:
+            require_stats_source(resume_ckpt.norm_stats, cfg.dataset, LATEST_CKPT)
         self.datasets, traj_dsets = hydra.utils.call(
             cfg.dataset,
             num_hist=cfg.model.predictor.num_hist,

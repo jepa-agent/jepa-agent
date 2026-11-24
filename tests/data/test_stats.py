@@ -11,6 +11,8 @@ from jepa_agent.data.stats import (  # noqa: E402
     by_kind,
     check_stats_source,
     identity_stats,
+    normalizes,
+    require_stats_source,
     resolve_stats,
     stats_of,
 )
@@ -80,3 +82,49 @@ def test_check_stats_source():
     check_stats_source("train_val")
     with pytest.raises(ValueError, match="stats_from"):
         check_stats_source("val")
+
+
+def test_resolve_stats_adopts_the_provided_without_comparison_when_nothing_is_computed():
+    adopted = resolve_stats(None, as_lists(_stats(scale=2.0)), "x")
+    assert all(torch.equal(adopted[key], _stats(scale=2.0)[key]) for key in STATS_KEYS)
+    with pytest.raises(ValueError, match="no statistics"):
+        resolve_stats(None, None, "x")
+
+
+def test_require_stats_source(caplog):
+    require_stats_source(_stats(), {"normalize_action": True}, "ckpt")  # recorded: fine
+    require_stats_source(None, {"normalize_action": False}, "ckpt")  # raw data: fine
+    require_stats_source(None, {}, "ckpt")
+    with pytest.raises(ValueError, match=r"\+dataset.stats_from=train_val"):
+        require_stats_source(None, {"normalize_action": True}, "ckpt")
+    with caplog.at_level(logging.WARNING, logger="jepa_agent.data.stats"):
+        require_stats_source(None, {"normalize_action": True, "stats_from": "constants"}, "ckpt")
+    assert any("stats_from=constants" in rec.message for rec in caplog.records)
+
+
+def test_as_tensors_refuses_malformed_statistics():
+    for bad in ([[1.0, 2.0]], [], [float("nan"), 1.0], [float("inf"), 1.0]):
+        stats = {**as_lists(_stats()), "action_std": bad}
+        with pytest.raises(ValueError, match="action_std"):
+            as_tensors(stats)
+
+
+def test_normalizes_falls_back_to_the_factory_default():
+    assert normalizes({"normalize_action": True}) is True
+    assert normalizes({"normalize_action": False, "_target_": "x.y"}) is False
+    # the PushT and collection factories default to True; point-maze to False
+    assert normalizes({"_target_": "jepa_agent.data.envs.pusht.load_pusht_slice_train_val"})
+    # a wrapper that forwards **kwargs to the collection factory counts as normalizing
+    assert normalizes({"_target_": "jepa_agent.data.envs.metaworld.load_metaworld_slice_train_val"})
+    assert not normalizes(
+        {"_target_": "jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_train_val"}
+    )
+    assert not normalizes(
+        {"_target_": "jepa_agent.data.envs.point_maze.load_point_maze_slice_train_val"}
+    )
+    assert not normalizes({"_target_": "no.such.module.loader"})
+    assert not normalizes({})
+    with pytest.raises(ValueError, match=r"\+dataset.stats_from"):
+        require_stats_source(
+            None, {"_target_": "jepa_agent.data.envs.pusht.load_pusht_slice_train_val"}, "ckpt"
+        )

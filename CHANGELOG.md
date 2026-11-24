@@ -216,9 +216,11 @@ results.
   splits together; PushT: fixed DINO-WM constants). The trainers save the six
   statistics as `norm_stats` in every checkpoint and export; planning, resume
   and the decoder probe pass them to the loader, which adopts them and warns
-  when the data's own differ. Checkpoints from before this carry none: plan
-  them with `dataset.stats_from=train_val` (PushT: `constants`) to reproduce
-  what they trained under; otherwise their numbers shift slightly.
+  when the data's own differ. Checkpoints from before this carry none, so
+  planning, resuming or probing one on a normalized dataset now requires
+  `+dataset.stats_from=train_val` (PushT: `constants`) to reproduce what they
+  trained under, or `train` to accept the new rule. A DM Control column that is
+  constant within `train/` alone now refuses to normalize where train+val did not.
 
 - Change the Isaac Lab rope observation camera for collection, planning and
   evaluation: eye `(1.35, -0.75, 1.0)` → `(1.15, -0.85, 0.9)`, target

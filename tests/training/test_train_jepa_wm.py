@@ -125,6 +125,27 @@ def test_checkpoint_carries_the_training_splits_statistics_and_resume_reads_them
     assert all(torch.equal(received[key], ckpt.norm_stats[key]) for key in STATS_KEYS)
 
 
+def test_resuming_a_legacy_checkpoint_on_a_normalized_dataset_needs_its_rule(tmp_path, monkeypatch):
+    """A checkpoint that recorded no statistics cannot be resumed under a guessed
+    rule: the run names it with +dataset.stats_from, else refuses."""
+    monkeypatch.chdir(tmp_path)
+    Trainer(make_cfg()).run()
+    payload = torch.load("checkpoints/model_latest.pt", weights_only=True)
+    payload["norm_stats"] = None  # as a checkpoint from before they were recorded
+    torch.save(payload, "checkpoints/model_latest.pt")
+
+    def cfg_with(**dataset):
+        cfg = make_cfg(["training.epochs=2"])
+        with open_dict(cfg):
+            cfg.dataset.update(dataset)
+        return cfg
+
+    with pytest.raises(ValueError, match=r"\+dataset.stats_from"):
+        Trainer(cfg_with(normalize_action=True))
+    Trainer(cfg_with())  # a raw dataset needs no rule
+    Trainer(cfg_with(normalize_action=True, stats_from="train"))
+
+
 def test_mid_epoch_logging_includes_val_probe(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

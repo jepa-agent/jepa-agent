@@ -34,11 +34,16 @@ With `normalize_action`, actions and proprio are normalized with the mean and
 std of the training split, and the val split uses the same numbers, so val is
 held out of them. The trainer saves the statistics in every checkpoint, and
 planning, resume and the decoder probe hand them back to the loader as
-`norm_stats` instead of recomputing them; the loader warns when the data's own
-statistics no longer match. The model never stores them. Checkpoints from before
-this convention carry none: plan them with `dataset.stats_from=train_val`, the
-old rule over both splits, or `dataset.stats_from=constants` for PushT, which
-used fixed statistics from DINO-WM. States stay raw.
+`norm_stats` instead of recomputing them; a loader that normalizes also computes
+its own and warns when they no longer match (a config with `normalize_action:
+false` adopts the checkpoint's without that check). The `segments` task source
+builds no dataset and takes the checkpoint's statistics directly, falling back to
+the PushT constants. The model never stores them. Checkpoints from before
+this convention carry none, and planning, resuming or probing one on a
+normalized dataset refuses to guess: pass `+dataset.stats_from=train_val`, the
+old rule over both splits, or `+dataset.stats_from=constants` for PushT, which
+used fixed statistics from DINO-WM (`+dataset.stats_from=train` opts into the
+new rule). States stay raw.
 
 ## Hugging Face Hub
 

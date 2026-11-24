@@ -277,12 +277,14 @@ def load_collection_slice_train_val(
         )
         for names in (train_splits, val_splits)
     )
-    if normalize_action:
+    if normalize_action or norm_stats is not None:
         sides = (train,) if stats_from == "train" else (train, val)
-        computed: dict[str, torch.Tensor] = {}
-        for kind, attr in STATS_KINDS:
-            mean, std = mean_std_guarded(torch.cat([d.valid_rows(getattr(d, attr)) for d in sides]))
-            computed[f"{kind}_mean"], computed[f"{kind}_std"] = mean, std
+        computed: dict[str, torch.Tensor] | None = None
+        if normalize_action:
+            computed = {}
+            for kind, attr in STATS_KINDS:
+                rows = torch.cat([d.valid_rows(getattr(d, attr)) for d in sides])
+                computed[f"{kind}_mean"], computed[f"{kind}_std"] = mean_std_guarded(rows)
         stats = by_kind(resolve_stats(computed, norm_stats, env_name))
         for d in (train, val):
             d.set_normalization_stats(**stats)

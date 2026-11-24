@@ -20,6 +20,7 @@ from typing import Any
 import torch
 from einops import rearrange
 
+from jepa_agent.data.collection import mean_std_guarded
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.stats import (
     STATS_KINDS,
@@ -141,9 +142,9 @@ class PushTDataset(TrajDataset):
         return torch.cat([values[i, :T] for i, T in enumerate(self.seq_lengths)])
 
     def get_data_mean_std(self, data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Per-dim mean and std over the valid (non-padding) rows of every episode."""
-        rows = self.valid_rows(data)
-        return rows.mean(dim=0), rows.std(dim=0)
+        """Per-dim mean and std over the valid (non-padding) rows of every episode;
+        a constant column gets std 1 so it normalizes to zero."""
+        return mean_std_guarded(self.valid_rows(data))
 
     def get_seq_length(self, idx: int) -> int:
         return self.seq_lengths[idx]
@@ -225,15 +226,16 @@ def load_pusht_slice_train_val(
         )
         for folder in ("train", "val")
     )
-    if normalize_action:
-        if stats_from == "constants":
+    if normalize_action or norm_stats is not None:
+        computed = None
+        if normalize_action and stats_from == "constants":
             computed = constant_stats(train_dset.state_dim, train_dset.proprio_dim)
-        else:
+        elif normalize_action:
             sides = (train_dset,) if stats_from == "train" else (train_dset, val_dset)
             computed = {}
             for kind, attr in STATS_KINDS:
                 rows = torch.cat([d.valid_rows(getattr(d, attr)) for d in sides])
-                computed[f"{kind}_mean"], computed[f"{kind}_std"] = rows.mean(0), rows.std(0)
+                computed[f"{kind}_mean"], computed[f"{kind}_std"] = mean_std_guarded(rows)
         stats = by_kind(resolve_stats(computed, norm_stats, "pusht"))
         train_dset.set_normalization_stats(**stats)
         val_dset.set_normalization_stats(**stats)

@@ -26,14 +26,14 @@ class _Stop(Exception):
     pass
 
 
-def _cfg(task_source="dset"):
+def _cfg(task_source="dset", **dataset):
     return OmegaConf.create(
         {
             "ckpt_path": "run/checkpoints/model_latest.pt",
             "frameskip": 5,
             "seed": 0,
             "task_source": task_source,
-            "dataset": {"_target_": "tests.unused"},
+            "dataset": {"_target_": "tests.unused", "normalize_action": True, **dataset},
             "planner": {},
             "env": {"name": "pusht", "kwargs": {}},
             "agent": {"per_sample": False},
@@ -70,18 +70,35 @@ def test_run_planning_hands_the_checkpoints_statistics_to_the_loader(monkeypatch
     assert all(torch.equal(kwargs["norm_stats"][key], STATS[key]) for key in STATS)
 
 
-def test_run_planning_without_recorded_statistics_warns_and_lets_the_loader_compute(
+def test_run_planning_refuses_a_legacy_checkpoint_on_a_normalized_dataset(monkeypatch):
+    """A checkpoint without statistics cannot say which rule it trained under;
+    the user names it with +dataset.stats_from."""
+    calls = _patch(monkeypatch, None)
+    with pytest.raises(ValueError, match=r"\+dataset.stats_from"):
+        runner.run_planning(_cfg())
+    assert calls == []
+
+
+def test_run_planning_legacy_checkpoint_with_a_named_rule_lets_the_loader_compute(
     monkeypatch, caplog
 ):
     calls = _patch(monkeypatch, None)
     with (
-        caplog.at_level(logging.WARNING, logger="jepa_agent.planning.runner"),
+        caplog.at_level(logging.WARNING, logger="jepa_agent.data.stats"),
         pytest.raises(_Stop),
     ):
-        runner.run_planning(_cfg())
+        runner.run_planning(_cfg(stats_from="train_val"))
     (kwargs,) = calls
     assert "norm_stats" not in kwargs
-    assert any("stats_from" in rec.message for rec in caplog.records)
+    assert any("stats_from=train_val" in rec.message for rec in caplog.records)
+
+
+def test_run_planning_legacy_checkpoint_on_a_raw_dataset_needs_no_rule(monkeypatch):
+    calls = _patch(monkeypatch, None)
+    with pytest.raises(_Stop):
+        runner.run_planning(_cfg(normalize_action=False))
+    (kwargs,) = calls
+    assert "norm_stats" not in kwargs
 
 
 def test_segments_stub_uses_the_checkpoints_statistics(monkeypatch):

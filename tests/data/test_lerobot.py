@@ -693,6 +693,16 @@ def test_loaders(kind, request, caplog):
         normalized = adopted[split].get_frames(0, [0])[1]
         raw = both[split].actions[0, 0] * both[split].action_std + both[split].action_mean
         assert torch.allclose(normalized[0], (raw - given["action_mean"]) / given["action_std"])
+    # a checkpoint's statistics apply with normalization off too (the config is
+    # not what decides how a trained model's inputs are scaled), without comparison
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="jepa_agent.data.stats"):
+        _slices, raw_cfg = factory(
+            data_path=str(root), normalize_action=False, norm_stats=given, **common
+        )
+    assert not caplog.records
+    for key in STATS_KEYS:
+        assert torch.equal(getattr(raw_cfg["train"], key), given[key])
     if kind == "point_maze":  # n_rollout keeps the first episodes of each split
         _slices, head = factory(data_path=str(root), **{**common, "n_rollout": 1})
         assert len(head["train"]) == len(head["valid"]) == 1

@@ -177,13 +177,15 @@ def load_point_maze_slice_train_val(
         n_rollout=n_rollout, transform=transform, data_path=root / "train"
     )
     dset_val = PointMazeDataset(n_rollout=n_rollout, transform=transform, data_path=root / "val")
-    if normalize_action:
+    if normalize_action or norm_stats is not None:
         sides = (dset_train,) if stats_from == "train" else (dset_train, dset_val)
-        computed = {
-            f"{kind}_{which}": value
-            for kind, (mean, std) in _combined_stats(sides).items()
-            for which, value in (("mean", mean), ("std", std))
-        }
+        computed = None
+        if normalize_action:
+            computed = {
+                f"{kind}_{which}": value
+                for kind, (mean, std) in _combined_stats(sides).items()
+                for which, value in (("mean", mean), ("std", std))
+            }
         stats = by_kind(resolve_stats(computed, norm_stats, "point_maze"))
         dset_train.set_normalization_stats(**stats)
         dset_val.set_normalization_stats(**stats)
