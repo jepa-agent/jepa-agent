@@ -21,7 +21,12 @@ from jepa_agent.data.envs.maniskill.collect import (  # noqa: E402
     Split,
     collect,
 )
-from jepa_agent.data.envs.maniskill.render import recording, render, splits_of  # noqa: E402
+from jepa_agent.data.envs.maniskill.render import (  # noqa: E402
+    _files_under,
+    recording,
+    render,
+    splits_of,
+)
 from jepa_agent.data.lerobot import LeRobotV3Reader  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
@@ -158,6 +163,23 @@ def test_a_file_linked_into_a_split_from_the_output_is_refused(tmp_path: Path) -
     info.symlink_to(out / "kept.json")  # the split is outside out, one of its files is in it
     with pytest.raises(ValueError, match="made from"):
         render(collection, out=out, overwrite=True)
+
+
+def test_a_file_linked_from_the_output_below_a_linked_folder_is_refused(tmp_path: Path) -> None:
+    collection = made(tmp_path / "policy")
+    out = made(tmp_path / "out")
+    meta = collection / "train" / "meta"
+    meta.rename(tmp_path / "shared")  # the split's meta folder is a link to a folder
+    meta.symlink_to(tmp_path / "shared", target_is_directory=True)
+    info = tmp_path / "shared" / "info.json"
+    (out / "kept.json").write_text(info.read_text())
+    info.unlink()
+    info.symlink_to(out / "kept.json")  # whose file is a link into the output
+    with pytest.raises(ValueError, match="made from"):
+        render(collection, out=out, overwrite=True)
+    # a link back up the tree ends the walk
+    (tmp_path / "shared" / "loop").symlink_to(collection / "train", target_is_directory=True)
+    assert (out / "kept.json").resolve() in set(_files_under(collection / "train"))
 
 
 def test_the_command_line_maps_onto_render(monkeypatch) -> None:

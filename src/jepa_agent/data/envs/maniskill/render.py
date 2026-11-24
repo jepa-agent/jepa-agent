@@ -24,6 +24,7 @@ written::
 import argparse
 import json
 import logging
+import os
 import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
@@ -48,6 +49,19 @@ def splits_of(collection_dir: Path) -> list[Path]:
     return [found[n] for n in order if n in found] + [
         found[n] for n in sorted(found) if n not in order
     ]
+
+
+def _files_under(root: Path) -> Iterator[Path]:
+    """Every file and folder under ``root``, resolved, linked folders entered too (each
+    once, so a link back up the tree ends the walk)."""
+    seen: set[Path] = set()
+    for folder, dirs, files in os.walk(root, followlinks=True):
+        here = Path(folder).resolve()
+        if here in seen:
+            dirs.clear()
+            continue
+        seen.add(here)
+        yield from ((here / name).resolve() for name in (*dirs, *files))
 
 
 def recording(reader: LeRobotV3Reader) -> dict[str, Any]:
@@ -179,12 +193,12 @@ def render(
         fps=fps.pop(),  # the rendered collection keeps the source's frame rate
         view=view,
         overwrite=overwrite,
-        # every split, selected or not, and every file in them, resolved: one linked in
-        # from the output would be replaced
+        # every split, selected or not, and every file in them, resolved, also below a
+        # linked folder: one linked in from the output would be replaced
         inputs=[
             collection_dir,
             *(d.resolve() for d in splits_of(collection_dir)),
-            *(f.resolve() for d in splits_of(collection_dir) for f in d.rglob("*")),
+            *(f for d in splits_of(collection_dir) for f in _files_under(d)),
         ],
     )
     report: dict[str, Any] = {

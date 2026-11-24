@@ -74,7 +74,10 @@ uv run python -m jepa_agent.hub fetch maniskill --revision 1c0893e8
 ```
 
 A fetch replaces the old copy but keeps what was added to it locally (rendered
-views, caches: anything its checksums do not list).
+views, caches: anything its checksums do not list). It warns when the kept files
+come from another revision: render a view again if the new revision changed its
+source frames. An old copy without a checksum list is not deleted but moved
+aside to `.<name>.local-<time>`; remove it once nothing in it is needed.
 
 The wrist views are not on the Hub: their lossless video is about five times the
 side view's size, 43 GB for the four tasks. Render each one from its fetched
