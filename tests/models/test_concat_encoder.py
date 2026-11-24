@@ -226,8 +226,39 @@ def test_broadcast_refuses_a_part_token_fused_over_modalities():
         },
         fusion="token",
     )
-    with pytest.raises(ValueError, match="cannot take part 'robot'"):
+    with pytest.raises(ValueError, match=r"visual latents .* \[4, 5\] tokens, not 5 or 1"):
         ConcatEncoder({"robot": mixed, "scene": Fixed(torch.zeros(B, T, 5, 2))}, fusion="broadcast")
+
+
+def test_token_fusion_refuses_parts_whose_visual_widths_differ():
+    """Both parts are 8 wide, but their visual latents are 3 and 5 wide."""
+
+    def part(d_v: int) -> ConcatEncoder:
+        return ConcatEncoder(
+            {
+                "visual": Fixed(torch.zeros(B, T, 4, d_v)),
+                "proprio": Fixed(torch.zeros(B, T, 1, 8 - d_v), modality=Modality.PROPRIO),
+            },
+            fusion="broadcast",
+        )
+
+    with pytest.raises(ValueError, match=r"stacks the visual latents .* widths differ: \[3, 5\]"):
+        ConcatEncoder({"a": part(3), "b": part(5)}, fusion="token")
+
+
+def test_one_token_parts_of_a_modality_stay_one_token_in_split():
+    enc = ConcatEncoder(
+        {
+            "a": Fixed(torch.ones(B, T, 1, 2)),
+            "b": Fixed(torch.zeros(B, T, 1, 3)),
+            "proprio": Fixed(torch.zeros(B, T, 4, 1), modality=Modality.PROPRIO),
+        },
+        fusion="broadcast",
+    )
+    z = enc({"a": None, "b": None, "proprio": None})
+    assert z.shape == (B, T, 4, 6)
+    assert enc.split(z)[Modality.VISUAL].shape == (B, T, 1, 5)
+    assert enc.split_layout[Modality.VISUAL] == (1, 5)
 
 
 def test_parts_of_one_modality_join_in_split():
@@ -272,6 +303,12 @@ def test_grid_pool_refuses_views_that_follow_one_another():
     views = ConcatEncoder(channels={"a": 3, "b": 3, "c": 3, "d": 3}, encoder=IndexGrid(grid=2))
     with pytest.raises(ValueError, match="pool each part"):
         GridPool(views, pool=2)
+
+
+def test_grid_pool_looks_through_a_single_part_wrapper():
+    views = ConcatEncoder(channels={"a": 3, "b": 3, "c": 3, "d": 3}, encoder=IndexGrid(grid=2))
+    with pytest.raises(ValueError, match="pool each part"):
+        GridPool(ConcatEncoder({"views": views}), pool=2)
 
 
 def test_grid_pool_pools_one_modality():
@@ -359,6 +396,15 @@ def test_a_pixel_decoder_checks_a_single_part_and_looks_through_grid_pool():
     with pytest.raises(ValueError, match="by broadcast"):
         decoded_views(GridPool(broadcast, pool=2))
     assert decoded_views(ConcatEncoder(channels={"rgb": 3}, encoder=IndexGrid(grid=4))) == 1
+    four = ConcatEncoder(channels={"a": 3, "b": 3, "c": 3, "d": 3}, encoder=IndexGrid(grid=2))
+    assert decoded_views(ConcatEncoder({"views": four})) == 4  # through the wrapper
+
+
+def test_a_single_token_decoder_on_a_token_grid_fails_at_build(monkeypatch):
+    stub_dino_hub(monkeypatch)
+    cfg = two_view_cfg("model/head@model.heads.decoder=transposed_conv")
+    with pytest.raises(ValueError, match="one token per view, but the visual encoder emits 49"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
 
 
 def test_tile_views_lays_views_side_by_side():
