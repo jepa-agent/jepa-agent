@@ -19,7 +19,7 @@ import argparse
 import json
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -84,14 +84,25 @@ def load_point_maze_ego_train_val(
     num_pred: int = 0,
     frameskip: int = 1,
     env_config: Any = None,
+    norm_stats: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PointMazeEgoDataset]]:
     """Train/val slicers over the root's ``train/`` and ``val/`` trajectories.
 
     Actions stay raw. ``env_config`` (the run's ``env.kwargs``) must agree with
-    the collector manifest on geometry, dynamics, actions, and appearance.
+    the collector manifest on geometry, dynamics, actions, and appearance. A
+    checkpoint's ``norm_stats`` must be the identity these datasets carry.
     """
     if normalize_action:
         raise ValueError("egocentric datasets require raw actions (normalize_action=false)")
+    if norm_stats is not None and any(
+        not torch.equal(torch.as_tensor(value), torch.zeros_like(torch.as_tensor(value)))
+        if key.endswith("_mean")
+        else not torch.equal(torch.as_tensor(value), torch.ones_like(torch.as_tensor(value)))
+        for key, value in norm_stats.items()
+    ):
+        raise ValueError(
+            "egocentric datasets are raw; the checkpoint's norm_stats are not identity"
+        )
     if frameskip <= 0:
         raise ValueError("frameskip must be positive")
     root = split_root(data_path)

@@ -4,13 +4,15 @@ The collection root holds one dataset per split (``train/``, ``val/``, and for
 PushObj its held-out shape subsets), read through
 :class:`jepa_agent.data.lerobot.LeRobotV3Reader`.
 
-The module-level normalization statistics are public API: goal preparation from
-pre-sampled segments builds a stats-only preprocessor from them without loading
-the full dataset.
+Normalization statistics come from the train split (``stats_from="train"``,
+:mod:`jepa_agent.data.stats`); the module-level constants are the DINO-WM
+statistics checkpoints from before that convention trained under
+(``stats_from="constants"``), and the fallback of the stats-only stub goal
+preparation from pre-sampled segments builds when the checkpoint carries none.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,12 +21,22 @@ import torch
 from einops import rearrange
 
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
+from jepa_agent.data.stats import (
+    STATS_KINDS,
+    STATS_SOURCES,
+    as_tensors,
+    by_kind,
+    check_stats_source,
+    identity_stats,
+    resolve_stats,
+)
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
-# precomputed dataset stats
+# the DINO-WM statistics (stats_from="constants"): what checkpoints from before the
+# train-split convention normalized with
 ACTION_MEAN = torch.tensor([-0.0087, 0.0068])
 ACTION_STD = torch.tensor([0.2019, 0.2002])
 STATE_MEAN = torch.tensor([236.6155, 264.5674, 255.1307, 266.3721, 1.9584, -2.93032027, 2.54307914])
@@ -66,22 +78,16 @@ class PushTDataset(TrajDataset):
         self.proprio_dim = self.proprios.shape[-1]
 
         if normalize_action:
-            self.action_mean = ACTION_MEAN
-            self.action_std = ACTION_STD
-            self.state_mean = STATE_MEAN[: self.state_dim]
-            self.state_std = STATE_STD[: self.state_dim]
-            self.proprio_mean = PROPRIO_MEAN[: self.proprio_dim]
-            self.proprio_std = PROPRIO_STD[: self.proprio_dim]
+            stats = {
+                f"{kind}_{which}": value
+                for kind, attr in STATS_KINDS
+                for which, value in zip(
+                    ("mean", "std"), self.get_data_mean_std(getattr(self, attr)), strict=True
+                )
+            }
         else:
-            self.action_mean = torch.zeros(self.action_dim)
-            self.action_std = torch.ones(self.action_dim)
-            self.state_mean = torch.zeros(self.state_dim)
-            self.state_std = torch.ones(self.state_dim)
-            self.proprio_mean = torch.zeros(self.proprio_dim)
-            self.proprio_std = torch.ones(self.proprio_dim)
-
-        self.actions = (self.actions - self.action_mean) / self.action_std
-        self.proprios = (self.proprios - self.proprio_mean) / self.proprio_std
+            stats = identity_stats(self.action_dim, self.state_dim, self.proprio_dim)
+        self.set_normalization_stats(**by_kind(stats))
 
     def _load(self, n_rollout: int | None) -> None:
         """This folder is one complete dataset (one split). ``n_rollout`` keeps
@@ -113,6 +119,31 @@ class PushTDataset(TrajDataset):
             self.proprios = torch.cat([self.proprios, self.velocities], dim=-1)
         self.states = states
         log.info("Loaded %d rollouts from %s", len(episodes), self.data_path)
+
+    def set_normalization_stats(
+        self,
+        *,
+        action: tuple[torch.Tensor, torch.Tensor],
+        state: tuple[torch.Tensor, torch.Tensor],
+        proprio: tuple[torch.Tensor, torch.Tensor],
+    ) -> None:
+        """Adopt ``(mean, std)`` per kind and normalize actions and proprio with
+        them; states stay raw. The split factory calls it on splits built without
+        normalization (their identity statistics leave the values exact)."""
+        self.action_mean, self.action_std = action
+        self.state_mean, self.state_std = state
+        self.proprio_mean, self.proprio_std = proprio
+        self.actions = (self.actions - self.action_mean) / self.action_std
+        self.proprios = (self.proprios - self.proprio_mean) / self.proprio_std
+
+    def valid_rows(self, values: torch.Tensor) -> torch.Tensor:
+        """The unpadded rows of every episode, in order, as ``(N, D)``."""
+        return torch.cat([values[i, :T] for i, T in enumerate(self.seq_lengths)])
+
+    def get_data_mean_std(self, data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Per-dim mean and std over the valid (non-padding) rows of every episode."""
+        rows = self.valid_rows(data)
+        return rows.mean(dim=0), rows.std(dim=0)
 
     def get_seq_length(self, idx: int) -> int:
         return self.seq_lengths[idx]
@@ -151,6 +182,18 @@ class PushTDataset(TrajDataset):
         return len(self.seq_lengths)
 
 
+def constant_stats(state_dim: int, proprio_dim: int) -> dict[str, torch.Tensor]:
+    """The DINO-WM constants at the dataset's widths (``with_velocity`` drops two)."""
+    return {
+        "action_mean": ACTION_MEAN,
+        "action_std": ACTION_STD,
+        "state_mean": STATE_MEAN[:state_dim],
+        "state_std": STATE_STD[:state_dim],
+        "proprio_mean": PROPRIO_MEAN[:proprio_dim],
+        "proprio_std": PROPRIO_STD[:proprio_dim],
+    }
+
+
 def load_pusht_slice_train_val(
     transform: Callable | None,
     n_rollout: int | None = 50,
@@ -160,24 +203,40 @@ def load_pusht_slice_train_val(
     num_pred: int = 0,
     frameskip: int = 1,
     with_velocity: bool = True,
+    stats_from: str = "train",
+    norm_stats: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PushTDataset]]:
     """Build train/val slicer datasets from the ``<data_path>/{train,val}`` split
-    datasets. ``n_rollout`` keeps the first n episodes of each split."""
+    datasets. ``n_rollout`` keeps the first n episodes of each split. With
+    ``normalize_action`` both splits normalize with the statistics of the train
+    split's valid rows (``stats_from="train"``), of both splits (``"train_val"``)
+    or the DINO-WM constants (``"constants"``, what earlier checkpoints trained
+    under). A checkpoint's ``norm_stats`` are adopted instead
+    (:mod:`jepa_agent.data.stats`)."""
+    check_stats_source(stats_from, (*STATS_SOURCES, "constants"))
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
-    train_dset = PushTDataset(
-        n_rollout=n_rollout,
-        transform=transform,
-        data_path=root / "train",
-        normalize_action=normalize_action,
-        with_velocity=with_velocity,
+    train_dset, val_dset = (
+        PushTDataset(
+            n_rollout=n_rollout,
+            transform=transform,
+            data_path=root / folder,
+            normalize_action=False,
+            with_velocity=with_velocity,
+        )
+        for folder in ("train", "val")
     )
-    val_dset = PushTDataset(
-        n_rollout=n_rollout,
-        transform=transform,
-        data_path=root / "val",
-        normalize_action=normalize_action,
-        with_velocity=with_velocity,
-    )
+    if normalize_action:
+        if stats_from == "constants":
+            computed = constant_stats(train_dset.state_dim, train_dset.proprio_dim)
+        else:
+            sides = (train_dset,) if stats_from == "train" else (train_dset, val_dset)
+            computed = {}
+            for kind, attr in STATS_KINDS:
+                rows = torch.cat([d.valid_rows(getattr(d, attr)) for d in sides])
+                computed[f"{kind}_mean"], computed[f"{kind}_std"] = rows.mean(0), rows.std(0)
+        stats = by_kind(resolve_stats(computed, norm_stats, "pusht"))
+        train_dset.set_normalization_stats(**stats)
+        val_dset.set_normalization_stats(**stats)
 
     num_frames = num_hist + num_pred
     datasets = {
@@ -188,16 +247,14 @@ def load_pusht_slice_train_val(
     return datasets, traj_dset
 
 
-def make_pusht_stats_stub(transform: Any) -> SimpleNamespace:
+def make_pusht_stats_stub(
+    transform: Any, norm_stats: Mapping[str, Any] | None = None
+) -> SimpleNamespace:
     """Stats-only stand-in for a PushT dataset, for evaluations that need no
-    training data (the ``segments`` task source carries states+actions itself)."""
+    training data (the ``segments`` task source carries states+actions itself):
+    the checkpoint's ``norm_stats`` when it carries them, else the DINO-WM
+    constants at the paper's widths (5 state, 4 proprio)."""
+    stats = as_tensors(norm_stats) if norm_stats is not None else constant_stats(5, 4)
     return SimpleNamespace(
-        action_dim=2,
-        action_mean=ACTION_MEAN,
-        action_std=ACTION_STD,
-        state_mean=STATE_MEAN[:5],
-        state_std=STATE_STD[:5],
-        proprio_mean=PROPRIO_MEAN[:4],
-        proprio_std=PROPRIO_STD[:4],
-        transform=transform,
+        action_dim=int(stats["action_mean"].shape[-1]), transform=transform, **stats
     )

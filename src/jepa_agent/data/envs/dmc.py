@@ -9,7 +9,7 @@ and is checked on load.
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ import torch
 from einops import rearrange
 
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
+from jepa_agent.data.stats import STATS_KINDS, by_kind, check_stats_source, resolve_stats
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.envs.dmc.spec import DMCTaskSpec, get_task_spec
 from jepa_agent.hub import resolve_data_path
@@ -187,8 +188,8 @@ class DMControlDataset(TrajDataset):
         """Adopt ``(mean, std)`` per kind and normalize actions and proprio with them.
 
         The split factory calls it on splits built without normalization (their
-        identity statistics leave the values exact) with the statistics over
-        both splits together.
+        identity statistics leave the values exact) with the training split's
+        statistics, or a checkpoint's.
         """
         self.action_mean, self.action_std = action
         self.state_mean, self.state_std = state
@@ -245,14 +246,18 @@ def load_dmc_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    stats_from: str = "train",
+    norm_stats: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """The collection's ``train/`` and ``val/`` datasets, sliced into windows.
 
     ``n_rollout`` keeps the first n episodes of each split. With
-    ``normalize_action`` both splits share one set of statistics over their
-    valid rows together, in collection order, so they equal the statistics over
-    the whole collection.
+    ``normalize_action`` both splits normalize with one set of statistics over
+    the valid rows of the train split (``stats_from="train"``) or of both splits
+    together (``"train_val"``), in collection order either way. A checkpoint's
+    ``norm_stats`` are adopted instead (:mod:`jepa_agent.data.stats`).
     """
+    check_stats_source(stats_from)
     root = split_root(data_path)
     splits = {
         key: DMControlDataset(
@@ -265,21 +270,23 @@ def load_dmc_slice_train_val(
         for key, folder in (("train", "train"), ("valid", "val"))
     }
     if normalize_action:
+        sides = [splits["train"]] if stats_from == "train" else list(splits.values())
         # every episode in collection order, the order the statistics reduce in
         entries = sorted(
             (
                 (d.source_episodes[i] if d.source_episodes is not None else i, d, i)
-                for d in splits.values()
+                for d in sides
                 for i in range(len(d))
             ),
             key=lambda entry: entry[0],
         )
-        stats = {
-            name: _mean_std(
+        computed: dict[str, torch.Tensor] = {}
+        for kind, attr in STATS_KINDS:
+            mean, std = _mean_std(
                 torch.cat([d._valid_rows(getattr(d, attr), [i]) for _, d, i in entries])
             )
-            for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios"))
-        }
+            computed[f"{kind}_mean"], computed[f"{kind}_std"] = mean, std
+        stats = by_kind(resolve_stats(computed, norm_stats, env_name or "dmc"))
         for d in splits.values():
             d.set_normalization_stats(**stats)
     slices = {

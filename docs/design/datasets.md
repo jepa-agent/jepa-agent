@@ -30,9 +30,15 @@ configs read from `$DATASET_DIR`, as in `dataset=pusht`, which reads
 never re-splits them. `n_rollout` keeps the first n episodes of each split,
 which is useful for quick runs.
 
-With `normalize_action`, actions are normalized with statistics shared by the
-train and val sides. PushT is the exception and normalizes with fixed
-statistics stored in its loader.
+With `normalize_action`, actions and proprio are normalized with the mean and
+std of the training split, and the val split uses the same numbers, so val is
+held out of them. The trainer saves the statistics in every checkpoint, and
+planning, resume and the decoder probe hand them back to the loader as
+`norm_stats` instead of recomputing them; the loader warns when the data's own
+statistics no longer match. The model never stores them. Checkpoints from before
+this convention carry none: plan them with `dataset.stats_from=train_val`, the
+old rule over both splits, or `dataset.stats_from=constants` for PushT, which
+used fixed statistics from DINO-WM. States stay raw.
 
 ## Hugging Face Hub
 

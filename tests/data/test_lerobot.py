@@ -11,6 +11,7 @@ a subset beyond train/val) so the main tests cover them instead of dedicated one
 
 import hashlib
 import json
+import logging
 import pickle
 import shutil
 import sys
@@ -47,6 +48,7 @@ from jepa_agent.data.lerobot import (  # noqa: E402
     convert_mp4,
     convert_ogbench_cube,
 )
+from jepa_agent.data.stats import STATS_KEYS  # noqa: E402
 from jepa_agent.data.traj_dataset import split_traj_datasets  # noqa: E402
 from jepa_agent.envs.dmc.spec import get_task_spec  # noqa: E402
 
@@ -629,16 +631,19 @@ def _reference(kind, request):
 
 
 @pytest.mark.parametrize("kind", ["pusht", "point_maze", "wall", "dmc", "cube", "metaworld"])
-def test_loaders(kind, request):
+def test_loaders(kind, request, caplog):
     """Each env's factory over a converted collection serves its source: the split
     folders as written (never re-split), every episode's valid length, and the
     frames, states, actions and proprio of strided windows bitwise (normalization
-    off). With normalization on, both splits share one set of statistics, the
-    source's over its valid rows (pusht: the module constants)."""
+    off). With normalization on, both splits share the train split's statistics
+    over its valid rows; ``stats_from="train_val"`` reduces over both splits; a
+    checkpoint's ``norm_stats`` are adopted as given, with a warning when they
+    are not the train split's."""
     root, factory, extra, source = _reference(kind, request)
     common = {"transform": None, "n_rollout": None, "num_hist": 2, "num_pred": 1, **extra}
     _slices, trajs = factory(data_path=str(root), normalize_action=False, **common)
     rows: dict[str, list[Any]] = {"action": [], "proprio": [], "state": []}
+    train_rows: dict[str, list[Any]] = {"action": [], "proprio": [], "state": []}
     for key, folder in (("train", "train"), ("valid", "val")):
         dset, episodes = trajs[key], _source_episodes(root, folder)
         assert len(dset) == len(episodes)
@@ -656,17 +661,38 @@ def test_loaders(kind, request):
             assert torch.equal(state, ref["state"][idx]), (key, e)
             if ref.get("door_location") is not None:
                 assert torch.equal(info["door_location"], ref["door_location"].reshape(()))
-            rows["action"].append(ref["action"][:length])
-            rows["proprio"].append(ref["proprio"][:length])
-            rows["state"].append(ref["state"][:length])
-    if kind == "pusht":
-        return
+            for name in rows:
+                rows[name].append(ref[name][:length])
+                if key == "train":
+                    train_rows[name].append(ref[name][:length])
     _slices, trajs = factory(data_path=str(root), normalize_action=True, **common)
     for name in ("action", "proprio", "state"):
-        want = torch.cat(rows[name]).double()
+        want = torch.cat(train_rows[name]).double()
         for key in ("train", "valid"):
             assert torch.allclose(getattr(trajs[key], f"{name}_mean").double(), want.mean(0))
             assert torch.allclose(getattr(trajs[key], f"{name}_std").double(), want.std(0))
+    # the rule checkpoints from before the convention trained under
+    _slices, both = factory(
+        data_path=str(root), normalize_action=True, stats_from="train_val", **common
+    )
+    for name in ("action", "proprio", "state"):
+        want = torch.cat(rows[name]).double()
+        assert torch.allclose(getattr(both["train"], f"{name}_mean").double(), want.mean(0))
+        assert torch.allclose(getattr(both["valid"], f"{name}_std").double(), want.std(0))
+    # a checkpoint's statistics are adopted as given, both splits, with a warning
+    given = {key: getattr(trajs["train"], key) * 2 + 1 for key in STATS_KEYS}
+    with caplog.at_level(logging.WARNING, logger="jepa_agent.data.stats"):
+        _slices, adopted = factory(
+            data_path=str(root), normalize_action=True, norm_stats=given, **common
+        )
+    assert any("differs from the training split" in rec.message for rec in caplog.records)
+    for key in STATS_KEYS:
+        for split in ("train", "valid"):
+            assert torch.equal(getattr(adopted[split], key), given[key])
+    for split in ("train", "valid"):
+        normalized = adopted[split].get_frames(0, [0])[1]
+        raw = both[split].actions[0, 0] * both[split].action_std + both[split].action_mean
+        assert torch.allclose(normalized[0], (raw - given["action_mean"]) / given["action_std"])
     if kind == "point_maze":  # n_rollout keeps the first episodes of each split
         _slices, head = factory(data_path=str(root), **{**common, "n_rollout": 1})
         assert len(head["train"]) == len(head["valid"]) == 1

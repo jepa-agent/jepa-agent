@@ -30,12 +30,13 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import torch
 from einops import rearrange
 
 from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, split_root
+from jepa_agent.data.stats import STATS_KINDS, by_kind, check_stats_source, resolve_stats
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.hub import resolve_data_path
 
@@ -258,11 +259,17 @@ def load_collection_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    stats_from: str = "train",
+    norm_stats: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
-    ``normalize_action`` both sides share one set of statistics over all their
-    valid rows, train then val."""
+    ``normalize_action`` both sides normalize with one set of statistics over
+    the valid rows of the training side (``stats_from="train"``) or of both
+    sides, train then val (``"train_val"``, the pre-convention rule). A
+    checkpoint's ``norm_stats`` are adopted instead, with a warning when they
+    differ from the training side's (:mod:`jepa_agent.data.stats`)."""
+    check_stats_source(stats_from)
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
@@ -271,12 +278,12 @@ def load_collection_slice_train_val(
         for names in (train_splits, val_splits)
     )
     if normalize_action:
-        stats = {
-            name: mean_std_guarded(
-                torch.cat([d.valid_rows(getattr(d, attr)) for d in (train, val)])
-            )
-            for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios"))
-        }
+        sides = (train,) if stats_from == "train" else (train, val)
+        computed: dict[str, torch.Tensor] = {}
+        for kind, attr in STATS_KINDS:
+            mean, std = mean_std_guarded(torch.cat([d.valid_rows(getattr(d, attr)) for d in sides]))
+            computed[f"{kind}_mean"], computed[f"{kind}_std"] = mean, std
+        stats = by_kind(resolve_stats(computed, norm_stats, env_name))
         for d in (train, val):
             d.set_normalization_stats(**stats)
     return (
