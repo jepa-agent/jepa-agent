@@ -848,10 +848,10 @@ def test_cube_plan_composes():
 
 def test_collection_loader_passes_window_stride(mw_v3):
     """``window_stride`` reaches both slicers of the shared collection loader."""
-    kwargs = {"env_name": "metaworld_reach", "num_hist": 1, "num_pred": 1, "frameskip": 2}
-    dense, _ = load_metaworld_slice_train_val(None, data_path=str(mw_v3), **kwargs)
+    kwargs: dict[str, int] = {"num_hist": 1, "num_pred": 1, "frameskip": 2}
+    dense, _ = load_metaworld_slice_train_val(None, "metaworld_reach", str(mw_v3), **kwargs)
     strided, _ = load_metaworld_slice_train_val(
-        None, data_path=str(mw_v3), window_stride=2, **kwargs
+        None, "metaworld_reach", str(mw_v3), window_stride=2, **kwargs
     )
     for key in ("train", "valid"):
         dense_slices = sorted(map(tuple, dense[key].slices.tolist()))
