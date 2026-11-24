@@ -1,10 +1,10 @@
 # jepa_wm on two camera views: frames carry the views on the channel axis (3 + 3, e.g. a
 # side and a wrist camera), each view's DINOv2 patch grid is pooled 2x2 and the views'
-# tokens are concatenated, 98 per frame (model/encoder=dino_2view keeps 392). As in the
-# ManiSkill side + wrist runs, it has no decoder and trains on latent prediction alone
-# (model=jepa_wm model/encoder=dino_2view_pool2 keeps the default decoder, which decodes
-# each view), and no proprio, which that data does not carry; add it back with
-# model/proprio_encoder=proprio.
+# tokens are concatenated, 98 per frame at 224 px (model/encoder=dino_2view keeps 392).
+# As in the ManiSkill side + wrist runs, it has no decoder and trains on latent
+# prediction alone (model=jepa_wm model/encoder=dino_2view_pool2 keeps the default
+# decoder, which decodes each view), and no proprio, which that data does not carry;
+# add it back with model/proprio_encoder=proprio.
 defaults:
   - jepa_wm
   - override encoder: dino_2view_pool2

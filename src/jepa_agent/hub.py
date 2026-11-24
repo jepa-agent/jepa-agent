@@ -907,11 +907,11 @@ def _published_config(config: Any) -> dict[str, Any]:
     model = config.get("model")
     if not isinstance(model, dict):
         raise ValueError(f"{CONFIG_FILE} records no model config")
-    encoder = model.get("encoder")
-    if isinstance(encoder, dict) and encoder.get("name") is not None:
-        # the backbone id the card quotes beside the encoder class, checked
-        # before the walk so the refusal names the field, not just the value
-        _check_identifier(encoder["name"], "the encoder's backbone name")
+    for node in _encoder_nodes(model.get("encoder")):
+        if node.get("name") is not None:
+            # the backbone ids the card quotes beside the encoder classes, checked
+            # before the walk so the refusal names the field, not just the value
+            _check_identifier(node["name"], "the encoder's backbone name")
     check_model_config(model)
     dims: dict[str, int] = {}
     for key in ("action_dim", "proprio_dim"):

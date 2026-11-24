@@ -1,39 +1,42 @@
 """Average pooling of any encoder's square token grid."""
 
+import math
+
 import torch
 from torch import nn
 
-from jepa_agent.models.base import Encoder, Fusion
-from jepa_agent.models.encoders.concat import ConcatEncoder
+from jepa_agent.models.base import Encoder
+from jepa_agent.models.encoders.concat import ConcatEncoder, token_grids
 
 
 class GridPool(Encoder):
-    """``encoder``'s tokens, a square ``grid x grid`` patch layout, average-pooled
-    ``pool x pool``: ``(grid // pool)**2`` tokens of the same width. Parameter-free, so it
-    trains (or stays frozen) with the encoder it wraps; ``num_tokens`` is final at
-    construction like every encoder's, and ``grid`` reports the pooled side."""
+    """``encoder``'s tokens, one square ``grid x grid`` patch layout
+    (:func:`~jepa_agent.models.encoders.concat.token_grids`), average-pooled
+    ``pool x pool``: ``(grid // pool)**2`` tokens of the same width, one square grid
+    again. Parameter-free, so it trains (or stays frozen) with the encoder it wraps;
+    ``num_tokens`` is final at construction like every encoder's, and ``grid`` reports
+    the pooled side."""
 
     def __init__(self, encoder: Encoder, pool: int) -> None:
         super().__init__()
-        grid = round(encoder.num_tokens**0.5)
-        if grid * grid != encoder.num_tokens:
-            raise ValueError(f"GridPool needs a square token grid, got {encoder.num_tokens} tokens")
         if len(encoder.modalities) != 1:
             # pooled tokens mix the modalities a fused encoder's split() would take apart
             raise ValueError(f"GridPool pools one modality, got {encoder.modalities}")
-        inner = encoder  # a single-part ConcatEncoder passes its part's tokens through
-        while isinstance(inner, ConcatEncoder) and len(inner.part_names) == 1:
-            inner = inner.part_encoder(inner.part_names[0])
-        if (
-            isinstance(inner, ConcatEncoder)
-            and inner.fusion is Fusion.TOKEN
-            and len(inner.part_names) > 1
-        ):
+        if isinstance(encoder, ConcatEncoder) and encoder.channels is None:
+            raise ValueError(
+                f"GridPool pools the tokens of one tensor, but its ConcatEncoder takes a dict "
+                f"keyed by {list(encoder.part_names)}; give it channels"
+            )
+        grids = token_grids(encoder)
+        if not grids:
+            raise ValueError(f"GridPool needs a square token grid, got {encoder.num_tokens} tokens")
+        if len(grids) > 1:
             # views one after the other are several grids, not one: pool each view instead
             raise ValueError(
-                f"GridPool pools one token grid, but {list(inner.part_names)} follow one "
-                "another: pool each part (ConcatEncoder(encoder=GridPool(...)))"
+                f"GridPool pools one token grid, but the encoder's tokens are {len(grids)} grids "
+                f"of {list(grids)} tokens: pool each part (ConcatEncoder(encoder=GridPool(...)))"
             )
+        grid = math.isqrt(grids[0])
         if pool < 1 or grid % pool:
             raise ValueError(f"pool {pool} does not divide the {grid}x{grid} token grid")
         self.encoder = encoder

@@ -781,6 +781,26 @@ def test_push_model_refuses_a_digest_config_json_does_not_record(tmp_path, fake_
     assert fake_api.calls == []
 
 
+def test_push_model_keeps_the_order_of_a_concat_encoders_parts(tmp_path, fake_api):
+    """The config.json that leaves keeps the model config's key order, as the export
+    wrote it: the views listed wrist first stay wrist first, not sorted to side first."""
+    model = json.loads(json.dumps(TWO_VIEW_MODEL))
+    model["encoder"]["channels"] = {"wrist": 3, "side": 3}
+    hub.push_model(an_export(tmp_path / "export", model=model), "m", "mit")
+    published = json.loads(fake_api.uploaded[CONFIG_FILE])
+    assert list(published["model"]["encoder"]["channels"]) == ["wrist", "side"]
+
+
+def test_push_model_checks_every_backbone_name_the_card_quotes(tmp_path, fake_api):
+    """The card names the encoders nested under a ConcatEncoder or GridPool too, so a
+    nested backbone name is checked like the top-level one."""
+    model = json.loads(json.dumps(TWO_VIEW_MODEL))
+    model["encoder"]["encoder"]["encoder"]["name"] = "dinov2_vits14 (patched)"
+    with pytest.raises(ValueError, match="backbone name must be a Python identifier"):
+        hub.push_model(an_export(tmp_path / "export", model=model), "m", "mit")
+    assert fake_api.calls == []
+
+
 def test_push_model_refuses_a_bad_name_and_a_bad_license(tmp_path, fake_api):
     src = an_export(tmp_path / "export")
     for name in ("../escaped", "a/b", ".hidden", "", " x", "a\\b", "a\nb", "a..b"):

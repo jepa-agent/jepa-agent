@@ -209,6 +209,8 @@ ENCODER_OVERRIDES = {
     "dino_cls": [],
     "dino_global": [],
     "dino_channel": [],
+    "dino_2view": [],  # at 32 px: two 2x2 grids
+    "dino_2view_pool2": [],  # each grid pooled to one token
     "resnet18": ["model.encoder.pretrained=false"],
     "small_resnet": ["model.encoder.dim=16"],
     "resnet_spatial": ["model.encoder.dim=8"],

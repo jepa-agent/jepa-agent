@@ -161,6 +161,7 @@ def test_v1_checkpoint_upgrades_on_load(tmp_path):
     assert new_cfg.heads.decoder._target_ == "jepa_agent.models.TransposedConvDecoder"
     assert new_cfg.heads.decoder.trainable is False
     assert new_cfg.predictor.num_hist == 2 and new_cfg.predictor.fusion == "broadcast"
+    assert "num_proprio_repeat" not in new_cfg  # removed; v1 only ever wrote 1
 
     # the v1 component layout, derived from the reference so weights can be compared
     encoder_sd = reference.encoder.state_dict()
@@ -250,6 +251,12 @@ def test_v1_aggcos_curvature_becomes_a_pooling_head():
         {"encoder": {"agg_mlp.0.weight": torch.ones(1)}}, has_agg_head=False
     )
     assert dropped == {}
+
+
+def test_v1_proprio_repeat_other_than_one_is_unsupported():
+    conditioning = {"_target_": "jepa_agent.models.FeatureConcat", "num_proprio_repeat": 2}
+    with pytest.raises(ValueError, match="Cannot upgrade v1 checkpoint: num_proprio_repeat=2"):
+        upgrade_v1_config({**V1_CONFIG, "conditioning": conditioning})
 
 
 def test_v1_decoder_only_is_unsupported():

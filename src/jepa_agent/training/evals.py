@@ -139,7 +139,7 @@ def openloop_rollout(
                 logs.setdefault(f"z_{k}_err_rollout{postfix}", []).append(value)
 
             if DECODER in model.heads and plotting_dir is not None and Modality.VISUAL in obs:
-                visuals = model.decode(z)  # (1, T, 3, H, W)
+                visuals = model.decode(z)  # (1, T, views * 3, H, W)
                 imgs = torch.cat([obs[Modality.VISUAL], visuals[0].cpu()], dim=0)
                 Path(plotting_dir).mkdir(parents=True, exist_ok=True)
                 plot_imgs(

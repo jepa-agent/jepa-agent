@@ -159,7 +159,7 @@ def save_video(
     with torch.no_grad():
         i_visuals = wm.decode(_imagine(episode, wm, preprocessor, device))[
             :n
-        ]  # (n, T_fs+1, 3, H, W)
+        ]  # (n, T_fs+1, views * 3, H, W)
     # stop at the reach frame; rows that never reached run to the episode's end
     reach = episode.env_steps_to_success[:n]
     stop_env = np.where(np.isfinite(reach), reach, episode.num_env_steps)

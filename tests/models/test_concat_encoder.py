@@ -1,17 +1,21 @@
 """ConcatEncoder and GridPool: parts from a dict or from channel slices, both fusions,
-taking a latent apart again, the model's visual + proprio encoder, and pooling."""
+taking a latent apart again, the model's visual + proprio encoder, pooling, the token
+grids they record, and the pixel decoders' checks on them."""
 
 import pytest
 
 torch = pytest.importorskip("torch")
 from einops import repeat  # noqa: E402
 from hydra import compose, initialize_config_module  # noqa: E402
+from omegaconf import open_dict  # noqa: E402
 from torch import nn  # noqa: E402
 from training_helpers import stub_dino_hub  # noqa: E402
 
 from jepa_agent.models import Encoder, Fusion, Modality  # noqa: E402
 from jepa_agent.models.build import build_jepa_wm, decoded_views  # noqa: E402
 from jepa_agent.models.encoders import ConcatEncoder, GridPool  # noqa: E402
+from jepa_agent.models.encoders.concat import token_grids  # noqa: E402
+from jepa_agent.models.heads import TransposedConvDecoder, VQVAEDecoder  # noqa: E402
 from jepa_agent.models.heads.views import ViewsDecoder, tile_views  # noqa: E402
 
 B, T, H, W = 2, 3, 8, 8
@@ -173,6 +177,21 @@ def test_concat_checks_the_channel_count():
         enc(torch.zeros(B, T, 3, H, W))
 
 
+def test_concat_refuses_the_other_input_kind():
+    by_key = ConcatEncoder({"visual": ChannelMean()})
+    with pytest.raises(TypeError, match=r"over \['visual'\] takes a dict keyed by part"):
+        by_key(frames(0.5, channels=(3,)))
+    by_channel = ConcatEncoder(channels={"side": 3, "wrist": 3}, encoder=ChannelMean())
+    with pytest.raises(TypeError, match="takes one tensor, got a dict"):
+        by_channel({"side": frames(0.5, channels=(3,))})
+
+
+def test_a_channel_slice_cannot_be_a_concat_over_dict_keys():
+    by_key = ConcatEncoder({"a": ChannelMean(), "b": ChannelMean()})
+    with pytest.raises(ValueError, match="part 'views' is a channel slice"):
+        ConcatEncoder({"views": by_key}, channels={"views": 6})
+
+
 # -- parts as dict keys: the observation encoder -------------------------------------
 
 
@@ -199,11 +218,17 @@ def test_visual_and_proprio_fuse_as_the_former_observation_encoder(fusion, d_p):
     assert list(enc.state_dict()) == ["visual.weight", "proprio.weight"]
 
 
-def test_a_single_part_passes_its_latent_through():
-    visual = torch.randn(B, T, P, D)
-    enc = ConcatEncoder({"visual": Fixed(visual)}, fusion="broadcast")
+@pytest.mark.parametrize("fusion", ["broadcast", "token"])
+def test_a_single_part_passes_its_latent_through(fusion):
+    visual = torch.randn(B, T, 4, D)
+    enc = ConcatEncoder({"visual": Fixed(visual)}, fusion=fusion)
+    assert (enc.num_tokens, enc.emb_dim, enc.grids) == (4, D, (4,))
     z = enc({"visual": torch.zeros(1)})
     assert torch.equal(z, visual) and set(enc.split(z)) == {Modality.VISUAL}
+    assert torch.equal(enc.parts(z)["visual"], visual)
+    views = ConcatEncoder(channels={"rgb": 3}, encoder=ChannelMean(grid=2), fusion=fusion)
+    assert (views.num_tokens, views.grids) == (4, (4,))
+    assert torch.allclose(views(frames(0.5, channels=(3,))), torch.tensor(0.5))
 
 
 def test_a_nested_two_view_encoder_stays_one_visual_latent():
@@ -305,10 +330,23 @@ def test_grid_pool_refuses_views_that_follow_one_another():
         GridPool(views, pool=2)
 
 
-def test_grid_pool_looks_through_a_single_part_wrapper():
+def test_grid_pool_refuses_views_behind_any_wrapper():
     views = ConcatEncoder(channels={"a": 3, "b": 3, "c": 3, "d": 3}, encoder=IndexGrid(grid=2))
     with pytest.raises(ValueError, match="pool each part"):
-        GridPool(ConcatEncoder({"views": views}), pool=2)
+        GridPool(ConcatEncoder({"all": views}, channels={"all": 12}), pool=2)
+    # a one-token part broadcast onto the views keeps their four grids
+    glob = Fixed(torch.zeros(B, T, 1, 3))
+    beside = ConcatEncoder(
+        {"views": views, "glob": glob}, channels={"views": 12, "glob": 3}, fusion="broadcast"
+    )
+    assert beside.num_tokens == 16 and beside.grids == (4, 4, 4, 4)
+    with pytest.raises(ValueError, match="pool each part"):
+        GridPool(beside, pool=2)
+
+
+def test_grid_pool_refuses_a_concat_over_dict_keys():
+    with pytest.raises(ValueError, match="takes a dict keyed by"):
+        GridPool(ConcatEncoder({"visual": IndexGrid(grid=4)}), pool=2)
 
 
 def test_grid_pool_pools_one_modality():
@@ -321,6 +359,48 @@ def test_grid_pool_pools_one_modality():
     )
     with pytest.raises(ValueError, match="one modality"):
         GridPool(fused, pool=2)
+
+
+# -- token grids -----------------------------------------------------------------------
+
+
+def test_token_grids_of_plain_encoders_and_grid_pool():
+    assert token_grids(IndexGrid(grid=4)) == (16,)
+    assert token_grids(_Tokens(1)) == (1,)  # one token is a 1x1 grid
+    assert token_grids(_Tokens(6)) == ()
+    assert token_grids(GridPool(IndexGrid(grid=4), pool=2)) == (4,)
+
+
+def test_token_fusion_puts_the_grids_one_after_another():
+    views = ConcatEncoder(channels={"a": 3, "b": 3}, encoder=IndexGrid(grid=2))
+    assert views.grids == (4, 4)
+    mixed = ConcatEncoder(
+        {"full": IndexGrid(grid=4), "pooled": GridPool(IndexGrid(grid=4), pool=2)},
+        channels={"full": 3, "pooled": 3},
+    )
+    assert mixed.grids == (16, 4)
+    nested = ConcatEncoder(
+        {"pair": views, "top": IndexGrid(grid=2)}, channels={"pair": 6, "top": 3}
+    )
+    assert nested.grids == (4, 4, 4)
+    ragged = ConcatEncoder({"a": IndexGrid(grid=2), "b": _Tokens(6)}, channels={"a": 3, "b": 3})
+    assert ragged.grids == ()  # a part that is no square grid
+
+
+def test_broadcast_fusion_keeps_the_shared_grids():
+    side_by_side = ConcatEncoder(
+        channels={"a": 3, "b": 3}, encoder=IndexGrid(grid=2), fusion="broadcast"
+    )
+    assert side_by_side.grids == (4,)
+    one_token = ConcatEncoder(
+        {"a": _Tokens(1), "b": _Tokens(1)}, channels={"a": 3, "b": 3}, fusion="broadcast"
+    )
+    assert one_token.grids == (1,)
+    views = ConcatEncoder(channels={"a": 3, "b": 3}, encoder=IndexGrid(grid=2))
+    clash = ConcatEncoder(
+        {"views": views, "grid": _Tokens(8)}, channels={"views": 6, "grid": 3}, fusion="broadcast"
+    )
+    assert clash.grids == ()  # two 2x2 grids beside 8 tokens that are not square
 
 
 # -- from config -----------------------------------------------------------------------
@@ -376,35 +456,104 @@ def test_a_pixel_decoder_on_broadcast_views_fails_at_build(monkeypatch):
     """Broadcast views share one 7x7 grid: each token carries both views' features."""
     stub_dino_hub(monkeypatch)
     cfg = two_view_cfg("model.encoder.fusion=broadcast")
-    with pytest.raises(ValueError, match=r"fuses \['side', 'wrist'\] by broadcast"):
+    with pytest.raises(ValueError, match=r"\['side', 'wrist'\] \(broadcast\) reads 6 channels"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
 
 
 def test_a_pixel_decoder_on_views_other_than_rgb_fails_at_build(monkeypatch):
     stub_dino_hub(monkeypatch)
     cfg = two_view_cfg("model.encoder.channels.side=1", "model.encoder.channels.wrist=1")
-    with pytest.raises(ValueError, match="reconstructs RGB views"):
+    with pytest.raises(ValueError, match="DinoV2Encoder reads 1 channels into 1 token grids"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
 
 
-def test_a_pixel_decoder_checks_a_single_part_and_looks_through_grid_pool():
-    with pytest.raises(ValueError, match="reconstructs RGB views"):
-        decoded_views(ConcatEncoder(channels={"depth": 1}, encoder=IndexGrid(grid=4)))
-    broadcast = ConcatEncoder(
-        channels={"side": 3, "wrist": 3}, encoder=IndexGrid(grid=4), fusion="broadcast"
+@pytest.mark.parametrize(
+    "visual",
+    [
+        ConcatEncoder(channels={"depth": 1}, encoder=IndexGrid(grid=4)),
+        ConcatEncoder(channels={"depth": 1}, encoder=GridPool(IndexGrid(grid=4), pool=2)),
+        ConcatEncoder(channels={"rgbd": 4}, encoder=GridPool(IndexGrid(grid=4), pool=2)),
+        GridPool(ConcatEncoder(channels={"rgbd": 4}, encoder=IndexGrid(grid=4)), pool=2),
+        # six channels for two grids, but neither view is RGB
+        ConcatEncoder({"a": IndexGrid(grid=2), "b": IndexGrid(grid=2)}, channels={"a": 4, "b": 2}),
+        GridPool(
+            ConcatEncoder(channels={"a": 3, "b": 3}, encoder=IndexGrid(grid=4), fusion="broadcast"),
+            pool=2,
+        ),
+    ],
+)
+def test_a_pixel_decoder_checks_the_channels_at_every_split(visual):
+    with pytest.raises(ValueError, match="one RGB view"):
+        decoded_views(visual)
+
+
+def test_a_pixel_decoder_reads_square_grids_of_one_size():
+    with pytest.raises(ValueError, match="square token grids"):
+        decoded_views(_Tokens(6))
+    mixed = ConcatEncoder(
+        {"full": IndexGrid(grid=4), "pooled": GridPool(IndexGrid(grid=4), pool=2)},
+        channels={"full": 3, "pooled": 3},
     )
-    with pytest.raises(ValueError, match="by broadcast"):
-        decoded_views(GridPool(broadcast, pool=2))
+    with pytest.raises(ValueError, match=r"views of one size.*\[16, 4\]"):
+        decoded_views(mixed)
+
+
+def test_a_pixel_decoder_counts_the_views_of_nested_splits():
+    assert decoded_views(IndexGrid(grid=4)) == 1
     assert decoded_views(ConcatEncoder(channels={"rgb": 3}, encoder=IndexGrid(grid=4))) == 1
-    four = ConcatEncoder(channels={"a": 3, "b": 3, "c": 3, "d": 3}, encoder=IndexGrid(grid=2))
-    assert decoded_views(ConcatEncoder({"views": four})) == 4  # through the wrapper
+    pair = ConcatEncoder(channels={"a": 3, "b": 3}, encoder=GridPool(IndexGrid(grid=4), pool=2))
+    assert decoded_views(pair) == 2
+    nested = ConcatEncoder({"pair": pair, "top": IndexGrid(grid=2)}, channels={"pair": 6, "top": 3})
+    assert decoded_views(nested) == 3
 
 
 def test_a_single_token_decoder_on_a_token_grid_fails_at_build(monkeypatch):
     stub_dino_hub(monkeypatch)
     cfg = two_view_cfg("model/head@model.heads.decoder=transposed_conv")
-    with pytest.raises(ValueError, match="one token per view, but the visual encoder emits 49"):
+    with pytest.raises(ValueError, match="decodes one token per frame, got 49"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_a_visual_concat_over_dict_keys_fails_at_build(monkeypatch):
+    """The visual encoder receives the frames as one tensor, with or without a decoder."""
+    stub_dino_hub(monkeypatch)
+    with initialize_config_module(config_module="jepa_agent.configs", version_base="1.3"):
+        cfg = compose(config_name="config", overrides=["+model=jepa_wm_2view"])
+    with open_dict(cfg):
+        cfg.model.encoder = {
+            "_target_": "jepa_agent.models.encoders.ConcatEncoder",
+            "encoders": {"side": cfg.model.encoder.encoder},
+        }
+    with pytest.raises(ValueError, match=r"over the parts \['side'\] of a dict"):
+        build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+# -- decoders --------------------------------------------------------------------------
+
+
+def test_each_decoder_checks_the_tokens_it_reads():
+    tconv = TransposedConvDecoder(observation_shape=(3, 8, 8), emb_dim=4, depth=1)
+    tconv.check_tokens(1)
+    with pytest.raises(ValueError, match="one token per frame, got 4"):
+        tconv.check_tokens(4)
+    grid = VQVAEDecoder(channel=4, n_res_block=1, n_res_channel=2, emb_dim=4)
+    grid.check_tokens(49)
+    with pytest.raises(ValueError, match="square token grid, got 50"):
+        grid.check_tokens(50)
+    views = ViewsDecoder(grid, 2)
+    views.check_tokens(98)
+    with pytest.raises(ValueError, match="2 equal views, got 99"):
+        views.check_tokens(99)
+    with pytest.raises(ValueError, match="square token grid, got 50"):
+        views.check_tokens(100)
+
+
+def test_views_decoder_refuses_tokens_that_do_not_split_evenly():
+    views = ViewsDecoder(TransposedConvDecoder(observation_shape=(3, 8, 8), emb_dim=4, depth=1), 3)
+    with pytest.raises(RuntimeError, match="unflatten"):
+        views({Modality.VISUAL: torch.zeros(1, 1, 4, 4)})
+    frames3 = views({Modality.VISUAL: torch.zeros(1, 1, 3, 4)})
+    assert frames3.shape == (1, 1, 9, 8, 8)
 
 
 def test_tile_views_lays_views_side_by_side():
