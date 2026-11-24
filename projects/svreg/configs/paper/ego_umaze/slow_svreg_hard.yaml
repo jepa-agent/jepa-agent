@@ -1,0 +1,20 @@
+# @package _global_
+# Slow SVReg, the setting selected for the paper's hard first-person goals: lambda 10,
+# slow weight 0.1, encoder lr 5e-4.
+defaults:
+  - common
+  - override /model/objective: slow_svreg
+  - override /model/predictor: vit_gated
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+model:
+  objective:
+    losses:
+      variance_floor:
+        weight: 10.0
+        slow_weight: 0.1
+training:
+  encoder_lr: 5e-4

@@ -2,6 +2,7 @@
 
 Paper setting:  python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
                 --config-name=paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>
+First person:   --config-name=paper/ego_<umaze|medium>/<svreg|slow_svreg>_<easy|hard>
 Shared recipe:  --config-name=shared_recipe/<task>/<sigreg|vicreg|svreg|slow_svreg|slow_svreg_id>
 """
 

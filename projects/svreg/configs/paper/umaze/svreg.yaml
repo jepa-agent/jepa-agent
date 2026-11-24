@@ -14,4 +14,5 @@ model:
       variance_floor:
         weight: 100.0
 training:
+  reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
   encoder_lr: 1e-4

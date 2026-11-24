@@ -1,0 +1,41 @@
+# @package _global_
+# First-person PointMaze U-maze CEM MPC, hard goals: 50-step goals at least 4 world
+# units (two cells) apart, recorded start and goal poses from the validation trajectory,
+# 20 replans of 5 env steps, raw actions in [-1, 1].
+defaults:
+  - /base/plan
+  - override /objective: all
+  - override /env: point_maze_ego
+  - override /dataset: point_maze_ego
+  - override /planner: cem
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true # run dir = hydra.run.dir, so logs.json lands next to the run
+  run:
+    dir: outputs/svreg/${hydra:job.config_name}/seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
+frameskip: 5 # the env runs raw 2-D actions; five of them make one 10-D model action
+goal_H: 50
+min_goal_distance: 4.0
+max_replans: 20
+n_evals: 50
+seed: 100
+task_source: pointmaze_recorded
+success_check: block_end
+raw_action_low: [-1.0, -1.0]
+raw_action_high: [1.0, 1.0]
+n_plot_samples: 0
+decode_for_viz: false
+save_latents: false
+dataset:
+  _target_: jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_planning
+agent:
+  n_taken_env_steps: 5
+planner:
+  horizon_env_steps: 50
+  opt_steps: 30
+wandb:
+  mode: disabled

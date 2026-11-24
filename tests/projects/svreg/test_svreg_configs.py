@@ -22,6 +22,13 @@ PAPER = {
     ("pusht", "vicreg"): (1.0, 1e-5, None, 0.04),
 }
 SHARED_ARMS = ["sigreg", "vicreg", "svreg", "slow_svreg", "slow_svreg_id"]
+# first-person mazes: (maze, goals): (encoder lr, steps, goal steps, min goal distance)
+EGO = {
+    ("umaze", "easy"): (1e-4, 10000, 25, 0.0),
+    ("umaze", "hard"): (5e-4, 10000, 50, 4.0),
+    ("medium", "easy"): (1e-4, 20000, 25, 0.0),
+    ("medium", "hard"): (5e-4, 20000, 50, 6.0),
+}
 
 
 def make_cfg(name):
@@ -51,6 +58,9 @@ def test_paper_config_carries_selected_setting(task, method):
     assert floor.weight == weight
     assert floor.form == ("per-dim" if method == "vicreg" else "sliced")
     assert (floor.num_slices, floor.std, floor.epsilon) == (128, "torch-std", 0.0)
+    # the paper's sampler: a fresh window order each epoch from seed + 9999
+    assert cfg.training.reshuffle_each_epoch is True
+    assert cfg.training.reshuffle_seed_offset == 9999
     assert floor.slice_seed == 20260915
     assert float(cfg.training.encoder_lr) == lr
     if slow is not None:
@@ -81,6 +91,7 @@ def test_shared_recipe_uses_one_setting_per_task(task, arm):
     else:
         assert losses.variance_floor.weight == 10.0
     assert ("inverse_dynamics" in losses) is (arm == "slow_svreg_id")
+    assert cfg.training.reshuffle_each_epoch is False  # measured with main's default order
 
 
 def plan_protocol(cfg):
@@ -142,3 +153,65 @@ def test_maze_planning_matches_raw_action_training(task):
     assert list(cfg.raw_action_low) == [-1.0, -1.0] and list(cfg.raw_action_high) == [1.0, 1.0]
     assert cfg.min_start_measures.goal_distance == 3.0
     assert plan_protocol(cfg) == (200, 30, 30, 50, 50, 20, 5, 50, "dset", "block_end", "all")
+
+
+@pytest.mark.parametrize("method", ["svreg", "slow_svreg"])
+@pytest.mark.parametrize(("maze", "goals"), sorted(EGO))
+def test_first_person_paper_configs(monkeypatch, maze, goals, method):
+    monkeypatch.setenv("DATASET_DIR", "/data")
+    lr, steps, goal_h, min_distance = EGO[(maze, goals)]
+    cfg = make_cfg(f"paper/ego_{maze}/{method}_{goals}")
+    assert cfg.env.kwargs.view == "egocentric" and cfg.env.kwargs.wall_style == "unique"
+    assert cfg.dataset._target_.endswith("load_point_maze_ego_train_val")
+    assert cfg.dataset.data_path == f"/data/point_maze_ego_{maze}_unique"
+    assert cfg.dataset.normalize_action is False
+    assert cfg.frameskip == 1
+    assert cfg.model.proprio_encoder is None
+    assert cfg.model.encoder._target_.endswith("SmallResNet") and cfg.model.encoder.dim == 128
+    assert (cfg.training.batch_size, cfg.training.mixed_precision) == (32, "no")
+    assert cfg.training.max_steps == steps
+    assert cfg.training.validate_every_x_epoch == 0
+    assert (cfg.training.reshuffle_each_epoch, cfg.training.reshuffle_seed_offset) == (True, 9999)
+    assert float(cfg.training.optimizers.encoder.lr) == lr
+    floor = cfg.model.objective.losses.variance_floor
+    assert (floor.weight, floor.form, floor.num_slices, floor.slice_seed) == (
+        10.0,
+        "sliced",
+        128,
+        20260915,
+    )
+    assert cfg.model.objective.losses.pred_mse.target == "online"
+    if method == "slow_svreg":
+        assert (floor.slow_groups, floor.slow_blocks, floor.slow_weight) == (8, 1, 0.1)
+        predictor = cfg.model.predictor
+        assert (predictor.skip, predictor.skip_fixed, predictor.skip_gate_init) == (
+            "identity",
+            True,
+            0.1,
+        )
+    else:
+        assert floor.slow_groups == 0 and cfg.model.predictor.get("skip") is None
+
+    plan = make_cfg(f"paper/plan_ego_{maze}_{goals}")
+    assert plan.env.kwargs == cfg.env.kwargs
+    assert (cfg.env.kwargs.maze_scale, cfg.env.kwargs.success_radius) == (2.0, 1.0)
+    assert plan.dataset.data_path == cfg.dataset.data_path
+    assert plan.dataset._target_.endswith("load_point_maze_ego_planning")
+    assert plan.frameskip == 5
+    assert plan.min_goal_distance == min_distance
+    assert list(plan.raw_action_low) == [-1.0, -1.0] and list(plan.raw_action_high) == [1.0, 1.0]
+    assert plan_protocol(plan) == (
+        200,
+        30,
+        30,
+        goal_h,
+        goal_h,
+        20,
+        5,
+        50,
+        "pointmaze_recorded",
+        "block_end",
+        "all",
+    )
+    assert (plan.objective.alpha, plan.objective.base) == (0, 2)
+    assert cfg.env.name == plan.env.name == TASKS[maze]
