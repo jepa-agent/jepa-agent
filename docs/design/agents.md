@@ -109,6 +109,18 @@ succeeded stays done. A task that requires reaching the goal *and staying*
 there would need a new success criterion in the env, but the loop would stay
 the same.
 
+A run reports both readings. `final_eval/success_rate` follows `success_check`,
+and `final_eval/success_rate_any_env_step` counts an episode whose state met
+the goal at any executed env step. Under `block_end` the second number is what
+`every_env_step` would report for the same run, so one evaluation gives both;
+under `every_env_step` the two are equal.
+
+Each run also writes `episodes.npz` (`save_episodes: true` by default): every
+episode's executed actions, in model units and in raw env units, with both
+success verdicts and their first-reach steps, one row per task in
+`task_spec.npz`. With the task spec's start states it is enough to replay a run
+in the simulator, for a video or another success rule, without planning again.
+
 Plots and videos stop at the step where success was counted. Reported metrics
 are read at the end of the block in which the episode succeeded. Under
 `every_env_step` they can therefore include some drift after the first

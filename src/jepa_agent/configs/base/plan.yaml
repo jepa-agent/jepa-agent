@@ -27,6 +27,7 @@ success_check: block_end # block_end: judge the state each executed block ends i
 n_plot_samples: 10
 decode_for_viz: true
 save_latents: true # dump per-eval latent trajectories (.npz); false skips the extra encoder passes
+save_episodes: true # write episodes.npz: every episode's executed actions and success verdicts (about 1-2 KB per episode), enough to replay the run without planning again
 debug_dset_init: false
 task_spec_path: null # task_source=file: the task_spec.npz an earlier run saved
 segments_path: null # task_source=segments: pre-sampled segment pickle

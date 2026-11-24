@@ -106,6 +106,25 @@ def test_session_gd_open_loop_end_to_end(env, tmp_path, monkeypatch):
     assert (tmp_path / "logs.json").exists()
     entry = json.loads((tmp_path / "logs.json").read_text().splitlines()[-1])
     assert entry["final_eval/success_rate"] == 1.0
+    assert entry["final_eval/success_rate_any_env_step"] == 1.0
+    # every episode's actions and verdicts, one row per task of task_spec.npz
+    saved = np.load(tmp_path / "episodes.npz")
+    assert saved["exec_actions"].shape[:2] == (N_EVALS, 3)
+    assert saved["success"].all() and saved["success_any_env_step"].all()
+
+
+def test_session_save_episodes_off_writes_no_file(env, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    session = PlanningSession(
+        make_cfg(save_episodes=False),
+        wm=ph.LinearWorldModel(),
+        dset=ph.DummyDset(traj_len=8),
+        env=env,
+        env_name="dummy",
+        frameskip=1,
+    )
+    session.perform_planning()
+    assert not (tmp_path / "episodes.npz").exists()
 
 
 def test_session_agent_wiring_and_frameskip(env, tmp_path, monkeypatch):
@@ -327,6 +346,10 @@ def test_session_per_sample_adaptation_end_to_end(env, tmp_path, monkeypatch):
     entries = [json.loads(line) for line in (tmp_path / "logs.json").read_text().splitlines()]
     curve = [e for e in entries if "mpc/success_rate" in e]
     assert curve and curve[-1]["mpc/success_rate"] == 1.0
+
+    # a per-sample run still writes one row per task
+    saved = np.load(tmp_path / "episodes.npz")
+    assert saved["success"].shape == (N_EVALS,) and saved["success"].all()
 
 
 class NoisyRecordingEnv(CorruptionWrapper):

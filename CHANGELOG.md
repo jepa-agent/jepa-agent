@@ -16,6 +16,14 @@ results.
 
 ### Added
 
+- **Planning runs keep what they executed**: every run writes `episodes.npz`
+  with each episode's executed actions (model units and raw env units), its
+  success verdict and first-reach step, one row per task in `task_spec.npz`
+  (`save_episodes: true` by default), so a run can be replayed in the simulator
+  without planning again. Runs also report
+  `final_eval/success_rate_any_env_step`, success at any executed env step:
+  under `success_check: block_end` it is the `every_env_step` result of the
+  same run. `final_eval/success_rate` is unchanged.
 - **Egocentric PointMaze**: a first-person camera on the point maze with
   reversible unicycle controls (radius 0.25, camera setback 0.10, maze scale 2,
   gear 200, damping 20, a pi/10 turn limit per raw step, speed cap 10, success
