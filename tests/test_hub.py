@@ -469,6 +469,31 @@ def test_a_download_with_an_unlisted_collection_fails_verification(tmp_path, fak
         hub.fetch("pushobj", tmp_path / "datasets")
 
 
+def test_a_local_directory_where_a_listed_file_was_is_kept(tmp_path, fake_hub):
+    dest = tmp_path / "datasets"
+    old = dest / "pushobj"
+    old.mkdir(parents=True)
+    (old / "shapes.pkl").write_bytes(b"from v1")
+    write_checksums(old)
+    (old / "shapes.pkl").unlink()  # replaced locally by a directory of local files
+    (old / "shapes.pkl").mkdir()
+    (old / "shapes.pkl" / "mine.txt").write_bytes(b"local")
+    hub.fetch("pushobj", dest)
+    assert (old / "shapes.pkl" / "mine.txt").read_bytes() == b"local"
+
+
+def test_a_malformed_old_checksum_list_keeps_the_old_copy_aside(tmp_path, fake_hub):
+    dest = tmp_path / "datasets"
+    old = dest / "pushobj"
+    old.mkdir(parents=True)
+    (old / "mine.txt").write_bytes(b"local")
+    (old / "checksums.sha256").write_text("not a checksum line\n")
+    hub.fetch("pushobj", dest)
+    (aside,) = dest.glob(".pushobj.local-*")  # nothing told apart, nothing deleted
+    assert (aside / "mine.txt").read_bytes() == b"local"
+    hub.fetch("pushobj", dest)  # and later fetches go on
+
+
 def test_a_fetch_stopped_mid_replacement_loses_no_local_file(tmp_path, fake_hub):
     """Stopped after the old copy moved aside: the next fetch puts it back, or hands its
     local additions to the new copy, instead of deleting them."""

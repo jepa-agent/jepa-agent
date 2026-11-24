@@ -426,8 +426,9 @@ def _carry_over(old: Path, new: Path) -> tuple[list[str], list[str]]:
         for entry in sorted((old / rel).iterdir()):
             path = rel / entry.name
             key = path.as_posix()
-            if key in (CHECKSUMS, CARD, FETCH_RECORD) or key in tracked:
-                continue
+            listed_file = key in tracked and not (entry.is_dir() and not entry.is_symlink())
+            if key in (CHECKSUMS, CARD, FETCH_RECORD) or listed_file:
+                continue  # the old revision's file (a directory there now is local)
             target = new / path
             free = not target.exists() and not target.is_symlink()
             merge_into = target.is_dir() and not target.is_symlink()
@@ -460,7 +461,10 @@ def _settle_replaced(target: Path) -> None:
     if not target.exists():
         replaced.rename(target)
         return
-    kept, stranded = _carry_over(replaced, target)
+    try:
+        kept, stranded = _carry_over(replaced, target)
+    except ValueError as err:  # an unreadable checksum list: local files cannot be told apart
+        kept, stranded = [], [f"all of it ({err})"]
     if kept:
         log.info("Kept %d local additions to %s: %s", len(kept), target, ", ".join(kept))
     if stranded:  # never deleted: the old copy stays aside, holding them

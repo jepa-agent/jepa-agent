@@ -148,7 +148,12 @@ def convert_mmbench2(
     # the roots and every regime folder read, resolved: a regime linked in from the
     # output would otherwise be read, then deleted with the output it replaces
     roots = [raw_root] if val_root is None else [raw_root, val_root]
-    inputs = [*roots, *((root / regime).resolve() for root in roots for regime in regimes)]
+    folders = [root / regime for root in roots for regime in regimes]
+    inputs = [
+        *roots,
+        *(folder.resolve() for folder in folders),
+        *(f.resolve() for folder in folders if folder.is_dir() for f in folder.rglob("*")),
+    ]
     writer = CollectionWriter(spec, env_name, out, overwrite=overwrite, inputs=inputs)
 
     def add(split: str, regime_dir: Path) -> None:
