@@ -143,7 +143,7 @@ def load_frames(cfg, model, transform, args):
         episodes = episodes[int(dataset.get("split_ratio", 0.9) * n) :]
     rng = np.random.default_rng(args.seed)
     episodes = np.sort(rng.choice(episodes, min(len(episodes), args.max_episodes), replace=False))
-    has_proprio = getattr(model.encoder, "has_proprio", False)
+    has_proprio = "proprio" in model.encoder.modalities
     stats = None
     if has_proprio and dataset.get("normalize_action", False):
         if args.proprio_stats:
@@ -192,7 +192,7 @@ def load_frames(cfg, model, transform, args):
                 proprio = (proprio - stats[0]) / stats[1]
             if dataset.get("use_preprocessed", False):
                 inputs = {"visual": raw[None].float().to(args.device)}
-                if getattr(model.encoder, "has_proprio", False):
+                if "proprio" in model.encoder.modalities:
                     p = (
                         proprio
                         if proprio is not None
