@@ -255,7 +255,9 @@ started with. With several processes each global batch holds the same windows
 as in a single-process run.
 
 The trajectory slicer starts a window at every stored step by default.
-`dataset.window_stride=k` keeps every k-th start (DM Control loader). When a
+`dataset.window_stride=k` keeps every k-th start. The DM Control loader declares
+it; the shared collection loader (OGBench, ManiSkill, Meta-World, Isaac Lab rope)
+accepts it as `+dataset.window_stride=k`, since those configs do not declare it. When a
 collection stores every raw env step and the model frameskip is k, stride k
 starts windows only at the frames the agent observed. Checkpoints record the
 stride, and a resume with a different stride stops with an error, because the

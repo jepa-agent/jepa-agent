@@ -17,7 +17,8 @@ results.
 ### Added
 
 - Reacher paper parity: `dataset.window_stride` keeps every k-th window start
-  in the trajectory slicer and the DM Control loader (checkpoints record it, and
+  in the trajectory slicer, the DM Control loader and the shared collection loader
+  (`+dataset.window_stride=k` there; checkpoints record it, and
   a resume with another stride is refused); `SmallResNet(pool="avg")` for
   inputs other than 224 pixels; the Reacher env option
   `floor_texture_anchor: corner` draws MuJoCo 3.12's corner-anchored floor on
