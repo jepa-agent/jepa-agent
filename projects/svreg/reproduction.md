@@ -275,7 +275,17 @@ runs. Three parts of the code path differ:
 
 ### Cube rerun with this code
 
-RESULTS
+These configs, trained for three seeds and planned with task seeds 100–102 (50
+episodes each) under the lock's MuJoCo 3.3, fall within the paper's spread. Each cell
+gives success on all goals / on goals that move the cube at least 4 cm.
+
+| method | seed 0 | seed 1 | seed 2 | mean ± s.d. | paper (six seeds) |
+|---|---|---|---|---|---|
+| SVReg | 87.3 / 79.2 | 86.7 / 78.1 | 66.7 / 45.1 | 80.2 ± 11.7 / 67.5 ± 19.4 | 76.9 ± 8.8 / 62.9 ± 13.1 |
+| Slow SVReg | 89.3 / 82.6 | 91.3 / 85.8 | 90.7 / 84.6 | 90.4 ± 1.0 / 84.3 ± 1.6 | 89.1 ± 1.6 / 81.9 ± 2.5 |
+
+SVReg varies from seed to seed as in the paper, whose six seeds range from 66.7 to 88.0
+on all goals. Its seed 2 plans poorly, like the paper's seeds 3 and 5.
 
 ## Shared recipe
 
