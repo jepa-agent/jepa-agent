@@ -4,6 +4,7 @@ ImageNet frames) and its recorded goals (projects/svreg/svreg_cube.py)."""
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -145,6 +146,7 @@ def test_actions_normalize_with_train_statistics(cube, svreg_cube):
 
 
 def test_recorded_goals_are_stored_states_and_frames(cube, svreg_cube):
+    from jepa_agent.agents.base import ObsGoal
     from jepa_agent.planning.tasks import TASK_SOURCES
 
     out, raw = cube
@@ -165,7 +167,9 @@ def test_recorded_goals_are_stored_states_and_frames(cube, svreg_cube):
         seed=7,
         n_evals=4,
     )
-    spec = TASK_SOURCES["cube_recorded"](ctx)
+    spec = TASK_SOURCES["cube_recorded"](cast(Any, ctx))
+    assert spec.state_g is not None and spec.gt_actions is not None
+    assert isinstance(spec.goal, ObsGoal)
     state = np.concatenate([raw["qpos"], raw["qvel"]], 1)
     starts = [int(np.flatnonzero((state == s).all(1))[0]) for s in spec.state_0]
     assert len(set(starts)) == 4 and all(160 <= r < 240 and (r - 160) % 40 < 15 for r in starts)

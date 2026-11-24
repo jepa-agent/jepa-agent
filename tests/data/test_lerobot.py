@@ -498,8 +498,9 @@ def test_cube_named_splits(tmp_path):
     _, datasets = load_ogbench_slice_train_val(
         None, "ogbench_cube_single", str(out), val_splits=("planning",), normalize_action=False
     )
-    assert datasets["valid"].states.dtype == torch.float64
-    assert torch.equal(datasets["valid"].states[1, :6], _cube_episode(src, 5)["state"])
+    planning: Any = datasets["valid"]
+    assert planning.states.dtype == torch.float64
+    assert torch.equal(planning.states[1, :6], _cube_episode(src, 5)["state"])
     with pytest.raises(ValueError, match="repeats or names unknown"):
         convert_ogbench_cube(src, tmp_path / "bad", splits={"train": [0, 6]})
     with pytest.raises(ValueError, match="one plain folder name"):
