@@ -414,6 +414,24 @@ def test_fetch_keeps_what_was_added_to_the_old_copy_locally(tmp_path, fake_hub):
     assert (old / "task" / "play" / "train" / ".frames" / "frames.npy").read_bytes() == b"cache"
 
 
+def test_a_local_directory_the_new_revision_also_has_is_merged(tmp_path, fake_hub):
+    (fake_hub.repo / "extra").mkdir()  # the new revision adds extra/
+    (fake_hub.repo / "extra" / "theirs.txt").write_bytes(b"new")
+    write_checksums(fake_hub.repo)
+    dest = tmp_path / "datasets"
+    old = dest / "pushobj"
+    old.mkdir(parents=True)
+    (old / "shapes.pkl").write_bytes(b"from v1")
+    write_checksums(old)
+    (old / "extra").mkdir()  # added locally to the old copy, beside the same name
+    (old / "extra" / "mine.txt").write_bytes(b"local")
+    (old / "obses.bin").write_bytes(b"local, at a path the new revision holds")
+    hub.fetch("pushobj", dest)
+    assert (old / "extra" / "mine.txt").read_bytes() == b"local"
+    assert (old / "extra" / "theirs.txt").read_bytes() == b"new"
+    assert (old / "obses.bin").read_bytes() == b"frames"  # the new revision's file wins
+
+
 def test_a_fetch_stopped_mid_replacement_loses_no_local_file(tmp_path, fake_hub):
     """Stopped after the old copy moved aside: the next fetch puts it back, or hands its
     local additions to the new copy, instead of deleting them."""

@@ -106,9 +106,16 @@ def mean_std_guarded(data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
-    """``(E_i, T_i, D)`` blocks -> one ``(sum E_i, max T_i, D)`` zero-padded tensor."""
+    """``(E_i, T_i, D)`` blocks -> one ``(sum E_i, max T_i, D)`` zero-padded tensor, in the
+    widest dtype among them (float64 states, a replay master, stay exact)."""
+    dtype = blocks[0].dtype
+    for b in blocks[1:]:
+        dtype = torch.promote_types(dtype, b.dtype)
     out = torch.zeros(
-        sum(len(b) for b in blocks), max(b.shape[1] for b in blocks), blocks[0].shape[-1]
+        sum(len(b) for b in blocks),
+        max(b.shape[1] for b in blocks),
+        blocks[0].shape[-1],
+        dtype=dtype,
     )
     row = 0
     for b in blocks:
@@ -479,7 +486,7 @@ class CollectionWriter:
             if self.out.exists():  # left by an interrupted run
                 shutil.rmtree(self.out)
         except BaseException:
-            self._release()
+            self.release()
             raise
         self.states: list[torch.Tensor] = []
         self.actions: list[torch.Tensor] = []
@@ -630,7 +637,7 @@ class CollectionWriter:
             },
             extras=extras,
         )
-        self._release()
+        self.release()
         log.info("wrote %d episodes (T_max=%d) to %s", len(lengths), t_max, self.final)
         return manifest
 
@@ -639,9 +646,16 @@ class CollectionWriter:
         and the converter's temporary folder. ``out`` itself is left as it was."""
         for path in (self.out, converting_path(self.final)):
             shutil.rmtree(path, ignore_errors=True)
-        self._release()
+        self.release()
 
-    def _release(self) -> None:
+    def release(self) -> None:
+        """Let go of ``out`` without writing or discarding: what is staged stays, for a
+        collector that keeps an interrupted run's files to inspect."""
         if self._lock is not None:
             os.close(self._lock)
             self._lock = None
+
+    def __del__(self) -> None:
+        # a writer dropped without write() or discard() still lets go of out
+        if getattr(self, "_lock", None) is not None:
+            self.release()

@@ -114,20 +114,26 @@ def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> 
         require_isaaclab()
         env = cast(RopeAgentEnv, make_env("isaaclab_rope"))
         started = time.monotonic()
+        writer: CollectionWriter | None = None
         try:
-            source = _provenance(env, seed, pushes)
-            writer = CollectionWriter(rope_state.ROPE_SPEC, "isaaclab_rope", out, fps=1)
-            order = np.random.default_rng(seed).permutation(episodes).tolist()
-            n_val = max(1, round(episodes * 0.1))
-            for split, ids in (("train", order[n_val:]), ("val", order[:n_val])):
-                writer.add_split(
-                    split,
-                    (_collect_episode(env, seed + episode, pushes) for episode in ids),
-                    {**source, "episode_seeds": [seed + i for i in ids]},
-                )
-        finally:
-            env.close()
-        writer.write(task="isaaclab_rope")
+            try:
+                source = _provenance(env, seed, pushes)
+                writer = CollectionWriter(rope_state.ROPE_SPEC, "isaaclab_rope", out, fps=1)
+                order = np.random.default_rng(seed).permutation(episodes).tolist()
+                n_val = max(1, round(episodes * 0.1))
+                for split, ids in (("train", order[n_val:]), ("val", order[:n_val])):
+                    writer.add_split(
+                        split,
+                        (_collect_episode(env, seed + episode, pushes) for episode in ids),
+                        {**source, "episode_seeds": [seed + i for i in ids]},
+                    )
+            finally:
+                env.close()
+            writer.write(task="isaaclab_rope")
+        except BaseException:
+            if writer is not None:
+                writer.release()  # its staging stays, to inspect; out is free again
+            raise
         write_checksums(out)
         log.info("wrote %d episodes to %s in %.1fs", episodes, out, time.monotonic() - started)
 

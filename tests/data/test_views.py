@@ -71,7 +71,8 @@ def test_float64_states_stay_float64_and_pair_with_their_render(tmp_path):
     from jepa_agent.data.lerobot import LeRobotV3Reader
 
     assert LeRobotV3Reader(split).column("observation.state").dtype == torch.float64
-    CollectionDataset(Spec(), "toy", split, views=["side", "wrist"])  # pairs on exact states
+    both = CollectionDataset(Spec(), "toy", split, views=["side", "wrist"])  # exact pairing
+    assert both.states.dtype == torch.float64 and both.states[0, 0, 0].item() == 1e-12
 
 
 def test_discard_removes_what_an_unfinished_collection_staged(tmp_path):
@@ -254,6 +255,15 @@ def test_a_writer_refuses_outputs_that_overlap_its_inputs(tmp_path):
     with pytest.raises(ValueError, match="symbolic link"):
         (tmp_path / "link").symlink_to(tmp_path / "raw")
         CollectionWriter(Spec(), "toy", tmp_path / "link")
+
+
+def test_a_writer_dropped_unfinished_lets_go_of_its_output(tmp_path):
+    import gc
+
+    writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
+    del writer
+    gc.collect()
+    CollectionWriter(Spec(), "toy", tmp_path / "play").discard()
 
 
 def test_a_second_writer_of_one_output_is_refused_until_the_first_is_done(tmp_path):
