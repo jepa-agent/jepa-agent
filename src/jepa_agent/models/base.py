@@ -48,12 +48,15 @@ class Modality(StrEnum):
 
 
 class Fusion(StrEnum):
-    """How a single-token embedding (proprio, action) joins a token latent.
+    """How token latents are concatenated: a single-token embedding (proprio, action)
+    joining a token latent, or the parts of a
+    :class:`~jepa_agent.models.encoders.ConcatEncoder`.
 
-    ``BROADCAST`` copies the vector onto every token and concatenates on the
-    embedding axis (tokens widen, the count is unchanged; legacy
-    ``concat_dim=1``). ``TOKEN`` appends the vector as one extra token per
-    frame (width unchanged, count + 1; legacy ``concat_dim=0``).
+    ``BROADCAST`` concatenates on the embedding axis (tokens widen, the count is
+    unchanged; legacy ``concat_dim=1``); a single-token embedding is first copied onto
+    every token. ``TOKEN`` concatenates on the token axis (width unchanged, the counts
+    add up; a single-token embedding becomes one extra token per frame; legacy
+    ``concat_dim=0``).
     """
 
     BROADCAST = "broadcast"
@@ -132,7 +135,14 @@ class Head(nn.Module, ABC):
 
 
 class Decoder(Head):
-    """Pixel readout: ``forward`` returns ``(b, t, 3, H, W)`` frames."""
+    """Pixel readout: ``forward`` returns ``(b, t, c, H, W)`` frames, 3 channels per RGB
+    view it decodes (one view, or several stacked on the channel axis)."""
+
+    @abstractmethod
+    def check_tokens(self, num_tokens: int) -> None:
+        """Raise ``ValueError`` unless this decoder reads a visual latent of ``num_tokens``
+        tokens per frame. The model factory calls it with the visual encoder's count, so
+        a layout the decoder cannot read fails at build time, not at the first step."""
 
 
 class WorldModel(nn.Module):
@@ -252,5 +262,6 @@ class WorldModel(nn.Module):
         return self.heads[name](self.encoder.split(z))
 
     def decode(self, z: torch.Tensor) -> torch.Tensor:
-        """``(b, t, p, d)`` latents -> ``(b, t, 3, H, W)`` through the ``decoder`` head."""
+        """``(b, t, p, d)`` latents -> ``(b, t, c, H, W)`` frames through the ``decoder``
+        head, 3 channels per camera view."""
         return self.head("decoder", z)

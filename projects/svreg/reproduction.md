@@ -11,7 +11,8 @@ its ID arm), and its results were measured with `main`.
 
 Run everything from the repo root. `$DATASET_DIR` must hold `pusht_noise/`,
 `point_maze/` and `point_maze_medium/`, each with `train/` and `val/` splits (see
-[datasets](../../docs/design/datasets.md)). On SLURM, run `source env.sh` and wrap
+[datasets](../../docs/design/datasets.md)), and for the first-person mazes
+`point_maze_ego_umaze_unique/` and `point_maze_ego_medium_unique/`. On SLURM, run `source env.sh` and wrap
 any command with `bin/ja submit --`, as described in
 [docs/cluster.md](../../docs/cluster.md).
 
@@ -44,6 +45,12 @@ on a separate planning seed (seed 7). The table lists the selected settings with
 results on hard goals (PointMaze) and on PushT, as the mean ± s.d. over six training
 seeds.
 
+Every paper setting, top-down and first-person, also uses the paper's sampler
+(`training.reshuffle_each_epoch=true`). Each epoch draws a fresh permutation of the
+training windows from the training seed plus 9999 and drops the incomplete last
+batch. The shared recipe keeps `main`'s default order, one fixed permutation with the
+last batch kept.
+
 | task | method | λ | encoder lr | paper success (%) |
 |---|---|---|---|---|
 | U-maze | SVReg | 100 | 1e-4 | 96.4 ± 1.3 |
@@ -62,7 +69,7 @@ Train six seeds per cell, then plan each checkpoint with task seeds 100, 101 and
 for s in 0 1 2 3 4 5; do
   python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=$s
 done
-run=outputs/svreg/paper/pusht/slow_svreg/seed0
+run=$PWD/outputs/svreg/paper/pusht/slow_svreg/seed0  # absolute: the planner changes into hydra.run.dir
 for seed in 100 101 102; do
   python projects/svreg/plan.py --config-name=paper/plan_pusht seed=$seed \
       ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan_cem/seed$seed
@@ -97,26 +104,103 @@ seeds 100–102 (50 episodes each), fall within the paper's spread:
 | Slow SVReg | 85.3 | 92.0 | 87.3 | 88.2 ± 3.4 | 87.3 ± 3.8 |
 | VICReg | 50.7 | 63.3 | 60.0 | 58.0 ± 6.6 | 55.0 ± 3.6 |
 
-These runs used `main`'s training order (difference 2 below). The maze paper configs
-have not been rerun, because their data differ (difference 1).
+These runs predate `training.reshuffle_each_epoch` and repeated one window order every
+epoch. The top-down maze paper configs have not been rerun, because their data differ
+(difference 1 below).
 
 ### Differences from the paper
 
 These configs reproduce the paper's model, objective, optimization and planning
-settings. Three parts of the paper's runs are not on `main` yet, so the maze results
+settings. Two parts of the paper's runs are not on `main` yet, so the maze results
 may differ from Table 1.
 
 1. **Maze data.** The paper trains each maze on one uniform-random exploration
    trajectory, 5k frames on U-maze and 20k on Medium. These configs read `main`'s
    PointMaze collections.
-2. **Sampler.** The paper's runs draw a fresh permutation of the training windows each
-   pass, from a sampling seed of the training seed plus 9999, and drop the incomplete
-   last batch. `main` repeats one permutation every epoch and keeps the last batch.
-3. **SIGReg-BN.** The paper's SIGReg baseline adds a BatchNorm MLP projector to the
+2. **SIGReg-BN.** The paper's SIGReg baseline adds a BatchNorm MLP projector to the
    encoder, which `main` does not have, so the paper settings leave this baseline out.
    Its SIGReg term also differs from the shared recipe's: statistics pooled over the
    batch and frames, 256 slices scaled by the latent width and slice seed 20260915,
    against LeWM's per-frame form with 1,024 unscaled slices and seed 0.
+
+## First-person mazes
+
+The configs in `configs/paper/ego_umaze/` and `configs/paper/ego_medium/` train SVReg
+and Slow SVReg for the paper's first-person maze table, and
+`configs/paper/plan_ego_{umaze,medium}_{easy,hard}.yaml` plan with them.
+
+**Data.** `scripts/collect_pointmaze_ego.sh` collects each maze as one training
+trajectory of smooth random driving (seed 0; 5k frames on U-maze, 20k on Medium) and
+one 5k-frame validation trajectory (seed 42), and packs the pair into
+`$DATASET_DIR/point_maze_ego_{umaze,medium}_unique`. The agent drives a unicycle
+(thrust and turn) with a forward camera in a maze of two-unit cells, with unique wall
+decals. Each stored frame is five env steps apart and its action holds those five raw
+actions ([docs/envs/pointmaze_egocentric.md](../../docs/envs/pointmaze_egocentric.md)).
+The collections used for the rerun below are on the Hub, so the collector step can be
+skipped: fetch them with `python -m jepa_agent.hub fetch point_maze_ego_medium_unique
+--repo jepa-agent/point_maze_ego_medium_unique` (and the same for `point_maze_ego_umaze_unique`),
+or set `dataset.data_path=hf://jepa-agent/point_maze_ego_medium_unique@bd27bb63`
+(U-maze: `hf://jepa-agent/point_maze_ego_umaze_unique@331e082a`).
+
+**Model and training.** As for the top-down mazes (BatchNorm `small_resnet`, ViT
+predictor, raw actions, batch 32, fp32, 10k steps on U-maze and 20k on Medium), with
+model frameskip 1 because the stored frames are already five env steps apart. Both
+methods use λ 10, and Slow SVReg uses slow weight 0.1.
+
+**Planning.** CEM with 200 samples, 30 elites and 30 iterations, 20 replans of 5 env
+steps, the `all` objective, and actions clamped to ±1. Start and goal poses come from
+the validation trajectory (`task_source=pointmaze_recorded`), and the goal frame is
+rendered at the recorded pose. Easy goals are 25 env steps ahead with no distance
+filter. Hard goals are 50 steps ahead and at least 4 world units (two cells) apart on
+U-maze and 6 (three cells) on Medium. Success means ending a replan block within 1
+world unit (half a cell) of the goal.
+
+The paper selected the encoder learning rate per goal set, so each method has one
+config per goal set. The table lists them with the paper's results, mean ± s.d. over
+six training seeds.
+
+| maze | method | goals | encoder lr | paper success (%) |
+|---|---|---|---|---|
+| U-maze | SVReg | easy | 1e-4 | 98.2 ± 0.8 |
+| U-maze | SVReg | hard | 5e-4 | 90.4 ± 1.6 |
+| U-maze | Slow SVReg | easy | 1e-4 | 99.7 ± 0.6 |
+| U-maze | Slow SVReg | hard | 5e-4 | 95.6 ± 1.4 |
+| Medium | SVReg | easy | 1e-4 | 97.0 ± 0.7 |
+| Medium | SVReg | hard | 5e-4 | 75.3 ± 5.5 |
+| Medium | Slow SVReg | easy | 1e-4 | 99.4 ± 0.5 |
+| Medium | Slow SVReg | hard | 5e-4 | 92.9 ± 3.2 |
+
+```bash
+MAZES="umaze medium" bash scripts/collect_pointmaze_ego.sh
+for s in 0 1 2 3 4 5; do
+  python projects/svreg/train.py --config-name=paper/ego_medium/slow_svreg_hard training.seed=$s
+done
+run=$PWD/outputs/svreg/paper/ego_medium/slow_svreg_hard/seed0  # absolute: the planner changes into hydra.run.dir
+for seed in 100 101 102; do
+  python projects/svreg/plan.py --config-name=paper/plan_ego_medium_hard seed=$seed \
+      ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan_hard/seed$seed
+done
+```
+
+The collector reproduces the paper's actions and episode lengths exactly; states agree
+to float32 rounding across platforms.
+
+### First-person rerun with this code
+
+These configs, trained for three seeds on the paper's own first-person collections
+(packed losslessly into LeRobot v3) and planned with task seeds 100–102 (50 episodes
+each), fall within the paper's spread:
+
+| maze | method | goals | seed 0 | seed 1 | seed 2 | mean ± s.d. | paper (six seeds) |
+|---|---|---|---|---|---|---|---|
+| U-maze | SVReg | easy | 98.0 | 96.7 | 98.7 | 97.8 ± 1.0 | 98.2 ± 0.8 |
+| U-maze | SVReg | hard | 90.0 | 94.7 | 87.3 | 90.7 ± 3.7 | 90.4 ± 1.6 |
+| U-maze | Slow SVReg | easy | 100.0 | 100.0 | 100.0 | 100.0 ± 0.0 | 99.7 ± 0.6 |
+| U-maze | Slow SVReg | hard | 98.7 | 93.3 | 96.7 | 96.2 ± 2.7 | 95.6 ± 1.4 |
+| Medium | SVReg | easy | 97.3 | 96.0 | 97.3 | 96.9 ± 0.8 | 97.0 ± 0.7 |
+| Medium | SVReg | hard | 72.0 | 72.7 | 82.0 | 75.6 ± 5.6 | 75.3 ± 5.5 |
+| Medium | Slow SVReg | easy | 99.3 | 98.7 | 98.7 | 98.9 ± 0.4 | 99.4 ± 0.5 |
+| Medium | Slow SVReg | hard | 93.3 | 88.7 | 88.7 | 90.2 ± 2.7 | 92.9 ± 3.2 |
 
 ## Shared recipe
 

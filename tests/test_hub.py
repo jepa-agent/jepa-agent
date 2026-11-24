@@ -825,6 +825,23 @@ RESNET_MODEL = {
     "encoder": {"_target_": "jepa_agent.models.encoders.ResNet18Encoder", "pretrained": True},
     "predictor": {"num_hist": 2},
 }
+TWO_VIEW_MODEL = {  # the shape of model/encoder=dino_2view_pool2
+    "encoder": {
+        "_target_": "jepa_agent.models.encoders.ConcatEncoder",
+        "channels": {"side": 3, "wrist": 3},
+        "fusion": "token",
+        "encoder": {
+            "_target_": "jepa_agent.models.encoders.GridPool",
+            "pool": 2,
+            "encoder": {
+                "_target_": "jepa_agent.models.encoders.DinoV2Encoder",
+                "name": "dinov2_vits14",
+                "feature_key": "x_norm_patchtokens",
+            },
+        },
+    },
+    "predictor": {"num_hist": 2},
+}
 
 
 def an_export(root: Path, *, model: dict = DINO_MODEL, dataset: dict | None = None) -> Path:
@@ -962,6 +979,26 @@ def test_push_model_refuses_a_digest_config_json_does_not_record(tmp_path, fake_
     (src / CONFIG_FILE).write_text(json.dumps(config))
     with pytest.raises(ValueError, match=f"records no sha256 for {WEIGHTS_FILE}"):
         hub.push_model(src, "m", "mit")
+    assert fake_api.calls == []
+
+
+def test_push_model_keeps_the_order_of_a_concat_encoders_parts(tmp_path, fake_api):
+    """The config.json that leaves keeps the model config's key order, as the export
+    wrote it: the views listed wrist first stay wrist first, not sorted to side first."""
+    model = json.loads(json.dumps(TWO_VIEW_MODEL))
+    model["encoder"]["channels"] = {"wrist": 3, "side": 3}
+    hub.push_model(an_export(tmp_path / "export", model=model), "m", "mit")
+    published = json.loads(fake_api.uploaded[CONFIG_FILE])
+    assert list(published["model"]["encoder"]["channels"]) == ["wrist", "side"]
+
+
+def test_push_model_checks_every_backbone_name_the_card_quotes(tmp_path, fake_api):
+    """The card names the encoders nested under a ConcatEncoder or GridPool too, so a
+    nested backbone name is checked like the top-level one."""
+    model = json.loads(json.dumps(TWO_VIEW_MODEL))
+    model["encoder"]["encoder"]["encoder"]["name"] = "dinov2_vits14 (patched)"
+    with pytest.raises(ValueError, match="backbone name must be a Python identifier"):
+        hub.push_model(an_export(tmp_path / "export", model=model), "m", "mit")
     assert fake_api.calls == []
 
 
@@ -1379,6 +1416,28 @@ def test_the_dinov2_line_appears_only_for_dino_encoders(tmp_path):
     assert "derives from DINOv2" not in hub.model_card("m", "mit", rid, resnet)
     # an export whose config names no encoder says nothing either way
     assert "derives from DINOv2" not in hub.model_card("m", "mit", rid, {"model": {}})
+    # a DINOv2 nested under ConcatEncoder and GridPool (model/encoder=dino_2view_pool2)
+    # still derives from it, and the encoder line names the whole stack
+    two_view = json.loads(
+        (an_export(tmp_path / "v", model=TWO_VIEW_MODEL) / CONFIG_FILE).read_text()
+    )
+    card = hub.model_card("m", "mit", rid, two_view)
+    assert "derives from DINOv2" in card
+    assert "- Encoder: `ConcatEncoder` (`GridPool`, `DinoV2Encoder`, `dinov2_vits14`)." in card
+    # one encoder per part: the parts' classes are listed, each once
+    per_part = {
+        "encoder": {
+            "_target_": "jepa_agent.models.encoders.ConcatEncoder",
+            "encoders": {
+                "rgb": RESNET_MODEL["encoder"],
+                "depth": RESNET_MODEL["encoder"],
+            },
+        },
+        "predictor": {"num_hist": 2},
+    }
+    card = hub.model_card("m", "mit", rid, {"model": per_part})
+    assert "derives from DINOv2" not in card
+    assert "- Encoder: `ConcatEncoder` (`ResNet18Encoder`)." in card
 
 
 def test_a_results_table_appears_only_when_one_is_given(tmp_path):

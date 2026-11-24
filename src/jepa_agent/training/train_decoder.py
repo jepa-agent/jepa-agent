@@ -37,7 +37,7 @@ from tqdm import tqdm
 
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
-from jepa_agent.models.base import Modality, WorldModel
+from jepa_agent.models.base import Encoder, Modality, WorldModel
 from jepa_agent.models.build import build_head
 from jepa_agent.models.checkpoint import LATEST_CKPT, load_checkpoint, load_model, save_checkpoint
 from jepa_agent.models.objectives.base import LossContext, Objective
@@ -48,17 +48,16 @@ log = logging.getLogger(__name__)
 DECODER = "decoder"
 
 
-def _visual_emb_dim(model: WorldModel) -> int:
-    """The token width the decoder reads: the visual encoder's ``emb_dim``.
+def _visual_encoder(model: WorldModel) -> Encoder:
+    """The encoder whose tokens the decoder reads, and whose ``emb_dim`` sizes it.
 
     A fused JEPA encoder keeps its visual backbone under ``visual``; a single-stream
     encoder (TD-MPC2) is the visual encoder itself.
     """
     visual = getattr(model.encoder, "visual", model.encoder)
-    emb_dim = getattr(visual, "emb_dim", None)
-    if not isinstance(emb_dim, int):
+    if not isinstance(visual, Encoder) or not isinstance(getattr(visual, "emb_dim", None), int):
         raise TypeError(f"{type(visual).__name__} declares no integer emb_dim to size a decoder")
-    return emb_dim
+    return visual
 
 
 class DecoderProbeTrainer:
@@ -83,8 +82,9 @@ class DecoderProbeTrainer:
         if not cfg.get(DECODER) or "_target_" not in cfg.decoder:
             raise ValueError("the probe needs a decoder head: model/head@decoder=<recipe>")
         # built on the CPU; the loaded model is already on self.device
+        visual = _visual_encoder(model)
         head = build_head(
-            cfg.decoder, emb_dim=_visual_emb_dim(model), encoder_cfg=ckpt.config.encoder
+            cfg.decoder, emb_dim=visual.emb_dim, encoder_cfg=ckpt.config.encoder, visual=visual
         ).to(self.device)
         if DECODER in model.heads:
             log.info("Replacing the checkpoint's decoder head with a fresh %s", type(head).__name__)

@@ -15,8 +15,10 @@ import hydra
 from omegaconf import DictConfig
 
 from jepa_agent.models.base import Decoder, Encoder, Fusion, Head, Modality, Predictor, freeze
-from jepa_agent.models.encoders.visual_proprio import VisualProprioEncoder
+from jepa_agent.models.encoders.concat import ConcatEncoder, token_grids
+from jepa_agent.models.encoders.pool import GridPool
 from jepa_agent.models.heads.inverse_dynamics import InverseDynamicsHead
+from jepa_agent.models.heads.views import ViewsDecoder
 from jepa_agent.models.jepa_wm import JEPAWorldModel
 from jepa_agent.models.objectives.base import Objective
 from jepa_agent.models.objectives.inverse_dynamics import InverseDynamicsMSE
@@ -24,11 +26,61 @@ from jepa_agent.models.objectives.inverse_dynamics import InverseDynamicsMSE
 log = logging.getLogger(__name__)
 
 
+_NO_DECODER = "decode another visual encoder, or train without a pixel decoder"
+
+
+def decoded_views(visual: Encoder) -> int:
+    """How many camera views a pixel decoder reconstructs from ``visual``'s tokens: one
+    per square token grid (:func:`token_grids`). The grids must be of one size, and
+    each must be read from one RGB view, 3 input channels, at every channel split of a
+    :class:`ConcatEncoder` (looking through a :class:`GridPool`); any other layout is
+    refused."""
+    grids = token_grids(visual)
+    if not grids:
+        raise ValueError(
+            f"a pixel decoder reads square token grids, but the visual encoder's "
+            f"{visual.num_tokens} tokens are not: {_NO_DECODER}"
+        )
+    if len(set(grids)) > 1:
+        raise ValueError(
+            f"a pixel decoder reads views of one size, but the visual encoder's token grids "
+            f"have {list(grids)} tokens: {_NO_DECODER}"
+        )
+    _check_rgb_views(visual, None)
+    return len(grids)
+
+
+def _check_rgb_views(encoder: Encoder, channels: int | None) -> None:
+    """Refuse an encoder reading ``channels`` input channels (unknown above the first
+    channel split) into anything but one token grid per RGB view, and the same for
+    every encoder nested in it."""
+    if isinstance(encoder, GridPool):
+        _check_rgb_views(encoder.encoder, channels)
+    elif isinstance(encoder, ConcatEncoder):
+        for name in encoder.part_names:
+            part_channels = None if encoder.channels is None else encoder.channels[name]
+            _check_rgb_views(encoder.part_encoder(name), part_channels)
+        if encoder.channels is not None:  # equal to the parent's slice (ConcatEncoder checks)
+            channels = sum(encoder.channels.values())
+    grids = len(token_grids(encoder))
+    if channels is not None and channels != 3 * grids:
+        what = (
+            f"the ConcatEncoder over {list(encoder.part_names)} ({encoder.fusion.value})"
+            if isinstance(encoder, ConcatEncoder)
+            else type(encoder).__name__
+        )
+        raise ValueError(
+            f"a pixel decoder reconstructs one RGB view (3 channels) per token grid, but "
+            f"{what} reads {channels} channels into {grids} token grids: {_NO_DECODER}"
+        )
+
+
 def build_head(
     head_cfg: Mapping[str, Any],
     *,
     emb_dim: int,
     encoder_cfg: Mapping[str, Any],
+    visual: Encoder,
     action_dim: int | None = None,
 ) -> Head:
     """Size decoders and action readouts from the model dimensions.
@@ -38,7 +90,10 @@ def build_head(
 
     A decoder that can invert the encoder's projector (``projector_cfg`` in its
     signature, e.g. ``VQVAEDecoder``) receives the projector's conv layers; any
-    other decoder is built from ``emb_dim`` alone.
+    other decoder is built from ``emb_dim`` alone. A decoder reads the ``visual``
+    encoder's tokens: over several camera views (:func:`decoded_views`) it decodes
+    each view (:class:`ViewsDecoder`), and a layout it cannot read is refused here
+    (:meth:`Decoder.check_tokens`).
     """
     kwargs: dict[str, Any] = {}
     cls = hydra.utils.get_class(head_cfg["_target_"])
@@ -53,7 +108,14 @@ def build_head(
         if projector_cfg is not None and "conv_layers" in projector_cfg and inverts_projector:
             kwargs["projector_cfg"] = projector_cfg
             log.info("Passing projector_cfg to the decoder")
-    return hydra.utils.instantiate(head_cfg, _recursive_=False, **kwargs)
+    head = hydra.utils.instantiate(head_cfg, _recursive_=False, **kwargs)
+    if not isinstance(head, Decoder):
+        return head
+    views = decoded_views(visual)
+    if views > 1:
+        head = ViewsDecoder(head, views)
+    head.check_tokens(visual.num_tokens)
+    return head
 
 
 def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPAWorldModel:
@@ -67,6 +129,12 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
             encoder is disabled via ``model/proprio_encoder=none``).
     """
     visual: Encoder = hydra.utils.instantiate(cfg.encoder)
+    if isinstance(visual, ConcatEncoder) and visual.channels is None:
+        # a GridPool or a channel split refuses such an encoder inside it
+        raise ValueError(
+            f"model.encoder is a ConcatEncoder over the parts {list(visual.part_names)} of a "
+            "dict, but it receives the frames, one tensor: give it channels"
+        )
 
     proprio: Encoder | None = None
     if cfg.proprio_encoder is not None:
@@ -76,12 +144,18 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
             emb_dim=cfg.proprio_emb_dim,
             modality=Modality.PROPRIO,
         )
-    encoder = VisualProprioEncoder(
-        visual=visual,
-        proprio=proprio,
-        fusion=Fusion(cfg.fusion),
-        num_proprio_repeat=int(cfg.get("num_proprio_repeat", 1)),
-    )
+    # The observation encoder concatenates the visual and proprio tokens per cfg.fusion.
+    # Configs and checkpoints written before the repeat was removed carry
+    # num_proprio_repeat, always 1.
+    if int(cfg.get("num_proprio_repeat", 1)) != 1:
+        raise ValueError(
+            f"model.num_proprio_repeat={cfg.num_proprio_repeat}: the proprio embedding is "
+            "no longer repeated; widen it with model.proprio_emb_dim instead"
+        )
+    encoders: dict[str, Encoder] = {Modality.VISUAL: visual}
+    if proprio is not None:
+        encoders[Modality.PROPRIO] = proprio
+    encoder = ConcatEncoder(encoders, fusion=Fusion(cfg.fusion))
 
     action_encoder: Encoder = hydra.utils.instantiate(
         cfg.action_encoder,
@@ -99,12 +173,15 @@ def build_jepa_wm(cfg: DictConfig, *, action_dim: int, proprio_dim: int) -> JEPA
 
     heads = {
         name: build_head(
-            head_cfg, emb_dim=visual.emb_dim, encoder_cfg=cfg.encoder, action_dim=action_dim
+            head_cfg,
+            emb_dim=visual.emb_dim,
+            encoder_cfg=cfg.encoder,
+            action_dim=action_dim,
+            visual=visual,
         )
         for name, head_cfg in (cfg.get("heads") or {}).items()
         if head_cfg and "_target_" in head_cfg  # model/head@...=none composes to an empty node
     }
-
     for term_cfg in (cfg.objective.get("losses") or {}).values():
         if (
             isinstance(term_cfg, Mapping)

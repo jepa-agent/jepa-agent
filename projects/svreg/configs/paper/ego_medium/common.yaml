@@ -1,0 +1,19 @@
+# @package _global_
+# First-person PointMaze Medium: one 20k-frame driving trajectory, SmallResNet
+# (BatchNorm, flatten readout), raw actions, 20k steps. Stored frames are five env
+# steps apart and each stored action packs those five raw actions, so the model
+# frameskip is 1.
+defaults:
+  - /common
+  - override /env: point_maze_medium_ego
+  - override /dataset: point_maze_medium_ego
+  - override /model/encoder: small_resnet
+  - _self_
+
+frameskip: 1
+training:
+  reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
+  # The paper's runs skipped the epoch-end validation; on one long trajectory its open-loop
+  # rollouts decode the whole episode. Mid-epoch val probes still log val_loss.
+  validate_every_x_epoch: 0
+  max_steps: 20000

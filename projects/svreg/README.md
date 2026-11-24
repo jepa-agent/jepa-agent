@@ -17,13 +17,17 @@ project page at
 
 ## Configs
 
-The configs come in two sets.
+The configs come in three sets.
 
 - `configs/paper/` holds the paper's Table 1 settings for SVReg, Slow SVReg and
   VICReg on PushT, U-maze and Medium, one file per task and method, with the encoder
   learning rate and regularization weight selected for that cell. Parts of the paper's
   setup are not on `main` yet, so these configs do not reproduce Table 1 exactly
   ([reproduction.md](reproduction.md#differences-from-the-paper) lists them).
+- `configs/paper/ego_umaze/` and `configs/paper/ego_medium/` hold the paper's
+  first-person maze settings for SVReg and Slow SVReg, one file per method and goal
+  set, with planning configs `configs/paper/plan_ego_<maze>_<easy|hard>.yaml`
+  ([reproduction.md](reproduction.md#first-person-mazes)).
 - `configs/shared_recipe/` holds a comparison that trains every objective with one
   shared setting per task. Its results were measured with `main`.
 
@@ -31,7 +35,7 @@ The configs come in two sets.
 
 ```bash
 uv sync --all-extras --no-extra envs-isaaclab
-export DATASET_DIR=/path/to/data   # pusht_noise/, point_maze/, point_maze_medium/
+export DATASET_DIR=/path/to/data   # pusht_noise/, point_maze/, point_maze_medium/, point_maze_ego_*/
 # headless mujoco rendering:
 export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa
 ```
@@ -45,6 +49,8 @@ commands with `bin/ja submit --`, as described in
 ```bash
 # paper settings: paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>
 python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
+# first-person mazes: paper/ego_<umaze|medium>/<svreg|slow_svreg>_<easy|hard>
+python projects/svreg/train.py --config-name=paper/ego_umaze/slow_svreg_hard training.seed=0
 # shared recipe: shared_recipe/<task>/<sigreg|vicreg|svreg|slow_svreg|slow_svreg_id>
 python projects/svreg/train.py --config-name=shared_recipe/umaze/svreg training.seed=0
 ```
@@ -59,6 +65,7 @@ python projects/svreg/plan.py --config-name=paper/plan_pusht seed=100 \
     ckpt_path=outputs/svreg/paper/pusht/slow_svreg/seed0/checkpoints/model_latest.pt
 python projects/svreg/plan.py --config-name=paper/plan_umaze seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_medium seed=100 ckpt_path=...
+python projects/svreg/plan.py --config-name=paper/plan_ego_umaze_hard seed=100 ckpt_path=...
 ```
 
 The shared recipe plans the mazes with the same configs and PushT with

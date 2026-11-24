@@ -11,11 +11,11 @@ from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.data.traj_dataset import TrajDataset
 from jepa_agent.envs.core import AgentEnv, EvalResult, stack_obs_dicts
 from jepa_agent.models import (
+    ConcatEncoder,
     Encoder,
     JEPAWorldModel,
     Modality,
     ProprioceptiveEmbedding,
-    VisualProprioEncoder,
     WorldModel,
 )
 from jepa_agent.models.objectives import Objective, PredMSE
@@ -155,9 +155,14 @@ class TinyEncoder(Encoder):
 
 def make_tiny_world_model(num_hist: int = 2, num_pred: int = 1) -> JEPAWorldModel:
     """A real (tiny) JEPAWorldModel over DummyAgentEnv observations, for TTA tests."""
-    encoder = VisualProprioEncoder(
-        visual=TinyEncoder(),
-        proprio=ProprioceptiveEmbedding(in_chans=STATE_DIM, emb_dim=3, modality=Modality.PROPRIO),
+    encoder = ConcatEncoder(
+        {
+            "visual": TinyEncoder(),
+            "proprio": ProprioceptiveEmbedding(
+                in_chans=STATE_DIM, emb_dim=3, modality=Modality.PROPRIO
+            ),
+        },
+        fusion="broadcast",
     )
     action_encoder = ProprioceptiveEmbedding(in_chans=2, emb_dim=2, modality=Modality.ACTION)
     predictor = ViTPredictor(
