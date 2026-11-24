@@ -454,9 +454,19 @@ def test_verify_leaves_out_a_collection_written_beside_the_listed_ones(tmp_path)
     (tmp_path / "states-wrist").mkdir()  # a rendered sibling, its own collection
     (tmp_path / "states-wrist" / "manifest.json").write_text("{}")
     (tmp_path / "states-wrist" / "video.mp4").write_bytes(b"wrist")
-    assert verify_checksums(tmp_path) == []
+    assert verify_checksums(tmp_path, local_collections=True) == []
     (tmp_path / "stray.bin").write_bytes(b"x")  # anything else is still reported
-    assert verify_checksums(tmp_path) == ["unlisted: stray.bin"]
+    assert verify_checksums(tmp_path, local_collections=True) == ["unlisted: stray.bin"]
+    # a download is checked whole: an unlisted collection in it is not trusted
+    assert "unlisted: states-wrist/video.mp4" in verify_checksums(tmp_path)
+
+
+def test_a_download_with_an_unlisted_collection_fails_verification(tmp_path, fake_hub):
+    (fake_hub.repo / "smuggled").mkdir()
+    (fake_hub.repo / "smuggled" / "manifest.json").write_text("{}")
+    (fake_hub.repo / "smuggled" / "data.bin").write_bytes(b"unchecked")
+    with pytest.raises(RuntimeError, match=r"unlisted: smuggled/data\.bin"):
+        hub.fetch("pushobj", tmp_path / "datasets")
 
 
 def test_a_fetch_stopped_mid_replacement_loses_no_local_file(tmp_path, fake_hub):

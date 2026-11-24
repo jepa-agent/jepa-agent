@@ -175,7 +175,8 @@ def render(
         fps=fps.pop(),  # the rendered collection keeps the source's frame rate
         view=view,
         overwrite=overwrite,
-        inputs=[collection_dir, *(d.resolve() for d in sources)],
+        # every split, selected or not: one linked in from the output would be replaced
+        inputs=[collection_dir, *(d.resolve() for d in splits_of(collection_dir))],
     )
     report: dict[str, Any] = {
         "source": str(collection_dir),
