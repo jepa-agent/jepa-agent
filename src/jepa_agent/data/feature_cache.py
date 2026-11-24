@@ -279,14 +279,7 @@ def _encode(
         for (episode, _lo, _hi), raw in zip(chunks.items, loader, strict=True):
             frames = raw.to(device, non_blocking=True).permute(0, 3, 1, 2)
             if not row_shape and transform is not None:  # once, on the first frame
-                probe = frames[:1]
-                if not torch.equal(
-                    finish_frames(probe, transform), finish_frames(probe, transform)
-                ):
-                    raise ValueError(
-                        "the dataset's frame transform is random, and a feature cache would "
-                        "keep one draw of it for every epoch; train on frames instead"
-                    )
+                _refuse_random(frames[:1], transform)
             x = finish_frames(frames, transform)[None]  # as a training step finishes them
             with cast:
                 z = encoder.frozen_features(x)[0].float()  # (t, tokens, dim)
@@ -317,6 +310,22 @@ def _encode(
     if done != total or shard is not None:
         raise RuntimeError(f"encoded {done} frames, expected {total}")
     return {"rows": total, "shape": row_shape, "max_abs": peak, "shards": shards}
+
+
+def _refuse_random(frame: torch.Tensor, transform: Callable) -> None:
+    """Refuse a transform that is random: a feature cache would keep one draw of it for
+    every epoch. Probed under 16 seeds (a coin flip passes them all with chance 2**-15),
+    without touching the caller's random state."""
+    with torch.random.fork_rng(devices=[frame.device] if frame.is_cuda else []):
+        draws = []
+        for seed in range(16):
+            torch.manual_seed(seed)
+            draws.append(finish_frames(frame, transform))
+    if any(not torch.equal(draws[0], d) for d in draws[1:]):
+        raise ValueError(
+            "the dataset's frame transform is random, and a feature cache would keep one "
+            "draw of it for every epoch; train on frames instead"
+        )
 
 
 def check_feature_caches(datasets: Iterable[Any], cfg: Any, encoder: Any) -> list[dict[str, Any]]:

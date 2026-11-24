@@ -339,6 +339,11 @@ class CollectionDataset(VisualObs, TrajDataset):
             if all(v is not r for r in self.readers)
         ]
 
+    @property
+    def loaded_readers(self) -> list[LeRobotV3Reader]:
+        """The splits with episodes ``n_rollout`` keeps."""
+        return [r for r in self.readers if any(owner is r for owner, _ in self._episodes)]
+
     def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
         return self._episodes[idx]
 

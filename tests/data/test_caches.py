@@ -1505,3 +1505,36 @@ def test_a_split_without_frames_is_refused_with_a_clear_error(tmp_path):
         write_feature_cache(dset, dset.reader, dino(), tmp_path / "toy", meta={}, device="cpu")
     with pytest.raises(ValueError, match="no frames to cache"):
         write_frame_cache(dset.reader)
+
+
+def test_a_coin_flip_transform_is_refused_for_a_feature_cache(collection, tmp_path):
+    """A flip half the time can agree with itself twice; the probe's 16 seeds catch it."""
+    _, trajs = collection.load()
+    dset = trajs["train"]
+    dset.transform = lambda x: x.flip(-1) if torch.rand(()) < 0.5 else x
+    with pytest.raises(ValueError, match="transform is random"):
+        write_feature_cache(dset, dset.readers[0], dino(), tmp_path / "toy", meta={}, device="cpu")
+
+
+def test_a_split_n_rollout_leaves_out_needs_no_cache(tmp_path):
+    g = torch.Generator().manual_seed(4)
+    writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
+    for split in ("a", "b"):
+        episodes = [
+            Episode(
+                states=torch.arange(n * 3, dtype=torch.float32).view(n, 3) + 1,
+                actions=torch.cat([torch.rand(n - 1, 2, generator=g), torch.zeros(1, 2)]),
+                rewards=torch.zeros(n),
+                frames=torch.randint(0, 256, (n, H, H, 3), dtype=torch.uint8, generator=g),
+                proprio=torch.zeros(n, 2),
+            )
+            for n in (6, 7)
+        ]
+        writer.add_split(split, iter(episodes), {"path": split})
+    writer.write("toy")
+    first, second = tmp_path / "play" / "a", tmp_path / "play" / "b"
+    write_frame_cache(LeRobotV3Reader(first))  # b is never cached
+    cached = CollectionDataset(Spec(), "toy", [first, second], n_rollout=2, frame_cache=True)
+    assert [r.root for r in cached.loaded_readers] == [first]
+    with pytest.raises(FileNotFoundError, match="no frame cache"):
+        CollectionDataset(Spec(), "toy", [first, second], frame_cache=True)
