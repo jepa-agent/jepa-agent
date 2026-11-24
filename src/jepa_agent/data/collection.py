@@ -258,11 +258,13 @@ def load_collection_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    window_stride: int = 1,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
     ``normalize_action`` both sides share one set of statistics over all their
-    valid rows, train then val."""
+    valid rows, train then val. ``window_stride`` is passed to the slicers (see
+    :class:`~jepa_agent.data.traj_dataset.TrajSlicerDataset`)."""
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
@@ -281,8 +283,12 @@ def load_collection_slice_train_val(
             d.set_normalization_stats(**stats)
     return (
         {
-            "train": TrajSlicerDataset(train, num_hist + num_pred, frameskip),
-            "valid": TrajSlicerDataset(val, num_hist + num_pred, frameskip),
+            "train": TrajSlicerDataset(
+                train, num_hist + num_pred, frameskip, window_stride=window_stride
+            ),
+            "valid": TrajSlicerDataset(
+                val, num_hist + num_pred, frameskip, window_stride=window_stride
+            ),
         },
         {"train": train, "valid": val},
     )

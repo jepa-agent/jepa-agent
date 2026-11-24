@@ -11,7 +11,12 @@ pytest.importorskip("dm_control")
 from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.dmc.ball_in_cup import DMCBallInCupAgentEnv
 from jepa_agent.envs.dmc.cartpole import DMCCartpoleAgentEnv
-from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv, _roll_floor_texture
+from jepa_agent.envs.dmc.reacher import (
+    DMCReacherAgentEnv,
+    _floor_texels,
+    _mujoco_anchors_at_corner,
+    _roll_floor_texture,
+)
 from jepa_agent.envs.dmc.spec import (
     BALL_SUCCESS_DIST,
     CART_SUCCESS_DIST,
@@ -334,8 +339,6 @@ def test_invalid_floor_texture_anchor() -> None:
 @pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
 def test_corner_floor_anchor_draws_one_checker_cell() -> None:
     """Four floor quadrants match the native dark cell across fixed-pose resets."""
-    import mujoco
-
     state = np.array([0.3, 1.0, 0.0, 0.0])
     # Floor samples away from the arm; local patches avoid relying on one pixel.
     patches = [(slice(r - 2, r + 3), slice(c - 2, c + 3)) for r in (20, 108) for c in (20, 108)]
@@ -346,22 +349,14 @@ def test_corner_floor_anchor_draws_one_checker_cell() -> None:
         obs, _ = native.reset(seed=0, state=state)
         samples = np.array([obs["visual"][patch].mean(axis=(0, 1)) for patch in patches])
         dark = samples[samples.mean(axis=1).argmin()]
-        if tuple(int(v) for v in mujoco.__version__.split(".")[:2]) < (3, 12):
+        if not _mujoco_anchors_at_corner():
             light = samples[samples.mean(axis=1).argmax()]
         else:
             # Native is already uniformly dark. Shift its checker by half a
             # texture in X to obtain a light-cell reference before GL upload.
             light_env = DMCReacherAgentEnv(render_size=128, action_repeat=1)
-            model = light_env.env.physics.model
-            ground = int(model.name2id("ground", "geom"))
-            material = int(model.geom_matid[ground])
-            tex = int(model.mat_texid[material][int(mujoco.mjtTextureRole.mjTEXROLE_RGB)])
-            width, height = int(model.tex_width[tex]), int(model.tex_height[tex])
-            channels, start = int(model.tex_nchannel[tex]), int(model.tex_adr[tex])
-            texels = model.tex_data[start : start + width * height * channels].reshape(
-                height, width, channels
-            )
-            texels[:] = np.roll(texels, width // 2, axis=1)
+            texels, _, _ = _floor_texels(light_env.env.physics.model)
+            texels[:] = np.roll(texels, texels.shape[1] // 2, axis=1)
             obs, _ = light_env.reset(seed=0, state=state)
             light = np.array([obs["visual"][patch].mean(axis=(0, 1)) for patch in patches]).mean(
                 axis=0

@@ -844,3 +844,17 @@ def test_cube_plan_composes():
     assert (cfg.planner.num_samples, cfg.planner.topk, cfg.planner.opt_steps) == (300, 30, 30)
     assert cfg.planner.horizon_env_steps == 25
     assert not cfg.min_start_measures and not cfg.min_mean_measures
+
+
+def test_collection_loader_passes_window_stride(mw_v3):
+    """``window_stride`` reaches both slicers of the shared collection loader."""
+    kwargs = {"env_name": "metaworld_reach", "num_hist": 1, "num_pred": 1, "frameskip": 2}
+    dense, _ = load_metaworld_slice_train_val(None, data_path=str(mw_v3), **kwargs)
+    strided, _ = load_metaworld_slice_train_val(
+        None, data_path=str(mw_v3), window_stride=2, **kwargs
+    )
+    for key in ("train", "valid"):
+        dense_slices = sorted(map(tuple, dense[key].slices.tolist()))
+        strided_slices = sorted(map(tuple, strided[key].slices.tolist()))
+        assert strided_slices == [s for s in dense_slices if s[1] % 2 == 0]
+        assert 0 < len(strided_slices) < len(dense_slices)

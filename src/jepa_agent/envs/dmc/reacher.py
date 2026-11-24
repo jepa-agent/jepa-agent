@@ -12,6 +12,33 @@ from jepa_agent.envs.dmc.spec import (
 )
 
 
+def _mujoco_anchors_at_corner() -> bool:
+    """MuJoCo >= 3.12 anchors 2D textures on finite planes at the plane's corner."""
+    import mujoco
+
+    return tuple(int(v) for v in mujoco.__version__.split(".")[:2]) >= (3, 12)
+
+
+def _floor_texels(model) -> tuple[np.ndarray, int, int]:
+    """Writable (H, W, C) view of the Reacher floor's RGB texture, with the ground
+    geom and material ids. Raises if the floor is no longer a textured plane."""
+    import mujoco
+
+    ground = int(model.name2id("ground", "geom"))
+    material = int(model.geom_matid[ground])
+    if material < 0:
+        raise RuntimeError("reacher floor is no longer a textured plane")
+    tex = int(model.mat_texid[material][int(mujoco.mjtTextureRole.mjTEXROLE_RGB)])
+    if model.geom_type[ground] != mujoco.mjtGeom.mjGEOM_PLANE or tex < 0:
+        raise RuntimeError("reacher floor is no longer a textured plane")
+    width, height = int(model.tex_width[tex]), int(model.tex_height[tex])
+    channels, start = int(model.tex_nchannel[tex]), int(model.tex_adr[tex])
+    texels = model.tex_data[start : start + width * height * channels].reshape(
+        height, width, channels
+    )
+    return texels, ground, material
+
+
 def _roll_floor_texture(
     texture: np.ndarray, half_sizes: np.ndarray, texrepeat: np.ndarray
 ) -> np.ndarray:
@@ -93,26 +120,12 @@ class DMCReacherAgentEnv(DMCVisualGoalEnv):
         It edits the model's texture data, so it must run before the first
         render uploads the texture to the GL context.
         """
-        import mujoco
-
-        if tuple(int(v) for v in mujoco.__version__.split(".")[:2]) >= (3, 12):
+        if _mujoco_anchors_at_corner():
             return
         model = self.env.physics.model
-        ground = int(model.name2id("ground", "geom"))
-        material = int(model.geom_matid[ground])
-        if material < 0:
-            raise RuntimeError("reacher floor is no longer a textured plane")
-        tex = int(model.mat_texid[material][int(mujoco.mjtTextureRole.mjTEXROLE_RGB)])
-        if model.geom_type[ground] != mujoco.mjtGeom.mjGEOM_PLANE or tex < 0:
-            raise RuntimeError("reacher floor is no longer a textured plane")
+        texels, ground, material = _floor_texels(model)
         if not model.mat_texuniform[material]:
             raise RuntimeError("the anchor offset below assumes a texuniform floor material")
-        width, height = int(model.tex_width[tex]), int(model.tex_height[tex])
-        channels = int(model.tex_nchannel[tex])
-        start = int(model.tex_adr[tex])
-        texels = model.tex_data[start : start + width * height * channels].reshape(
-            height, width, channels
-        )
         texels[:] = _roll_floor_texture(
             texels, model.geom_size[ground][:2], model.mat_texrepeat[material]
         )

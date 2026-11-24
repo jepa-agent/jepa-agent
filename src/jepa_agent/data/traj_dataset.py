@@ -116,7 +116,9 @@ class TrajSlicerDataset(TrajDataset):
         """``window_stride`` keeps every k-th window start (raw steps). With
         ``window_stride == frameskip`` windows start only at frames ``0, k, 2k, ...``,
         so every window frame is one the agent observed in a collection whose
-        stored frames are raw env steps."""
+        stored frames are raw env steps. The DMC and collection loaders (OGBench,
+        ManiSkill, Meta-World, Isaac Lab rope) take ``window_stride``; the PushT,
+        PointMaze and TwoRoom loaders do not, so setting it there fails at build."""
         if (
             isinstance(window_stride, bool)
             or not isinstance(window_stride, int)
