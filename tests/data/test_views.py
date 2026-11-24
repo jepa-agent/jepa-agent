@@ -41,6 +41,30 @@ def write(out: Path, value: int, lengths=(4, 5), view: str = "side", start: int 
     writer.write("toy")
 
 
+def test_float64_states_stay_float64_and_pair_with_their_render(tmp_path):
+    def write64(out: Path, view: str, value: int) -> None:
+        writer = CollectionWriter(Spec(), "toy", out, view=view)
+        episodes = [
+            Episode(
+                states=torch.arange(n * 3, dtype=torch.float64).view(n, 3) / 3 + 1e-12,
+                actions=torch.zeros(n, 2),
+                rewards=torch.zeros(n),
+                frames=torch.full((n, 32, 32, 3), value, dtype=torch.uint8),
+            )
+            for n in (4, 5)
+        ]
+        writer.add_split("train", iter(episodes), {"path": "toy"})
+        writer.write("toy")
+
+    write64(tmp_path / "task" / "play", "side", 60)
+    write64(tmp_path / "task" / "play-wrist", "wrist", 200)
+    split = tmp_path / "task" / "play" / "train"
+    from jepa_agent.data.lerobot import LeRobotV3Reader
+
+    assert LeRobotV3Reader(split).column("observation.state").dtype == torch.float64
+    CollectionDataset(Spec(), "toy", split, views=["side", "wrist"])  # pairs on exact states
+
+
 def test_discard_removes_what_an_unfinished_collection_staged(tmp_path):
     writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
     frames = torch.zeros(4, 32, 32, 3, dtype=torch.uint8)

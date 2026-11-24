@@ -189,7 +189,8 @@ def collect(config: CollectionConfig) -> dict[str, Any]:
     # per-episode records stream beside the output: the writer converts its staging folder
     # into ``output`` only at the end, replacing whatever is there
     log_path = config.output.with_name(config.output.name + ".episodes.jsonl")
-    log_path.unlink(missing_ok=True)
+    if log_path.exists():  # an interrupted run's records: kept aside, never deleted
+        log_path.rename(log_path.with_name(f"{log_path.name}.interrupted-{time.time_ns()}"))
     actors = TASK_ACTORS[config.task]
     task = TASKS[config.task]
     env = ManiSkillAgentEnv(

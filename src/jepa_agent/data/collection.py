@@ -526,7 +526,13 @@ class CollectionWriter:
         if any(bool(torch.isnan(x).any()) for x in (ep.states, ep.actions, ep.rewards, proprio)):
             raise ValueError(f"{self.env_name}/{split}: NaN in an episode's tensors")
         idx = len(self.states)
-        self.states.append(ep.states.float())
+        # float64 states (a simulator replay master, or a render of one) stay exact
+        states = ep.states if ep.states.dtype == torch.float64 else ep.states.float()
+        if self.states and states.dtype != self.states[0].dtype:
+            raise ValueError(
+                f"{self.env_name}/{split}: {states.dtype} states after {self.states[0].dtype} ones"
+            )
+        self.states.append(states)
         self.actions.append(ep.actions.float())
         self.rewards.append(ep.rewards.float())
         self.proprios.append(proprio.float())
