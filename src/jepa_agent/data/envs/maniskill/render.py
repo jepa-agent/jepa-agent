@@ -54,7 +54,11 @@ def recording(reader: LeRobotV3Reader) -> dict[str, Any]:
     """What a split records about how it was made: its task, image size and goal-marker
     setting, each None when the collection does not record it."""
     manifest = reader.sidecar.get("source_manifest", {})
-    hide = {s["hide_goal"] for s in manifest.get("sources", []) if "hide_goal" in s}
+    # every split's sidecar holds the sources of all the collection's splits: read its own
+    split = reader.sidecar.get("split", reader.root.name)
+    sources = manifest.get("sources", [])
+    own = [s for s in sources if s.get("split") == split] or sources
+    hide = {s["hide_goal"] for s in own if "hide_goal" in s}
     return {
         "task": manifest.get("env_name"),
         "image_size": manifest.get("conventions", {}).get("image", {}).get("size"),
