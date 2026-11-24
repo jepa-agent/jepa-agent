@@ -202,6 +202,65 @@ each), fall within the paper's spread:
 | Medium | Slow SVReg | easy | 99.3 | 98.7 | 98.7 | 98.9 ± 0.4 | 99.4 ± 0.5 |
 | Medium | Slow SVReg | hard | 93.3 | 88.7 | 88.7 | 90.2 ± 2.7 | 92.9 ± 3.2 |
 
+## OGBench Cube
+
+`configs/paper/cube/{svreg,slow_svreg}.yaml` train SVReg and Slow SVReg for the
+paper's two Cube columns, all goals and goals that move the cube at least 4 cm, and
+`configs/paper/plan_cube.yaml` plans with them. One setting per method was selected
+for both columns.
+
+| method | λ | slow weight | encoder lr | paper, all (%) | paper, ≥4 cm (%) |
+|---|---|---|---|---|---|
+| SVReg | 10 | | 1e-4 | 76.9 ± 8.8 | 62.9 ± 13.1 |
+| Slow SVReg | 30 | 1/30 | 1e-4 | 89.1 ± 1.6 | 81.9 ± 2.5 |
+
+**Data.** The configs read the paper's own Cube data from the public collection
+`hf://jepa-agent/cube_paper80k@REVISION`, so no `$DATASET_DIR` entry is needed. Its
+episodes come unchanged from LeWM's `cube_single_expert` collection
+(`quentinll/lewm-cube`, MIT), OGBench's scripted expert on `cube-single`, 201 env steps
+per episode. The `train` split holds LeWM episodes 0–1999 (80k frames at frameskip 5),
+`val` episodes 9000–9124 and `planning` episodes 9000–9999. To rebuild the collection
+from the LeWM file:
+
+```bash
+python -m jepa_agent.data.lerobot convert ogbench-cube --src cube_single_expert.h5 \
+    --out cube_paper80k --workers 32 --license mit \
+    --split train=0:2000 --split val=9000:9125 --split planning=9000:10000
+```
+
+**Model and training.** `small_resnet_gem` (GroupNorm, GeM power initialised at 3)
+with latent width 384, the ViT predictor (the gated one for Slow SVReg), and model
+frameskip 5 with windows starting at every env step. Frames use the ImageNet mean and
+std, and actions are normalized with the training split's mean and std, in planning as
+well. Batch 64, bf16, 50k steps, slice seed 20260909, the paper's sampler and no
+validation passes. `svreg_cube.py` holds the loader and the transform.
+
+**Planning.** CEM with 300 samples, 30 elites and 10 iterations, a 25-step horizon
+scored on the final predicted latent, 2 replans of 25 env steps, 50 episodes per task
+seed, and unbounded actions (OGBench clips them to ±1). The `cube_recorded` task source
+draws each start from the `planning` split and takes the stored state and frame 25 env
+steps later as the goal, as the paper did. An episode succeeds when the cube comes
+within 4 cm of the goal at any env step.
+
+```bash
+for s in 0 1 2 3 4 5; do
+  python projects/svreg/train.py --config-name=paper/cube/slow_svreg training.seed=$s
+done
+run=$PWD/outputs/svreg/paper/cube/slow_svreg/seed0  # absolute: the planner changes into hydra.run.dir
+for seed in 100 101 102; do
+  python projects/svreg/plan.py --config-name=paper/plan_cube seed=$seed \
+      ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan_cem/seed$seed
+done
+python projects/svreg/svreg_cube.py $run/plan_cem/seed10{0,1,2}  # all and >=4 cm success
+```
+
+Each column averages a training seed's three task seeds, then the training seeds. The
+≥4 cm column scores only the goals whose cube moves at least 4 cm, about 60% of them.
+
+### Cube rerun with this code
+
+RESULTS
+
 ## Shared recipe
 
 The configs in `configs/shared_recipe/<task>/` train five arms with one setting per

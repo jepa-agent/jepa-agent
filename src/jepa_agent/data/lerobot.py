@@ -1204,7 +1204,7 @@ def _cube_episode(job: tuple[Path, Path, int, int, int, str]) -> _EpisodeRows:
     ):
         # the state is the simulator replay master: a float64 qpos/qvel stays exact
         dtype = _float_dtype(values.numpy()) if name == "observation.state" else np.float32
-        block = np.zeros((length, values.shape[-1]), dtype=dtype)
+        block: np.ndarray = np.zeros((length, values.shape[-1]), dtype=dtype)
         block[:keep] = values[:keep].numpy()
         columns[name] = block
     # _encode_episodes verified the segment decodes to these frames, so their
