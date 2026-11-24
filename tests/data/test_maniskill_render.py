@@ -121,6 +121,14 @@ def test_a_split_linked_in_from_the_output_is_refused(tmp_path: Path) -> None:
     (tmp_path / "policy" / "train").symlink_to(staged / "train")
     with pytest.raises(ValueError, match="made from"):
         render(tmp_path / "policy")
+    # also when that split is not among those rendered
+    made(tmp_path / "other")
+    (tmp_path / "policy" / "val").symlink_to(tmp_path / "other" / "train")
+    out = made(tmp_path / "out")
+    (tmp_path / "policy" / "train").unlink()
+    (tmp_path / "policy" / "train").symlink_to(out / "train")
+    with pytest.raises(ValueError, match="made from"):
+        render(tmp_path / "policy", splits=["val"], out=out, overwrite=True)
 
 
 def test_the_command_line_maps_onto_render(monkeypatch) -> None:

@@ -305,11 +305,14 @@ def read_checksums(root: Path) -> dict[str, str]:
     return entries
 
 
-def verify_checksums(root: Path) -> list[str]:
+def verify_checksums(root: Path, *, local_collections: bool = False) -> list[str]:
     """Problems with the collection under ``root`` against its ``checksums.sha256``:
     an empty list, missing, altered or unlisted files, as messages. Empty means every
     listed file matches and nothing else is there. The dataset card, the fetch record
-    and hidden entries (cache directories) are not listed and not errors."""
+    and hidden entries (cache directories) are not listed and not errors.
+    ``local_collections`` (checking a copy in use, never a download) also leaves out a
+    directory holding its own ``manifest.json`` and nothing listed: a collection written
+    beside the fetched ones, such as a rendered camera view."""
     root = Path(root)
     entries = read_checksums(root)
     if not entries:
@@ -329,12 +332,14 @@ def verify_checksums(root: Path) -> list[str]:
             problems.append(f"missing: {rel}")
         elif sha256_file(path) != digest:
             problems.append(f"altered: {rel}")
-    # a collection written locally beside the listed files (a rendered camera view, with
-    # its own manifest.json and nothing listed inside) is its own, not this one's
+    # with local_collections, a collection written locally beside the listed files (a
+    # rendered camera view, with its own manifest.json and nothing listed inside) is its
+    # own, not this one's; a download is always checked whole
     local = {
         m.parent.relative_to(root)
         for m in root.rglob("manifest.json")
-        if m.parent != root
+        if local_collections
+        and m.parent != root
         and not any(rel.startswith(f"{m.parent.relative_to(root).as_posix()}/") for rel in entries)
     }
     for p in sorted(root.rglob("*")):
@@ -1395,7 +1400,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         return 0
     if args.command == "verify":
-        problems = verify_checksums(args.dir)
+        problems = verify_checksums(args.dir, local_collections=True)  # a copy in use
         for problem in problems:
             print(problem)
         print("ok" if not problems else f"{len(problems)} problem(s)")
