@@ -145,7 +145,10 @@ def convert_mmbench2(
     ``val_root``'s regimes as ``val-<regime>``, into the collection at ``out``. An
     existing collection there is replaced only with ``overwrite``, once the new one is
     complete; ``out`` may not overlap the raw roots."""
-    inputs = [raw_root] if val_root is None else [raw_root, val_root]
+    # the roots and every regime folder read, resolved: a regime linked in from the
+    # output would otherwise be read, then deleted with the output it replaces
+    roots = [raw_root] if val_root is None else [raw_root, val_root]
+    inputs = [*roots, *((root / regime).resolve() for root in roots for regime in regimes)]
     writer = CollectionWriter(spec, env_name, out, overwrite=overwrite, inputs=inputs)
 
     def add(split: str, regime_dir: Path) -> None:

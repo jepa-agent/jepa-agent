@@ -73,6 +73,9 @@ def test_config_rejects_bad_collections(tmp_path: Path) -> None:
         dict(splits=(Split("train", 0, 2), Split("train", 9, 2))),
         dict(success_only=True, attempts=1),  # fewer scenes than episodes
         dict(splits=(Split("train", None, 2),)),  # nothing to continue
+        dict(splits=(Split("train", 0, 4), Split("val", 3, 2))),  # seed 3 in both
+        dict(splits=(Split("val", 5, 2), Split("train", 0, 6))),  # train reaches val's seeds
+        dict(splits=(Split("train", 0, 2), Split("val", 0, 1)), success_only=True, attempts=3),
         dict(transform_prob=1.5),
         dict(task="maniskill_reach"),  # no actor table
     ]

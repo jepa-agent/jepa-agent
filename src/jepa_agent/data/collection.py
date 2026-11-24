@@ -196,17 +196,21 @@ class CollectionDataset(TrajDataset):
         self.views = list(views or ())
         if len(set(self.views)) != len(self.views):
             raise ValueError(f"views must be distinct, got {self.views}")
-        # one reader list per view, aligned with self.readers episode by episode: the
-        # collection's own reader for the view it records, the sibling for any other
-        self.view_readers = [[_view_reader(r, view) for r in self.readers] for view in self.views]
-        # a sibling holds the episodes loaded from each split (n_rollout keeps the first
-        # ones, so a render of a prefix serves it): the same lengths and states, so two
-        # shards of one length do not pair
+        # the episodes loaded from each split: n_rollout keeps the first ones
         budget = n_rollout or sum(r.num_episodes for r in self.readers)
         loaded = []
         for reader in self.readers:
             loaded.append(min(reader.num_episodes, budget))
             budget -= loaded[-1]
+        # one reader list per view, aligned with self.readers episode by episode: the
+        # collection's own reader for the view it records, the sibling for any other (a
+        # split none of whose episodes are loaded needs none: its own reader stands in)
+        self.view_readers = [
+            [_view_reader(r, view) if n else r for r, n in zip(self.readers, loaded, strict=True)]
+            for view in self.views
+        ]
+        # a sibling holds the episodes loaded from its split (a render of a prefix serves
+        # it): the same lengths and states, so two shards of one length do not pair
         for readers in self.view_readers:
             for own, other, count in zip(self.readers, readers, loaded, strict=True):
                 if other is not own and not _same_episodes(own, other, count):
