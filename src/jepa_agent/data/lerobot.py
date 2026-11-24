@@ -62,6 +62,7 @@ import hashlib
 import json
 import logging
 import multiprocessing
+import os
 import pickle
 import shutil
 import subprocess
@@ -1214,9 +1215,20 @@ def convert_frames(
     return summary
 
 
-def converting_path(out: Path) -> Path:
+def collection_out(out: str | Path) -> Path:
+    """``out`` as an absolute path with no ``.`` or ``..``: the folders written beside a
+    collection are named from its parent and name, which ``.`` (an empty name) or ``x/..``
+    would get wrong. A filesystem root, with no parent to hold them, is refused."""
+    path = Path(os.path.abspath(out))
+    if path.parent == path:
+        raise ValueError(f"{out} is a filesystem root; a collection needs a folder of its own")
+    return path
+
+
+def converting_path(out: str | Path) -> Path:
     """The temporary folder :func:`convert_staged` converts into beside ``out`` (an
     existing one, left by an interrupted run, is removed first)."""
+    out = collection_out(out)
     return out.parent / f".{out.name}.converting"
 
 
@@ -1224,14 +1236,15 @@ def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     """Convert a collector's raw staging folder into ``out`` (frames kind), then
     remove the staging folder. The conversion is written beside ``out`` and moved
     into place only once complete, so ``out`` never holds a partial collection."""
-    staging, out = Path(staging), Path(out)
+    staging, out = Path(staging), collection_out(out)
     tmp = converting_path(out)
     if tmp.exists():  # left by an interrupted run
         shutil.rmtree(tmp)
     summary = convert_frames(staging, tmp / out.name, **kwargs)  # the parent keeps its name
+    # decoders of a replaced collection's videos, also when the caller removed it first
+    forget_videos(out)
     if out.exists():
         shutil.rmtree(out)
-        forget_videos(out)  # decoders of the replaced collection's videos
     (tmp / out.name).rename(out)
     tmp.rmdir()
     shutil.rmtree(staging)

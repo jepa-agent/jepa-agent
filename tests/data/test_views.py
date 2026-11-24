@@ -51,6 +51,14 @@ def test_discard_removes_what_an_unfinished_collection_staged(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == []
 
 
+def test_a_writer_resolves_out_and_refuses_a_root(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    writer = CollectionWriter(Spec(), "toy", Path("a/.."))
+    assert writer.final == tmp_path and writer.out == tmp_path.parent / f".{tmp_path.name}.raw"
+    with pytest.raises(ValueError, match="filesystem root"):
+        CollectionWriter(Spec(), "toy", Path("/"))
+
+
 def test_view_path_names_the_sibling_collection():
     assert view_path(Path("/d/pullcube/transformed/train"), "wrist") == Path(
         "/d/pullcube/transformed-wrist/train"
