@@ -1325,6 +1325,8 @@ def convert_ogbench_cube(
             raise ValueError("pass either splits or n_episodes")
         named = {name: [int(e) for e in ids] for name, ids in splits.items()}
         for name, ids in named.items():
+            if not name or name in (".", "..") or Path(name).name != name:
+                raise ValueError(f"split name {name!r} must be one plain folder name")
             if len(set(ids)) != len(ids) or not set(ids) <= set(range(total)):
                 raise ValueError(f"split {name!r} repeats or names unknown source episodes")
         n = total

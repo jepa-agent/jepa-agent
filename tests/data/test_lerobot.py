@@ -476,8 +476,12 @@ def test_cube_named_splits(tmp_path):
         f["pixels"] = rng.integers(0, 256, (36, 16, 16, 3), dtype=np.uint8)
     out = tmp_path / "v3"
     splits = {"train": [0, 1, 2], "val": [4], "planning": [4, 5]}
-    summary = convert_ogbench_cube(src, out, splits=splits, workers=2, preset="ultrafast")
+    # a tiny cap so train spans several files
+    summary = convert_ogbench_cube(
+        src, out, splits=splits, workers=2, preset="ultrafast", chunk_cap_bytes=20_000
+    )
     assert summary["splits"] == {"train": 3, "val": 1, "planning": 2}
+    assert len(list((out / "train" / "videos").rglob("*.mp4"))) >= 2
     assert json.loads((out / "manifest.json").read_text())["splits"] == list(splits)
     for split, ids in splits.items():
         assert _source_episodes(out, split) == ids
@@ -490,8 +494,16 @@ def test_cube_named_splits(tmp_path):
             assert torch.equal(states[i, :n], want["state"])
             assert torch.equal(reader.column("action")[i, :n], want["action"])
             assert torch.equal(reader.frames(i, list(range(n))), want["visual"])
+    # the loader keeps the float64 states too
+    _, datasets = load_ogbench_slice_train_val(
+        None, "ogbench_cube_single", str(out), val_splits=("planning",), normalize_action=False
+    )
+    assert datasets["valid"].states.dtype == torch.float64
+    assert torch.equal(datasets["valid"].states[1, :6], _cube_episode(src, 5)["state"])
     with pytest.raises(ValueError, match="repeats or names unknown"):
         convert_ogbench_cube(src, tmp_path / "bad", splits={"train": [0, 6]})
+    with pytest.raises(ValueError, match="one plain folder name"):
+        convert_ogbench_cube(src, tmp_path / "bad", splits={"../train": [0]})
 
 
 @pytest.mark.parametrize("kind", ["pm", "wall", "cube"])

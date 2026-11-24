@@ -96,9 +96,16 @@ def mean_std_guarded(data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
-    """``(E_i, T_i, D)`` blocks -> one ``(sum E_i, max T_i, D)`` zero-padded tensor."""
+    """``(E_i, T_i, D)`` blocks -> one ``(sum E_i, max T_i, D)`` zero-padded tensor, in
+    the blocks' common dtype (a float64 replay-master state stays float64)."""
+    dtype = blocks[0].dtype
+    for b in blocks[1:]:
+        dtype = torch.promote_types(dtype, b.dtype)
     out = torch.zeros(
-        sum(len(b) for b in blocks), max(b.shape[1] for b in blocks), blocks[0].shape[-1]
+        sum(len(b) for b in blocks),
+        max(b.shape[1] for b in blocks),
+        blocks[0].shape[-1],
+        dtype=dtype,
     )
     row = 0
     for b in blocks:

@@ -16,6 +16,9 @@ results.
 
 ### Added
 
+- `convert_ogbench_cube` takes named splits of given source episodes (`--split NAME=LO:HI`), which may overlap.
+- `save_task_success=true` writes each planning task's verdict to `logs.json` as `final_eval/task_success`.
+- `projects/svreg` reproduces the paper's Cube cells from the public `jepa-agent/cube_paper80k` collection.
 - **Egocentric PointMaze**: a first-person camera on the point maze with
   reversible unicycle controls (radius 0.25, camera setback 0.10, maze scale 2,
   gear 200, damping 20, a pi/10 turn limit per raw step, speed cap 10, success
@@ -194,6 +197,7 @@ results.
 
 ### Changed
 
+- The `ogbench-cube` converter and the collection loader keep float64 states as float64 (LeWM's qpos and qvel).
 - Change the Isaac Lab rope observation camera for collection, planning and
   evaluation: eye `(1.35, -0.75, 1.0)` → `(1.15, -0.85, 0.9)`, target
   `(0.5, 0, 0.02)` → `(0.42, 0, 0.18)`, vertical FOV 26° → 45°.

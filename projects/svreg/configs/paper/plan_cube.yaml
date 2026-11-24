@@ -25,7 +25,7 @@ dataset:
     _target_: svreg_cube.imagenet_transform
     img_size: 224
 frameskip: 5
-task_source: dset
+task_source: cube_recorded # the paper's goals: stored states and frames (svreg_cube.py)
 goal_H: 25
 max_replans: 2
 n_evals: 50
@@ -35,8 +35,6 @@ save_task_success: true # per-task verdicts for the >=4 cm split (svreg_cube.py)
 n_plot_samples: 0
 decode_for_viz: false
 save_latents: false
-min_start_measures: {} # every goal, including ones where the cube stays put
-min_mean_measures: {}
 agent:
   n_taken_env_steps: 25
 planner:
