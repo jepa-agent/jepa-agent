@@ -36,7 +36,7 @@ def encode_latent_frames(model, transform, raw, device, proprio=None):
         inputs["proprio"] = torch.as_tensor(
             np.asarray(proprio), dtype=torch.float32, device=device
         )[None]
-    elif getattr(model.encoder, "has_proprio", False):
+    elif "proprio" in model.encoder.modalities:
         width = model.encoder.proprio.in_chans
         inputs["proprio"] = torch.zeros(1, pixels.shape[0], width, device=device)
     with torch.inference_mode():
