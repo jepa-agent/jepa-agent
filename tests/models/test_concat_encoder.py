@@ -10,7 +10,7 @@ from torch import nn  # noqa: E402
 from training_helpers import stub_dino_hub  # noqa: E402
 
 from jepa_agent.models import Encoder, Fusion, Modality  # noqa: E402
-from jepa_agent.models.build import build_jepa_wm  # noqa: E402
+from jepa_agent.models.build import build_jepa_wm, decoded_views  # noqa: E402
 from jepa_agent.models.encoders import ConcatEncoder, GridPool  # noqa: E402
 from jepa_agent.models.heads.views import ViewsDecoder, tile_views  # noqa: E402
 
@@ -267,6 +267,13 @@ def test_grid_pool_needs_a_divisible_square_grid():
         GridPool(IndexGrid(grid=4), pool=3)
 
 
+def test_grid_pool_refuses_views_that_follow_one_another():
+    """Four 2x2 views joined by token are 16 tokens, a square count but four grids."""
+    views = ConcatEncoder(channels={"a": 3, "b": 3, "c": 3, "d": 3}, encoder=IndexGrid(grid=2))
+    with pytest.raises(ValueError, match="pool each part"):
+        GridPool(views, pool=2)
+
+
 def test_grid_pool_pools_one_modality():
     fused = ConcatEncoder(
         {
@@ -341,6 +348,17 @@ def test_a_pixel_decoder_on_views_other_than_rgb_fails_at_build(monkeypatch):
     cfg = two_view_cfg("model.encoder.channels.side=1", "model.encoder.channels.wrist=1")
     with pytest.raises(ValueError, match="reconstructs RGB views"):
         build_jepa_wm(cfg.model, action_dim=2, proprio_dim=2)
+
+
+def test_a_pixel_decoder_checks_a_single_part_and_looks_through_grid_pool():
+    with pytest.raises(ValueError, match="reconstructs RGB views"):
+        decoded_views(ConcatEncoder(channels={"depth": 1}, encoder=IndexGrid(grid=4)))
+    broadcast = ConcatEncoder(
+        channels={"side": 3, "wrist": 3}, encoder=IndexGrid(grid=4), fusion="broadcast"
+    )
+    with pytest.raises(ValueError, match="by broadcast"):
+        decoded_views(GridPool(broadcast, pool=2))
+    assert decoded_views(ConcatEncoder(channels={"rgb": 3}, encoder=IndexGrid(grid=4))) == 1
 
 
 def test_tile_views_lays_views_side_by_side():

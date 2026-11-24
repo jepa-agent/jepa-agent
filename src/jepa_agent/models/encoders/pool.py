@@ -3,7 +3,8 @@
 import torch
 from torch import nn
 
-from jepa_agent.models.base import Encoder
+from jepa_agent.models.base import Encoder, Fusion
+from jepa_agent.models.encoders.concat import ConcatEncoder
 
 
 class GridPool(Encoder):
@@ -20,6 +21,16 @@ class GridPool(Encoder):
         if len(encoder.modalities) != 1:
             # pooled tokens mix the modalities a fused encoder's split() would take apart
             raise ValueError(f"GridPool pools one modality, got {encoder.modalities}")
+        if (
+            isinstance(encoder, ConcatEncoder)
+            and encoder.fusion is Fusion.TOKEN
+            and len(encoder.part_names) > 1
+        ):
+            # views one after the other are several grids, not one: pool each view instead
+            raise ValueError(
+                f"GridPool pools one token grid, but {list(encoder.part_names)} follow one "
+                "another: pool each part (ConcatEncoder(encoder=GridPool(...)))"
+            )
         if pool < 1 or grid % pool:
             raise ValueError(f"pool {pool} does not divide the {grid}x{grid} token grid")
         self.encoder = encoder
