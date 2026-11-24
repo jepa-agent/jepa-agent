@@ -96,6 +96,24 @@ def test_the_recordings_settings_are_the_defaults_and_a_contradiction_is_refused
     assert recording(reader) == {"task": TASK, "image_size": 32, "hide_goal": True}
 
 
+def test_each_split_reads_its_own_recorded_setting(tmp_path: Path) -> None:
+    spec = TASKS[TASK]
+    writer = CollectionWriter(spec, TASK, tmp_path / "mixed")
+    for split, hide in (("shown", False), ("hidden", True)):
+        episode = Episode(
+            states=torch.rand(4, spec.state_dim) + 0.1,
+            actions=torch.cat([torch.rand(3, spec.action_dim), torch.zeros(1, spec.action_dim)]),
+            rewards=torch.zeros(4),
+            frames=torch.zeros(4, 32, 32, 3, dtype=torch.uint8),
+        )
+        writer.add_split(split, iter([episode]), {"path": "test", "hide_goal": hide})
+    writer.write(TASK)
+    hidden = LeRobotV3Reader(tmp_path / "mixed" / "hidden")
+    assert recording(hidden)["hide_goal"] is True
+    with pytest.raises(ValueError, match="recorded with True"):
+        render(tmp_path / "mixed", splits=["hidden"], hide_goal=False)
+
+
 def test_splits_keep_the_collections_order(tmp_path: Path) -> None:
     collection = made(tmp_path / "policy", splits=("val", "train"))
     assert [d.name for d in splits_of(collection)] == ["val", "train"]
