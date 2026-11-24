@@ -11,7 +11,7 @@ pytest.importorskip("dm_control")
 from jepa_agent.envs import AgentEnv
 from jepa_agent.envs.dmc.ball_in_cup import DMCBallInCupAgentEnv
 from jepa_agent.envs.dmc.cartpole import DMCCartpoleAgentEnv
-from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv
+from jepa_agent.envs.dmc.reacher import DMCReacherAgentEnv, _roll_floor_texture
 from jepa_agent.envs.dmc.spec import (
     BALL_SUCCESS_DIST,
     CART_SUCCESS_DIST,
@@ -311,6 +311,72 @@ def test_reset_step_and_registry_render_hwc_uint8() -> None:
         assert isinstance(env.evaluate(states[-1], goal).success, bool)
     finally:
         env.close()
+
+
+def test_floor_texture_roll_follows_plane_axes() -> None:
+    """Unequal sizes and repeats shift rows along Y and columns along X."""
+    texture = np.arange(8 * 12 * 3).reshape(8, 12, 3)
+    original = texture.copy()
+    # X: 12/2 - .5*12*1/2 = 3; Y: 8/2 - .25*8*3/2 = 1.
+    rolled = _roll_floor_texture(texture, np.array([0.5, 0.25]), np.array([1.0, 3.0]))
+    rows, cols = np.indices((8, 12))
+    np.testing.assert_array_equal(rolled, original[(rows - 1) % 8, (cols - 3) % 12])
+    np.testing.assert_array_equal(texture, original)
+    with pytest.raises(RuntimeError, match="not a whole texel"):
+        _roll_floor_texture(texture, np.array([0.3, 0.25]), np.array([1.0, 3.0]))
+
+
+def test_invalid_floor_texture_anchor() -> None:
+    with pytest.raises(ValueError, match="floor_texture_anchor"):
+        DMCReacherAgentEnv(floor_texture_anchor="center")
+
+
+@pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
+def test_corner_floor_anchor_draws_one_checker_cell() -> None:
+    """Four floor quadrants match the native dark cell across fixed-pose resets."""
+    import mujoco
+
+    state = np.array([0.3, 1.0, 0.0, 0.0])
+    # Floor samples away from the arm; local patches avoid relying on one pixel.
+    patches = [(slice(r - 2, r + 3), slice(c - 2, c + 3)) for r in (20, 108) for c in (20, 108)]
+    native = DMCReacherAgentEnv(render_size=128, action_repeat=1)
+    corner = DMCReacherAgentEnv(render_size=128, action_repeat=1, floor_texture_anchor="corner")
+    light_env = None
+    try:
+        obs, _ = native.reset(seed=0, state=state)
+        samples = np.array([obs["visual"][patch].mean(axis=(0, 1)) for patch in patches])
+        dark = samples[samples.mean(axis=1).argmin()]
+        if tuple(int(v) for v in mujoco.__version__.split(".")[:2]) < (3, 12):
+            light = samples[samples.mean(axis=1).argmax()]
+        else:
+            # Native is already uniformly dark. Shift its checker by half a
+            # texture in X to obtain a light-cell reference before GL upload.
+            light_env = DMCReacherAgentEnv(render_size=128, action_repeat=1)
+            model = light_env.env.physics.model
+            ground = int(model.name2id("ground", "geom"))
+            material = int(model.geom_matid[ground])
+            tex = int(model.mat_texid[material][int(mujoco.mjtTextureRole.mjTEXROLE_RGB)])
+            width, height = int(model.tex_width[tex]), int(model.tex_height[tex])
+            channels, start = int(model.tex_nchannel[tex]), int(model.tex_adr[tex])
+            texels = model.tex_data[start : start + width * height * channels].reshape(
+                height, width, channels
+            )
+            texels[:] = np.roll(texels, width // 2, axis=1)
+            obs, _ = light_env.reset(seed=0, state=state)
+            light = np.array([obs["visual"][patch].mean(axis=(0, 1)) for patch in patches]).mean(
+                axis=0
+            )
+        assert (light - dark).mean() > 20
+        for seed in (0, 1, 2):
+            obs, _ = corner.reset(seed=seed, state=state)
+            pixels = np.concatenate([obs["visual"][patch].reshape(-1, 3) for patch in patches])
+            assert np.abs(pixels.astype(float) - dark).max() < 15
+            assert (light - pixels).mean(axis=1).min() > 15
+    finally:
+        native.close()
+        corner.close()
+        if light_env is not None:
+            light_env.close()
 
 
 @pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")

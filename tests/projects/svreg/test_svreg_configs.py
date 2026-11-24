@@ -215,3 +215,37 @@ def test_first_person_paper_configs(monkeypatch, maze, goals, method):
     )
     assert (plan.objective.alpha, plan.objective.base) == (0, 2)
     assert cfg.env.name == plan.env.name == TASKS[maze]
+
+
+def test_reacher_paper_configs():
+    cfg = make_cfg("paper/reacher/svreg")
+    assert cfg.env.name == "dmc_reacher_hard"
+    assert cfg.dataset.data_path.startswith("hf://jepa-agent/dmc_reacher_hard_paper5k@")
+    assert (cfg.dataset.normalize_action, cfg.dataset.window_stride, cfg.frameskip) == (False, 5, 5)
+    assert cfg.dataset.action_repeat == cfg.env.kwargs.action_repeat == 1
+    assert cfg.env.kwargs.floor_texture_anchor == "corner"
+    assert cfg.model.encoder._target_.endswith("SmallResNet")
+    assert (cfg.model.encoder.dim, cfg.model.encoder.pool, cfg.model.image_size) == (
+        128,
+        "avg",
+        128,
+    )
+    assert cfg.dataset.transform.img_size == 128
+    assert cfg.model.proprio_encoder is None
+    assert (cfg.training.batch_size, cfg.training.mixed_precision) == (32, "bf16")
+    assert cfg.training.max_steps == 50000
+    assert (cfg.training.reshuffle_each_epoch, cfg.training.validate_every_x_epoch) == (True, 0)
+    assert cfg.training.val_batches_per_log == 0
+    assert float(cfg.training.optimizers.encoder.lr) == 1e-4
+    floor = cfg.model.objective.losses.variance_floor
+    assert (floor.weight, floor.form, floor.num_slices) == (100.0, "sliced", 128)
+    assert (floor.std, floor.epsilon, floor.slice_seed) == ("sqrt-var", 1e-4, 20260908)
+    assert cfg.model.objective.losses.pred_mse.target == "online"
+
+    plan = make_cfg("paper/plan_reacher")
+    assert plan.env.kwargs == cfg.env.kwargs
+    assert plan.dataset.data_path == cfg.dataset.data_path
+    assert plan.dataset.transform.img_size == cfg.model.image_size
+    assert plan.dataset.normalize_action is False
+    assert list(plan.raw_action_low) == [-1.0, -1.0] and list(plan.raw_action_high) == [1.0, 1.0]
+    assert plan_protocol(plan) == (200, 30, 30, 50, 50, 20, 5, 100, "dset", "every_env_step", "all")

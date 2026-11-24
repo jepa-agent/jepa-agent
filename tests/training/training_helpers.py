@@ -116,6 +116,7 @@ def load_synthetic_dataset(
     n_traj: int = 4,
     traj_len: int = 12,
     data_path: str | None = None,
+    window_stride: int = 1,
 ):
     """Hydra-callable stand-in for a dataset loader (same return contract,
     ``data_path`` included — accepted, stored, and otherwise ignored)."""
@@ -123,8 +124,8 @@ def load_synthetic_dataset(
     val = SyntheticTrajDataset(n_traj=2, traj_len=traj_len, seed=1, data_path=data_path)
     num_frames = num_hist + num_pred
     slicers = {
-        "train": TrajSlicerDataset(train, num_frames, frameskip),
-        "valid": TrajSlicerDataset(val, num_frames, frameskip),
+        "train": TrajSlicerDataset(train, num_frames, frameskip, window_stride=window_stride),
+        "valid": TrajSlicerDataset(val, num_frames, frameskip, window_stride=window_stride),
     }
     return slicers, {"train": train, "valid": val}
 

@@ -16,6 +16,14 @@ results.
 
 ### Added
 
+- Reacher paper parity: `dataset.window_stride` keeps every k-th window start
+  in the trajectory slicer and the DM Control loader (checkpoints record it, and
+  a resume with another stride is refused); `SmallResNet(pool="avg")` for
+  inputs other than 224 pixels; the Reacher env option
+  `floor_texture_anchor: corner` draws MuJoCo 3.12's corner-anchored floor on
+  older versions; and `projects/svreg/configs/paper/reacher/` with
+  `plan_reacher.yaml` reproduce the paper's Reacher result from the public
+  `jepa-agent/dmc_reacher_hard_paper5k` collection.
 - **Egocentric PointMaze**: a first-person camera on the point maze with
   reversible unicycle controls (radius 0.25, camera setback 0.10, maze scale 2,
   gear 200, damping 20, a pi/10 turn limit per raw step, speed cap 10, success

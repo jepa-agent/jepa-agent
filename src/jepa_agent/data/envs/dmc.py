@@ -245,10 +245,12 @@ def load_dmc_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    window_stride: int = 1,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """The collection's ``train/`` and ``val/`` datasets, sliced into windows.
 
-    ``n_rollout`` keeps the first n episodes of each split. With
+    ``n_rollout`` keeps the first n episodes of each split. ``window_stride``
+    keeps every k-th window start (see :class:`TrajSlicerDataset`). With
     ``normalize_action`` both splits share one set of statistics over their
     valid rows together, in collection order, so they equal the statistics over
     the whole collection.
@@ -283,6 +285,7 @@ def load_dmc_slice_train_val(
         for d in splits.values():
             d.set_normalization_stats(**stats)
     slices = {
-        key: TrajSlicerDataset(d, num_hist + num_pred, frameskip) for key, d in splits.items()
+        key: TrajSlicerDataset(d, num_hist + num_pred, frameskip, window_stride=window_stride)
+        for key, d in splits.items()
     }
     return slices, dict(splits)

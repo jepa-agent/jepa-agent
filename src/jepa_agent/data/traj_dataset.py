@@ -111,7 +111,18 @@ class TrajSlicerDataset(TrajDataset):
         num_frames: int,
         frameskip: int = 1,
         process_actions: str = "concat",
+        window_stride: int = 1,
     ) -> None:
+        """``window_stride`` keeps every k-th window start (raw steps). With
+        ``window_stride == frameskip`` windows start only at frames ``0, k, 2k, ...``,
+        so every window frame is one the agent observed in a collection whose
+        stored frames are raw env steps."""
+        if (
+            isinstance(window_stride, bool)
+            or not isinstance(window_stride, int)
+            or window_stride < 1
+        ):
+            raise ValueError(f"window_stride must be an integer >= 1, got {window_stride}")
         self.dataset = dataset
         self.num_frames = num_frames
         self.frameskip = frameskip
@@ -130,7 +141,7 @@ class TrajSlicerDataset(TrajDataset):
             else:
                 slices += [
                     (i, start, start + num_frames * self.frameskip)
-                    for start in range(T - num_frames * frameskip + 1)
+                    for start in range(0, T - num_frames * frameskip + 1, window_stride)
                 ]  # slice indices follow convention [start, end)
         if not slices:
             log.error(
