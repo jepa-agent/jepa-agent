@@ -1,5 +1,7 @@
 # Point maze
 
+For first-person observations and driving controls, see [Egocentric PointMaze](pointmaze_egocentric.md).
+
 The point maze is D4RL's maze2d task, a point mass on slide joints that moves
 through a walled maze under 2-D motor torques. The env class is
 `jepa_agent.envs.pointmaze.PointMazeAgentEnv`, and it runs on `mujoco>=3.2`

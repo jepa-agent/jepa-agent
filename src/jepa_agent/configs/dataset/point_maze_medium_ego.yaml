@@ -1,0 +1,11 @@
+# Egocentric driving collection: a LeRobot v3.0 root whose train/ and val/ each hold
+# one driving trajectory (scripts/collect_pointmaze_ego.sh). Actions stay raw.
+defaults:
+  - point_maze_medium
+  - _self_
+
+_target_: jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_train_val
+data_path: ${oc.env:DATASET_DIR,data}/point_maze_ego_medium_${env.kwargs.wall_style}
+n_rollout: null
+normalize_action: false
+env_config: ${env.kwargs}

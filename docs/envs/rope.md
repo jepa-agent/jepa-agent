@@ -45,6 +45,20 @@ name are replaced. The `rope_model` option and XPBD/VBD variants are removed.
 Replay compatibility applies to the retained planar-chain state convention;
 old cable datasets are unsupported.
 
+## Observation camera
+
+Collection, planning and evaluation use the same fixed workspace view from
+`RopeSceneConfig`: eye `(1.15, -0.85, 0.9)` m, target `(0.42, 0, 0.18)` m,
+vertical FOV 45°. This framing keeps the rope workspace, push tool and nearby
+arm visible. Collection instantiates no wrist or overhead camera.
+
+These defaults replace eye `(1.35, -0.75, 1.0)`, target `(0.5, 0, 0.02)` and
+26° FOV. Images, datasets, videos and trained models from that earlier camera
+are not interchangeable with the new observations. Regenerate old-camera data
+and retrain, or explicitly restore all three old camera settings when using an
+old model. Existing external collections and checkpoints have not been audited
+for their camera settings; compatibility must be checked from their provenance.
+
 ## One planar rope model
 
 The rope is the former default `mujoco_chain`: 12 capsule links over 0.26 m,
@@ -142,3 +156,42 @@ The task, goal construction, Chamfer metric and action sampler follow DINO-WM
 `env/deformable_env` (MIT). FR3 gains, tool geometry, IK and contact parameters
 follow Newton's Franka cable examples (Apache-2.0, The Newton Developers).
 Runtime integration uses Isaac Lab 3.0's native Newton backend and renderer.
+
+## Dataset
+
+`scripts/collect_isaaclab_rope.py` drives the registered environment and writes
+LeRobot v3.0 `train/` and `val/` splits through `CollectionWriter`. The default
+32-episode batch uses a seeded 90/10 split: 29 train and 3 validation episodes.
+Episode seeds, runtime versions, source hashes and scene settings travel in
+the split metadata. The loader uses the default 12-segment `ROPE_SPEC` (84/4/1
+state/action/proprio widths); native-cable preview files are incompatible.
+
+```bash
+uv sync --python 3.12 --extra envs-isaaclab --extra train
+uv run python scripts/collect_isaaclab_rope.py \
+  --out "$DATASET_DIR/isaaclab_rope" --episodes 32 --pushes 20 --seed 42
+bin/ja data verify "$DATASET_DIR/isaaclab_rope"
+```
+
+The installed-wheel entry point is
+`python -m jepa_agent.data.envs.isaaclab_rope_collect`. Collection stores exact
+224×224 RGB observations, pose states and state-conditioned outgoing pushes.
+Twenty pushes produce 21 rows, with a terminal zero action that is not executed.
+Rewards are zero; playback timestamps index pushes at 1 FPS, not simulated time.
+
+Use a fresh destination and staging siblings (`.<name>.raw`,
+`.<name>.converting`, `.<name>.collecting`). Interrupted artifacts are preserved;
+choose a fresh output or inspect them before retrying. The claim error explains
+safe removal after confirming no collector is active. Conversion publishes a
+complete dataset before checksums are written; if interrupted in that gap, run
+`bin/ja data checksum "$DATASET_DIR/isaaclab_rope"` and verify it again.
+
+Train with one push per model step, overriding the base's `frameskip=5`:
+
+```bash
+uv run python projects/adajepa/train.py \
+  dataset=isaaclab_rope env=isaaclab_rope frameskip=1
+```
+
+Set `DATASET_DIR` or override `dataset.data_path`. With 21 rows, `frameskip=1`
+meets the default open-loop validation requirement; `frameskip=5` needs 26 rows.

@@ -4,7 +4,8 @@
 ``density_scale`` and ``damping_scale`` scale geom density and joint damping at
 MJCF build time (the dynamics knobs); ``task_velocity`` sets whether random
 start and goal states carry a random velocity (``random``, the DINO-WM
-convention) or none (``zero``). No gymnasium surface -> ``SyncVectorAgentEnv``
+convention) or none (``zero``). ``view="egocentric"`` mounts a first-person
+camera (see ``PointMazeEnv``). No gymnasium surface -> ``SyncVectorAgentEnv``
 only.
 """
 
@@ -18,7 +19,10 @@ from jepa_agent.envs.pointmaze.env import (
     MAZE_SPECS,
     STATE_RANGES,
     WALL,
+    ActionMode,
     PointMazeEnv,
+    View,
+    WallStyle,
 )
 
 SUCCESS_DIST = 0.5
@@ -30,6 +34,14 @@ QPOS_CELL_OFFSET = 0.2
 
 
 class PointMazeAgentEnv(AgentEnv):
+    """Goal-state evaluator with optional egocentric heading tolerance in radians.
+
+    ``success_heading_tol=None`` keeps position-only success. Otherwise both
+    position and wrapped heading (state column 4) must reach the goal pose.
+    Egocentric evaluations always emit heading and pose diagnostics, regardless
+    of the configured tolerance. Simulator rewards remain position-based.
+    """
+
     def __init__(
         self,
         maze: str = "u_maze",
@@ -38,12 +50,38 @@ class PointMazeAgentEnv(AgentEnv):
         with_target: bool = False,
         render_size: int = 224,
         density_scale: float = 1.0,
-        damping_scale: float = 1.0,
+        damping_scale: float | None = None,
         task_velocity: str = "random",
+        view: View = "topdown",
+        wall_style: WallStyle = "uniform",
+        wall_seed: int = 0,
+        heading_alpha: float = 0.2,
+        ego_fovy: float = 120.0,
+        ego_cam_height: float = 0.3,
+        n_landmarks: int | None = None,
+        action_mode: ActionMode | None = None,
+        max_turn: float = np.pi / 10,
+        lateral_damping: float | None = None,
+        agent_radius: float | None = None,
+        ego_cam_back: float | None = None,
+        maze_scale: float = 1.0,
+        forward_only: bool | None = None,
+        motor_gear: float | None = None,
+        max_speed: float | None = None,
+        wall_friction: float | None = None,
+        success_radius: float | None = None,
+        success_heading_tol: float | None = None,
     ) -> None:
         if task_velocity not in ("random", "zero"):
             raise ValueError(f"task_velocity must be 'random' or 'zero', got {task_velocity!r}")
         self.task_velocity = task_velocity
+        action_mode = action_mode or ("unicycle" if view == "egocentric" else "world")
+        if success_heading_tol is not None:
+            if view != "egocentric":
+                raise ValueError("success_heading_tol requires view=egocentric")
+            if not np.isfinite(success_heading_tol) or success_heading_tol < 0:
+                raise ValueError("success_heading_tol must be nonnegative and finite")
+        self.success_heading_tol = success_heading_tol
         maze_spec = MAZE_SPECS.get(maze, maze)  # preset name or a raw spec string
         self.env = PointMazeEnv(
             maze_spec=maze_spec,
@@ -53,8 +91,27 @@ class PointMazeAgentEnv(AgentEnv):
             render_size=render_size,
             density_scale=density_scale,
             damping_scale=damping_scale,
+            view=view,
+            wall_style=wall_style,
+            wall_seed=wall_seed,
+            heading_alpha=heading_alpha,
+            ego_fovy=ego_fovy,
+            ego_cam_height=ego_cam_height,
+            n_landmarks=n_landmarks,
+            action_mode=action_mode,
+            max_turn=max_turn,
+            lateral_damping=lateral_damping,
+            agent_radius=agent_radius,
+            ego_cam_back=ego_cam_back,
+            maze_scale=maze_scale,
+            forward_only=forward_only,
+            motor_gear=motor_gear,
+            max_speed=max_speed,
+            wall_friction=wall_friction,
+            success_radius=success_radius,
         )
         self.action_dim = self.env.action_dim
+        self.action_low, self.action_high = self.env.action_low, self.env.action_high
 
     # -- random task distribution -------------------------------------------------
     # One sampler for every maze: a position uniform over the free space at least
@@ -85,16 +142,34 @@ class PointMazeAgentEnv(AgentEnv):
             ]
         )
 
+    def _ego_state(self, rs: np.random.RandomState) -> np.ndarray:
+        """Egocentric: the environment's radius-aware cell sampler, at rest, with a
+        uniform heading (unicycle states carry its cosine and sine)."""
+        xy = self.env.geometry.sample(rs)
+        heading = rs.uniform(-np.pi, np.pi)
+        tail = [np.cos(heading), np.sin(heading)] if self.env.action_mode == "unicycle" else [0, 0]
+        return np.r_[xy, 0.0, 0.0, heading, tail]
+
     def sample_random_start_state(self, seed: int) -> np.ndarray:
         """A position uniform over the maze's free space, ``TASK_WALL_MARGIN`` from
         the walls; velocity per ``task_velocity`` (uniform over the state ranges, or
-        zero)."""
+        zero). Egocentric views use :meth:`_ego_state`."""
+        if self.env.view == "egocentric":
+            return self._ego_state(np.random.RandomState(seed))
         return self._free_state(np.random.RandomState(seed))
 
     def sample_random_goal_state(self, seed: int, start_state: np.ndarray) -> np.ndarray:
         """An independent draw from the same distribution, redrawn until it is at
-        least ``SUCCESS_DIST`` from the start so the task is not solved at reset."""
+        least the success radius from the start so the task is not solved at reset.
+        Egocentric sampling fails after 10,000 unsuccessful goal draws."""
         rs = np.random.RandomState(seed)
+        if self.env.view == "egocentric":
+            self._ego_state(rs)  # the start's draw
+            for _ in range(10_000):
+                goal = self._ego_state(rs)
+                if np.linalg.norm(goal[:2] - np.asarray(start_state)[:2]) > self.env.success_radius:
+                    return goal
+            raise ValueError("could not sample an egocentric goal outside the success radius")
         self._free_state(rs)  # the start's draw
         while True:
             goal = self._free_state(rs)
@@ -121,9 +196,21 @@ class PointMazeAgentEnv(AgentEnv):
             raise TypeError(f"{type(self).__name__}.evaluate() judges a goal state; got None")
         goal_state = np.asarray(task, dtype=np.float64)
         cur_state = np.asarray(state, dtype=np.float64)
-        success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < SUCCESS_DIST)
+        success = bool(np.linalg.norm(goal_state[:2] - cur_state[:2]) < self.env.success_radius)
         state_dist = float(np.linalg.norm(goal_state - cur_state))
-        return EvalResult(success=success, metrics={"state_dist": state_dist})
+        metrics = {"state_dist": state_dist}
+        if self.env.view == "egocentric":
+            delta = cur_state[4] - goal_state[4]
+            heading_error = float(abs((delta + np.pi) % (2 * np.pi) - np.pi))
+            metrics.update(
+                heading_error=heading_error,
+                position_success=float(success),
+                strict_position_success=float(np.linalg.norm(goal_state[:2] - cur_state[:2]) < 0.5),
+                pose_success_30deg=float(success and heading_error <= np.pi / 6),
+            )
+            if self.success_heading_tol is not None:
+                success = success and heading_error <= self.success_heading_tol
+        return EvalResult(success=success, metrics=metrics)
 
     # -- measures: geodesic and straight-line goal distance ---------------------------
     # The geodesic is the shortest path around the walls. The free space is a
@@ -230,6 +317,8 @@ class PointMazeAgentEnv(AgentEnv):
         ``(*)``; a position inside a wall is an error."""
         if task is None:
             raise TypeError(f"{type(self).__name__}.measure() judges a goal state; got None")
+        if self.env.view == "egocentric":
+            raise NotImplementedError("measure() covers the top-down maze coordinates only")
         lead = np.asarray(state).shape[:-1]
         states = np.asarray(state, dtype=np.float64)[..., :2].reshape(-1, 2)
         goals = np.broadcast_to(np.asarray(task, dtype=np.float64)[..., :2], (len(states), 2))

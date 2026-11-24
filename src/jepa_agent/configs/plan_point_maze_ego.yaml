@@ -1,0 +1,35 @@
+# Render recorded egocentric goals with main planning contracts.
+defaults:
+  - base/plan
+  - override /env: point_maze_ego
+  - override /dataset: point_maze_ego
+  - override /planner: cem
+  - override /objective: all
+  - _self_
+
+# The checkpoints were trained at model-level frameskip 1 on pre-skipped
+# frames whose stored action is five raw actions, so the planner runs the env
+# at frameskip 5 with the 2-d raw action: 5 x 2 = the model's 10-d action.
+frameskip: 5
+seed: 100
+n_evals: 50
+task_source: pointmaze_recorded
+goal_H: 50
+min_goal_distance: 4.0 # world units: 2 maze cells at maze_scale 2 (Medium: 6.0 = 3 cells)
+max_replans: 20
+n_plot_samples: 0
+decode_for_viz: false
+save_latents: false
+
+dataset:
+  _target_: jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_planning
+
+agent:
+  n_taken_env_steps: 5
+planner:
+  horizon_env_steps: 50
+  opt_steps: 30
+
+hydra:
+  job:
+    chdir: true
