@@ -102,6 +102,15 @@ def test_train_tdmpc2_root_composes():
     assert cfg.model.encoder.trunk.num_channels == 64
 
 
+def test_the_tdmpc2_trainer_refuses_a_feature_cache():
+    pytest.importorskip("torch")
+    from jepa_agent.training.train_tdmpc2 import TDMPC2Trainer
+
+    cfg = make_cfg("train_tdmpc2", ["+dataset.frozen_features=dinov2_vits14_patch"])
+    with pytest.raises(ValueError, match="reads frames only"):
+        TDMPC2Trainer(cfg)
+
+
 def test_train_decoder_root_composes():
     """The decoder-probe root: a checkpoint path, no model node, the head under
     `decoder` (emb_dim is injected at build time), reconstruction terms only."""

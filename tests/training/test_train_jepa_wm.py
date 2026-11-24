@@ -833,10 +833,13 @@ def test_loader_workers_serve_uint8_frames_the_trainer_finishes_on_the_device(
 
     finished = []
     finish = train_module.finish_frames
-    monkeypatch.setattr(
-        train_module, "finish_frames", lambda f, t: finished.append(f.dtype) or finish(f, t)
-    )
-    seen: dict[int, list[torch.Tensor]] = {}
+
+    def recording_finish(frames, transform):
+        finished.append(frames.dtype)
+        return finish(frames, transform)
+
+    monkeypatch.setattr(train_module, "finish_frames", recording_finish)
+    seen: dict[int, list] = {}
     for workers in (0, 1):
         (tmp_path / str(workers)).mkdir()
         monkeypatch.chdir(tmp_path / str(workers))  # its own run directory: no resume

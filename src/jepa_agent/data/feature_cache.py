@@ -53,7 +53,10 @@ _FP16_MAX = float(np.finfo(np.float16).max)
 
 
 def feature_cache_dir(split: str | Path, name: str) -> Path:
-    """Where the cache ``name`` of one split lives."""
+    """Where the cache ``name`` of one split lives. ``name`` is one folder name: a rebuild
+    removes the folder it names, so ``..`` or a path would reach outside the caches."""
+    if name in ("", ".", "..") or Path(name).name != name or "\\" in name:
+        raise ValueError(f"a feature cache name is one folder name, got {name!r}")
     return Path(split) / ".frozen_features" / name
 
 
@@ -239,6 +242,12 @@ def write_feature_cache(
     leaves no cache that looks finished.
     """
     identity = cache_identity(encoder)  # an encoder without a frozen part fails here
+    others = getattr(dataset, "other_view_readers", [])
+    if others:
+        raise ValueError(
+            f"a feature cache holds the camera of the split it sits in, but the dataset reads "
+            f"{', '.join(str(r.root) for r in others)} too; build it without views"
+        )
     chunks = _Chunks(dataset, reader, batch_frames)
     on_cuda = torch.device(device).type == "cuda"
     cast = autocast_dtype if on_cuda else None  # a CPU build runs in float32

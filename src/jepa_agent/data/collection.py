@@ -313,15 +313,20 @@ class CollectionDataset(CachedVisualObs, TrajDataset):
     def get_all_actions(self) -> torch.Tensor:
         return self.valid_rows(self.actions)
 
-    def attach_caches(self, *, frame_cache: bool, frozen_features: str | None) -> None:
-        """The caches of every split, as :class:`CachedVisualObs` attaches them, and the
-        frame caches of the other views' splits too."""
-        others = [
+    @property
+    def other_view_readers(self) -> list[LeRobotV3Reader]:
+        """The readers of views other than the splits' own cameras (sibling collections)."""
+        return [
             v
             for readers in self.view_readers
             for v in readers
             if all(v is not r for r in self.readers)
         ]
+
+    def attach_caches(self, *, frame_cache: bool, frozen_features: str | None) -> None:
+        """The caches of every split, as :class:`CachedVisualObs` attaches them, and the
+        frame caches of the other views' splits too."""
+        others = self.other_view_readers
         if frozen_features is not None and others:
             raise ValueError(
                 f"a feature cache holds one camera's frozen features, but views={self.views} "

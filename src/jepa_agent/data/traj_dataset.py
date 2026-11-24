@@ -30,7 +30,15 @@ class TrajDataset(Dataset, Sized, abc.ABC):
 #: subset it would use the PARENT's episode numbering. Read episodes through
 #: :func:`read_episode_window` (or item access), which maps split indices.
 EPISODE_STORAGE = frozenset(
-    {"states", "actions", "proprios", "load_visual_frames", "load_visual_obs", "get_frames"}
+    {
+        "states",
+        "actions",
+        "proprios",
+        "load_raw_frames",
+        "load_visual_frames",
+        "load_visual_obs",
+        "get_frames",
+    }
 )
 
 

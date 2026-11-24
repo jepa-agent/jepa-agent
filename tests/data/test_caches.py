@@ -822,3 +822,23 @@ def test_frame_caches_serve_every_camera_view_and_a_feature_cache_only_one(tmp_p
         assert torch.equal(frames, decoded.load_visual_frames(e, range(n)))
     with pytest.raises(ValueError, match="one camera"):
         CollectionDataset(Spec(), "toy", side, views=views, frozen_features="toy")
+    # ... nor is one built from another camera into the side split's cache folder
+    wrist_only = CollectionDataset(Spec(), "toy", side, views=["wrist"])
+    out = feature_cache_dir(side, "toy")
+    with pytest.raises(ValueError, match="build it without views"):
+        write_feature_cache(wrist_only, wrist_only.readers[0], dino(), out, meta={}, device="cpu")
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "../videos", "a/b"])
+def test_a_feature_cache_name_is_one_folder_name(name):
+    with pytest.raises(ValueError, match="one folder name"):
+        feature_cache_dir("split", name)
+
+
+def test_cached_tokens_take_the_encoders_dtype():
+    """Under a planner's bf16-full the encoder is bf16, and float16 cached tokens must reach
+    its projector in bf16, as the backbone's own tokens do."""
+    encoder = projected().to(torch.bfloat16)
+    tokens = torch.randn(1, 2, *encoder.frozen_shape, dtype=torch.float16)
+    assert encoder.encode_frozen(tokens).dtype == torch.bfloat16

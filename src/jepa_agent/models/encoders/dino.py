@@ -74,7 +74,10 @@ class DinoV2Encoder(Encoder):
                 f"{self.frozen_shape[1]}), got {tuple(z.shape)}"
             )
         b, t = z.shape[:2]
-        return self.project(z.flatten(0, 1).float()).unflatten(0, (b, t))
+        # cached tokens are float16: compute in the encoder's own dtype (float32, or bf16
+        # under a planner's bf16-full), as the backbone's tokens are
+        dtype = next(self.parameters()).dtype
+        return self.project(z.flatten(0, 1).to(dtype)).unflatten(0, (b, t))
 
     def project(self, emb: torch.Tensor) -> torch.Tensor:
         """Backbone tokens ``(n, tokens, dim)`` -> the encoder's output: the identity for

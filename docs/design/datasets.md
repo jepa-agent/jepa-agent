@@ -82,14 +82,16 @@ python projects/temporal-straightening/train.py ... model/encoder=dino_channel \
 
 With a feature cache alone, items carry the frozen features only. Attach a
 frame cache too and they carry both, the features under `frozen_features` and
-the frames under `visual`, each read from its cache. Anything that needs pixels
-needs that pair: a decoder head, the decoder probe and the TD-MPC2 trainer.
-Each refuses a dataset that serves features without frames.
+the frames under `visual`, each read from its cache. A decoder head and the
+decoder probe need pixels, so they need that pair and refuse a dataset that
+serves features without frames. The TD-MPC2 trainer reads frames only: it uses a
+frame cache and refuses a feature cache.
 
 A collection read with several camera views (`views`) reads each view's frames
 from that view's own collection, so build a frame cache for every view's split.
 A feature cache holds one camera's frozen features, so a dataset refuses one when
-its views name another camera.
+its views name another camera, and `scripts/build_cache.py features` refuses to
+build one with such views.
 
 ### Checks
 
@@ -104,6 +106,8 @@ Each cache records a fingerprint of its split, made of these parts:
 A dataset refuses a cache whose fingerprint differs from its split's, so a
 collection re-rendered in place does not pair with its old caches. Computing the
 fingerprint takes about a second per split, once, when a run opens its caches.
+It misses an edit that keeps a video's size and its first and last 64 KB;
+`ja data verify` hashes whole files and catches that.
 
 A run and the decoder probe also refuse a feature cache built with another
 backbone, backbone weights, token type, input size or frame transform. They check

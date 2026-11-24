@@ -113,13 +113,22 @@ def build_features(args: argparse.Namespace) -> None:
         "git_commit": _git_commit(),
     }
     # the dataset as a run builds it, with every episode of each split (frames from a frame
-    # cache when dataset.frame_cache is set): the cache holds the frames it serves
+    # cache when dataset.frame_cache is set): the cache holds the frames it serves. Caches
+    # attach to the chosen splits only, so one split builds before the other has caches.
     _slices, trajs = hydra.utils.call(
-        cfg.dataset, num_hist=0, num_pred=1, frameskip=1, n_rollout=None, frozen_features=None
+        cfg.dataset,
+        num_hist=0,
+        num_pred=1,
+        frameskip=1,
+        n_rollout=None,
+        frame_cache=False,
+        frozen_features=None,
     )
     for split, dset in trajs.items():
         if args.splits and split not in args.splits:
             continue
+        if cfg.dataset.get("frame_cache", False):
+            dset.attach_caches(frame_cache=True, frozen_features=None)
         for reader in dset.readers:
             out = feature_cache_dir(reader.root, args.name)
             fingerprint = reader.episode_fingerprint()

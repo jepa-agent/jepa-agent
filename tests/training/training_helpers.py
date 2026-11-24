@@ -1,6 +1,7 @@
 """Shared dummies for training tests: a 32px conv encoder, a linear decoder,
 and a synthetic in-memory trajectory dataset with a hydra-callable loader."""
 
+from collections.abc import Callable
 from types import SimpleNamespace
 
 import torch
@@ -97,7 +98,7 @@ class SyntheticTrajDataset(TrajDataset):
         self.state_std = torch.ones(2)
         self.proprio_mean = torch.zeros(2)
         self.proprio_std = torch.ones(2)
-        self.transform = identity_transform
+        self.transform: Callable | None = identity_transform
         self.obses = torch.rand(n_traj, traj_len, 3, IMG, IMG, generator=g)
         self.actions = torch.rand(n_traj, traj_len, 2, generator=g) * 0.2 - 0.1
         self.states = torch.cumsum(self.actions, dim=1)
