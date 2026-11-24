@@ -180,3 +180,25 @@ def test_recorded_goals_are_stored_states_and_frames(cube, svreg_cube):
     # two episodes, four tasks: episode-balanced draws take two from each
     assert sorted((r - 160) // 40 for r in starts) == [0, 0, 1, 1]
     assert spec.gt_actions.shape == (4, 5, 25)
+
+
+def test_success_split_scores_goals_that_move_the_cube(tmp_path, svreg_cube):
+    import json
+
+    from jepa_agent.planning.tasks import TaskSpec
+
+    start = np.zeros((4, 41))
+    goal = start.copy()
+    goal[:, 14] = [0.0, 0.03, 0.04, 0.1]  # cube x displacement in metres
+    TaskSpec(
+        env_name="ogbench_cube_single",
+        state_0=start,
+        state_g=goal,
+        params=[{} for _ in range(4)],
+        goal=None,
+        goal_H=25,
+        gt_actions=None,
+    ).save(tmp_path / "task_spec.npz")
+    record = {"final_eval/success_rate": 0.5, "final_eval/task_success": [True, False, True, False]}
+    (tmp_path / "logs.json").write_text(json.dumps(record) + "\n")
+    assert svreg_cube.success_split(tmp_path) == {"all": 0.5, "ge_4cm": 0.5, "n_ge_4cm": 2, "n": 4}

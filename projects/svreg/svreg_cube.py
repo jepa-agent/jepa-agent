@@ -144,8 +144,11 @@ def success_split(run_dir: Path) -> dict[str, Any]:
     """Success over all goals and over goals whose cube moves >= 4 cm (None when
     no goal does)."""
     with np.load(run_dir / "task_spec.npz", allow_pickle=False) as spec:
+        env_name = json.loads(str(spec["meta"]))["env_name"]
         start, goal = spec["state_0"], spec["state_g"]
-    if start.ndim != 2 or start.shape != goal.shape or start.shape[1] < CUBE_BLOCK_SLICE.stop:
+    if env_name != "ogbench_cube_single":
+        raise ValueError(f"{run_dir}: a {env_name} task spec, not Cube")
+    if start.ndim != 2 or start.shape != goal.shape or start.shape[1] != 41:
         raise ValueError(f"{run_dir}: not a Cube task spec ({start.shape}, {goal.shape})")
     displacement = np.linalg.norm(goal[:, CUBE_BLOCK_SLICE] - start[:, CUBE_BLOCK_SLICE], axis=1)
     if not np.isfinite(displacement).all():
