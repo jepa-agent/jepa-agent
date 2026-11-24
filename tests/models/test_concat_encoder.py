@@ -562,3 +562,13 @@ def test_tile_views_lays_views_side_by_side():
     assert tiled.shape == (2, 3, 4, 8)
     assert torch.equal(tiled[..., :4], side) and torch.equal(tiled[..., 4:], wrist)
     assert tile_views(side) is side
+
+
+def test_a_channel_part_must_be_as_wide_as_its_encoder_splits():
+    pair = ConcatEncoder(channels={"a": 3, "b": 3}, encoder=IndexGrid(grid=2))
+    with pytest.raises(ValueError, match="'left' is 3 channels, but its encoder splits 6"):
+        ConcatEncoder(channels={"left": 3, "right": 9}, encoders={"left": pair, "right": pair})
+    wide = ConcatEncoder(channels={"rgbd": 6}, encoder=IndexGrid(grid=2))
+    with pytest.raises(ValueError, match="is 9 channels, but its encoder splits 6"):
+        ConcatEncoder(channels={"x": 9}, encoder=GridPool(wide, pool=1))  # through the pool
+    ConcatEncoder(channels={"left": 6, "right": 6}, encoders={"left": pair, "right": pair})
