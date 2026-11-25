@@ -210,6 +210,16 @@ def test_predict_rejects_token_count_mismatch():
         wm.predict(z_wrong, torch.randn(B, T_HIST, 2))
 
 
+def test_predict_takes_a_compiled_predictor():
+    """A compiled predictor can be passed to ``predict``."""
+    wm = make_world_model().eval()
+    z = torch.randn(B, T_HIST, PATCHES, EMB + D_PROPRIO)
+    act = torch.randn(B, T_HIST, 2)
+    compiled = torch.compile(wm.predictor, backend="eager")
+    with torch.no_grad():
+        assert torch.allclose(wm.predict(z, act, predictor=compiled), wm.predict(z, act))
+
+
 def test_missing_head_fails_at_construction():
     with pytest.raises(ValueError, match="agg"):
         make_world_model(losses={"curv": Curv(head="agg")})

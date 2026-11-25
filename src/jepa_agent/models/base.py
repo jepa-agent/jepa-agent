@@ -208,7 +208,8 @@ class WorldModel(nn.Module):
         model, so a world model shared with another caller is not altered
         underneath it.
         """
-        return (predictor or self.predictor)(z, self.action_encoder(act))
+        # Compiled predictor wrappers cannot be tested for truthiness.
+        return (self.predictor if predictor is None else predictor)(z, self.action_encoder(act))
 
     def _require_single_step_prediction(self) -> None:
         if self.num_pred != 1:

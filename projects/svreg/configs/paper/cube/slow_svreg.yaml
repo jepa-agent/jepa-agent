@@ -1,0 +1,20 @@
+# @package _global_
+# Slow SVReg, the setting selected for Table 1 (both Cube columns): lambda 30, slow weight 1/30,
+# encoder lr 1e-4.
+defaults:
+  - common
+  - override /model/objective: slow_svreg
+  - override /model/predictor: vit_gated
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+model:
+  objective:
+    losses:
+      variance_floor:
+        weight: 30.0
+        slow_weight: 0.0333333333333 # 1 / lambda
+training:
+  encoder_lr: 1e-4
