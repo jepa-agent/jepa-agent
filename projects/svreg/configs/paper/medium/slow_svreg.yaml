@@ -1,7 +1,9 @@
 # @package _global_
-# Slow SVReg, the setting selected for Table 1: lambda 10, slow weight 0.1, encoder lr 1e-3.
+# Slow SVReg, the setting selected for Table 1 on hard goals:
+# lambda 10, slow weight 0.1, encoder lr 1e-3.
 defaults:
   - common
+  - paper_data
   - override /model/objective: slow_svreg
   - override /model/predictor: vit_gated
   - _self_

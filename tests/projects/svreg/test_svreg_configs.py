@@ -20,6 +20,15 @@ PAPER = {
     ("pusht", "svreg"): (100.0, 1e-4, None, None),
     ("pusht", "slow_svreg"): (100.0, 1e-4, 0.01, None),
     ("pusht", "vicreg"): (1.0, 1e-5, None, 0.04),
+    # easy goals, where Table 1 selected a different setting
+    ("umaze", "svreg_easy"): (10.0, 5e-4, None, None),
+    ("medium", "svreg_easy"): (100.0, 1e-4, None, None),
+    ("medium", "slow_svreg_easy"): (10.0, 1e-5, 0.1, None),
+}
+# the paper's top-down collections on the Hub (training data and planning tasks)
+MAZE_DATA = {
+    "umaze": "hf://jepa-agent/point_maze_umaze_paper5k@0cd03cef8392c09344b862541e2fdd88d7400e35",
+    "medium": "hf://jepa-agent/point_maze_medium_paper20k@3d273d3b63c964c2bdc6d91c479b9d7adf08a32d",
 }
 SHARED_ARMS = ["sigreg", "vicreg", "svreg", "slow_svreg", "slow_svreg_id"]
 # first-person mazes: (maze, goals): (encoder lr, steps, goal steps, min goal distance)
@@ -53,6 +62,11 @@ def check_task(cfg, task):
 def test_paper_config_carries_selected_setting(task, method):
     cfg = make_cfg(f"paper/{task}/{method}")
     check_task(cfg, task)
+    if task in MAZE_DATA:
+        # one preskipped trajectory: each stored action packs five raw ones
+        assert cfg.dataset.data_path == MAZE_DATA[task]
+        assert cfg.frameskip == 1
+        assert cfg.training.validate_every_x_epoch == 0
     weight, lr, slow, covar = PAPER[(task, method)]
     floor = cfg.model.objective.losses.variance_floor
     assert floor.weight == weight
@@ -84,6 +98,8 @@ def test_paper_config_carries_selected_setting(task, method):
 def test_shared_recipe_uses_one_setting_per_task(task, arm):
     cfg = make_cfg(f"shared_recipe/{task}/{arm}")
     check_task(cfg, task)
+    if task in MAZE_DATA:  # main's collections, at model frameskip 5
+        assert cfg.dataset.data_path.endswith(f"/{TASKS[task]}") and cfg.frameskip == 5
     assert float(cfg.training.encoder_lr) == (5e-4 if task == "medium" else 1e-4)
     losses = cfg.model.objective.losses
     if arm == "sigreg":
@@ -145,14 +161,25 @@ def test_pusht_planning_protocol_and_bounds():
     assert plan_protocol(shared) == plan_protocol(paper)
 
 
+@pytest.mark.parametrize("goals", ["hard", "easy"])
 @pytest.mark.parametrize("task", ["umaze", "medium"])
-def test_maze_planning_matches_raw_action_training(task):
-    cfg = make_cfg(f"paper/plan_{task}")
+def test_maze_planning_matches_raw_action_training(monkeypatch, task, goals):
+    monkeypatch.setenv("DATASET_DIR", "/data")
+    cfg = make_cfg(f"paper/plan_{task}" + ("_easy" if goals == "easy" else ""))
     assert cfg.env.name == TASKS[task]
+    # tasks come from main's raw-step collection (2-D actions), not the preskipped paper data
+    assert cfg.dataset.data_path == f"/data/{TASKS[task]}"
     assert cfg.dataset.normalize_action is False
+    assert cfg.frameskip == 5  # the env runs raw 2-D actions; five make one 10-D model action
     assert list(cfg.raw_action_low) == [-1.0, -1.0] and list(cfg.raw_action_high) == [1.0, 1.0]
-    assert cfg.min_start_measures.goal_distance == 3.0
-    assert plan_protocol(cfg) == (200, 30, 30, 50, 50, 20, 5, 50, "dset", "block_end", "all")
+    steps = 50 if goals == "hard" else 25
+    if goals == "hard":
+        assert cfg.min_start_measures.goal_distance == 3.0
+    else:
+        assert not cfg.min_start_measures
+    assert plan_protocol(cfg) == (200, 30, 30, steps, steps, 20, 5, 50, "file", "block_end", "all")
+    # the paper's tasks, in the same repo and revision as the training data
+    assert cfg.task_spec_path == f"{MAZE_DATA[task]}/tasks/{goals}_seed{cfg.seed}.npz"
 
 
 @pytest.mark.parametrize("method", ["svreg", "slow_svreg"])

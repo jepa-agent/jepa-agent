@@ -16,6 +16,16 @@ results.
 
 ### Added
 
+- `projects/svreg`: the top-down maze paper settings train on the paper's own
+  collections, now public as `jepa-agent/point_maze_umaze_paper5k` and
+  `jepa-agent/point_maze_medium_paper20k` (one uniform-random trajectory each,
+  packed losslessly), at model frameskip 1 through
+  `configs/paper/{umaze,medium}/paper_data.yaml`. Easy-goal settings
+  (`svreg_easy`, Medium `slow_svreg_easy`) and planning configs
+  (`plan_{umaze,medium}_easy.yaml`) cover the paper's easy maze goals. The maze
+  plan configs load the paper's own planning tasks from the same collections
+  (`task_source: file`, task seeds 100-102). The shared recipe still reads
+  `main`'s collections.
 - Reacher paper parity: `dataset.window_stride` keeps every k-th window start
   in the trajectory slicer, the DM Control loader and the shared collection loader
   (`+dataset.window_stride=k` there; checkpoints record it, and

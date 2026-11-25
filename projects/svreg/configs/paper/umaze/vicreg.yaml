@@ -1,7 +1,9 @@
 # @package _global_
-# VICReg, the setting selected for Table 1: lambda 1, covariance 0.04, encoder lr 1e-3.
+# VICReg, the setting selected for Table 1 on hard goals:
+# lambda 1, covariance 0.04, encoder lr 1e-3.
 defaults:
   - common
+  - paper_data
   - override /model/objective: vicreg
   - _self_
 
