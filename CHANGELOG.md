@@ -156,8 +156,6 @@ results.
   `side` for collections written before it was recorded) from its own video,
   every other from the sibling collection `<collection>-<view>`, which must record
   that view and hold the loaded episodes (lengths and states) (#142).
-- Collection loaders take `stats_splits`, which computes the normalization
-  statistics from the named splits only (#142).
 
 #### Models and training
 
@@ -254,6 +252,21 @@ results.
 - `RELEASING.md` describes versioning and how a release is cut.
 
 ### Changed
+
+- Normalization statistics come from the training split only, and checkpoints
+  carry them. Every loader factory computes action, state and proprio mean/std
+  over its train split and normalizes val with the same numbers (before: both
+  splits together; PushT: fixed DINO-WM constants). The trainers save the six
+  statistics as `norm_stats` in every checkpoint and export; planning, resume
+  and the decoder probe pass them to the loader, which adopts them and warns
+  when the data's own differ. Checkpoints from before this carry none, so
+  planning, resuming or probing one on a normalized dataset now requires
+  `+dataset.stats_from=train_val` (PushT: `constants`) to reproduce what they
+  trained under, or `train` to accept the new rule; the `benchmarks/v0.1` specs
+  name the rule their pinned exports trained under, and
+  `scripts/openloop_decode_metrics.py` scores with the checkpoint's statistics
+  (`--stats_from` for a checkpoint without them). A DM Control column that is
+  constant within `train/` alone now refuses to normalize where train+val did not.
 
 - The `ogbench-cube` converter and the collection loader keep float64 states as float64 (LeWM's qpos and qvel).
 - Change the Isaac Lab rope observation camera for collection, planning and

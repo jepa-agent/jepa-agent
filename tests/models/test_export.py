@@ -122,6 +122,34 @@ def test_export_carries_frameskip_for_the_planner(checkpoint, tmp_path):
     assert ckpt.meta.get("frameskip") == META["frameskip"]
 
 
+def test_export_carries_the_normalization_statistics(cfg, model, tmp_path):
+    """The planner scales actions and proprio with the checkpoint's statistics;
+    an export carries them in config.json like a checkpoint file does."""
+    stats = {
+        "action_mean": torch.tensor([0.1, -0.2]),
+        "action_std": torch.tensor([1.5, 2.0]),
+        "state_mean": torch.zeros(3),
+        "state_std": torch.ones(3),
+        "proprio_mean": torch.full((PROPRIO_DIM,), 0.5),
+        "proprio_std": torch.full((PROPRIO_DIM,), 2.5),
+    }
+    path = tmp_path / "checkpoints" / "model_latest.pt"
+    save_checkpoint(
+        path,
+        model,
+        config=cfg.model,
+        action_dim=ACTION_DIM,
+        proprio_dim=PROPRIO_DIM,
+        norm_stats=stats,
+    )
+    out = export_weights(path, tmp_path / "export")
+    config = json.loads((out / "config.json").read_text())
+    assert config["norm_stats"]["action_std"] == [1.5, 2.0]
+    _model, ckpt = load_jepa_wm(out)
+    assert ckpt.norm_stats is not None
+    assert all(torch.equal(ckpt.norm_stats[key], stats[key]) for key in stats)
+
+
 def test_export_drops_a_legacy_projectors_unused_norm_stack(tmp_path, monkeypatch):
     """A checkpoint from before the projector fix carries the unused norm stack
     alongside the live one; the export is the rebuilt model's state dict —

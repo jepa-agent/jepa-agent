@@ -138,8 +138,10 @@ the defaults you need to reproduce the papers.
 ## Checkpoints and loading
 
 Training writes checkpoints that hold each part's weights, the resolved model
-config and the data dimensions. Loading rebuilds the model from that stored
-config, so you do not need the original command line. Older checkpoints from
+config, the data dimensions and the normalization statistics of the training
+split (`ckpt.norm_stats`, see `docs/design/datasets.md`). Loading rebuilds the
+model from that stored config, so you do not need the original command line,
+and planning scales its data with the stored statistics. Older checkpoints from
 before the current layout load and upgrade automatically.
 
 ```python

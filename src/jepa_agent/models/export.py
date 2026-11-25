@@ -27,6 +27,7 @@ from pathlib import Path
 from omegaconf import DictConfig, OmegaConf
 from torch import Tensor
 
+from jepa_agent.data.stats import as_lists, as_tensors
 from jepa_agent.hub import (
     CONFIG_FILE,
     EXPORT_FORMAT_VERSION,
@@ -95,6 +96,9 @@ def export_weights(checkpoint_path: str | Path, out_dir: str | Path) -> Path:
             **{key: ckpt.meta[key] for key in PROVENANCE_KEYS if key in ckpt.meta},
         },
     }
+    if ckpt.norm_stats is not None:
+        # the statistics the planner scales actions and proprio with
+        config["norm_stats"] = as_lists(ckpt.norm_stats)
     # keys in the config's own order, not sorted: a ConcatEncoder routes channels and
     # orders tokens by the order of its parts
     (out_dir / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
@@ -144,6 +148,7 @@ def load_export(path: str | Path) -> Checkpoint:
         proprio_dim=int(config["proprio_dim"]),
         jepa_agent_version=config.get("jepa_agent_version"),
         meta={key: provenance[key] for key in PROVENANCE_KEYS if key in provenance},
+        norm_stats=as_tensors(stats) if (stats := config.get("norm_stats")) is not None else None,
     )
 
 

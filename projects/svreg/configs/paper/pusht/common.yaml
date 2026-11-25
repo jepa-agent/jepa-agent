@@ -7,6 +7,8 @@ defaults:
   - override /model/encoder: small_resnet_gem
   - _self_
 
+dataset:
+  stats_from: constants # the DINO-WM statistics the paper's runs normalized with
 model:
   encoder:
     gem_p: 1.0

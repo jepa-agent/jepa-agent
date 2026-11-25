@@ -28,6 +28,7 @@ import torch
 from omegaconf import DictConfig, OmegaConf, open_dict
 
 import jepa_agent
+from jepa_agent.data.stats import as_tensors
 from jepa_agent.models.base import WorldModel
 from jepa_agent.models.build import build_jepa_wm
 from jepa_agent.models.jepa_wm import JEPAWorldModel
@@ -78,6 +79,10 @@ class Checkpoint:
     meta: dict[str, Any] = field(default_factory=dict)
     kind: str = "world_model"
     jepa_agent_version: str | None = None
+    norm_stats: dict[str, torch.Tensor] | None = None
+    """The training split's normalization statistics the run trained under
+    (:mod:`jepa_agent.data.stats`); None for checkpoints from before they were
+    recorded."""
 
 
 def _component_state_dicts(
@@ -103,6 +108,7 @@ def save_checkpoint(
     optimizers: dict[str, torch.optim.Optimizer] | None = None,
     meta: dict[str, Any] | None = None,
     kind: str = "world_model",
+    norm_stats: Mapping[str, Any] | None = None,
 ) -> None:
     """Write a checkpoint in the current format.
 
@@ -112,6 +118,9 @@ def save_checkpoint(
         optimizers: per-component optimizers (resume only).
         meta: free-form metadata (epoch, wandb run id, ...) — primitives only.
         kind: the model family (a :data:`MODEL_KINDS` key).
+        norm_stats: the normalization statistics the data was scaled with
+            (the six :data:`jepa_agent.data.stats.STATS_KEYS` tensors), read
+            back at planning, resume and decoder probing.
     """
     payload: dict[str, Any] = {
         "format_version": FORMAT_VERSION,
@@ -125,6 +134,7 @@ def save_checkpoint(
             {name: opt.state_dict() for name, opt in optimizers.items()} if optimizers else None
         ),
         "meta": dict(meta or {}),
+        "norm_stats": as_tensors(norm_stats) if norm_stats is not None else None,
     }
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -158,6 +168,7 @@ def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:
         meta=payload.get("meta", {}),
         kind=kind,
         jepa_agent_version=payload.get("jepa_agent_version"),
+        norm_stats=as_tensors(stats) if (stats := payload.get("norm_stats")) is not None else None,
     )
 
 

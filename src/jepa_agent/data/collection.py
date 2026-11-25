@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import torch
 
@@ -44,6 +44,7 @@ from jepa_agent.data.lerobot import (
     split_root,
     staging_path,
 )
+from jepa_agent.data.stats import STATS_KINDS, by_kind, check_stats_source, resolve_stats
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import lock_beside, resolve_data_path
@@ -387,20 +388,25 @@ def load_collection_slice_train_val(
     num_pred: int = 0,
     frameskip: int = 1,
     window_stride: int = 1,
-    stats_splits: Sequence[str] | None = None,
+    stats_from: str = "train",
+    norm_stats: Mapping[str, Any] | None = None,
     views: Sequence[str] | None = None,
     frame_cache: bool = False,
     frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
-    ``normalize_action`` both sides share one set of statistics over all their
-    valid rows, train then val, or over the named ``stats_splits`` instead (so
-    runs that load different splits can share one normalization). ``views``: see
-    :class:`CollectionDataset`. ``frame_cache`` reads each split's frame cache instead
-    of its video, ``frozen_features`` its feature cache of that name
-    (:mod:`jepa_agent.data.feature_cache`). ``window_stride`` is passed to the slicers
-    (see :class:`~jepa_agent.data.traj_dataset.TrajSlicerDataset`)."""
+    ``normalize_action`` both sides normalize with one set of statistics over
+    the valid rows of the training side (``stats_from="train"``) or of both
+    sides, train then val (``"train_val"``, the pre-convention rule). A
+    checkpoint's ``norm_stats`` are adopted instead, with a warning when they
+    differ from the training side's (:mod:`jepa_agent.data.stats`). ``views``:
+    see :class:`CollectionDataset`.
+    ``frame_cache`` reads each split's frame cache instead of its video,
+    ``frozen_features`` its feature cache of that name
+    (:mod:`jepa_agent.data.feature_cache`). ``window_stride`` is passed to the
+    slicers (see :class:`~jepa_agent.data.traj_dataset.TrajSlicerDataset`)."""
+    check_stats_source(stats_from)
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
@@ -416,20 +422,15 @@ def load_collection_slice_train_val(
         )
         for names in (train_splits, val_splits)
     )
-    if normalize_action:
-        sources = (
-            (train, val)
-            if stats_splits is None
-            else (
-                CollectionDataset(
-                    spec, env_name, [root / s for s in stats_splits], normalize_action=False
-                ),
-            )
-        )
-        stats = {
-            name: mean_std_guarded(torch.cat([d.valid_rows(getattr(d, attr)) for d in sources]))
-            for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios"))
-        }
+    if normalize_action or norm_stats is not None:
+        computed: dict[str, torch.Tensor] | None = None
+        if normalize_action:
+            sides = (train,) if stats_from == "train" else (train, val)
+            computed = {}
+            for kind, attr in STATS_KINDS:
+                rows = torch.cat([d.valid_rows(getattr(d, attr)) for d in sides])
+                computed[f"{kind}_mean"], computed[f"{kind}_std"] = mean_std_guarded(rows)
+        stats = by_kind(resolve_stats(computed, norm_stats, env_name))
         for d in (train, val):
             d.set_normalization_stats(**stats)
     return (

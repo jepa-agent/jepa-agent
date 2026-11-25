@@ -13,6 +13,7 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
+from jepa_agent.data.stats import STATS_KEYS  # noqa: E402
 from jepa_agent.models.checkpoint import load_checkpoint, load_jepa_wm  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
@@ -103,6 +104,46 @@ def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
     assert completed.epoch == 2
     completed.run()
     assert not Path("checkpoints/model_3.pt").exists()
+
+
+def test_checkpoint_carries_the_training_splits_statistics_and_resume_reads_them(
+    tmp_path, monkeypatch
+):
+    """The trainer records the train dataset's six statistics in every
+    checkpoint; a resumed run hands them to the loader instead of recomputing."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg())
+    assert trainer.train_traj_dset.norm_stats_received is None
+    trainer.run()
+    ckpt = load_checkpoint("checkpoints/model_latest.pt")
+    assert ckpt.norm_stats is not None
+    for key in STATS_KEYS:
+        assert torch.equal(ckpt.norm_stats[key], getattr(trainer.train_traj_dset, key))
+    resumed = Trainer(make_cfg(["training.epochs=2"]))
+    received = resumed.train_traj_dset.norm_stats_received
+    assert received is not None
+    assert all(torch.equal(received[key], ckpt.norm_stats[key]) for key in STATS_KEYS)
+
+
+def test_resuming_a_legacy_checkpoint_on_a_normalized_dataset_needs_its_rule(tmp_path, monkeypatch):
+    """A checkpoint that recorded no statistics cannot be resumed under a guessed
+    rule: the run names it with +dataset.stats_from, else refuses."""
+    monkeypatch.chdir(tmp_path)
+    Trainer(make_cfg()).run()
+    payload = torch.load("checkpoints/model_latest.pt", weights_only=True)
+    payload["norm_stats"] = None  # as a checkpoint from before they were recorded
+    torch.save(payload, "checkpoints/model_latest.pt")
+
+    def cfg_with(**dataset):
+        cfg = make_cfg(["training.epochs=2"])
+        with open_dict(cfg):
+            cfg.dataset.update(dataset)
+        return cfg
+
+    with pytest.raises(ValueError, match=r"\+dataset.stats_from"):
+        Trainer(cfg_with(normalize_action=True))
+    Trainer(cfg_with())  # a raw dataset needs no rule
+    Trainer(cfg_with(normalize_action=True, stats_from="train"))
 
 
 def test_mid_epoch_logging_includes_val_probe(tmp_path, monkeypatch):

@@ -519,6 +519,18 @@ def test_pusht_stats_stub():
     assert stub.state_mean.shape == (5,)
     assert stub.proprio_std.shape == (4,)
     assert isinstance(TaskSpec.__dataclass_fields__, dict)  # sanity: dataclass API
+    # a checkpoint's statistics take the place of the constants
+    stats = {
+        "action_mean": [0.5, 0.5],
+        "action_std": [2.0, 2.0],
+        "state_mean": [0.0] * 7,
+        "state_std": [1.0] * 7,
+        "proprio_mean": [0.0] * 4,
+        "proprio_std": [3.0] * 4,
+    }
+    stub = make_pusht_stats_stub(transform=lambda x: x, norm_stats=stats)
+    assert torch.equal(stub.action_std, torch.tensor([2.0, 2.0]))
+    assert stub.state_mean.shape == (7,) and stub.action_dim == 2
 
 
 def test_pointmaze_recorded_uses_pose_without_replaying_actions(env):
