@@ -217,6 +217,7 @@ class TDMPC2Trainer:
                 dset,
                 batch_size=int(training.batch_size),
                 shuffle=False,  # windows pre-permuted at construction
+                drop_last=bool(training.get("drop_last", False)) and split == "train",
                 num_workers=num_workers,
                 pin_memory=True,
                 persistent_workers=num_workers > 0,

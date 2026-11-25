@@ -612,7 +612,7 @@ def test_max_steps_rejects_invalid_budget(value):
 
 # -- training.reshuffle_each_epoch ------------------------------------------
 
-RESHUFFLE = ["training.reshuffle_each_epoch=true"]
+RESHUFFLE = ["training.reshuffle_each_epoch=true", "training.drop_last=true"]
 
 
 def record_train_batches(trainer, monkeypatch):
@@ -761,6 +761,50 @@ def test_resume_refuses_a_flipped_reshuffle(tmp_path, monkeypatch, first_on):
     Trainer(make_cfg(flip if first_on else first)).run()
     with pytest.raises(ValueError, match="reshuffle_each_epoch"):
         Trainer(make_cfg(first if first_on else flip))
+
+
+# -- training.drop_last -------------------------------------------------------
+
+DROP_LAST = ["training.drop_last=true"]
+
+
+def test_drop_last_drops_the_short_train_batch_only(tmp_path, monkeypatch):
+    """On: the same fixed window order, without the incomplete last train batch;
+    the validation loader keeps its own."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.epochs=2", "training.batch_size=6", *DROP_LAST]))
+    seen = record_train_batches(trainer, monkeypatch)
+    trainer.run()
+    assert trainer.train_batch_sampler is None
+    assert trainer.dataloaders["train"]._drop_last is True
+    assert trainer.dataloaders["valid"]._drop_last is False
+    assert trainer.steps_per_epoch == 6  # 40 windows: six batches of six, four dropped
+    full = [list(range(start, start + 6)) for start in range(0, 36, 6)]
+    assert seen == [(epoch, batch) for epoch in (1, 2) for batch in full]
+
+
+@pytest.mark.parametrize("first_on", [False, True])
+def test_resume_refuses_a_flipped_drop_last(tmp_path, monkeypatch, first_on):
+    """Like reshuffle_each_epoch, the option changes steps per epoch."""
+    monkeypatch.chdir(tmp_path)
+    first = ["training.epochs=1", "training.save_every_x_epoch=1", "training.batch_size=6"]
+    flip = [*first, *DROP_LAST]
+    Trainer(make_cfg(flip if first_on else first)).run()
+    with pytest.raises(ValueError, match="drop_last"):
+        Trainer(make_cfg(first if first_on else flip))
+
+
+def test_reshuffle_requires_drop_last(tmp_path, monkeypatch):
+    """The reshuffled sampler cannot keep the tail, so the config must say it drops."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match=r"set training\.drop_last=true"):
+        Trainer(make_cfg(["training.reshuffle_each_epoch=true"]))
+
+
+def test_drop_last_needs_one_full_batch(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="drop_last needs at least one full batch"):
+        Trainer(make_cfg(["training.batch_size=64", *DROP_LAST]))
 
 
 @pytest.mark.parametrize("num_windows", [50, 14, 16])

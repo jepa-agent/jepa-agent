@@ -282,11 +282,28 @@ class Trainer:
         self.dataset_prov = dataset_provenance(data_path, resolved=resolved)
 
         num_workers = int(training.get("num_workers", 0))
+        # opt-in: drop the incomplete last train batch (off: it is kept)
+        self.drop_last = bool(training.get("drop_last", False))
+        reshuffle = bool(training.get("reshuffle_each_epoch", False))
+        if reshuffle and not self.drop_last:
+            # its sampler always drops the tail, so the config has to say so
+            raise ValueError(
+                "training.reshuffle_each_epoch=true drops the incomplete last batch; "
+                "set training.drop_last=true with it"
+            )
+        # (the reshuffle sampler makes this check itself)
+        too_few = len(self.datasets["train"]) < int(training.batch_size)
+        if self.drop_last and not reshuffle and too_few:
+            raise ValueError(
+                f"drop_last needs at least one full batch: {len(self.datasets['train'])} "
+                f"windows < batch_size {training.batch_size}"
+            )
         dataloaders = {
             split: torch.utils.data.DataLoader(
                 self.datasets[split],
                 batch_size=per_device_batch,
                 shuffle=False,  # already shuffled in TrajSlicerDataset
+                drop_last=self.drop_last and split == "train",
                 num_workers=num_workers,
                 pin_memory=True,
                 persistent_workers=num_workers > 0,
@@ -352,6 +369,14 @@ class Trainer:
             if saved != bool(training.get("reshuffle_each_epoch", False)):
                 raise ValueError(
                     f"{LATEST_CKPT} was saved with training.reshuffle_each_epoch={saved}; "
+                    "resume with the same setting"
+                )
+            # so does drop_last. Reshuffled runs always dropped the tail, and
+            # their older checkpoints do not carry the key.
+            saved_drop = bool(ckpt.meta.get("drop_last", False))
+            if self.train_batch_sampler is None and saved_drop != self.drop_last:
+                raise ValueError(
+                    f"{LATEST_CKPT} was saved with training.drop_last={saved_drop}; "
                     "resume with the same setting"
                 )
             log.info("Resuming from epoch %s: %s", self.epoch, LATEST_CKPT)
@@ -438,6 +463,7 @@ class Trainer:
         }
         meta.update(global_step=self.global_step, step_in_epoch=self.step_in_epoch)
         meta["reshuffle_each_epoch"] = self.train_batch_sampler is not None
+        meta["drop_last"] = self.drop_last
         if env_name := self.cfg.get("env", {}).get("name"):
             meta["env"] = str(env_name)  # the environment the run trained on
         if self.git_commit:

@@ -2,7 +2,8 @@ seed: 0
 epochs: 20
 max_steps: null # optional total optimizer-step cap; epochs remains an upper bound
 batch_size: 32 # global; must be divisible by the number of processes
-reshuffle_each_epoch: false # true: a fresh window order each epoch, incomplete last batch dropped
+drop_last: false # true: drop the incomplete last train batch
+reshuffle_each_epoch: false # true: a fresh window order each epoch; needs drop_last: true
 reshuffle_seed_offset: 9999 # that order's seed is seed + this offset
 validate_every_x_epoch: 1 # epoch-end validation (open-loop rollouts, full val pass) every n epochs; 0 = never
 num_workers: 8
