@@ -155,6 +155,17 @@ class BatchEpisode:
         ``np.inf`` where not reached — the reach step at full resolution
         (plots stop here; under ``BLOCK_END`` always a block end);
         ``fs_actions_to_success`` is its block-attributed counterpart."""
+        self.success_any_env_step = np.zeros(batch, dtype=bool)
+        """(B,) STICKY: some executed env step met the env's success verdict,
+        whatever ``success_check`` counts. Under ``BLOCK_END`` this is the
+        ``EVERY_ENV_STEP`` verdict of the executed trajectory (an episode
+        runs on until a block ends in success, so nothing is cut short); a
+        separate ``EVERY_ENV_STEP`` run replans differently and can differ.
+        Under ``EVERY_ENV_STEP`` it equals :attr:`done`."""
+        self.env_steps_to_success_any_env_step = np.full(batch, np.inf)
+        """(B,) env steps until the first success verdict at any env step,
+        ``np.inf`` where there was none; never above
+        :attr:`env_steps_to_success`."""
         self.num_replans = 0
         """Replans executed so far."""
         self.logs: list[dict[str, Any]] = []
@@ -304,6 +315,14 @@ class BatchEpisode:
                 self.metrics[key] = np.full((self.batch_size, self.budget_env_steps), np.nan)
             self.metrics[key][:, env_cursor : env_cursor + num_env] = values
         success = np.asarray(verdicts["success"], dtype=bool)  # (B, num_env) per env step
+        # every verdict, before the protocol masks any. Sticky, and a done row
+        # is already set (its reach was an env step), so the no-op steps after
+        # an episode's end never move the reach step
+        any_step = success.any(axis=1) & ~self.success_any_env_step
+        self.env_steps_to_success_any_env_step[any_step] = (
+            env_cursor + success.argmax(axis=1)[any_step] + 1
+        )
+        self.success_any_env_step |= any_step
         if self.success_check is SuccessCheck.BLOCK_END:
             # only the block's end state counts: mask the interior verdicts
             success = success & (np.arange(num_env) == num_env - 1)

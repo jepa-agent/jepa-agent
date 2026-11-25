@@ -30,13 +30,18 @@ log = logging.getLogger(__name__)
 
 
 def summarize(episode: BatchEpisode) -> dict[str, float]:
-    """``success_rate`` (the episode's sticky verdicts) and ``mean_<metric>`` for
+    """``success_rate`` (the episode's sticky verdicts under its
+    ``success_check``), ``success_rate_any_env_step`` (a success verdict at any
+    executed env step, whatever the protocol counts) and ``mean_<metric>`` for
     every metric the env's ``evaluate`` reports, read at the end of each row's
     reach block (the legacy ``action_len`` attribution, comparable across
     protocols) or, for rows that never reached, at their last executed env
     step. PointMaze position/pose/heading diagnostics instead use the final
     executed state and additionally report medians."""
-    logs = {"success_rate": float(np.mean(episode.done))}
+    logs = {
+        "success_rate": float(np.mean(episode.done)),
+        "success_rate_any_env_step": float(np.mean(episode.success_any_env_step)),
+    }
     last = episode.num_env_steps
     if last == 0:
         return logs
@@ -59,6 +64,61 @@ def summarize(episode: BatchEpisode) -> dict[str, float]:
             logs[f"mean_{key}"] = float(np.mean(buf[rows, at]))
     log.info("Success rate: %s", logs["success_rate"])
     return logs
+
+
+def save_episodes(episodes: list[BatchEpisode], filename: str = "episodes.npz") -> None:
+    """Write what every evaluated episode executed and how it was judged, one
+    row per task in ``task_spec.npz`` order (a batched run is one episode of
+    many rows, a per-sample run many episodes of one row).
+
+    With the task spec's start states this is enough to replay a run in the
+    simulator without planning again. Arrays, ``N`` rows each:
+
+    - ``actions`` ``(N, T_fs, action_dim)``: executed frameskip actions in
+      model units; ``exec_actions`` ``(N, T_fs * frameskip, env_action_dim)``:
+      the same in raw env units. Both are NaN past ``num_fs_actions``.
+    - ``num_fs_actions`` ``(N,)``: frameskip actions the row's episode
+      executed. In a batched run every row has the same count, and a row that
+      finished earlier holds the env no-op from then on.
+    - ``success``, ``env_steps_to_success``, ``fs_actions_to_success``: the
+      verdicts under ``success_check`` (``inf`` = never reached).
+    - ``success_any_env_step``, ``env_steps_to_success_any_env_step``: a
+      success verdict at any executed env step, whatever ``success_check`` is.
+    - ``frameskip`` and ``success_check``, scalars.
+    """
+    spec = episodes[0].action_spec
+    num_fs = max(episode.budget_fs_actions for episode in episodes)
+    rows = sum(episode.batch_size for episode in episodes)
+    actions = np.full((rows, num_fs, spec.action_dim), np.nan, dtype=np.float32)
+    exec_actions = np.full(
+        (rows, num_fs * spec.frameskip, spec.env_action_dim), np.nan, dtype=np.float32
+    )
+    num_fs_actions = np.zeros(rows, dtype=np.int64)
+    row = 0
+    for episode in episodes:
+        executed = episode.executed.detach().cpu()
+        stop = row + episode.batch_size
+        actions[row:stop, : executed.shape[1]] = executed.numpy()
+        exec_actions[row:stop, : executed.shape[1] * spec.frameskip] = spec.to_env(executed)
+        num_fs_actions[row:stop] = executed.shape[1]
+        row = stop
+
+    def rows_of(name: str) -> np.ndarray:
+        return np.concatenate([getattr(episode, name) for episode in episodes])
+
+    np.savez_compressed(
+        filename,
+        actions=actions,
+        exec_actions=exec_actions,
+        num_fs_actions=num_fs_actions,
+        success=rows_of("done"),
+        env_steps_to_success=rows_of("env_steps_to_success"),
+        fs_actions_to_success=rows_of("fs_actions_to_success"),
+        success_any_env_step=rows_of("success_any_env_step"),
+        env_steps_to_success_any_env_step=rows_of("env_steps_to_success_any_env_step"),
+        frameskip=np.int64(spec.frameskip),
+        success_check=np.str_(episodes[0].success_check),
+    )
 
 
 def _imagine(

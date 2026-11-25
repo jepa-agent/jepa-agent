@@ -16,6 +16,14 @@ results.
 
 ### Added
 
+- **Planning runs keep what they executed**: every run writes `episodes.npz`
+  with each episode's executed actions (model units and raw env units), its
+  success verdict and first-reach step, one row per task in `task_spec.npz`
+  (`save_episodes: true` by default), so a run can be replayed in the simulator
+  without planning again. Runs also report
+  `final_eval/success_rate_any_env_step`, success at any executed env step:
+  under `success_check: block_end` it is the `every_env_step` verdict of the
+  trajectories the run executed. `final_eval/success_rate` is unchanged.
 - `convert_ogbench_cube` takes named splits of given source episodes (`--split NAME=LO:HI`), which may overlap.
 - `save_task_success=true` writes each planning task's verdict to `logs.json` as `final_eval/task_success`.
 - `projects/svreg` reproduces the paper's Cube cells from the public `jepa-agent/cube_paper80k` collection.
