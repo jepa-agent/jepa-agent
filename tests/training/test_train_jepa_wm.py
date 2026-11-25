@@ -854,6 +854,72 @@ def test_reshuffle_with_persistent_workers(tmp_path, monkeypatch):
     assert seen == [(1 if i < 6 else 2, batch) for i, batch in enumerate(expected)]
 
 
+def spy_frames(forward, seen):
+    """``forward`` that first records the frames of each batch it is given."""
+
+    def spying_forward(obs, act, *args, **kwargs):
+        seen.append(obs["visual"].clone())
+        return forward(obs, act, *args, **kwargs)
+
+    return spying_forward
+
+
+def test_loader_workers_serve_uint8_frames_the_trainer_finishes_on_the_device(
+    tmp_path, monkeypatch
+):
+    try:
+        torch.empty(1).share_memory_()
+    except RuntimeError as exc:
+        if "Operation not permitted" in str(exc):
+            pytest.skip("PyTorch worker shared memory is denied by the sandbox")
+        raise
+    import jepa_agent.training.train_jepa_wm as train_module
+
+    finished = []
+    finish = train_module.finish_frames
+
+    def recording_finish(frames, transform):
+        finished.append(frames.dtype)
+        return finish(frames, transform)
+
+    monkeypatch.setattr(train_module, "finish_frames", recording_finish)
+    probes: dict[int, int] = {}
+    val_probe = Trainer._val_probe
+
+    def counting_probe(self):
+        workers = int(self.cfg.training.num_workers)
+        probes[workers] = probes.get(workers, 0) + 1
+        return val_probe(self)
+
+    monkeypatch.setattr(Trainer, "_val_probe", counting_probe)
+    seen: dict[int, list] = {}
+    for workers in (0, 1):
+        (tmp_path / str(workers)).mkdir()
+        monkeypatch.chdir(tmp_path / str(workers))  # its own run directory: no resume
+        cfg = make_cfg(
+            [
+                "training.max_steps=3",
+                f"training.num_workers={workers}",
+                # a mid-epoch validation probe too, which reads the valid loader's batches
+                "training.log_every_x_iterations=2",
+                "training.val_batches_per_log=1",
+            ]
+        )
+        cfg.dataset = {"_target_": "training_helpers.load_synthetic_frame_dataset"}
+        trainer = Trainer(cfg)
+        spy = spy_frames(trainer.model.forward, seen.setdefault(workers, []))
+        monkeypatch.setattr(trainer.model, "forward", spy)
+        trainer.run()
+        assert probes.get(workers)  # the run made a validation probe
+        # the main process's dataset, read by open-loop rollouts, still serves finished frames
+        assert not trainer.train_traj_dset.frames_uint8
+    assert len(seen[1]) == len(seen[0]) > 3  # training batches, then validation
+    assert finished == [torch.uint8] * len(seen[1])  # only the worker run's, every batch
+    for a, b in zip(seen[0], seen[1], strict=True):
+        assert a.dtype == b.dtype == torch.float32
+        assert torch.equal(a, b)
+
+
 @pytest.mark.parametrize("rank", [0, 1])
 @pytest.mark.parametrize("start_step", [0, 2])
 def test_reshuffle_prepared_loader_keeps_all_rank_metrics(tmp_path, monkeypatch, rank, start_step):

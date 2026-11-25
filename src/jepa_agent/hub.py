@@ -31,6 +31,7 @@ This module imports no torch, so it works from a core install.
 """
 
 import argparse
+import fcntl
 import hashlib
 import json
 import logging
@@ -39,6 +40,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -53,6 +55,8 @@ HF_PREFIX = "hf://"
 CHECKSUMS = "checksums.sha256"
 CARD = "README.md"  # the dataset card, edited on the Hub, so never checksummed
 FETCH_RECORD = ".jepa-agent-fetch.json"
+# what snapshot_download writes into a download besides the repo's files
+_DOWNLOAD_FILES = (".gitattributes", ".cache")
 # the two files of an export directory (jepa_agent.models.export writes them);
 # hub.py owns the names so it can validate one without importing torch
 WEIGHTS_FILE = "model.safetensors"
@@ -304,11 +308,14 @@ def read_checksums(root: Path) -> dict[str, str]:
     return entries
 
 
-def verify_checksums(root: Path) -> list[str]:
+def verify_checksums(root: Path, *, local_collections: bool = False) -> list[str]:
     """Problems with the collection under ``root`` against its ``checksums.sha256``:
     an empty list, missing, altered or unlisted files, as messages. Empty means every
     listed file matches and nothing else is there. The dataset card, the fetch record
-    and hidden entries (cache directories) are not listed and not errors."""
+    and hidden entries (cache directories) are not listed and not errors.
+    ``local_collections`` (checking a copy in use, never a download) also leaves out a
+    directory holding its own ``manifest.json`` and nothing listed: a collection written
+    beside the fetched ones, such as a rendered camera view."""
     root = Path(root)
     entries = read_checksums(root)
     if not entries:
@@ -328,8 +335,20 @@ def verify_checksums(root: Path) -> list[str]:
             problems.append(f"missing: {rel}")
         elif sha256_file(path) != digest:
             problems.append(f"altered: {rel}")
+    # with local_collections, a collection written locally beside the listed files (a
+    # rendered camera view, with its own manifest.json and nothing listed inside) is its
+    # own, not this one's; a download is always checked whole
+    local = {
+        m.parent.relative_to(root)
+        for m in root.rglob("manifest.json")
+        if local_collections
+        and m.parent != root
+        and not any(rel.startswith(f"{m.parent.relative_to(root).as_posix()}/") for rel in entries)
+    }
     for p in sorted(root.rglob("*")):
         rel_path = p.relative_to(root)
+        if any(rel_path == d or d in rel_path.parents for d in local):
+            continue
         if p.is_symlink() and p.is_dir():  # a door out of the collection no list covers
             problems.append(f"symlinked directory: {rel_path.as_posix()}")
             continue
@@ -389,6 +408,103 @@ def lfs_sha256(rid: str, revision: str | None, filename: str) -> str:
     raise ValueError(f"{rid}@{revision} holds no {filename}")
 
 
+def _carry_over(old: Path, new: Path) -> tuple[list[str], list[str]]:
+    """Move what was added locally to the copy at ``old`` into the fetched copy at
+    ``new``: every file or directory the old copy's checksums do not list (a rendered
+    camera view, a frame or feature cache). A local directory the new copy also has is
+    merged into it entry by entry. Returns the moved paths, and the local ones the new
+    copy has no room for (it holds a file at that path, or at a directory on the way),
+    which stay in ``old``. The downloader's own files (``.gitattributes``, ``.cache``) are
+    the old download's, not local. Without a checksum list that names files (a copy
+    fetched unverified, or made by hand) local files cannot be told from the old
+    revision's, which is a ``ValueError``."""
+    tracked = set(read_checksums(old)) if (old / CHECKSUMS).is_file() else None
+    if not tracked:
+        raise ValueError(f"no {CHECKSUMS} that lists its files")
+    covered = {
+        Path(rel).parents[i].as_posix() for rel in tracked for i in range(len(Path(rel).parts) - 1)
+    }
+    moved: list[str] = []
+    stranded: list[str] = []
+
+    def walk(rel: Path) -> None:
+        for entry in sorted((old / rel).iterdir()):
+            path = rel / entry.name
+            key = path.as_posix()
+            listed_file = key in tracked and not (entry.is_dir() and not entry.is_symlink())
+            if key in (CHECKSUMS, CARD, FETCH_RECORD, *_DOWNLOAD_FILES) or listed_file:
+                continue  # the old revision's file (a directory there now is local)
+            target = new / path
+            free = not target.exists() and not target.is_symlink()
+            merge_into = target.is_dir() and not target.is_symlink()
+            if entry.is_dir() and not entry.is_symlink() and (key in covered or merge_into):
+                if merge_into or free:
+                    walk(path)  # holds tracked files, or the new copy has it: go inside
+                else:
+                    stranded.append(key)  # the new copy holds a file where it was
+            elif free and all(
+                not (new / up).exists() or (new / up).is_dir() for up in path.parents
+            ):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                entry.rename(target)
+                moved.append(key)
+            elif not (entry.is_dir() and key in covered):
+                stranded.append(key)
+
+    walk(Path())
+    return moved, stranded
+
+
+def _fetched_commit(root: Path) -> str | None:
+    """The commit the fetch record of the copy at ``root`` names, if it has one."""
+    try:
+        commit = json.loads((root / FETCH_RECORD).read_text()).get("commit")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return commit if isinstance(commit, str) else None
+
+
+def _settle_replaced(target: Path) -> None:
+    """Finish replacing the copy at ``target``: the old copy, moved to
+    ``.<name>.replaced``, hands its local additions to the new one (:func:`_carry_over`)
+    and is removed; with no new copy in place (a fetch stopped between the two renames)
+    it is put back. An old copy whose local files cannot be told apart, or cannot all
+    move, stays aside whole in ``.<name>.local-*``. Safe to repeat, so a fetch stopped
+    anywhere loses no local file."""
+    replaced = target.with_name(f".{target.name}.replaced")
+    if not replaced.exists():
+        return
+    if not target.exists():
+        replaced.rename(target)
+        return
+    try:
+        kept, stranded = _carry_over(replaced, target)
+    except ValueError as err:  # no usable checksum list: local files cannot be told apart
+        kept, stranded = [], [f"all of it ({err})"]
+    if kept:
+        log.info("Kept %d local additions to %s: %s", len(kept), target, ", ".join(kept))
+        if _fetched_commit(replaced) is None or _fetched_commit(replaced) != _fetched_commit(
+            target
+        ):
+            log.warning(
+                "They were made from the previous revision of %s; render a view again "
+                "if the new revision changed its source frames",
+                target,
+            )
+    if stranded:  # never deleted: the old copy stays aside, holding them
+        aside = target.with_name(f".{target.name}.local-{time.time_ns()}")
+        replaced.rename(aside)
+        log.warning(
+            "The new %s has no room for %d local files (%s); they stay in %s",
+            target,
+            len(stranded),
+            ", ".join(stranded),
+            aside,
+        )
+        return
+    shutil.rmtree(replaced)
+
+
 def fetch(
     name: str,
     dest: Path,
@@ -402,18 +518,62 @@ def fetch(
     The download lands in a staging directory next to the destination and is
     verified against its ``checksums.sha256`` before it replaces the old copy,
     so an interrupted or corrupt download never leaves a half-updated
-    collection, and files the new revision dropped do not linger. The
-    revision's commit is recorded in ``.jepa-agent-fetch.json``."""
-    from huggingface_hub import snapshot_download
-
+    collection, and files the new revision dropped do not linger. What was added
+    to the old copy locally (rendered views, caches: anything its checksums do not
+    list) moves into the new one (:func:`_carry_over`); an old copy with no checksum
+    list to tell them by stays aside whole. The
+    revision's commit is recorded in ``.jepa-agent-fetch.json``. A destination that is
+    a symbolic link or not a directory is refused, and a second fetch of the same
+    collection waits for the first."""
     _check_name(name)
     dest = Path(dest)
+    target = dest / name
+    if target.is_symlink() or (target.exists() and not target.is_dir()):
+        raise ValueError(f"{target} is a symbolic link or not a directory; fetch replaces a folder")
+    dest.mkdir(parents=True, exist_ok=True)
+    lock = lock_beside(target, wait=True)  # two fetches share the staging names
+    try:
+        return _fetch_locked(name, dest, revision, repo, require_checksums)
+    finally:
+        os.close(lock)
+
+
+def lock_beside(out: Path, *, wait: bool = False, shared: bool = False) -> int:
+    """An exclusive lock on ``.<name>.lock`` beside ``out``, for whatever writes ``out``:
+    the descriptor to close when done (the file stays, hidden). ``flock`` conflicts
+    between two opens even in one process, and the system releases it when the process
+    ends, even when killed, so a preempted writer never blocks a rerun. The file is
+    created group-writable under the umask, so anyone who may write ``out`` may lock it.
+    A lock held elsewhere is refused, or with ``wait`` waited for.
+
+    With ``shared``, the lock of whatever needs ``out`` to stay as it is while it works (a
+    cache build inside it): any number hold it together, and it conflicts only with a
+    writer's exclusive one."""
+    flags = os.O_CREAT | (os.O_RDONLY if shared else os.O_RDWR)
+    fd = os.open(out.with_name(f".{out.name}.lock"), flags, 0o666)
+    try:
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(fd, mode | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:  # held: not an unsupported filesystem or another error
+        os.close(fd)
+        raise FileExistsError(f"another writer of {out} is running") from None
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _fetch_locked(
+    name: str, dest: Path, revision: str | None, repo: str | None, require_checksums: bool
+) -> Path:
+    from huggingface_hub import snapshot_download
+
     target = dest / name
     stage = dest / f".{name}.partial"
     rid = repo or repo_id(name)
     if stage.exists():
         shutil.rmtree(stage)
-    dest.mkdir(parents=True, exist_ok=True)
+    _settle_replaced(target)  # an earlier fetch stopped mid-replacement
     commit: str | None
     try:
         commit = commit_of(rid, revision)
@@ -444,13 +604,10 @@ def fetch(
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
-    replaced = dest / f".{name}.replaced"
-    if replaced.exists():
-        shutil.rmtree(replaced)
     if target.exists():
-        target.rename(replaced)
+        target.rename(target.with_name(f".{name}.replaced"))
     stage.rename(target)
-    shutil.rmtree(replaced, ignore_errors=True)
+    _settle_replaced(target)  # local additions move over only once the new copy is in place
     log.info("Fetched %s to %s (commit %s)", rid, target, record["commit"])
     return target
 
@@ -1312,7 +1469,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         return 0
     if args.command == "verify":
-        problems = verify_checksums(args.dir)
+        problems = verify_checksums(args.dir, local_collections=True)  # a copy in use
         for problem in problems:
             print(problem)
         print("ok" if not problems else f"{len(problems)} problem(s)")

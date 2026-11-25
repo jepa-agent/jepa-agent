@@ -1,0 +1,7 @@
+# ManiSkill3 PickCube-v1 under the 7-D pd_ee_delta_pose controller of the other cube tasks
+# (maniskill_pickcube is mmbench2's 4-D pd_ee_delta_pos), behind ManiSkillAgentEnv.
+name: maniskill_pickcube_pose
+kwargs:
+  image_size: 224
+# SAPIEN has no gymnasium vector surface here -> in-process vectorization only.
+sync_only: true

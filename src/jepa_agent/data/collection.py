@@ -25,6 +25,7 @@ folder beside the output, which the frames-kind converter
 
 import json
 import logging
+import os
 import shutil
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -33,11 +34,19 @@ from pathlib import Path
 from typing import Protocol
 
 import torch
-from einops import rearrange
 
-from jepa_agent.data.lerobot import LeRobotV3Reader, convert_staged, split_root
+from jepa_agent.data.lerobot import (
+    LeRobotV3Reader,
+    collection_out,
+    convert_staged,
+    converting_path,
+    recover_replaced,
+    split_root,
+    staging_path,
+)
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
-from jepa_agent.hub import resolve_data_path
+from jepa_agent.data.visual_obs import VisualObs
+from jepa_agent.hub import lock_beside, resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -96,9 +105,16 @@ def mean_std_guarded(data: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
-    """``(E_i, T_i, D)`` blocks -> one ``(sum E_i, max T_i, D)`` zero-padded tensor."""
+    """``(E_i, T_i, D)`` blocks -> one ``(sum E_i, max T_i, D)`` zero-padded tensor, in the
+    widest dtype among them (float64 states, a replay master, stay exact)."""
+    dtype = blocks[0].dtype
+    for b in blocks[1:]:
+        dtype = torch.promote_types(dtype, b.dtype)
     out = torch.zeros(
-        sum(len(b) for b in blocks), max(b.shape[1] for b in blocks), blocks[0].shape[-1]
+        sum(len(b) for b in blocks),
+        max(b.shape[1] for b in blocks),
+        blocks[0].shape[-1],
+        dtype=dtype,
     )
     row = 0
     for b in blocks:
@@ -107,10 +123,70 @@ def _padded_cat(blocks: Sequence[torch.Tensor]) -> torch.Tensor:
     return out
 
 
-class CollectionDataset(TrajDataset):
+#: The camera a collection records when its manifest names none: every collection
+#: written before manifests carried ``view`` is the task's side camera.
+DEFAULT_VIEW = "side"
+
+
+def collection_view(reader: LeRobotV3Reader) -> str:
+    """The camera a collection's own video records: the ``view`` its manifest names,
+    else the one view its split sources name, else :data:`DEFAULT_VIEW`."""
+    manifest = reader.sidecar.get("source_manifest", {})
+    if manifest.get("view"):
+        return str(manifest["view"])
+    named = {str(s["view"]) for s in manifest.get("sources", []) if s.get("view")}
+    return named.pop() if len(named) == 1 else DEFAULT_VIEW
+
+
+def view_path(split_path: str | Path, view: str) -> Path:
+    """Where a split's frames from camera ``view`` live: the sibling collection
+    ``<collection>-<view>`` holds the same episodes, split by split, with its own video
+    (``<root>/<collection>/<split>`` -> ``<root>/<collection>-<view>/<split>``)."""
+    split_path = Path(os.path.abspath(split_path))  # "." or "x/.." name no collection
+    return split_path.parent.with_name(f"{split_path.parent.name}-{view}") / split_path.name
+
+
+def _same_episodes(own: LeRobotV3Reader, other: LeRobotV3Reader, count: int) -> bool:
+    """Whether ``other`` holds ``own``'s first ``count`` episodes: their valid counts, and
+    their states over those rows (a render copies its source's states)."""
+    if own.valid_counts[:count] != other.valid_counts[:count] or other.num_episodes < count:
+        return False
+    mine, theirs = own.column("observation.state"), other.column("observation.state")
+    return all(
+        torch.equal(mine[e, :n], theirs[e, :n]) for e, n in enumerate(own.valid_counts[:count])
+    )
+
+
+def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
+    """The reader of ``view``'s frames for ``reader``'s split: itself for the view it
+    records, else the sibling collection's, which must record ``view``."""
+    own = collection_view(reader)
+    if view == own:
+        return reader
+    path = view_path(reader.root, view)
+    if not (path / "meta" / "info.json").is_file():
+        raise FileNotFoundError(
+            f"{reader.root} records the {own!r} view and has no {view!r} sibling at {path}"
+        )
+    sibling = LeRobotV3Reader(path)
+    if collection_view(sibling) != view:
+        raise ValueError(f"{path} records the {collection_view(sibling)!r} view, not {view!r}")
+    return sibling
+
+
+class CollectionDataset(VisualObs, TrajDataset):
     """Named splits of a collection, concatenated in the given order, at the task's
     real widths (``spec``; None keeps the stored widths). ``dset[i]`` is the whole
-    episode."""
+    episode.
+
+    ``views`` names the camera views whose RGB frames are stacked on the channel axis,
+    in order. The view a collection records (:func:`collection_view`) is read from its
+    own video; every other view from the sibling collection at :func:`view_path`, which
+    must hold the same episodes. None reads the collection's own video alone.
+
+    A frame cache is read for every view, each from its own collection's split. A feature
+    cache holds one camera's frozen features, so it is refused when ``views`` names a
+    camera other than the collection's own."""
 
     def __init__(
         self,
@@ -120,12 +196,37 @@ class CollectionDataset(TrajDataset):
         n_rollout: int | None = None,
         transform: Callable | None = None,
         normalize_action: bool = True,
+        views: Sequence[str] | None = None,
+        frame_cache: bool = False,
+        frozen_features: str | None = None,
     ) -> None:
         self.env_name = env_name
         self.transform = transform
         paths = [data_path] if isinstance(data_path, str | Path) else list(data_path)
         self.readers = [LeRobotV3Reader(resolve_data_path(p)) for p in paths]
         self.data_path = self.readers[0].root
+        self.views = list(views or ())
+        if len(set(self.views)) != len(self.views):
+            raise ValueError(f"views must be distinct, got {self.views}")
+        # the episodes loaded from each split: n_rollout keeps the first ones
+        budget = n_rollout or sum(r.num_episodes for r in self.readers)
+        loaded = []
+        for reader in self.readers:
+            loaded.append(min(reader.num_episodes, budget))
+            budget -= loaded[-1]
+        # one reader list per view, aligned with self.readers episode by episode: the
+        # collection's own reader for the view it records, the sibling for any other (a
+        # split none of whose episodes are loaded needs none: its own reader stands in)
+        self.view_readers = [
+            [_view_reader(r, view) if n else r for r, n in zip(self.readers, loaded, strict=True)]
+            for view in self.views
+        ]
+        # a sibling holds the episodes loaded from its split (a render of a prefix serves
+        # it): the same lengths and states, so two shards of one length do not pair
+        for readers in self.view_readers:
+            for own, other, count in zip(self.readers, readers, loaded, strict=True):
+                if other is not own and not _same_episodes(own, other, count):
+                    raise ValueError(f"{other.root} does not match {own.root} episode by episode")
         columns: dict[str, list[torch.Tensor]] = {"states": [], "actions": [], "proprios": []}
         for reader in self.readers:
             proprio_key = "observation.proprio"
@@ -181,6 +282,7 @@ class CollectionDataset(TrajDataset):
         self.states, self.actions, self.proprios = states, actions, proprios
         self.seq_lengths = torch.tensor(lengths[:n])
         log.info("Loaded %d rollouts from %s", len(self.seq_lengths), ", ".join(map(str, paths)))
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -226,11 +328,35 @@ class CollectionDataset(TrajDataset):
     def get_all_actions(self) -> torch.Tensor:
         return self.valid_rows(self.actions)
 
+    @property
+    def other_view_readers(self) -> list[LeRobotV3Reader]:
+        """The readers of views other than the splits' own cameras (sibling collections)."""
+        return [
+            v
+            for readers in self.view_readers
+            for v in readers
+            if all(v is not r for r in self.readers)
+        ]
+
+    @property
+    def loaded_readers(self) -> list[LeRobotV3Reader]:
+        """The splits with episodes ``n_rollout`` keeps."""
+        return [r for r in self.readers if any(owner is r for owner, _ in self._episodes)]
+
+    @property
+    def frame_readers(self) -> list[LeRobotV3Reader]:
+        """Each view's reader of every loaded split: with ``views``, the splits' own
+        readers serve frames only for the view they record."""
+        if not self.view_readers:
+            return self.loaded_readers
+        loaded = [k for k, r in enumerate(self.readers) if any(r is q for q in self.loaded_readers)]
+        return [readers[k] for readers in self.view_readers for k in loaded]
+
+    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
+        return self._episodes[idx]
+
     def get_frames(self, idx: int, frames):
-        obs = {
-            "visual": self.load_visual_frames(idx, frames),
-            "proprio": self.proprios[idx, frames],
-        }
+        obs = {**self.load_visual_obs(idx, frames), "proprio": self.proprios[idx, frames]}
         return obs, self.actions[idx, frames], self.states[idx, frames], {}
 
     def __getitem__(self, idx: int):
@@ -239,11 +365,13 @@ class CollectionDataset(TrajDataset):
     def __len__(self) -> int:
         return len(self.seq_lengths)
 
-    def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        reader, episode = self._episodes[episode_idx]
-        visual = reader.frames(episode, list(frame_indices)) / 255.0
-        visual = rearrange(visual, "T H W C -> T C H W")
-        return self.transform(visual) if self.transform else visual
+    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+        reader, episode = self._reader_episode(episode_idx)
+        indices = list(frame_indices)
+        if self.view_readers:  # every view's RGB, stacked on the channel axis
+            index = self.readers.index(reader)
+            return torch.cat([v[index].frames(episode, indices) for v in self.view_readers], -1)
+        return reader.frames(episode, indices)
 
 
 def load_collection_slice_train_val(
@@ -258,23 +386,46 @@ def load_collection_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    stats_splits: Sequence[str] | None = None,
+    views: Sequence[str] | None = None,
+    frame_cache: bool = False,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
     ``normalize_action`` both sides share one set of statistics over all their
-    valid rows, train then val."""
+    valid rows, train then val, or over the named ``stats_splits`` instead (so
+    runs that load different splits can share one normalization). ``views``: see
+    :class:`CollectionDataset`. ``frame_cache`` reads each split's frame cache instead
+    of its video, ``frozen_features`` its feature cache of that name
+    (:mod:`jepa_agent.data.feature_cache`)."""
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
-            spec, env_name, [root / s for s in names], n_rollout, transform, normalize_action=False
+            spec,
+            env_name,
+            [root / s for s in names],
+            n_rollout,
+            transform,
+            normalize_action=False,
+            views=views,
+            frame_cache=frame_cache,
+            frozen_features=frozen_features,
         )
         for names in (train_splits, val_splits)
     )
     if normalize_action:
-        stats = {
-            name: mean_std_guarded(
-                torch.cat([d.valid_rows(getattr(d, attr)) for d in (train, val)])
+        sources = (
+            (train, val)
+            if stats_splits is None
+            else (
+                CollectionDataset(
+                    spec, env_name, [root / s for s in stats_splits], normalize_action=False
+                ),
             )
+        )
+        stats = {
+            name: mean_std_guarded(torch.cat([d.valid_rows(getattr(d, attr)) for d in sources]))
             for name, attr in (("action", "actions"), ("state", "states"), ("proprio", "proprios"))
         }
         for d in (train, val):
@@ -310,11 +461,46 @@ class CollectionWriter:
     removes the staging folder. Every check that can fail fails before a tensor
     file exists, so a misdeclared width is never baked into a collection."""
 
-    def __init__(self, spec: CollectionSpec, env_name: str, out: Path, fps: int = 10) -> None:
-        self.spec, self.env_name, self.final, self.fps = spec, env_name, Path(out), fps
-        self.out = self.final.parent / f".{self.final.name}.raw"
-        if self.out.exists():  # left by an interrupted run
-            shutil.rmtree(self.out)
+    def __init__(
+        self,
+        spec: CollectionSpec,
+        env_name: str,
+        out: Path,
+        fps: int = 10,
+        view: str = DEFAULT_VIEW,
+        *,
+        overwrite: bool = False,
+        inputs: Sequence[str | Path] = (),
+    ) -> None:
+        """``view`` names the camera the frames record (the manifest keeps it, so a loader
+        knows which view is the collection's own). ``out`` must not hold a collection unless
+        ``overwrite``, and neither it nor its working folders may be, hold or sit inside any
+        of ``inputs``, the folders the collection is made from. A lock beside ``out`` keeps
+        a second writer of it out until :meth:`write` or :meth:`discard`."""
+        self.spec, self.env_name, self.fps = spec, env_name, fps
+        self.final = collection_out(out)
+        self.view = view
+        self.out = staging_path(self.final)
+        targets = [p.resolve() for p in (self.final, self.out, converting_path(self.final))]
+        for source in inputs:
+            used = Path(source).resolve()
+            for target in targets:
+                if target.is_relative_to(used) or used.is_relative_to(target):
+                    raise ValueError(
+                        f"{target} is, holds or sits inside {source}, which this collection is "
+                        "made from; write it elsewhere"
+                    )
+        self.final.parent.mkdir(parents=True, exist_ok=True)
+        self._lock: int | None = lock_beside(self.final)
+        try:
+            recover_replaced(self.final)  # a swap killed partway put right first
+            if self.final.exists() and any(self.final.iterdir()) and not overwrite:
+                raise FileExistsError(f"{self.final} exists; pass overwrite to replace it")
+            if self.out.exists():  # left by an interrupted run
+                shutil.rmtree(self.out)
+        except BaseException:
+            self.release()
+            raise
         self.states: list[torch.Tensor] = []
         self.actions: list[torch.Tensor] = []
         self.rewards: list[torch.Tensor] = []
@@ -324,7 +510,10 @@ class CollectionWriter:
         self.image_size: int | None = None
 
     def add_split(self, split: str, episodes: Iterable[Episode], source: Mapping) -> None:
-        """Append every episode of ``split`` (in order; it fixes the global numbering)."""
+        """Append every episode of ``split`` (in order; it fixes the global numbering).
+        ``split`` names a folder of the collection: one plain name, not hidden."""
+        if not split or split.startswith(".") or Path(split).name != split or "\\" in split:
+            raise ValueError(f"a split name is one folder name, got {split!r}")
         first = len(self.states)
         (self.out / "obses").mkdir(parents=True, exist_ok=True)
         for episode in episodes:
@@ -379,7 +568,13 @@ class CollectionWriter:
         if any(bool(torch.isnan(x).any()) for x in (ep.states, ep.actions, ep.rewards, proprio)):
             raise ValueError(f"{self.env_name}/{split}: NaN in an episode's tensors")
         idx = len(self.states)
-        self.states.append(ep.states.float())
+        # float64 states (a simulator replay master, or a render of one) stay exact
+        states = ep.states if ep.states.dtype == torch.float64 else ep.states.float()
+        if self.states and states.dtype != self.states[0].dtype:
+            raise ValueError(
+                f"{self.env_name}/{split}: {states.dtype} states after {self.states[0].dtype} ones"
+            )
+        self.states.append(states)
         self.actions.append(ep.actions.float())
         self.rewards.append(ep.rewards.float())
         self.proprios.append(proprio.float())
@@ -403,6 +598,7 @@ class CollectionWriter:
             "task": self.final.name,
             "source_task": task,
             "env_name": self.env_name,
+            "view": self.view,
             "conventions": {
                 "action": "outgoing",
                 "action_boundary": "zero",
@@ -420,7 +616,9 @@ class CollectionWriter:
             "sources": self.sources,
         }
 
-    def write(self, task: str) -> dict:
+    def write(self, task: str, extras: Mapping[str, str] | None = None) -> dict:
+        """Convert the staged episodes into ``out``, replacing what is there; ``extras`` are
+        text files (a collector's reports) written at its root and listed in its manifest."""
         if not self.states:
             raise ValueError(f"{self.env_name}: nothing to write")
         lengths = torch.tensor([len(s) for s in self.states], dtype=torch.int64)
@@ -453,6 +651,27 @@ class CollectionWriter:
                 entry["split"]: range(entry["global_range"][0], entry["global_range"][1] + 1)
                 for entry in self.index_map
             },
+            extras=extras,
         )
+        self.release()
         log.info("wrote %d episodes (T_max=%d) to %s", len(lengths), t_max, self.final)
         return manifest
+
+    def discard(self) -> None:
+        """Remove what an unfinished collection left beside ``out``: the staged episodes
+        and the converter's temporary folder. ``out`` itself is left as it was."""
+        for path in (self.out, converting_path(self.final)):
+            shutil.rmtree(path, ignore_errors=True)
+        self.release()
+
+    def release(self) -> None:
+        """Let go of ``out`` without writing or discarding: what is staged stays, for a
+        collector that keeps an interrupted run's files to inspect."""
+        if self._lock is not None:
+            os.close(self._lock)
+            self._lock = None
+
+    def __del__(self) -> None:
+        # a writer dropped without write() or discard() still lets go of out
+        if getattr(self, "_lock", None) is not None:
+            self.release()
