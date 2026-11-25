@@ -205,6 +205,103 @@ each), fall within the paper's spread:
 | Medium | Slow SVReg | easy | 99.3 | 98.7 | 98.7 | 98.9 ± 0.4 | 99.4 ± 0.5 |
 | Medium | Slow SVReg | hard | 93.3 | 88.7 | 88.7 | 90.2 ± 2.7 | 92.9 ± 3.2 |
 
+## OGBench Cube
+
+`configs/paper/cube/{svreg,slow_svreg}.yaml` train SVReg and Slow SVReg for the
+paper's two Cube columns, all goals and goals that move the cube at least 4 cm, and
+`configs/paper/plan_cube.yaml` plans with them. One setting per method was selected
+for both columns.
+
+| method | λ | slow weight | encoder lr | paper, all (%) | paper, ≥4 cm (%) |
+|---|---|---|---|---|---|
+| SVReg | 10 | | 1e-4 | 76.9 ± 8.8 | 62.9 ± 13.1 |
+| Slow SVReg | 30 | 1/30 | 1e-4 | 89.1 ± 1.6 | 81.9 ± 2.5 |
+
+**Data.** The configs read the paper's own Cube data from the public collection
+`hf://jepa-agent/cube_paper80k@77e8f4cf`, so no `$DATASET_DIR` entry is needed. Its
+episodes come unchanged from LeWM's `cube_single_expert` collection
+(`quentinll/lewm-cube`, MIT), OGBench's scripted expert on `cube-single`, 201 env steps
+per episode. The `train` split holds LeWM episodes 0–1999 (80k frames at frameskip 5),
+`val` episodes 9000–9124 and `planning` episodes 9000–9999. To rebuild the collection
+from the LeWM file:
+
+```bash
+python -m jepa_agent.data.lerobot convert ogbench-cube --src cube_single_expert.h5 \
+    --out cube_paper80k --workers 32 --license mit \
+    --split train=0:2000 --split val=9000:9125 --split planning=9000:10000
+```
+
+This collection and the one in [docs/envs/ogbench.md](../../docs/envs/ogbench.md#dataset)
+are both converted from the same LeWM file, so their frames, states and actions are
+identical episode by episode. They differ in which episodes they hold and how the
+configs use them:
+
+| | `cube_paper80k` (paper) | LeWM collection (`dataset=ogbench_cube_single`) |
+|---|---|---|
+| train episodes | LeWM 0–1999, in file order | a random 90% of all 10k (split seed 42) |
+| held-out episodes | `val` 9000–9124, `planning` 9000–9999 | the other 10% as `val` |
+| action statistics | train split only | train, then val |
+| planning goals | `cube_recorded`: stored state and frame 25 env steps ahead | `task_source=dset` on `val/`, stationary pairs included |
+
+**Model and training.** `small_resnet_gem` (GroupNorm, GeM power initialised at 3)
+with latent width 384, the ViT predictor (the gated one for Slow SVReg), and model
+frameskip 5 with windows starting at every env step. Frames use the ImageNet mean and
+std, and actions are normalized with the training split's mean and std, in planning as
+well. Batch 64, bf16, 50k steps, slice seed 20260909, the paper's sampler and no
+validation passes. `svreg_cube.py` holds the loader and the transform.
+
+**Planning.** CEM with 300 samples, 30 elites and 10 iterations, a 25-step horizon
+scored on the final predicted latent, 2 replans of 25 env steps, 50 episodes per task
+seed, and unbounded actions (OGBench clips them to ±1). The `cube_recorded` task source
+draws each start from the `planning` split and takes the stored state and frame 25 env
+steps later as the goal, as the paper did. An episode succeeds when the cube comes
+within 4 cm of the goal at any env step.
+
+```bash
+for s in 0 1 2 3 4 5; do
+  python projects/svreg/train.py --config-name=paper/cube/slow_svreg training.seed=$s
+done
+run=$PWD/outputs/svreg/paper/cube/slow_svreg/seed0  # absolute: the planner changes into hydra.run.dir
+for seed in 100 101 102; do
+  python projects/svreg/plan.py --config-name=paper/plan_cube seed=$seed \
+      ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan_cem/seed$seed
+done
+python projects/svreg/svreg_cube.py $run/plan_cem/seed10{0,1,2}  # all and >=4 cm success
+```
+
+Each column averages a training seed's three task seeds, then the training seeds. The
+≥4 cm column scores only the goals whose cube moves at least 4 cm, about 60% of them.
+The paper reported task seeds 42–44 and selected settings on seed 7. With those seeds,
+`cube_recorded` draws exactly the paper's start states, goal states and goal frames.
+
+The collection, the model, the objective and the planning protocol match the paper's
+runs. Three parts of the code path differ:
+
+1. **Simulator version.** Main's lock pins MuJoCo 3.3 (through Meta-World), and the
+   paper's data and runs used MuJoCo 3.12. Under 3.12, `ogbench_cube_single` resets to
+   the stored states and steps the stored actions exactly as the paper's environment did.
+   Under 3.3, replaying 25 stored actions moves the cube a mean 1.8 mm (at most 8.5 mm)
+   away from where the recorded episode put it.
+2. **Window order.** Main shuffles the training windows once before the epoch sampler
+   draws its permutations, so a training seed sees other batches than in the paper's run.
+   The windows and their sampling distribution are the same.
+3. **Attention at evaluation.** Main's ViT predictor uses fused attention outside training
+   and the paper's used the explicit form. The two agree up to floating-point rounding.
+
+### Cube rerun with this code
+
+These configs, trained for three seeds and planned with task seeds 100–102 (50
+episodes each) under the lock's MuJoCo 3.3, fall within the paper's spread. Each cell
+gives success on all goals / on goals that move the cube at least 4 cm.
+
+| method | seed 0 | seed 1 | seed 2 | mean ± s.d. | paper (six seeds) |
+|---|---|---|---|---|---|
+| SVReg | 87.3 / 79.2 | 86.7 / 78.1 | 66.7 / 45.1 | 80.2 ± 11.7 / 67.5 ± 19.4 | 76.9 ± 8.8 / 62.9 ± 13.1 |
+| Slow SVReg | 89.3 / 82.6 | 91.3 / 85.8 | 90.7 / 84.6 | 90.4 ± 1.0 / 84.3 ± 1.6 | 89.1 ± 1.6 / 81.9 ± 2.5 |
+
+SVReg varies from seed to seed as in the paper, whose six seeds range from 66.7 to 88.0
+on all goals. Its seed 2 plans poorly, like the paper's seeds 3 and 5.
+
 ## DM Control Reacher
 
 `configs/paper/reacher/svreg.yaml` trains SVReg for the paper's Reacher-Hard cell

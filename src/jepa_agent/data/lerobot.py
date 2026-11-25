@@ -52,9 +52,10 @@ sidecar as ``source_manifest``. ffmpeg
 is found through ``imageio_ffmpeg.get_ffmpeg_exe()``; sources are probed with
 torchcodec, which needs FFmpeg shared libraries (4-7) installed — a system
 package, ``conda install ffmpeg``, or the project container. ``ogbench-cube``
-reuses the LeWM collection episode iterator and fixed split, encoding one
-lossless video per episode in worker processes. The terminal NaN action
-becomes zero and remains valid, matching the raw collection.
+reuses the LeWM collection episode iterator and its fixed split (or named
+splits of given source episodes), encoding one lossless video per episode in
+worker processes. The terminal NaN action becomes zero and remains valid,
+matching the raw collection, and a float64 state stays float64.
 """
 
 import argparse
@@ -1378,7 +1379,9 @@ def _cube_episode(job: tuple[Path, Path, int, int, int, str]) -> _EpisodeRows:
         ("action", ep.actions),
         ("observation.proprio", ep.proprio),
     ):
-        block = np.zeros((length, values.shape[-1]), dtype=np.float32)
+        # the state is the simulator replay master: a float64 qpos/qvel stays exact
+        dtype = _float_dtype(values.numpy()) if name == "observation.state" else np.float32
+        block: np.ndarray = np.zeros((length, values.shape[-1]), dtype=dtype)
         block[:keep] = values[:keep].numpy()
         columns[name] = block
     # _encode_episodes verified the segment decodes to these frames, so their
@@ -1455,6 +1458,7 @@ def convert_ogbench_cube(
     workers: int = 1,
     val_fraction: float = 0.1,
     split_seed: int = 42,
+    splits: Mapping[str, Sequence[int]] | None = None,
     fps: int = DEFAULT_FPS,
     preset: str = "veryslow",
     chunk_cap_bytes: int = MP4_CHUNK_CAP,
@@ -1465,9 +1469,14 @@ def convert_ogbench_cube(
 ) -> dict[str, Any]:
     """Convert LeWM Cube through its collection iterator, with parallel lossless encoding.
 
-    Each worker reads its own episodes from the source (frames never cross the
-    process boundary) and the parent keeps at most ``2 * workers`` episodes in
-    flight, so its memory does not grow with the episode count.
+    Without ``splits``, ``val_fraction`` of the first ``n_episodes`` episodes
+    (a fixed permutation under ``split_seed``) become ``val`` and the rest
+    ``train``. ``splits`` names the split datasets and their source episodes
+    instead, in the given order (for example a paper's fixed subsets); splits
+    may share episodes. Each worker reads its own episodes from the source
+    (frames never cross the process boundary) and the parent keeps at most
+    ``2 * workers`` episodes in flight, so its memory does not grow with the
+    episode count.
     """
     import h5py
 
@@ -1477,16 +1486,35 @@ def convert_ogbench_cube(
     if workers < 1 or (n_episodes is not None and n_episodes < 1) or fps < 1:
         raise ValueError("workers, n_episodes and fps must be positive")
     with h5py.File(src, "r") as f:
-        n = min(n_episodes or len(f["ep_offset"]), len(f["ep_offset"]))
-        train, val = split_episodes(n, val_fraction, split_seed)
+        total = len(f["ep_offset"])
         height, width = f["pixels"].shape[1:3]
-    if not train or not val:
-        raise ValueError("train or val split is empty")
+    if splits is None:
+        n = min(n_episodes or total, total)
+        train, val = split_episodes(n, val_fraction, split_seed)
+        named = {"train": train, "val": val}
+        split_rule: dict[str, Any] = {
+            "val_fraction": val_fraction,
+            "seed": split_seed,
+            "source_episodes": n,
+        }
+    else:
+        if n_episodes is not None:
+            raise ValueError("pass either splits or n_episodes")
+        named = {name: [int(e) for e in ids] for name, ids in splits.items()}
+        for name, ids in named.items():
+            if not name or name in (".", "..") or Path(name).name != name:
+                raise ValueError(f"split name {name!r} must be one plain folder name")
+            if len(set(ids)) != len(ids) or not set(ids) <= set(range(total)):
+                raise ValueError(f"split {name!r} repeats or names unknown source episodes")
+        n = total
+        split_rule = {"given": list(named), "source_episodes": total}
+    if not named or not all(named.values()):
+        raise ValueError("a split is empty")
     _prepare_root(out, overwrite)
     with ProcessPoolExecutor(
         max_workers=workers, mp_context=multiprocessing.get_context("spawn")
     ) as pool:
-        for split, ids in (("train", train), ("val", val)):
+        for split, ids in named.items():
             dest = out / split
             _prepare_split(dest)
             episodes = []
@@ -1561,11 +1589,7 @@ def convert_ogbench_cube(
                     "parent": out.resolve().name,
                     "converter_version": CONVERTER_VERSION,
                     "action_boundary": "zero",
-                    "split_rule": {
-                        "val_fraction": val_fraction,
-                        "seed": split_seed,
-                        "source_episodes": n,
-                    },
+                    "split_rule": split_rule,
                     "episodes": [{"source_episode": e} for e in ids],
                 },
             )
@@ -1585,8 +1609,8 @@ def convert_ogbench_cube(
             ]
             info_path.write_text(json.dumps(info, indent=2))
     # The streaming hash visits the 102 GB source exactly once, after all workers finish.
-    _write_root_files(out, ("train", "val"), [src])
-    return {"kind": "ogbench-cube", "episodes": n}
+    _write_root_files(out, list(named), [src])
+    return {"kind": "ogbench-cube", "episodes": n, "splits": {k: len(v) for k, v in named.items()}}
 
 
 def _encode_episodes(
@@ -1710,6 +1734,18 @@ def _load_pth_frames(path: Path, round_float: bool) -> np.ndarray:
 # -- CLI ------------------------------------------------------------------------------
 
 
+def _parse_splits(specs: Sequence[str]) -> dict[str, list[int]]:
+    """``NAME=LO:HI`` strings -> {name: list(range(LO, HI))}, in the given order."""
+    splits: dict[str, list[int]] = {}
+    for spec in specs:
+        name, _, span = spec.partition("=")
+        lo, _, hi = span.partition(":")
+        if not name or name in splits or not lo.isdigit() or not hi.isdigit():
+            raise ValueError(f"--split {spec!r}: expected a new NAME=LO:HI")
+        splits[name] = list(range(int(lo), int(hi)))
+    return splits
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="python -m jepa_agent.data.lerobot",
@@ -1769,6 +1805,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     conv.add_argument("--n-episodes", type=int)
     conv.add_argument("--workers", type=int, default=1)
     conv.add_argument("--val-fraction", type=float, default=0.1)
+    conv.add_argument(
+        "--split",
+        action="append",
+        metavar="NAME=LO:HI",
+        help="ogbench-cube: a named split of source episodes [LO, HI) (repeatable; "
+        "replaces --val-fraction)",
+    )
     args = parser.parse_args(argv)
 
     if args.kind == "mp4":
@@ -1793,6 +1836,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             workers=args.workers,
             val_fraction=args.val_fraction,
             split_seed=args.split_seed,
+            splits=_parse_splits(args.split) if args.split else None,
             fps=args.fps,
             preset=args.preset,
             chunk_cap_bytes=int(args.chunk_cap_mb * 2**20),
