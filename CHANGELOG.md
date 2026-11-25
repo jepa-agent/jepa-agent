@@ -16,6 +16,15 @@ results.
 
 ### Added
 
+- Reacher paper parity: `dataset.window_stride` keeps every k-th window start
+  in the trajectory slicer, the DM Control loader and the shared collection loader
+  (`+dataset.window_stride=k` there; checkpoints record it, and
+  a resume with another stride is refused); `SmallResNet(pool="avg")` for
+  inputs other than 224 pixels; the Reacher env option
+  `floor_texture_anchor: corner` draws MuJoCo 3.12's corner-anchored floor on
+  older versions; and `projects/svreg/configs/paper/reacher/` with
+  `plan_reacher.yaml` reproduce the paper's Reacher result from the public
+  `jepa-agent/dmc_reacher_hard_paper5k` collection.
 - `+dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
 - `+dataset.frozen_features=<name>` serves a frozen DINOv2 backbone's cached output, skipping video and backbone.
 - `scripts/build_cache.py` builds frame caches and sharded float16 feature caches beside a dataset's splits.
