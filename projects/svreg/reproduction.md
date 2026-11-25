@@ -317,9 +317,9 @@ under older MuJoCo versions ([docs/envs/dmc.md](../../docs/envs/dmc.md#reacher-f
 average-pooled readout (`model.encoder.pool=avg`) and latent width 128, the ViT
 predictor, model frameskip 5 and `dataset.window_stride=5`, so windows start only at
 observed frames, as in the paper's sampler. Raw actions, batch 32, bf16, 50k steps, the
-paper's sampler (`training.reshuffle_each_epoch=true`), and no validation
-(`training.validate_every_x_epoch=0`, `training.val_batches_per_log=0`), as in the
-paper's runs.
+paper's sampler (`training.reshuffle_each_epoch=true` with `training.drop_last=true`),
+and no validation (`training.validate_every_x_epoch=0`, `training.val_batches_per_log=0`),
+as in the paper's runs.
 
 **Planning.** CEM with 200 samples, 30 elites and 30 iterations, a 50-step horizon,
 20 replans of 5 env steps, the `all` objective, actions clamped to ±1, and 100

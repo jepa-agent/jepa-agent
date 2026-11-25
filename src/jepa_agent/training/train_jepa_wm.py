@@ -678,7 +678,7 @@ class Trainer:
         loader = self.dataloaders["train"]
         if start_step:
             loader = self.accelerator.skip_first_batches(loader, start_step)
-            if self.train_batch_sampler is not None:
+            if self.drop_last:
                 # Accelerate's skip wrapper does not preserve _drop_last.
                 loader._drop_last = True
         for i, (obs, act, _state) in enumerate(

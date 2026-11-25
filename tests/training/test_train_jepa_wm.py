@@ -950,9 +950,12 @@ def test_loader_workers_serve_uint8_frames_the_trainer_finishes_on_the_device(
         assert torch.equal(a, b)
 
 
+@pytest.mark.parametrize("sampler", ["reshuffle", "drop_last"])
 @pytest.mark.parametrize("rank", [0, 1])
 @pytest.mark.parametrize("start_step", [0, 2])
-def test_reshuffle_prepared_loader_keeps_all_rank_metrics(tmp_path, monkeypatch, rank, start_step):
+def test_drop_last_prepared_loader_keeps_all_rank_metrics(
+    tmp_path, monkeypatch, sampler, rank, start_step
+):
     from accelerate import Accelerator
     from accelerate.data_loader import prepare_data_loader
 
@@ -974,7 +977,7 @@ def test_reshuffle_prepared_loader_keeps_all_rank_metrics(tmp_path, monkeypatch,
 
     monkeypatch.setattr(Accelerator, "num_processes", property(lambda self: 2))
     monkeypatch.setattr(Accelerator, "prepare", prepare_with_sharded_loaders)
-    cfg = make_cfg([*RESHUFFLE, "training.batch_size=8"])
+    cfg = make_cfg([*(RESHUFFLE if sampler == "reshuffle" else DROP_LAST), "training.batch_size=8"])
     with open_dict(cfg):
         cfg.dataset.n_traj = 1
         cfg.dataset.traj_len = 43  # 41 windows: 0 < 41 % 8 < 2
