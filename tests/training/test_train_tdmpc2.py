@@ -107,6 +107,12 @@ def test_sparse_reward_uses_the_env_criterion(monkeypatch):
     assert fn(states, goal).tolist() == [1.0, 0.0]
 
 
+def test_shaped_reward_is_float32_for_float64_states():
+    fn = make_reward_fn("shaped", "anyenv", torch.zeros(2), torch.ones(2, dtype=torch.float64))
+    r = fn(torch.ones(3, 2, dtype=torch.float64), torch.zeros(2, dtype=torch.float64))
+    assert r.dtype == torch.float32
+
+
 def test_shaped_reward_is_negative_scaled_distance():
     fn = make_reward_fn("shaped", "anyenv", torch.zeros(2), 2 * torch.ones(2))
     states = torch.tensor([[2.0, 2.0]])

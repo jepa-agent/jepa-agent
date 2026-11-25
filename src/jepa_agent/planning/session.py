@@ -269,9 +269,15 @@ class PlanningSession:
         # One source of truth: the episodes' ledgers — sticky verdicts under
         # the configured success_check and the metrics recorded at the reach
         # step, never a re-execution of the actions.
-        logs = {f"final_eval/{k}": v for k, v in self._final_report(episodes).items()}
+        logs: dict[str, Any] = {
+            f"final_eval/{k}": v for k, v in self._final_report(episodes).items()
+        }
         # TODO(#31): log once — make the logs.json sink a RunLogger and fan out.
         self.wandb_run.log(logs)
+        if self.cfg.get("save_task_success", False):
+            # one verdict per task, in task-spec order, for splits of the success rate
+            # (e.g. by goal distance) computed from task_spec.npz afterwards
+            logs["final_eval/task_success"] = [bool(d) for e in episodes for d in e.done]
         self._dump_logs(logs)
         return logs
 
