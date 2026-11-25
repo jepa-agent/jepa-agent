@@ -4,6 +4,7 @@ torch = pytest.importorskip("torch")
 from torch import nn  # noqa: E402
 
 from jepa_agent.models import (  # noqa: E402
+    ConcatEncoder,
     Decoder,
     Encoder,
     Fusion,
@@ -11,7 +12,6 @@ from jepa_agent.models import (  # noqa: E402
     MLPPoolHead,
     Modality,
     ProprioceptiveEmbedding,
-    VisualProprioEncoder,
 )
 from jepa_agent.models.objectives import (  # noqa: E402
     Covar,
@@ -51,6 +51,10 @@ class TinyDecoder(Decoder):
         super().__init__(trainable=trainable)
         self.linear = nn.Linear(emb_dim, 3 * IMG * IMG // PATCHES)
 
+    def check_tokens(self, num_tokens):
+        if num_tokens != PATCHES:
+            raise ValueError(f"TinyDecoder reads {PATCHES} tokens, got {num_tokens}")
+
     def forward(self, z):
         v = z[Modality.VISUAL]
         b, t = v.shape[:2]
@@ -67,9 +71,13 @@ def make_world_model(
 ):
     d_proprio = D_PROPRIO if fusion is Fusion.BROADCAST else EMB
     d_action = D_ACTION if fusion is Fusion.BROADCAST else EMB
-    encoder = VisualProprioEncoder(
-        visual=TinyEncoder(),
-        proprio=ProprioceptiveEmbedding(in_chans=2, emb_dim=d_proprio, modality=Modality.PROPRIO),
+    encoder = ConcatEncoder(
+        {
+            "visual": TinyEncoder(),
+            "proprio": ProprioceptiveEmbedding(
+                in_chans=2, emb_dim=d_proprio, modality=Modality.PROPRIO
+            ),
+        },
         fusion=fusion,
     )
     action_encoder = ProprioceptiveEmbedding(in_chans=2, emb_dim=d_action, modality=Modality.ACTION)

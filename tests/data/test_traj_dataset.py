@@ -54,6 +54,27 @@ def test_slice_count_and_dims():
     assert ds.state_dim == 5
 
 
+@pytest.mark.parametrize(("stride", "starts"), [(5, [0, 5, 10]), (2, [0, 2, 4, 6, 8, 10])])
+def test_window_stride_keeps_every_kth_start(stride, starts):
+    ds = TrajSlicerDataset(SyntheticTrajDataset(n_traj=2, length=30), 4, 5, window_stride=stride)
+    assert sorted(map(tuple, ds.slices.tolist())) == [
+        (traj, start, start + 20) for traj in range(2) for start in starts
+    ]
+    index = next(i for i, entry in enumerate(ds.slices) if tuple(entry) == (1, 10, 30))
+    obs, act, state = ds[index]
+    expected = torch.tensor([110, 115, 120, 125], dtype=torch.float32)
+    assert torch.equal(state[:, 0], expected)
+    assert torch.equal(obs["proprio"][:, 0], expected)
+    assert torch.equal(obs["visual"][:, 0, 0, 0], expected)
+    assert torch.equal(act, torch.arange(110, 130).float().repeat_interleave(2).reshape(4, 10))
+
+
+@pytest.mark.parametrize("stride", [0, -1, True, False, 1.5, "2", None])
+def test_window_stride_rejects_invalid_values(stride):
+    with pytest.raises(ValueError, match="window_stride"):
+        TrajSlicerDataset(SyntheticTrajDataset(), 4, 1, window_stride=stride)
+
+
 def test_slices_are_permuted_but_deterministic_under_seed():
     a = make_slicer().slices
     b = make_slicer().slices

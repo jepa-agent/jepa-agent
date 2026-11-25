@@ -24,6 +24,7 @@ from jepa_agent.data.preprocessor import Preprocessor
 from jepa_agent.envs.core import ObsDict
 from jepa_agent.helpers import move_to_device
 from jepa_agent.models.base import Modality
+from jepa_agent.models.heads.views import tile_views
 
 log = logging.getLogger(__name__)
 
@@ -158,7 +159,7 @@ def save_video(
     with torch.no_grad():
         i_visuals = wm.decode(_imagine(episode, wm, preprocessor, device))[
             :n
-        ]  # (n, T_fs+1, 3, H, W)
+        ]  # (n, T_fs+1, views * 3, H, W)
     # stop at the reach frame; rows that never reached run to the episode's end
     reach = episode.env_steps_to_success[:n]
     stop_env = np.where(np.isfinite(reach), reach, episode.num_env_steps)
@@ -190,7 +191,9 @@ def _plot_rollout_compare(
     tag_color: tuple[int, int, int],
 ) -> None:
     """e_visuals: (n, T_env + 1, c, h, w) simulator frames; i_visuals: (n, T_fs + 1, c, h, w)
-    decoder frames, repeated ``frameskip`` times to the env stride; goal_visual: (n, 1, c, h, w)."""
+    decoder frames, repeated ``frameskip`` times to the env stride; goal_visual: (n, 1, c, h, w).
+    Several camera views on the channel axis sit side by side."""
+    e_visuals, i_visuals, goal_visual = (tile_views(v) for v in (e_visuals, i_visuals, goal_visual))
     i_visuals = i_visuals.unsqueeze(2)
     i_visuals = torch.cat([i_visuals] * frameskip, dim=2)  # pad to the env stride
     i_visuals = rearrange(i_visuals, "b t n c h w -> b (t n) c h w")

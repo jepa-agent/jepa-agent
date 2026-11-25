@@ -12,7 +12,8 @@ its ID arm), and its results were measured with `main`.
 Run everything from the repo root. `$DATASET_DIR` must hold `pusht_noise/`,
 `point_maze/` and `point_maze_medium/`, each with `train/` and `val/` splits (see
 [datasets](../../docs/design/datasets.md)), and for the first-person mazes
-`point_maze_ego_umaze_unique/` and `point_maze_ego_medium_unique/`. On SLURM, run `source env.sh` and wrap
+`point_maze_ego_umaze_unique/` and `point_maze_ego_medium_unique/`. Reacher reads its
+collection from the Hub. On SLURM, run `source env.sh` and wrap
 any command with `bin/ja submit --`, as described in
 [docs/cluster.md](../../docs/cluster.md).
 
@@ -228,6 +229,18 @@ python -m jepa_agent.data.lerobot convert ogbench-cube --src cube_single_expert.
     --split train=0:2000 --split val=9000:9125 --split planning=9000:10000
 ```
 
+This collection and the one in [docs/envs/ogbench.md](../../docs/envs/ogbench.md#dataset)
+are both converted from the same LeWM file, so their frames, states and actions are
+identical episode by episode. They differ in which episodes they hold and how the
+configs use them:
+
+| | `cube_paper80k` (paper) | LeWM collection (`dataset=ogbench_cube_single`) |
+|---|---|---|
+| train episodes | LeWM 0–1999, in file order | a random 90% of all 10k (split seed 42) |
+| held-out episodes | `val` 9000–9124, `planning` 9000–9999 | the other 10% as `val` |
+| action statistics | train split only | train, then val |
+| planning goals | `cube_recorded`: stored state and frame 25 env steps ahead | `task_source=dset` on `val/`, stationary pairs included |
+
 **Model and training.** `small_resnet_gem` (GroupNorm, GeM power initialised at 3)
 with latent width 384, the ViT predictor (the gated one for Slow SVReg), and model
 frameskip 5 with windows starting at every env step. Frames use the ImageNet mean and
@@ -286,6 +299,63 @@ gives success on all goals / on goals that move the cube at least 4 cm.
 
 SVReg varies from seed to seed as in the paper, whose six seeds range from 66.7 to 88.0
 on all goals. Its seed 2 plans poorly, like the paper's seeds 3 and 5.
+
+## DM Control Reacher
+
+`configs/paper/reacher/svreg.yaml` trains SVReg for the paper's Reacher-Hard cell
+(λ 100, encoder lr 1e-4), and `configs/paper/plan_reacher.yaml` plans with it.
+
+**Data.** The paper's two uniform-random trajectories (train seed 42, val seed 43),
+each 5k observed frames five env steps apart, replayed at action repeat 1 into
+LeRobot v3. Every raw env step is stored (24,996 per trajectory), and the configs read
+the public collection `hf://jepa-agent/dmc_reacher_hard_paper5k@371f9131`, so no
+`$DATASET_DIR` entry is needed. The frames were rendered under MuJoCo 3.12, so the
+configs set `env.kwargs.floor_texture_anchor=corner`, which draws the same floor
+under older MuJoCo versions ([docs/envs/dmc.md](../../docs/envs/dmc.md#reacher-floor)).
+
+**Model and training.** `small_resnet` (BatchNorm) at 128 pixels with an
+average-pooled readout (`model.encoder.pool=avg`) and latent width 128, the ViT
+predictor, model frameskip 5 and `dataset.window_stride=5`, so windows start only at
+observed frames, as in the paper's sampler. Raw actions, batch 32, bf16, 50k steps, the
+paper's sampler (`training.reshuffle_each_epoch=true`), and no validation
+(`training.validate_every_x_epoch=0`, `training.val_batches_per_log=0`), as in the
+paper's runs.
+
+**Planning.** CEM with 200 samples, 30 elites and 30 iterations, a 50-step horizon,
+20 replans of 5 env steps, the `all` objective, actions clamped to ±1, and 100
+episodes per task seed. Goals are 50-step segments of the validation trajectory, and
+an episode succeeds when any env step comes within 0.2 radians (wrapped joint
+distance) and 0.05 m (fingertip) of the goal pose.
+
+```bash
+for s in 0 1 2; do
+  python projects/svreg/train.py --config-name=paper/reacher/svreg training.seed=$s
+done
+run=$PWD/outputs/svreg/paper/reacher/svreg/seed0  # absolute: the planner changes into hydra.run.dir
+for seed in 100 101 102; do
+  python projects/svreg/plan.py --config-name=paper/plan_reacher seed=$seed \
+      ckpt_path=$run/checkpoints/model_latest.pt hydra.run.dir=$run/plan/seed$seed
+done
+```
+
+### Reacher rerun with this code
+
+Three training seeds, each planned with task seeds 100–102, run under the lock's
+MuJoCo 3.3 with the corner floor:
+
+| training seed | task seed 100 | task seed 101 | task seed 102 | mean |
+|---|---|---|---|---|
+| 0 | 98 | 99 | 100 | 99.0 |
+| 1 | 99 | 100 | 100 | 99.7 |
+| 2 | 99 | 99 | 100 | 99.3 |
+| mean ± s.d. | | | | 99.3 ± 0.3 |
+| paper (six seeds) | | | | 98.7 ± 0.9 |
+
+Three differences from the paper's runs remain. The paper's sampler also kept the
+last window of each trajectory, which needs one action block fewer (4,997 windows
+against 4,996 here). Planning goals start at any raw step of the validation
+trajectory, where the paper started them at observed frames. The training batch
+sequence differs for the same seed, because the window order is drawn differently.
 
 ## Shared recipe
 

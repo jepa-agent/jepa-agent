@@ -107,8 +107,13 @@ class ResBlock(nn.Module):
 class SmallResNet(Encoder):
     """From-scratch resnet pooled into a single global token."""
 
-    def __init__(self, dim: int = 512) -> None:
+    def __init__(self, dim: int = 512, pool: str = "flatten") -> None:
+        """``pool="flatten"`` flattens the 256x7x7 map of a 224x224 input into the
+        projection; ``pool="avg"`` averages the final map over space, so any input
+        size works (the paper's Reacher encoder, at 128x128)."""
         super().__init__()
+        if pool not in ("flatten", "avg"):
+            raise ValueError(f"pool must be 'flatten' or 'avg', got {pool!r}")
         self.hw = 224
         self.name = "small_resnet"
         self.emb_dim = dim
@@ -121,9 +126,11 @@ class SmallResNet(Encoder):
         self.rb4 = ResBlock(64, 128, 3, resample="down")
         self.rb5 = ResBlock(128, 256, 3, resample="down")
 
+        # Identity has no parameters, so flatten checkpoints keep their state dict
+        self.pool = nn.AdaptiveAvgPool2d(1) if pool == "avg" else nn.Identity()
         self.flat = nn.Flatten()
         self.projection = nn.Sequential(
-            nn.Linear(256 * 7 * 7, 512),
+            nn.Linear(256 if pool == "avg" else 256 * 7 * 7, 512),
             nn.GELU(),
             nn.Linear(512, dim),
             nn.LayerNorm(dim),
@@ -136,7 +143,7 @@ class SmallResNet(Encoder):
         x = self.rb3(x)
         x = self.rb4(x)
         x = self.rb5(x)
-        out = self.projection(self.flat(x))
+        out = self.projection(self.flat(self.pool(x)))
         return out.unflatten(0, bt).unsqueeze(2)
 
 

@@ -1,10 +1,15 @@
 """Shared dummies for training tests: a 32px conv encoder, a linear decoder,
 and a synthetic in-memory trajectory dataset with a hydra-callable loader."""
 
+from collections.abc import Callable
+from types import SimpleNamespace
+
 import torch
 from torch import nn
+from torchvision import transforms
 
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.models import Decoder, Encoder, Modality
 
 IMG = 32
@@ -71,6 +76,10 @@ class SmokeDecoder(Decoder):
         super().__init__(trainable=trainable)
         self.linear = nn.Linear(emb_dim, 3 * IMG * IMG // 4)
 
+    def check_tokens(self, num_tokens: int) -> None:
+        if num_tokens != 4:
+            raise ValueError(f"SmokeDecoder reads a 2x2 token grid, got {num_tokens} tokens")
+
     def forward(self, z):
         v = z[Modality.VISUAL]
         b, t = v.shape[:2]
@@ -79,9 +88,12 @@ class SmokeDecoder(Decoder):
 
 class SyntheticTrajDataset(TrajDataset):
     """In-memory trajectories with the (obs, act, state, params) contract and
-    the stats attributes planning/goal code reads."""
+    the stats attributes planning/goal code reads. ``channels=6`` stacks two
+    camera views on the channel axis."""
 
-    def __init__(self, n_traj: int = 4, traj_len: int = 12, seed: int = 0, data_path=None):
+    def __init__(
+        self, n_traj: int = 4, traj_len: int = 12, seed: int = 0, data_path=None, channels: int = 3
+    ):
         g = torch.Generator().manual_seed(seed)
         self.data_path = data_path  # the root the loader was handed, like real datasets
         self.action_dim = 2
@@ -93,8 +105,8 @@ class SyntheticTrajDataset(TrajDataset):
         self.state_std = torch.ones(2)
         self.proprio_mean = torch.zeros(2)
         self.proprio_std = torch.ones(2)
-        self.transform = identity_transform
-        self.obses = torch.rand(n_traj, traj_len, 3, IMG, IMG, generator=g)
+        self.transform: Callable | None = identity_transform
+        self.obses = torch.rand(n_traj, traj_len, channels, IMG, IMG, generator=g)
         self.actions = torch.rand(n_traj, traj_len, 2, generator=g) * 0.2 - 0.1
         self.states = torch.cumsum(self.actions, dim=1)
 
@@ -116,15 +128,17 @@ def load_synthetic_dataset(
     n_traj: int = 4,
     traj_len: int = 12,
     data_path: str | None = None,
+    window_stride: int = 1,
+    channels: int = 3,
 ):
     """Hydra-callable stand-in for a dataset loader (same return contract,
     ``data_path`` included — accepted, stored, and otherwise ignored)."""
-    train = SyntheticTrajDataset(n_traj=n_traj, traj_len=traj_len, seed=0, data_path=data_path)
-    val = SyntheticTrajDataset(n_traj=2, traj_len=traj_len, seed=1, data_path=data_path)
+    train = SyntheticTrajDataset(n_traj, traj_len, seed=0, data_path=data_path, channels=channels)
+    val = SyntheticTrajDataset(2, traj_len, seed=1, data_path=data_path, channels=channels)
     num_frames = num_hist + num_pred
     slicers = {
-        "train": TrajSlicerDataset(train, num_frames, frameskip),
-        "valid": TrajSlicerDataset(val, num_frames, frameskip),
+        "train": TrajSlicerDataset(train, num_frames, frameskip, window_stride=window_stride),
+        "valid": TrajSlicerDataset(val, num_frames, frameskip, window_stride=window_stride),
     }
     return slicers, {"train": train, "valid": val}
 
@@ -153,6 +167,32 @@ def load_synthetic_dataset64(
         "valid": TrajSlicerDataset(dset, num_frames, frameskip),
     }
     return datasets, {"train": dset, "valid": dset}
+
+
+class SyntheticFrameDataset(VisualObs, SyntheticTrajDataset):
+    """Synthetic trajectories whose frames load like a LeRobot dataset's: stored uint8,
+    scaled and transformed on read, or served raw with ``frames_uint8``."""
+
+    def __init__(self, n_traj: int = 4, traj_len: int = 12, seed: int = 0, data_path=None):
+        super().__init__(n_traj=n_traj, traj_len=traj_len, seed=seed, data_path=data_path)
+        self.raw = (self.obses * 255).to(torch.uint8).permute(0, 1, 3, 4, 2)  # (N, T, H, W, C)
+        self.proprios = self.states
+        self.readers = [SimpleNamespace(feature_cache=None, frame_cache=None)]
+        self.transform = transforms.Normalize(0.5, 0.5)
+
+    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+        return self.raw[episode_idx, list(frame_indices)]
+
+
+def load_synthetic_frame_dataset(num_hist: int = 0, num_pred: int = 0, frameskip: int = 1):
+    """Hydra-callable loader over :class:`SyntheticFrameDataset`."""
+    train, val = SyntheticFrameDataset(seed=0), SyntheticFrameDataset(n_traj=2, seed=1)
+    num_frames = num_hist + num_pred
+    slicers = {
+        "train": TrajSlicerDataset(train, num_frames, frameskip),
+        "valid": TrajSlicerDataset(val, num_frames, frameskip),
+    }
+    return slicers, {"train": train, "valid": val}
 
 
 def smoke_train_cfg(*overrides):

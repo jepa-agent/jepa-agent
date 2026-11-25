@@ -22,7 +22,6 @@ before anything is written. ``tensordict`` is needed to unpickle the raw files
 
 import argparse
 import logging
-import shutil
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -143,12 +142,19 @@ def convert_mmbench2(
     overwrite: bool = False,
 ) -> dict:
     """Concatenate ``regimes`` (in this order; it fixes the episode numbering), then
-    ``val_root``'s regimes as ``val-<regime>``, into the collection at ``out``."""
-    if out.exists() and any(out.iterdir()):
-        if not overwrite:
-            raise FileExistsError(f"{out} is not empty (pass --overwrite)")
-        shutil.rmtree(out)
-    writer = CollectionWriter(spec, env_name, out)
+    ``val_root``'s regimes as ``val-<regime>``, into the collection at ``out``. An
+    existing collection there is replaced only with ``overwrite``, once the new one is
+    complete; ``out`` may not overlap the raw roots."""
+    # the roots and every regime folder read, resolved: a regime linked in from the
+    # output would otherwise be read, then deleted with the output it replaces
+    roots = [raw_root] if val_root is None else [raw_root, val_root]
+    folders = [root / regime for root in roots for regime in regimes]
+    inputs = [
+        *roots,
+        *(folder.resolve() for folder in folders),
+        *(f.resolve() for folder in folders if folder.is_dir() for f in folder.rglob("*")),
+    ]
+    writer = CollectionWriter(spec, env_name, out, overwrite=overwrite, inputs=inputs)
 
     def add(split: str, regime_dir: Path) -> None:
         raw = load_raw(regime_dir, task)
@@ -158,12 +164,16 @@ def convert_mmbench2(
         source = {"path": str(regime_dir / f"{task}.pt"), "n_rows": len(raw["episode"])}
         writer.add_split(split, regime_episodes(raw, frames, lengths), source)
 
-    for regime in regimes:
-        add(regime, raw_root / regime)
-    if val_root is not None:
+    try:
         for regime in regimes:
-            add(f"val-{regime}", val_root / regime)
-    return writer.write(task)
+            add(regime, raw_root / regime)
+        if val_root is not None:
+            for regime in regimes:
+                add(f"val-{regime}", val_root / regime)
+        return writer.write(task)
+    except BaseException:
+        writer.discard()  # the frames staged so far
+        raise
 
 
 def arg_parser(description: str, example_task: str) -> argparse.ArgumentParser:

@@ -42,6 +42,6 @@ class ReconMSE(Loss):
         z = ctx.z_pred_split if self.source is LatentSource.Z_PRED else ctx.z_split
         if self.detach:
             z = {m: v.detach() for m, v in z.items()}
-        recon = ctx.heads[self.head](z)  # (b, t', 3, H, W)
+        recon = ctx.heads[self.head](z)  # (b, t', views * 3, H, W)
         tgt = ctx.obs[self.modality][:, -recon.shape[1] :]
         return F.mse_loss(recon, tgt)

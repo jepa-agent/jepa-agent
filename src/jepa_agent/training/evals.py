@@ -14,6 +14,7 @@ from torchvision.utils import save_image
 
 from jepa_agent.data.trajdict import sample_tensors, slice_trajdict_with_t
 from jepa_agent.models.base import Modality, WorldModel
+from jepa_agent.models.heads.views import tile_views
 
 log = logging.getLogger(__name__)
 
@@ -93,14 +94,15 @@ def openloop_rollout(
             )
             obs, act, _state, _info = dset[traj_idx]
             act = act.to(device)
+            n_obs = next(iter(obs.values())).shape[0]  # frames and/or frozen features
             if rand_start_end:
-                if obs["visual"].shape[0] > min_horizon * frameskip + 1:
+                if n_obs > min_horizon * frameskip + 1:
                     start = np.random.randint(  # noqa: NPY002
-                        0, obs["visual"].shape[0] - min_horizon * frameskip - 1
+                        0, n_obs - min_horizon * frameskip - 1
                     )
                 else:
                     start = 0
-                max_horizon = (obs["visual"].shape[0] - start - 1) // frameskip
+                max_horizon = (n_obs - start - 1) // frameskip
                 if max_horizon >= min_horizon:
                     horizon = np.random.randint(  # noqa: NPY002
                         min_horizon, max_horizon + 1
@@ -108,7 +110,7 @@ def openloop_rollout(
                     break
             else:
                 start = 0
-                horizon = (obs["visual"].shape[0] - 1) // frameskip
+                horizon = (n_obs - 1) // frameskip
                 break
         else:
             required_frames = min_horizon * frameskip + 1
@@ -136,8 +138,8 @@ def openloop_rollout(
             for k, value in div_loss.items():
                 logs.setdefault(f"z_{k}_err_rollout{postfix}", []).append(value)
 
-            if DECODER in model.heads and plotting_dir is not None:
-                visuals = model.decode(z)  # (1, T, 3, H, W)
+            if DECODER in model.heads and plotting_dir is not None and Modality.VISUAL in obs:
+                visuals = model.decode(z)  # (1, T, views * 3, H, W)
                 imgs = torch.cat([obs[Modality.VISUAL], visuals[0].cpu()], dim=0)
                 Path(plotting_dir).mkdir(parents=True, exist_ok=True)
                 plot_imgs(
@@ -154,6 +156,8 @@ def openloop_rollout(
 
 
 def plot_imgs(imgs: torch.Tensor, num_columns: int, img_name: str | Path) -> None:
+    """``imgs`` (n, c, H, W); several camera views on the channel axis sit side by side."""
+    imgs = tile_views(imgs)
     save_image(imgs, str(img_name), nrow=num_columns, normalize=True, value_range=(-1, 1))
 
 
@@ -168,9 +172,12 @@ def plot_samples(
 ) -> None:
     """Grid of ground-truth / predicted / reconstructed frames.
 
-    gt_imgs, reconstructed_gt_imgs: (b, num_hist + num_pred, 3, H, W);
-    pred_imgs: (b, num_hist, 3, H, W) or None (its rows are filled with blanks).
+    gt_imgs, reconstructed_gt_imgs: (b, num_hist + num_pred, c, H, W);
+    pred_imgs: (b, num_hist, c, H, W) or None (its rows are filled with blanks).
+    Several camera views on the channel axis sit side by side.
     """
+    gt_imgs, reconstructed_gt_imgs = tile_views(gt_imgs), tile_views(reconstructed_gt_imgs)
+    pred_imgs = None if pred_imgs is None else tile_views(pred_imgs)
     device = gt_imgs.device
     num_frames = gt_imgs.shape[1]
     gt_s, pred_s, recon_s = sample_tensors(

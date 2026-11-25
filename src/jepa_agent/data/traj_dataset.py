@@ -29,7 +29,17 @@ class TrajDataset(Dataset, Sized, abc.ABC):
 #: Per-episode storage a split must never hand out by attribute: indexed on a
 #: subset it would use the PARENT's episode numbering. Read episodes through
 #: :func:`read_episode_window` (or item access), which maps split indices.
-EPISODE_STORAGE = frozenset({"states", "actions", "proprios", "load_visual_frames", "get_frames"})
+EPISODE_STORAGE = frozenset(
+    {
+        "states",
+        "actions",
+        "proprios",
+        "load_raw_frames",
+        "load_visual_frames",
+        "load_visual_obs",
+        "get_frames",
+    }
+)
 
 
 class TrajSubset(TrajDataset, Subset):
@@ -76,6 +86,8 @@ def read_episode_window(
     episode — the one place slicers read trajectory storage.
 
     Resolves split indices first, then takes the dataset's fastest path:
+    ``load_visual_obs`` (frames under ``visual``, frozen features under ``frozen_features``,
+    or both) or
     ``load_visual_frames`` + tensor storage, else ``get_frames`` over the
     covering range, else item access. ``frame_idx`` may be non-contiguous
     (a hindsight goal frame appended to a window); ``action_range`` is
@@ -85,6 +97,9 @@ def read_episode_window(
     ds, i = resolve_episode(dataset, episode)  # capability dispatch below is structural
     frames = [int(f) for f in frame_idx]
     a0, a1 = int(action_range[0]), int(action_range[1])
+    if hasattr(ds, "load_visual_obs"):
+        obs = {**ds.load_visual_obs(i, frames), "proprio": ds.proprios[i, frames]}
+        return obs, ds.actions[i, a0:a1], ds.states[i, frames]
     if hasattr(ds, "load_visual_frames"):
         obs = {"visual": ds.load_visual_frames(i, frames), "proprio": ds.proprios[i, frames]}
         return obs, ds.actions[i, a0:a1], ds.states[i, frames]
@@ -111,7 +126,21 @@ class TrajSlicerDataset(TrajDataset):
         num_frames: int,
         frameskip: int = 1,
         process_actions: str = "concat",
+        window_stride: int = 1,
     ) -> None:
+        """``window_stride`` keeps every k-th window start (raw steps). With
+        ``window_stride == frameskip`` windows start only at frames ``0, k, 2k, ...``,
+        so every window frame is one the agent observed in a collection whose
+        stored frames are raw env steps. The DMC and collection loaders (OGBench,
+        ManiSkill, Meta-World, Isaac Lab rope) take ``window_stride``; the PushT,
+        PointMaze (top-down and first-person) and TwoRoom loaders do not, so setting
+        it there fails at build."""
+        if (
+            isinstance(window_stride, bool)
+            or not isinstance(window_stride, int)
+            or window_stride < 1
+        ):
+            raise ValueError(f"window_stride must be an integer >= 1, got {window_stride}")
         self.dataset = dataset
         self.num_frames = num_frames
         self.frameskip = frameskip
@@ -130,7 +159,7 @@ class TrajSlicerDataset(TrajDataset):
             else:
                 slices += [
                     (i, start, start + num_frames * self.frameskip)
-                    for start in range(T - num_frames * frameskip + 1)
+                    for start in range(0, T - num_frames * frameskip + 1, window_stride)
                 ]  # slice indices follow convention [start, end)
         if not slices:
             log.error(

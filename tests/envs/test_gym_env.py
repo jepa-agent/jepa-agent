@@ -81,6 +81,14 @@ class FloatFramePointEnv(PointEnv):
         return {**obs, "visual": obs["visual"].astype(np.float32) + 0.4}
 
 
+class TwoViewPointEnv(PointEnv):
+    """Two RGB views on the channel axis, as ManiSkill's views=[side, wrist] emits."""
+
+    def _obs(self) -> dict[str, np.ndarray]:
+        obs = super()._obs()
+        return {**obs, "visual": np.concatenate([obs["visual"], 255 - obs["visual"]], axis=-1)}
+
+
 class BoundedPointEnv(PointEnv):
     action_low = np.array([-1.0, -1.0])
     action_high = np.array([1.0, 1.0])
@@ -300,6 +308,16 @@ def test_render_returns_the_last_frame_under_rgb_array():
     np.testing.assert_array_equal(frame, np.rint(obs["visual"]))
     with pytest.raises(ValueError, match="render_mode"):
         GymEnv(PointEnv(), render_mode="human")
+
+
+def test_render_lays_two_views_side_by_side():
+    env = GymEnv(TwoViewPointEnv(), render_mode="rgb_array")
+    obs, _ = env.reset(seed=0)
+    frame = env.render()
+    h, w = obs["visual"].shape[:2]
+    assert frame is not None and frame.shape == (h, 2 * w, 3)
+    np.testing.assert_array_equal(frame[:, :w], obs["visual"][..., :3])
+    np.testing.assert_array_equal(frame[:, w:], obs["visual"][..., 3:])
 
 
 def test_make_builds_the_registered_env_with_a_step_budget():

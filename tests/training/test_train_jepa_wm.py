@@ -763,6 +763,36 @@ def test_resume_refuses_a_flipped_reshuffle(tmp_path, monkeypatch, first_on):
         Trainer(make_cfg(first if first_on else flip))
 
 
+@pytest.mark.parametrize("stride", [1, 2])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_resume_refuses_a_changed_window_stride(tmp_path, monkeypatch, stride, legacy):
+    """Resume preserves the window population, with legacy checkpoints using stride 1."""
+    monkeypatch.chdir(tmp_path)
+
+    def config(value):
+        cfg = make_cfg(["training.epochs=1", "training.save_every_x_epoch=1"])
+        if value is not None:
+            with open_dict(cfg):
+                cfg.dataset.window_stride = value
+        return cfg
+
+    Trainer(config(stride)).run()
+    path = Path("checkpoints/model_latest.pt")
+    payload = torch.load(path, weights_only=False)
+    assert payload["meta"]["window_stride"] == stride
+    assert isinstance(payload["meta"]["window_stride"], int)
+    if legacy:
+        del payload["meta"]["window_stride"]
+        torch.save(payload, path)
+    saved_stride = 1 if legacy else stride
+    with pytest.raises(ValueError, match=f"dataset.window_stride={saved_stride}"):
+        Trainer(config(3 - saved_stride))
+    resumed = Trainer(config(None if saved_stride == 1 else saved_stride))
+    assert resumed.epoch == 1
+    assert resumed.global_step == payload["meta"]["global_step"]
+    assert resumed.step_in_epoch == payload["meta"]["step_in_epoch"]
+
+
 @pytest.mark.parametrize("num_windows", [50, 14, 16])
 def test_reshuffle_shards_global_batches_across_processes(num_windows):
     """Under accelerate's batch sharding, the processes' chunks of each step
@@ -808,6 +838,72 @@ def test_reshuffle_with_persistent_workers(tmp_path, monkeypatch):
     trainer.run()
     expected = research_iid_batches(40, 6, seed=9999, num_batches=12)
     assert seen == [(1 if i < 6 else 2, batch) for i, batch in enumerate(expected)]
+
+
+def spy_frames(forward, seen):
+    """``forward`` that first records the frames of each batch it is given."""
+
+    def spying_forward(obs, act, *args, **kwargs):
+        seen.append(obs["visual"].clone())
+        return forward(obs, act, *args, **kwargs)
+
+    return spying_forward
+
+
+def test_loader_workers_serve_uint8_frames_the_trainer_finishes_on_the_device(
+    tmp_path, monkeypatch
+):
+    try:
+        torch.empty(1).share_memory_()
+    except RuntimeError as exc:
+        if "Operation not permitted" in str(exc):
+            pytest.skip("PyTorch worker shared memory is denied by the sandbox")
+        raise
+    import jepa_agent.training.train_jepa_wm as train_module
+
+    finished = []
+    finish = train_module.finish_frames
+
+    def recording_finish(frames, transform):
+        finished.append(frames.dtype)
+        return finish(frames, transform)
+
+    monkeypatch.setattr(train_module, "finish_frames", recording_finish)
+    probes: dict[int, int] = {}
+    val_probe = Trainer._val_probe
+
+    def counting_probe(self):
+        workers = int(self.cfg.training.num_workers)
+        probes[workers] = probes.get(workers, 0) + 1
+        return val_probe(self)
+
+    monkeypatch.setattr(Trainer, "_val_probe", counting_probe)
+    seen: dict[int, list] = {}
+    for workers in (0, 1):
+        (tmp_path / str(workers)).mkdir()
+        monkeypatch.chdir(tmp_path / str(workers))  # its own run directory: no resume
+        cfg = make_cfg(
+            [
+                "training.max_steps=3",
+                f"training.num_workers={workers}",
+                # a mid-epoch validation probe too, which reads the valid loader's batches
+                "training.log_every_x_iterations=2",
+                "training.val_batches_per_log=1",
+            ]
+        )
+        cfg.dataset = {"_target_": "training_helpers.load_synthetic_frame_dataset"}
+        trainer = Trainer(cfg)
+        spy = spy_frames(trainer.model.forward, seen.setdefault(workers, []))
+        monkeypatch.setattr(trainer.model, "forward", spy)
+        trainer.run()
+        assert probes.get(workers)  # the run made a validation probe
+        # the main process's dataset, read by open-loop rollouts, still serves finished frames
+        assert not trainer.train_traj_dset.frames_uint8
+    assert len(seen[1]) == len(seen[0]) > 3  # training batches, then validation
+    assert finished == [torch.uint8] * len(seen[1])  # only the worker run's, every batch
+    for a, b in zip(seen[0], seen[1], strict=True):
+        assert a.dtype == b.dtype == torch.float32
+        assert torch.equal(a, b)
 
 
 @pytest.mark.parametrize("rank", [0, 1])

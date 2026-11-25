@@ -3,6 +3,7 @@ env_name: dmc_reacher_hard
 n_rollout: null
 normalize_action: true
 action_repeat: ${env.kwargs.action_repeat}
+window_stride: 1 # keep every k-th window start; = frameskip starts windows only at observed frames
 data_path: ${oc.env:DATASET_DIR,data}/dmc_reacher_hard
 transform:
   _target_: jepa_agent.data.transforms.default_transform

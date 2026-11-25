@@ -5,7 +5,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from jepa_agent.models.base import WorldModel  # noqa: E402
-from jepa_agent.training.evals import openloop_rollout  # noqa: E402
+from jepa_agent.training.evals import openloop_rollout, plot_imgs, plot_samples  # noqa: E402
 
 
 class _TrajectoryDataset:
@@ -70,3 +70,19 @@ def test_openloop_rollout_rejects_short_dataset() -> None:
             device="cpu",
             num_rollout=1,
         )
+
+
+def test_plots_lay_camera_views_side_by_side(tmp_path) -> None:
+    """Two views stacked on the channel axis plot as one RGB frame twice as wide; save_image
+    pads every cell by 2 px."""
+    from PIL import Image
+
+    side, wrist = torch.zeros(2, 4, 3, 8, 8), torch.ones(2, 4, 3, 8, 8)
+    frames = torch.cat([side, wrist], dim=2)  # (b, t, 6, H, W)
+    plot_samples(frames, frames[:, 2:], frames, num_pred=2, out_path=tmp_path / "s.png")
+    columns = 2 * 4  # samples x frames; rows: ground truth, prediction, reconstruction
+    with Image.open(tmp_path / "s.png") as img:
+        assert img.size == (columns * (16 + 2) + 2, 3 * (8 + 2) + 2) and img.mode == "RGB"
+    plot_imgs(frames[0], num_columns=4, img_name=tmp_path / "i.png")
+    with Image.open(tmp_path / "i.png") as img:
+        assert img.size == (4 * (16 + 2) + 2, 8 + 4)
