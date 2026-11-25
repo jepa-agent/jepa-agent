@@ -212,12 +212,18 @@ class TDMPC2Trainer:
         self.proprio_dim = self.datasets["train"].proprio_dim
 
         num_workers = int(training.get("num_workers", 0))
+        drop_last = bool(training.get("drop_last", False))
+        if drop_last and len(self.datasets["train"]) < int(training.batch_size):
+            raise ValueError(
+                f"drop_last needs at least one full batch: {len(self.datasets['train'])} "
+                f"windows < batch_size {training.batch_size}"
+            )
         self.dataloaders = {
             split: torch.utils.data.DataLoader(
                 dset,
                 batch_size=int(training.batch_size),
                 shuffle=False,  # windows pre-permuted at construction
-                drop_last=bool(training.get("drop_last", False)) and split == "train",
+                drop_last=drop_last and split == "train",
                 num_workers=num_workers,
                 pin_memory=True,
                 persistent_workers=num_workers > 0,

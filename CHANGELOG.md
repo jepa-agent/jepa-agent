@@ -46,7 +46,8 @@ results.
   last batch when enabled (off by default).
 - `training.drop_last` drops the incomplete last train batch in the JEPA, decoder-probe and
   TD-MPC2 trainers (off by default). A JEPA checkpoint records it and resumes only with the
-  same setting. `training.reshuffle_each_epoch=true` now requires `training.drop_last=true`.
+  same setting, and all three refuse it with fewer windows than one batch.
+  `training.reshuffle_each_epoch=true` now requires `training.drop_last=true`.
 - `training.validate_every_x_epoch` runs the epoch-end validation (open-loop rollouts and the full val pass) every n epochs; 0 skips it (default 1).
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
 - JEPA checkpoints record completed optimizer steps, and a mid-epoch checkpoint resumes at its next batch. `save_every_x_iterations` and `log_every_x_iterations` count completed steps across epochs, so intervals longer than an epoch fire, with their mid-epoch validation probe; logged `global_step` is the number of completed steps, one more than older runs logged for the same step. A resume skips the done batches without loading them.
