@@ -24,6 +24,7 @@ min_goal_distance: 0.0 # pointmaze_recorded: minimum start/goal Euclidean distan
 goal_H: 25
 max_replans: 20 # replan budget per episode (1 = open-loop)
 success_check: block_end # block_end: judge the state each executed block ends in (DINO-WM) | every_env_step: any env step of the block counts
+save_task_success: false # true: logs.json's final_eval/task_success lists each task's verdict (task_spec.npz order)
 n_plot_samples: 10
 decode_for_viz: true
 save_latents: true # dump per-eval latent trajectories (.npz); false skips the extra encoder passes

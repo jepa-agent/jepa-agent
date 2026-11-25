@@ -24,6 +24,18 @@ results.
   `final_eval/success_rate_any_env_step`, success at any executed env step:
   under `success_check: block_end` it is the `every_env_step` verdict of the
   trajectories the run executed. `final_eval/success_rate` is unchanged.
+- `convert_ogbench_cube` takes named splits of given source episodes (`--split NAME=LO:HI`), which may overlap.
+- `save_task_success=true` writes each planning task's verdict to `logs.json` as `final_eval/task_success`.
+- `projects/svreg` reproduces the paper's Cube cells from the public `jepa-agent/cube_paper80k` collection.
+- Reacher paper parity: `dataset.window_stride` keeps every k-th window start
+  in the trajectory slicer, the DM Control loader and the shared collection loader
+  (`+dataset.window_stride=k` there; checkpoints record it, and
+  a resume with another stride is refused); `SmallResNet(pool="avg")` for
+  inputs other than 224 pixels; the Reacher env option
+  `floor_texture_anchor: corner` draws MuJoCo 3.12's corner-anchored floor on
+  older versions; and `projects/svreg/configs/paper/reacher/` with
+  `plan_reacher.yaml` reproduce the paper's Reacher result from the public
+  `jepa-agent/dmc_reacher_hard_paper5k` collection.
 - `+dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
 - `+dataset.frozen_features=<name>` serves a frozen DINOv2 backbone's cached output, skipping video and backbone.
 - `scripts/build_cache.py` builds frame caches and sharded float16 feature caches beside a dataset's splits.
@@ -251,6 +263,7 @@ results.
 
 ### Changed
 
+- The `ogbench-cube` converter and the collection loader keep float64 states as float64 (LeWM's qpos and qvel).
 - Change the Isaac Lab rope observation camera for collection, planning and
   evaluation: eye `(1.35, -0.75, 1.0)` → `(1.15, -0.85, 0.9)`, target
   `(0.5, 0, 0.02)` → `(0.42, 0, 0.18)`, vertical FOV 26° → 45°.
@@ -456,6 +469,7 @@ results.
 
 #### Planning
 
+- `planner.compile: true` works with compiled predictors again.
 - Planning a model without a proprio encoder no longer raises
   `KeyError: 'proprio'` (#116).
 - `dset` and `random_action` tasks are now distinct segments, drawn without

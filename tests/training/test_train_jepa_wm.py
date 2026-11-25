@@ -763,6 +763,36 @@ def test_resume_refuses_a_flipped_reshuffle(tmp_path, monkeypatch, first_on):
         Trainer(make_cfg(first if first_on else flip))
 
 
+@pytest.mark.parametrize("stride", [1, 2])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_resume_refuses_a_changed_window_stride(tmp_path, monkeypatch, stride, legacy):
+    """Resume preserves the window population, with legacy checkpoints using stride 1."""
+    monkeypatch.chdir(tmp_path)
+
+    def config(value):
+        cfg = make_cfg(["training.epochs=1", "training.save_every_x_epoch=1"])
+        if value is not None:
+            with open_dict(cfg):
+                cfg.dataset.window_stride = value
+        return cfg
+
+    Trainer(config(stride)).run()
+    path = Path("checkpoints/model_latest.pt")
+    payload = torch.load(path, weights_only=False)
+    assert payload["meta"]["window_stride"] == stride
+    assert isinstance(payload["meta"]["window_stride"], int)
+    if legacy:
+        del payload["meta"]["window_stride"]
+        torch.save(payload, path)
+    saved_stride = 1 if legacy else stride
+    with pytest.raises(ValueError, match=f"dataset.window_stride={saved_stride}"):
+        Trainer(config(3 - saved_stride))
+    resumed = Trainer(config(None if saved_stride == 1 else saved_stride))
+    assert resumed.epoch == 1
+    assert resumed.global_step == payload["meta"]["global_step"]
+    assert resumed.step_in_epoch == payload["meta"]["step_in_epoch"]
+
+
 @pytest.mark.parametrize("num_windows", [50, 14, 16])
 def test_reshuffle_shards_global_batches_across_processes(num_windows):
     """Under accelerate's batch sharding, the processes' chunks of each step

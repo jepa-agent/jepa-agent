@@ -454,6 +454,59 @@ def test_mp4_conversion(pusht_src, pusht_v3):
 # -- conversion: frames kind ---------------------------------------------------------------
 
 
+def test_cube_named_splits(tmp_path):
+    """``splits`` writes the named splits in order with the given source episodes
+    (two may share episodes), and a float64 qpos/qvel stays float64 bit for bit."""
+    h5py = pytest.importorskip("h5py")
+    pytest.importorskip("hdf5plugin")
+    src = tmp_path / "cube.h5"
+    rng = np.random.default_rng(11)
+    with h5py.File(src, "w") as f:
+        f["ep_offset"] = np.arange(6) * 6
+        f["ep_len"] = np.full(6, 6)
+        for key, dim in [
+            ("qpos", 21),
+            ("qvel", 20),
+            *zip(PROPRIO_H5_KEYS, (3, 1, 1, 1, 1, 6, 6), strict=True),
+        ]:
+            f[key] = rng.standard_normal((36, dim))  # float64, as in LeWM's file
+        f["action"] = rng.standard_normal((36, 5)).astype(np.float32)
+        f["action"][5::6] = np.nan
+        f["reward"] = np.zeros(36)
+        f["pixels"] = rng.integers(0, 256, (36, 16, 16, 3), dtype=np.uint8)
+    out = tmp_path / "v3"
+    splits = {"train": [0, 1, 2], "val": [4], "planning": [4, 5]}
+    # a tiny cap so train spans several files
+    summary = convert_ogbench_cube(
+        src, out, splits=splits, workers=2, preset="ultrafast", chunk_cap_bytes=20_000
+    )
+    assert summary["splits"] == {"train": 3, "val": 1, "planning": 2}
+    assert len(list((out / "train" / "videos").rglob("*.mp4"))) >= 2
+    assert json.loads((out / "manifest.json").read_text())["splits"] == list(splits)
+    for split, ids in splits.items():
+        assert _source_episodes(out, split) == ids
+        reader = LeRobotV3Reader(out / split)
+        states = reader.column("observation.state")
+        assert states.dtype == torch.float64
+        for i, e in enumerate(ids):
+            want = _cube_episode(src, e)
+            n = reader.episode_lengths[i]
+            assert torch.equal(states[i, :n], want["state"])
+            assert torch.equal(reader.column("action")[i, :n], want["action"])
+            assert torch.equal(reader.frames(i, list(range(n))), want["visual"])
+    # the loader keeps the float64 states too
+    _, datasets = load_ogbench_slice_train_val(
+        None, "ogbench_cube_single", str(out), val_splits=("planning",), normalize_action=False
+    )
+    planning: Any = datasets["valid"]
+    assert planning.states.dtype == torch.float64
+    assert torch.equal(planning.states[1, :6], _cube_episode(src, 5)["state"])
+    with pytest.raises(ValueError, match="repeats or names unknown"):
+        convert_ogbench_cube(src, tmp_path / "bad", splits={"train": [0, 6]})
+    with pytest.raises(ValueError, match="one plain folder name"):
+        convert_ogbench_cube(src, tmp_path / "bad", splits={"../train": [0]})
+
+
 @pytest.mark.parametrize("kind", ["pm", "wall", "cube"])
 def test_frames_conversion(kind, request, tmp_path):
     """The frames kind: split membership equals ``split_traj_datasets`` (its
@@ -844,3 +897,17 @@ def test_cube_plan_composes():
     assert (cfg.planner.num_samples, cfg.planner.topk, cfg.planner.opt_steps) == (300, 30, 30)
     assert cfg.planner.horizon_env_steps == 25
     assert not cfg.min_start_measures and not cfg.min_mean_measures
+
+
+def test_collection_loader_passes_window_stride(mw_v3):
+    """``window_stride`` reaches both slicers of the shared collection loader."""
+    kwargs: dict[str, int] = {"num_hist": 1, "num_pred": 1, "frameskip": 2}
+    dense, _ = load_metaworld_slice_train_val(None, "metaworld_reach", str(mw_v3), **kwargs)
+    strided, _ = load_metaworld_slice_train_val(
+        None, "metaworld_reach", str(mw_v3), window_stride=2, **kwargs
+    )
+    for key in ("train", "valid"):
+        dense_slices = sorted(map(tuple, dense[key].slices.tolist()))
+        strided_slices = sorted(map(tuple, strided[key].slices.tolist()))
+        assert strided_slices == [s for s in dense_slices if s[1] % 2 == 0]
+        assert 0 < len(strided_slices) < len(dense_slices)

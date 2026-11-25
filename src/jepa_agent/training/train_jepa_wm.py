@@ -388,6 +388,12 @@ class Trainer:
                     f"{LATEST_CKPT} was saved with training.reshuffle_each_epoch={saved}; "
                     "resume with the same setting"
                 )
+            saved_stride = int(ckpt.meta.get("window_stride", 1))
+            if saved_stride != int(cfg.dataset.get("window_stride", 1)):
+                raise ValueError(
+                    f"{LATEST_CKPT} was saved with dataset.window_stride={saved_stride}; "
+                    "resume with the same setting"
+                )
             log.info("Resuming from epoch %s: %s", self.epoch, LATEST_CKPT)
         self._check_feature_cache(cfg, model)  # against the encoder as resumed
         # whether the weights have moved since the last save_ckpt (identically
@@ -488,6 +494,7 @@ class Trainer:
         }
         meta.update(global_step=self.global_step, step_in_epoch=self.step_in_epoch)
         meta["reshuffle_each_epoch"] = self.train_batch_sampler is not None
+        meta["window_stride"] = int(self.cfg.dataset.get("window_stride", 1))
         if env_name := self.cfg.get("env", {}).get("name"):
             meta["env"] = str(env_name)  # the environment the run trained on
         if self.git_commit:
