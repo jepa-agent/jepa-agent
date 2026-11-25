@@ -179,7 +179,6 @@ def load_point_maze_slice_train_val(
         )
         for split in ("train", "val")
     )
-    dset_val = PointMazeDataset(n_rollout=n_rollout, transform=transform, data_path=root / "val")
     if normalize_action or norm_stats is not None:
         sides = (dset_train,) if stats_from == "train" else (dset_train, dset_val)
         computed = None

@@ -30,8 +30,10 @@ Both sets share the task recipes in `configs/paper/<task>/common.yaml`.
   of the latent plus a learned per-channel gate on the residual, initialised at 0.1.
 - **Actions.** One frame is 5 env steps, and the five 2D actions of a frame are
   concatenated and fed to a learned 10-dimensional action encoder. PushT trains on
-  normalized actions. The mazes train on raw actions
-  (`dataset.normalize_action=false`), as the paper's runs did.
+  actions normalized with the DINO-WM statistics (`dataset.stats_from=constants`),
+  as the paper's runs did; the repo's default is now the training split's own. The
+  mazes train on raw actions (`dataset.normalize_action=false`), as the paper's runs
+  did.
 - **Optimization.** Batch 32, fp32, Adam for the encoder, AdamW 5e-4 for the predictor
   and action encoder, no learning-rate schedule and no gradient clipping.
 - **Budget.** `training.max_steps` ends a run at 50k optimizer steps on PushT, 10k on
