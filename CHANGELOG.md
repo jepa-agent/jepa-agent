@@ -457,6 +457,7 @@ results.
 
 #### Planning
 
+- `planner.compile: true` works with compiled predictors again.
 - Planning a model without a proprio encoder no longer raises
   `KeyError: 'proprio'` (#116).
 - `dset` and `random_action` tasks are now distinct segments, drawn without
