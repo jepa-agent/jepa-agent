@@ -522,7 +522,10 @@ class Trainer:
 
     # -- checkpointing ------------------------------------------------------
 
-    def save_ckpt(self) -> Path | None:
+    def save_ckpt(self, *, step: bool = False) -> Path | None:
+        """Write ``model_latest.pt`` and a named copy: ``model_<epoch>.pt``, or
+        ``model_step<global_step>.pt`` for a ``save_every_x_iterations`` save, so the
+        step saves of one epoch do not replace each other."""
         self.accelerator.wait_for_everyone()
         self._unsaved = False  # cleared here on every rank, so they stay agreed
         if not self.accelerator.is_main_process:
@@ -545,7 +548,8 @@ class Trainer:
         if self.cache_prov:
             meta["caches"] = self.cache_prov
         optimizers = {name: getattr(opt, "optimizer", opt) for name, opt in self.optimizers.items()}
-        path = Path(f"checkpoints/model_{self.epoch}.pt")
+        name = f"model_step{self.global_step}.pt" if step else f"model_{self.epoch}.pt"
+        path = Path("checkpoints") / name
         for target in (path, Path(LATEST_CKPT)):
             save_checkpoint(
                 target,
@@ -742,7 +746,7 @@ class Trainer:
                 self.save_every_x_iterations > 0
                 and self.global_step % self.save_every_x_iterations == 0
             ):
-                self.save_ckpt()
+                self.save_ckpt(step=True)
             if self.max_steps is not None and self.global_step >= self.max_steps:
                 break
 

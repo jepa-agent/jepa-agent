@@ -270,7 +270,9 @@ saved position refers to a different set of windows.
 
 Checkpoints record completed steps and the position within the epoch, with or
 without a step budget. `save_every_x_iterations` and `log_every_x_iterations`
-count completed steps across epochs. Resume with the same budget and data layout
+count completed steps across epochs. A `save_every_x_iterations` save writes
+`checkpoints/model_step<step>.pt`, an epoch-end save `checkpoints/model_<epoch>.pt`, and
+both refresh `model_latest.pt`. Resume with the same budget and data layout
 to continue toward the same total, skipping batches already processed. Older
 checkpoints without step progress retain the completed-epoch interpretation. Checkpoints do not restore random
 number generator state, so resumed stochastic operations can differ from an

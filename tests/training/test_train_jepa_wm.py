@@ -535,8 +535,8 @@ def test_max_steps_resume_from_iteration_checkpoint(tmp_path, monkeypatch):
     trainer = Trainer(cfg)
     save = trainer.save_ckpt
 
-    def interrupt_after_save():
-        save()
+    def interrupt_after_save(**kwargs):
+        save(**kwargs)
         raise RuntimeError("interrupted after checkpoint")
 
     monkeypatch.setattr(trainer, "save_ckpt", interrupt_after_save)
@@ -601,14 +601,18 @@ def test_iteration_cadences_count_steps_across_epochs(tmp_path, monkeypatch):
     saved, records = [], []
     save = trainer.save_ckpt
 
-    def record_save():
+    def record_save(**kwargs):
         saved.append(trainer.global_step)
-        return save()
+        return save(**kwargs)
 
     monkeypatch.setattr(trainer, "save_ckpt", record_save)
     trainer.wandb_run = SimpleNamespace(log=lambda d, **k: records.append(d))
     trainer.run()
     assert 25 in saved
+    # the step save keeps its own file beside the epoch saves (20 steps per epoch)
+    names = sorted(p.name for p in Path("checkpoints").glob("model_*.pt"))
+    assert names == ["model_1.pt", "model_2.pt", "model_latest.pt", "model_step25.pt"]
+    assert load_checkpoint("checkpoints/model_step25.pt").meta["global_step"] == 25
     assert [r["global_step"] for r in records if "iter" in r] == [40]
 
 
@@ -622,8 +626,8 @@ def test_null_budget_resumes_mid_epoch_checkpoint(tmp_path, monkeypatch):
     trainer = Trainer(cfg)
     save = trainer.save_ckpt
 
-    def interrupt_after_save():
-        save()
+    def interrupt_after_save(**kwargs):
+        save(**kwargs)
         raise RuntimeError("interrupted after checkpoint")
 
     monkeypatch.setattr(trainer, "save_ckpt", interrupt_after_save)
@@ -777,8 +781,8 @@ def test_reshuffle_resume_sees_the_remaining_batches(tmp_path, monkeypatch):
     first_seen = record_train_batches(first, monkeypatch)
     save = first.save_ckpt
 
-    def interrupt_after_save():
-        save()
+    def interrupt_after_save(**kwargs):
+        save(**kwargs)
         raise RuntimeError("interrupted after checkpoint")
 
     monkeypatch.setattr(first, "save_ckpt", interrupt_after_save)
