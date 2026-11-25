@@ -14,6 +14,7 @@ import numpy as np
 import torch
 
 from jepa_agent.data.collection import CollectionWriter, Episode
+from jepa_agent.data.lerobot import collection_out
 from jepa_agent.envs.isaaclab import require_isaaclab
 from jepa_agent.envs.isaaclab.rope import state as rope_state
 from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
@@ -109,25 +110,31 @@ def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> 
     """Collect whole episodes, split 90/10, and publish only after staged conversion."""
     if episodes < 2 or pushes < 1 or seed < 0:
         raise ValueError("episodes must be >= 2, pushes positive and seed non-negative")
-    out = Path(out)
+    out = collection_out(out)  # resolved once: the claim and the staging folders sit beside it
     with _claim_output(out):
         require_isaaclab()
         env = cast(RopeAgentEnv, make_env("isaaclab_rope"))
         started = time.monotonic()
+        writer: CollectionWriter | None = None
         try:
-            source = _provenance(env, seed, pushes)
-            writer = CollectionWriter(rope_state.ROPE_SPEC, "isaaclab_rope", out, fps=1)
-            order = np.random.default_rng(seed).permutation(episodes).tolist()
-            n_val = max(1, round(episodes * 0.1))
-            for split, ids in (("train", order[n_val:]), ("val", order[:n_val])):
-                writer.add_split(
-                    split,
-                    (_collect_episode(env, seed + episode, pushes) for episode in ids),
-                    {**source, "episode_seeds": [seed + i for i in ids]},
-                )
-        finally:
-            env.close()
-        writer.write(task="isaaclab_rope")
+            try:
+                source = _provenance(env, seed, pushes)
+                writer = CollectionWriter(rope_state.ROPE_SPEC, "isaaclab_rope", out, fps=1)
+                order = np.random.default_rng(seed).permutation(episodes).tolist()
+                n_val = max(1, round(episodes * 0.1))
+                for split, ids in (("train", order[n_val:]), ("val", order[:n_val])):
+                    writer.add_split(
+                        split,
+                        (_collect_episode(env, seed + episode, pushes) for episode in ids),
+                        {**source, "episode_seeds": [seed + i for i in ids]},
+                    )
+            finally:
+                env.close()
+            writer.write(task="isaaclab_rope")
+        except BaseException:
+            if writer is not None:
+                writer.release()  # its staging stays, to inspect; out is free again
+            raise
         write_checksums(out)
         log.info("wrote %d episodes to %s in %.1fs", episodes, out, time.monotonic() - started)
 

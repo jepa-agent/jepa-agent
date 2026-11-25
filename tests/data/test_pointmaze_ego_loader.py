@@ -98,8 +98,8 @@ def test_pack_keeps_each_trajectory_as_its_own_split(packed):
         torch.testing.assert_close(dataset.actions, torch.load(raw / "actions.pth"))
         torch.testing.assert_close(dataset.proprios, dataset.states)
         frames = torch.load(raw / "obses/episode_000.pth")
-        assert torch.equal(dataset._lerobot.frames(0, range(n)), frames)  # lossless
-        assert dataset._lerobot.sidecar["parent"] == "root"
+        assert torch.equal(dataset.readers[0].frames(0, range(n)), frames)  # lossless
+        assert dataset.readers[0].sidecar["parent"] == "root"
         assert dataset.action_dim == 10
         assert dataset.manifest["seed"] == (0 if folder == "train" else 42)
     assert (packed / "root/README.md").read_text().startswith("# root\n")
@@ -269,3 +269,83 @@ def test_pack_publication_failure_restores_output_and_retains_replacement(
     (workspace,) = tmp_path.glob(".root.pack-*")
     assert (workspace / "building/root/sentinel").read_text() == "new"
     assert not (workspace / "staging").exists()
+
+
+def test_the_loader_reads_frame_caches(packed):
+    from jepa_agent.data.frame_cache import write_frame_cache
+    from jepa_agent.data.lerobot import LeRobotV3Reader
+
+    root = packed / "root"
+    for folder in ("train", "val"):
+        write_frame_cache(LeRobotV3Reader(root / folder))
+    _, decoded = load_point_maze_ego_train_val(data_path=str(root))
+    _, cached = load_point_maze_ego_train_val(data_path=str(root), frame_cache=True)
+    for split in ("train", "valid"):
+        assert all(r.frame_cache is not None for r in cached[split].readers)
+        n = LENGTHS["train" if split == "train" else "val"]
+        torch.testing.assert_close(
+            cached[split].load_visual_frames(0, range(n)),
+            decoded[split].load_visual_frames(0, range(n)),
+        )
+
+
+class _MeanTokens:
+    """A frozen part's stand-in: each frame's channel means, one token per frame."""
+
+    def to(self, device):
+        return self
+
+    def eval(self):
+        return self
+
+    def cache_identity(self):
+        return {"name": "mean"}
+
+    def frozen_features(self, x):
+        return x.mean(dim=(-2, -1))[..., None, :]  # (b, t, 1, 3)
+
+
+def test_the_loader_reads_feature_caches_of_one_long_trajectory(packed, tmp_path):
+    """A split is one trajectory, so its feature cache is built in chunks that span shards
+    (episodes are not kept whole), and the loader reads it alone or beside frames."""
+    import shutil
+
+    from jepa_agent.data.feature_cache import FeatureCache, feature_cache_dir, write_feature_cache
+    from jepa_agent.data.frame_cache import write_frame_cache
+
+    root = tmp_path / "root"
+    shutil.copytree(packed / "root", root)
+    _, decoded = load_point_maze_ego_train_val(data_path=str(root))
+    for dset in decoded.values():
+        reader = dset.readers[0]
+        write_frame_cache(reader, overwrite=True)  # the copy may hold one already
+        write_feature_cache(
+            dset,
+            reader,
+            _MeanTokens(),
+            feature_cache_dir(reader.root, "mean"),
+            meta={},
+            device="cpu",
+            num_workers=0,
+            batch_frames=3,
+            shard_bytes=5 * 3 * 2,  # five float16 (1, 3) rows
+        )
+        cache = FeatureCache.open(
+            reader.root, "mean", reader.valid_counts, reader.episode_fingerprint()
+        )
+        assert len(cache.meta["shards"]) == -(-reader.valid_counts[0] // 5) > 1
+    _, features = load_point_maze_ego_train_val(data_path=str(root), frozen_features="mean")
+    _, both = load_point_maze_ego_train_val(
+        data_path=str(root), frozen_features="mean", frame_cache=True
+    )
+    for split in ("train", "valid"):
+        n = LENGTHS["train" if split == "train" else "val"]
+        frames = decoded[split].load_visual_frames(0, range(n))
+        obs = features[split][0][0]
+        assert set(obs) == {"frozen_features", "proprio"}
+        torch.testing.assert_close(
+            obs["frozen_features"].float(), frames.mean(dim=(-2, -1))[:, None], atol=1e-3, rtol=0
+        )
+        obs = both[split][0][0]
+        assert torch.equal(obs["visual"], frames)
+        assert torch.equal(obs["frozen_features"], features[split][0][0]["frozen_features"])

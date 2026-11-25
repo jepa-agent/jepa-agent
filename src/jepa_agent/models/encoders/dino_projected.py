@@ -16,7 +16,8 @@ class ProjectedDinoV2Encoder(DinoV2Encoder):
     or a tiny grid (``model/encoder=dino_global``). The projector fixes
     ``emb_dim`` and ``num_tokens`` at construction through its ``out_dim`` and
     ``grid_size``. The backbone stays frozen; ``train_encoder`` governs the
-    projector. Extra keyword arguments are the yaml's interpolation anchors
+    projector (:meth:`project`), which also trains on a feature cache's patch tokens.
+    Extra keyword arguments are the yaml's interpolation anchors
     (``projector_out_dim``, ``hidden_dim``, ...) and are ignored.
     """
 
@@ -33,9 +34,8 @@ class ProjectedDinoV2Encoder(DinoV2Encoder):
         self.emb_dim = int(proj.out_dim)
         self.num_tokens = int(proj.grid_size(self.grid)) ** 2
 
-    def features(self, x: torch.Tensor) -> torch.Tensor:
-        """Resized frames ``(n, 3, H, W)`` -> projected tokens ``(n, num_tokens, emb_dim)``."""
-        emb = super().features(x)  # (n, h * w, c)
+    def project(self, emb: torch.Tensor) -> torch.Tensor:
+        """Patch tokens ``(n, h * w, c)`` -> projected tokens ``(n, num_tokens, emb_dim)``."""
         n_tok, c = emb.shape[1], emb.shape[2]
         h = w = int(n_tok**0.5)
         if h * w != n_tok:

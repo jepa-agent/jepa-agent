@@ -196,6 +196,17 @@ def test_simultaneous_collector_cannot_enter_or_delete_owned_staging(tmp_path):
     assert not (tmp_path / ".data.collecting").exists()
 
 
+def test_the_output_is_resolved_before_it_is_claimed(tmp_path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "data").symlink_to(tmp_path / "real", target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic link"):
+        collector.collect(tmp_path / "data", episodes=2, pushes=1)
+    # "x/.." names tmp_path/real: the claim sits beside that folder, not inside it
+    with pytest.raises(FileExistsError, match="choose a fresh output"):
+        collector.collect(tmp_path / "real" / "x" / "..", episodes=2, pushes=1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["data", "real"]
+
+
 def test_episode_seed_separates_start_and_push_streams(fake):
     first = collector._collect_episode(fake, seed=42, pushes=1)
     assert fake.start_seed != 42

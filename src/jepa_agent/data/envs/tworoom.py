@@ -11,23 +11,22 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
 
-class TwoRoomDataset(TrajDataset):
+class TwoRoomDataset(VisualObs, TrajDataset):
     states: torch.Tensor
     actions: torch.Tensor
     proprios: torch.Tensor
     door_locations: torch.Tensor
     wall_locations: torch.Tensor
     n_rollout: int | None
-    _lerobot: LeRobotV3Reader
     _lerobot_source_episodes: list[int] | None
 
     def __init__(
@@ -37,6 +36,8 @@ class TwoRoomDataset(TrajDataset):
         transform: Callable | None = None,
         normalize_action: bool = False,
         action_scale: float = 1.0,
+        frame_cache: bool = False,
+        frozen_features: str | None = None,
     ) -> None:
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
@@ -44,6 +45,7 @@ class TwoRoomDataset(TrajDataset):
         self.n_rollout = n_rollout
         log.info("Loading two-room dataset from %s ...", self.data_path)
         self._load()
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -71,7 +73,7 @@ class TwoRoomDataset(TrajDataset):
         reader = LeRobotV3Reader(self.data_path)
         n = self.n_rollout or reader.num_episodes
         episodes = list(range(reader.num_episodes))[:n]
-        self._lerobot = reader
+        self.readers = [reader]
         sources = reader.episode_field("source_episode")
         # per loaded episode, its index in the source dataset; None when the
         # sidecar records none (a v3.0 dataset not written by our converter)
@@ -128,16 +130,12 @@ class TwoRoomDataset(TrajDataset):
         return torch.cat(result, dim=0)
 
     def get_frames(self, idx: int, frames):
-        image = self._lerobot.frames(idx, frames)  # uint8 HWC
-        image = rearrange(image / 255.0, "T H W C -> T C H W")
         act = self.actions[idx, frames]
         state = self.states[idx, frames]
         proprio = self.proprios[idx, frames]
         door_location = self.door_locations[idx, frames]
         wall_location = self.wall_locations[idx, frames]
-        if self.transform:
-            image = self.transform(image)
-        obs = {"visual": image, "proprio": proprio}
+        obs = {**self.load_visual_obs(idx, frames), "proprio": proprio}
         return (
             obs,
             act,
@@ -164,16 +162,28 @@ def load_tworoom_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    frame_cache: bool = False,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Build train/val slicer datasets from the collection's ``train/`` and ``val/``.
 
     ``n_rollout`` keeps the first n episodes of each split. With
     ``normalize_action``, both splits share one set of statistics over their
-    rows together, the statistics of the whole collection.
+    rows together, the statistics of the whole collection. ``frame_cache`` reads each
+    split's frame cache instead of its video, ``frozen_features`` its feature cache of that name
+    instead of frames (:mod:`jepa_agent.data.feature_cache`).
     """
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
-    dset_train = TwoRoomDataset(n_rollout=n_rollout, transform=transform, data_path=root / "train")
-    dset_val = TwoRoomDataset(n_rollout=n_rollout, transform=transform, data_path=root / "val")
+    dset_train, dset_val = (
+        TwoRoomDataset(
+            n_rollout=n_rollout,
+            transform=transform,
+            data_path=root / split,
+            frame_cache=frame_cache,
+            frozen_features=frozen_features,
+        )
+        for split in ("train", "val")
+    )
     if normalize_action:
         stats = _combined_stats((dset_train, dset_val))
         dset_train.set_normalization_stats(**stats)
