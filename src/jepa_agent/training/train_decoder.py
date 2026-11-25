@@ -134,11 +134,18 @@ class DecoderProbeTrainer:
         check_feature_caches(trajs.values(), cfg, self.model.encoder)  # vs the checkpoint
         self.norm_stats = stats_of(trajs["train"])
         num_workers = int(training.get("num_workers", 0))
+        drop_last = bool(training.get("drop_last", False))
+        if drop_last and len(slicers["train"]) < int(training.batch_size):
+            raise ValueError(
+                f"drop_last needs at least one full batch: {len(slicers['train'])} "
+                f"windows < batch_size {training.batch_size}"
+            )
         self.dataloaders = {
             split: torch.utils.data.DataLoader(
                 slicers[split],
                 batch_size=int(training.batch_size),
                 shuffle=False,  # already shuffled in TrajSlicerDataset
+                drop_last=drop_last and split == "train",
                 num_workers=num_workers,
                 pin_memory=True,
                 persistent_workers=num_workers > 0,
