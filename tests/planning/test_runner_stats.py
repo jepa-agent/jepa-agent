@@ -113,3 +113,19 @@ def test_segments_stub_uses_the_checkpoints_statistics(monkeypatch):
     with pytest.raises(_Stop):
         runner.run_planning(_cfg("segments"))
     assert seen["stats"] is STATS
+
+
+def test_segments_stub_warns_when_the_checkpoint_has_no_statistics(monkeypatch, caplog):
+    """The stub falls back to the DINO-WM constants; the run says so."""
+    _patch(monkeypatch, None)
+
+    def stub(transform, norm_stats=None):
+        raise _Stop
+
+    monkeypatch.setattr(runner, "make_pusht_stats_stub", stub)
+    with (
+        caplog.at_level(logging.WARNING, logger="jepa_agent.planning.runner"),
+        pytest.raises(_Stop),
+    ):
+        runner.run_planning(_cfg("segments"))
+    assert any("DINO-WM PushT constants" in rec.message for rec in caplog.records)

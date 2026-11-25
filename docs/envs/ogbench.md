@@ -140,8 +140,8 @@ Compose `train` with `env=ogbench_cube_single`,
 `dataset=ogbench_cube_single` and `dataset.data_path=/data/cube-v3` in the
 normal training entry point, in place of the config's default path
 `$DATASET_DIR/cube_single_expert`. Pass the parent directory, not `train/` or
-`val/`. The loader uses the written splits and computes shared normalization
-over train, then val.
+`val/`. The loader uses the written splits and normalizes both with the train
+split's statistics (`docs/design/datasets.md`, "Dataset configs").
 
 ### Planning on cube
 

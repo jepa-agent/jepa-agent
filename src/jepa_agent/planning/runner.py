@@ -70,6 +70,12 @@ def run_planning(cfg: DictConfig) -> dict:
         require_stats_source(ckpt.norm_stats, cfg.dataset, str(cfg.ckpt_path))
     if cfg.task_source == "segments":
         # Segment targets carry states+actions; no training data needed at eval time.
+        if ckpt.norm_stats is None:
+            log.warning(
+                "%s records no normalization statistics; the segments stub scales with the "
+                "DINO-WM PushT constants",
+                cfg.ckpt_path,
+            )
         dset = make_pusht_stats_stub(default_transform(ckpt.config.image_size), ckpt.norm_stats)
     else:
         # Non-JEPA checkpoints (e.g. tdmpc2) have no predictor window in their config.
