@@ -16,6 +16,9 @@ results.
 
 ### Added
 
+- `+dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
+- `+dataset.frozen_features=<name>` serves a frozen DINOv2 backbone's cached output, skipping video and backbone.
+- `scripts/build_cache.py` builds frame caches and sharded float16 feature caches beside a dataset's splits.
 - **Egocentric PointMaze**: a first-person camera on the point maze with
   reversible unicycle controls (radius 0.25, camera setback 0.10, maze scale 2,
   gear 200, damping 20, a pi/10 turn limit per raw step, speed cap 10, success
@@ -282,6 +285,10 @@ results.
   `python -m jepa_agent.data.envs.maniskill.convert`, in the new
   `jepa_agent.data.envs.maniskill` package (#142).
 - OGBench cube models now train on the arm's proprioception.
+- The JEPA trainer's loader workers now serve frames as uint8, and the trainer
+  scales and transforms each batch on the GPU, so a batch crosses processes at a
+  quarter of the bytes. Datasets built on `jepa_agent.data.visual_obs.VisualObs`
+  (every shipped loader) do this; others keep serving finished frames.
 
 #### Planning and evaluation
 
@@ -332,6 +339,10 @@ results.
   sorting it, so a `ConcatEncoder` reloads with its parts in their order.
 - A `Decoder` subclass implements `check_tokens`, which the model factory calls
   to refuse a visual latent the decoder cannot read.
+- `DinoV2Encoder.features()` is gone. `frozen_features(x)` maps frames
+  `(b, t, 3, H, W)` to the backbone's tokens, `encode_frozen(z)` runs the
+  trainable part on them, and a subclass overrides `project(emb)` (as
+  `ProjectedDinoV2Encoder` does) instead of `features`.
 
 #### Cluster and tooling
 

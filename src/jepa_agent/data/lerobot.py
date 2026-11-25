@@ -68,6 +68,7 @@ import pickle
 import shutil
 import subprocess
 import tempfile
+import uuid
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ProcessPoolExecutor
@@ -81,7 +82,7 @@ import pyarrow.parquet as pq
 import torch
 
 from jepa_agent.data.video_io import forget_videos, get_video_decoder, video_decoder_cls
-from jepa_agent.hub import resolve_data_path
+from jepa_agent.hub import CHECKSUMS, read_checksums, resolve_data_path
 
 log = logging.getLogger(__name__)
 
@@ -194,6 +195,11 @@ class LeRobotV3Reader:
             if "valid" in self._data.column_names
             else None
         )
+        #: raw frames cached beside the split (data/frame_cache.py); None decodes the video
+        self.frame_cache: Any = None
+        #: a frozen backbone's features cached beside the split (data/feature_cache.py)
+        self.feature_cache: Any = None
+        self._fingerprint: str | None = None  # episode_fingerprint, computed once
 
     @property
     def num_episodes(self) -> int:
@@ -238,18 +244,115 @@ class LeRobotV3Reader:
         return [ep.get(name, default) for ep in self.sidecar.get("episodes", [])]
 
     def frames(self, episode: int, indices: Sequence[int]) -> torch.Tensor:
-        """Decode frames of one episode by position: uint8 ``(T, H, W, C)``.
+        """Frames of one episode by position: uint8 ``(T, H, W, C)``, read from the frame
+        cache when one is attached (:meth:`attach_frame_cache`), decoded from the video
+        otherwise (:meth:`decode`) -- the same pixels either way."""
+        if self.frame_cache is not None:
+            return self.frame_cache.rows(episode, [int(i) for i in indices])
+        return self.decode(episode, indices)
 
-        The episode's first frame sits at ``round(from_timestamp * fps)`` in its
-        video file (stream-copied sources may start off the frame grid).
-        """
-        chunk, file, from_timestamp = self._video[episode]
-        path = self.root / self.info["video_path"].format(
-            video_key=VIDEO_KEY, chunk_index=chunk, file_index=file
-        )
-        first = round(from_timestamp * self.fps)
+    def decode(self, episode: int, indices: Sequence[int]) -> torch.Tensor:
+        """Frames of one episode by position decoded from the video, never from a cache:
+        uint8 ``(T, H, W, C)``. The episode's first frame sits at
+        ``round(from_timestamp * fps)`` in its video file (stream-copied sources may start
+        off the frame grid)."""
+        path = self._video_file(episode)
+        first = round(self._video[episode][2] * self.fps)
         decoder = get_video_decoder(path)
         return decoder.get_frames_at(indices=[first + int(i) for i in indices]).data
+
+    def _video_file(self, episode: int) -> Path:
+        chunk, file, _ = self._video[episode]
+        return self.root / self.info["video_path"].format(
+            video_key=VIDEO_KEY, chunk_index=chunk, file_index=file
+        )
+
+    def video_files(self) -> list[str]:
+        """The split's video files, relative to its root, in episode order."""
+        seen = dict.fromkeys(
+            str(self._video_file(e).relative_to(self.root)) for e in range(self.num_episodes)
+        )
+        return list(seen)
+
+    def episode_fingerprint(self) -> str:
+        """sha256 of what the split holds: its split name, each episode's source index (when
+        the sidecar records them) and row count in order, the image shape, where each
+        episode's frames sit in its video (file, first timestamp, fps), and every video
+        file's size and the sha256 of its first and last 64 KiB. A cache built from the split
+        records it, and is refused by a split with another fingerprint, so a collection
+        re-rendered or re-converted in place, whose episodes keep their numbering, does not
+        pair with its old caches. A re-encode rewrites a video's container header and index,
+        which sit at its ends, so the ends stand in for hashing whole videos; the whole-file
+        sha256 the collection records for them (:meth:`_recorded_video_digests`), which a
+        re-render rewrites, joins them when there is one. Modification times, which a copy
+        resets, are left out."""
+        if self._fingerprint is not None:  # the split's files do not change under a reader
+            return self._fingerprint
+        record = {
+            "split": self.sidecar.get("split", self.root.name),
+            "source_episodes": self.episode_field("source_episode"),
+            "lengths": self.episode_lengths,
+            "image_shape": self.info["features"][VIDEO_KEY]["shape"],
+            # where each episode's frames sit: its video file and first timestamp, and the fps
+            "fps": self.fps,
+            "video_positions": [list(v) for v in self._video],
+            "videos": {f: _file_ends(self.root / f) for f in self.video_files()},
+        }
+        if recorded := self._recorded_video_digests():  # absent: older fingerprints hold
+            record["recorded_video_sha256"] = recorded
+        self._fingerprint = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+        return self._fingerprint
+
+    def _recorded_video_digests(self) -> dict[str, list[str]]:
+        """The sha256 of this split's videos as its collection records them, in
+        ``checksums.sha256`` (which a published or fetched collection carries) and in the
+        converter's ``outputs`` in ``manifest.json``: per video, the distinct digests the
+        records give. Both are written with the videos, so reading them costs nothing; a
+        record that agrees with the other (a push adding checksums) changes nothing, and an
+        unreadable one counts as absent. Empty for a split outside such a collection."""
+        collection = self.root.parent
+        wanted = {f"{self.root.name}/{f}" for f in self.video_files()}
+        try:
+            checksums = read_checksums(collection) if (collection / CHECKSUMS).is_file() else {}
+        except (OSError, ValueError):
+            checksums = {}
+        try:
+            manifest = json.loads((collection / "manifest.json").read_text())
+            outputs = manifest.get("outputs") if isinstance(manifest, dict) else None
+        except (OSError, ValueError):
+            outputs = None
+        found: dict[str, set[str]] = {}
+        for digests in (checksums, outputs):
+            if isinstance(digests, dict):
+                for rel in wanted & set(digests):
+                    found.setdefault(rel, set()).add(str(digests[rel]))
+        return {rel: sorted(found[rel]) for rel in sorted(found)}
+
+    def attach_frame_cache(self) -> None:
+        """Read frames from the split's frame cache (data/frame_cache.py) from now on."""
+        from jepa_agent.data.frame_cache import FrameCache
+
+        self.frame_cache = FrameCache.open(
+            self.root, self.episode_lengths, self.episode_fingerprint()
+        )
+
+    def attach_feature_cache(self, name: str) -> None:
+        """Read the split's feature cache ``name`` (data/feature_cache.py) in place of frames."""
+        from jepa_agent.data.feature_cache import FeatureCache
+
+        self.feature_cache = FeatureCache.open(
+            self.root, name, self.valid_counts, self.episode_fingerprint()
+        )
+
+
+def _file_ends(path: Path, span: int = 1 << 16) -> list[Any]:
+    """A file's size and the sha256 of its first and last ``span`` bytes."""
+    size = path.stat().st_size
+    with open(path, "rb") as f:
+        head = f.read(span)
+        f.seek(max(size - span, 0))
+        tail = f.read(span)
+    return [size, hashlib.sha256(head + tail).hexdigest()]
 
 
 def _read_tables(root: Path, pattern: str) -> pa.Table:
@@ -1195,11 +1298,15 @@ def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
 def replace_dir(new: Path, out: Path) -> None:
     """Rename ``new`` to ``out``. An existing ``out`` is moved aside first and removed
     only once ``new`` is in place; if that rename fails, it is put back. A process killed
-    in between leaves it in ``.<name>.old-*``, which :func:`recover_replaced` restores."""
+    in between leaves it in ``.<name>.old-*``, which :func:`recover_replaced` restores.
+    That folder is made under the umask, as ``out`` is, so whoever may write ``out`` may
+    recover it."""
     if not out.exists():
         new.rename(out)
         return
-    old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent)) / out.name
+    holder = out.with_name(f".{out.name}.old-{uuid.uuid4().hex}")
+    holder.mkdir()  # 0o777 under the umask, unlike tempfile.mkdtemp's 0o700
+    old = holder / out.name
     out.rename(old)
     try:
         new.rename(out)

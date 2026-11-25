@@ -538,16 +538,22 @@ def fetch(
         os.close(lock)
 
 
-def lock_beside(out: Path, *, wait: bool = False) -> int:
+def lock_beside(out: Path, *, wait: bool = False, shared: bool = False) -> int:
     """An exclusive lock on ``.<name>.lock`` beside ``out``, for whatever writes ``out``:
     the descriptor to close when done (the file stays, hidden). ``flock`` conflicts
     between two opens even in one process, and the system releases it when the process
     ends, even when killed, so a preempted writer never blocks a rerun. The file is
     created group-writable under the umask, so anyone who may write ``out`` may lock it.
-    A lock held elsewhere is refused, or with ``wait`` waited for."""
-    fd = os.open(out.with_name(f".{out.name}.lock"), os.O_CREAT | os.O_RDWR, 0o666)
+    A lock held elsewhere is refused, or with ``wait`` waited for.
+
+    With ``shared``, the lock of whatever needs ``out`` to stay as it is while it works (a
+    cache build inside it): any number hold it together, and it conflicts only with a
+    writer's exclusive one."""
+    flags = os.O_CREAT | (os.O_RDONLY if shared else os.O_RDWR)
+    fd = os.open(out.with_name(f".{out.name}.lock"), flags, 0o666)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        fcntl.flock(fd, mode | (0 if wait else fcntl.LOCK_NB))
     except BlockingIOError:  # held: not an unsupported filesystem or another error
         os.close(fd)
         raise FileExistsError(f"another writer of {out} is running") from None

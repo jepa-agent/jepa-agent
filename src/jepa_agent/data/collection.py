@@ -34,7 +34,6 @@ from pathlib import Path
 from typing import Protocol
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.lerobot import (
     LeRobotV3Reader,
@@ -46,6 +45,7 @@ from jepa_agent.data.lerobot import (
     staging_path,
 )
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import lock_beside, resolve_data_path
 
 log = logging.getLogger(__name__)
@@ -174,7 +174,7 @@ def _view_reader(reader: LeRobotV3Reader, view: str) -> LeRobotV3Reader:
     return sibling
 
 
-class CollectionDataset(TrajDataset):
+class CollectionDataset(VisualObs, TrajDataset):
     """Named splits of a collection, concatenated in the given order, at the task's
     real widths (``spec``; None keeps the stored widths). ``dset[i]`` is the whole
     episode.
@@ -182,7 +182,11 @@ class CollectionDataset(TrajDataset):
     ``views`` names the camera views whose RGB frames are stacked on the channel axis,
     in order. The view a collection records (:func:`collection_view`) is read from its
     own video; every other view from the sibling collection at :func:`view_path`, which
-    must hold the same episodes. None reads the collection's own video alone."""
+    must hold the same episodes. None reads the collection's own video alone.
+
+    A frame cache is read for every view, each from its own collection's split. A feature
+    cache holds one camera's frozen features, so it is refused when ``views`` names a
+    camera other than the collection's own."""
 
     def __init__(
         self,
@@ -193,6 +197,8 @@ class CollectionDataset(TrajDataset):
         transform: Callable | None = None,
         normalize_action: bool = True,
         views: Sequence[str] | None = None,
+        frame_cache: bool = False,
+        frozen_features: str | None = None,
     ) -> None:
         self.env_name = env_name
         self.transform = transform
@@ -276,6 +282,7 @@ class CollectionDataset(TrajDataset):
         self.states, self.actions, self.proprios = states, actions, proprios
         self.seq_lengths = torch.tensor(lengths[:n])
         log.info("Loaded %d rollouts from %s", len(self.seq_lengths), ", ".join(map(str, paths)))
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -321,11 +328,35 @@ class CollectionDataset(TrajDataset):
     def get_all_actions(self) -> torch.Tensor:
         return self.valid_rows(self.actions)
 
+    @property
+    def other_view_readers(self) -> list[LeRobotV3Reader]:
+        """The readers of views other than the splits' own cameras (sibling collections)."""
+        return [
+            v
+            for readers in self.view_readers
+            for v in readers
+            if all(v is not r for r in self.readers)
+        ]
+
+    @property
+    def loaded_readers(self) -> list[LeRobotV3Reader]:
+        """The splits with episodes ``n_rollout`` keeps."""
+        return [r for r in self.readers if any(owner is r for owner, _ in self._episodes)]
+
+    @property
+    def frame_readers(self) -> list[LeRobotV3Reader]:
+        """Each view's reader of every loaded split: with ``views``, the splits' own
+        readers serve frames only for the view they record."""
+        if not self.view_readers:
+            return self.loaded_readers
+        loaded = [k for k, r in enumerate(self.readers) if any(r is q for q in self.loaded_readers)]
+        return [readers[k] for readers in self.view_readers for k in loaded]
+
+    def _reader_episode(self, idx: int) -> tuple[LeRobotV3Reader, int]:
+        return self._episodes[idx]
+
     def get_frames(self, idx: int, frames):
-        obs = {
-            "visual": self.load_visual_frames(idx, frames),
-            "proprio": self.proprios[idx, frames],
-        }
+        obs = {**self.load_visual_obs(idx, frames), "proprio": self.proprios[idx, frames]}
         return obs, self.actions[idx, frames], self.states[idx, frames], {}
 
     def __getitem__(self, idx: int):
@@ -334,17 +365,13 @@ class CollectionDataset(TrajDataset):
     def __len__(self) -> int:
         return len(self.seq_lengths)
 
-    def load_visual_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
-        reader, episode = self._episodes[episode_idx]
+    def load_raw_frames(self, episode_idx: int, frame_indices) -> torch.Tensor:
+        reader, episode = self._reader_episode(episode_idx)
         indices = list(frame_indices)
         if self.view_readers:  # every view's RGB, stacked on the channel axis
             index = self.readers.index(reader)
-            frames = torch.cat([v[index].frames(episode, indices) for v in self.view_readers], -1)
-        else:
-            frames = reader.frames(episode, indices)
-        visual = frames / 255.0
-        visual = rearrange(visual, "T H W C -> T C H W")
-        return self.transform(visual) if self.transform else visual
+            return torch.cat([v[index].frames(episode, indices) for v in self.view_readers], -1)
+        return reader.frames(episode, indices)
 
 
 def load_collection_slice_train_val(
@@ -361,13 +388,17 @@ def load_collection_slice_train_val(
     frameskip: int = 1,
     stats_splits: Sequence[str] | None = None,
     views: Sequence[str] | None = None,
+    frame_cache: bool = False,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
     ``normalize_action`` both sides share one set of statistics over all their
     valid rows, train then val, or over the named ``stats_splits`` instead (so
     runs that load different splits can share one normalization). ``views``: see
-    :class:`CollectionDataset`."""
+    :class:`CollectionDataset`. ``frame_cache`` reads each split's frame cache instead
+    of its video, ``frozen_features`` its feature cache of that name
+    (:mod:`jepa_agent.data.feature_cache`)."""
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
@@ -378,6 +409,8 @@ def load_collection_slice_train_val(
             transform,
             normalize_action=False,
             views=views,
+            frame_cache=frame_cache,
+            frozen_features=frozen_features,
         )
         for names in (train_splits, val_splits)
     )

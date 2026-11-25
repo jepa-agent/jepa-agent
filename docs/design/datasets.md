@@ -61,6 +61,125 @@ train and val sides, or computed from the splits a collection config names in
 PushT is the exception and normalizes with fixed statistics stored in its
 loader.
 
+## Frame and feature caches
+
+A run that decodes video for every sample is often bound by its data loader,
+not the GPU. Two caches, built once beside each split, remove that cost. Every
+dataset config reads them: PointMaze (top-down and egocentric), PushT and
+PushObj, TwoRoom, DM Control, and the collections of OGBench, Meta-World,
+ManiSkill and the Isaac Lab rope. The cache folders are hidden, so
+`ja data verify` and `ja data push` leave them out of the collection.
+
+### Frame cache
+
+A frame cache holds every frame of a split as raw uint8 pixels in
+`<split>/.frames/`. The model sees exactly the pixels the video decodes to, so it
+suits any encoder, including ones trained from scratch. It is large, about
+150 KB per 224 px frame, and building it takes only CPU, so build it on the
+machine you train on.
+
+```bash
+python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
+python projects/temporal-straightening/train.py ... +dataset.frame_cache=true
+```
+
+### Feature cache
+
+Some encoders begin with a part that never trains, such as the DINOv2 backbone
+under `dino` and `dino_channel`. A feature cache holds that part's output, the
+frozen features, for every frame of a split, in float16, in
+`<split>/.frozen_features/<name>/`. Items then carry the features under the
+`frozen_features` key, and training skips both the video and the backbone. The
+trainable part of the encoder still runs, so a projector trains on the cached
+features, and one cache serves every encoder on the same backbone. The
+checkpoint holds the whole encoder, so planning reads pixels as before.
+
+The build command composes the training config from the overrides you give
+it, as a run would: `--config-name` names the config (`base/train` by default)
+and `--config-dir` a project's config folder, so the cache matches the run you
+will train. It encodes the frames under the run's mixed precision on the GPU,
+writes the features as they come, in files of about 4 GB of consecutive frames
+(`--shard-gb`, which may split an episode), and builds both splits unless
+`--split train` or `--split valid` names one. Like the frame cache, build it
+where you train.
+
+```bash
+python scripts/build_cache.py features --name dinov2_vits14_patch \
+    --config-dir projects/temporal-straightening/configs --config-name train \
+    model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
+python projects/temporal-straightening/train.py model/encoder=dino_channel \
+    dataset.data_path=$DATASET_DIR/point_maze \
+    +dataset.frozen_features=dinov2_vits14_patch \
+    model/head@model.heads.decoder=none model/objective=latent
+```
+
+With a feature cache alone, items carry the frozen features only. Attach a
+frame cache too and they carry both, the features under `frozen_features` and
+the frames under `visual`, each read from its cache. A decoder head and the
+decoder probe need pixels, so they need that pair and refuse a dataset that
+serves features without frames. The TD-MPC2 trainer reads frames only: it uses a
+frame cache and refuses a feature cache.
+
+A collection read with camera views (`views`) reads each view's frames from
+that view's own collection, so build a frame cache for the split of every view
+it names. The collection's own split needs one only when `views` names its
+camera.
+A feature cache holds one camera's frozen features, so a dataset refuses one when
+its views name another camera, and `scripts/build_cache.py features` refuses to
+build one with such views.
+
+### Checks
+
+Each cache records a fingerprint of its split, made of these parts:
+
+- the split name, and every episode's source index and length;
+- the image shape, and where each episode's frames sit in its video (file,
+  first timestamp, frame rate);
+- each video file's size and the hash of its first and last 64 KB, where a
+  video keeps its container header and index;
+- the sha256 the collection records for each video, when it records one: the
+  lines of `checksums.sha256` (which `ja data push` writes and `ja data fetch`
+  downloads) and the converter's `manifest.json`.
+
+A dataset refuses a cache whose fingerprint differs from its split's, so a
+collection re-rendered in place does not pair with its old caches. Computing the
+fingerprint takes about a second per split, once, when a run opens its caches.
+A re-render rewrites the recorded sha256 along with the video, so an edit that
+keeps a video's size and its first and last 64 KB is caught too; checksums a
+push adds agree with the manifest and leave the caches valid. In a split whose
+collection records no sha256, such an edit goes unnoticed.
+
+A run and the decoder probe also refuse a feature cache built with another
+backbone, backbone weights, token type, input size or frame transform. They check
+it against the encoder after any checkpoint is loaded, and warn when the cache
+was encoded at another precision. A JEPA run records the build of every cache
+it reads in its checkpoints, under `caches`, and a frame cache records the
+torchcodec and FFmpeg versions that decoded it.
+
+A build writes the cache into a folder beside it and swaps it in when complete,
+as a collection writer does, holding the same kind of lock, `.<name>.lock`. The
+system releases the lock when its process ends, so a killed build never blocks
+a rerun, and the next build puts back an old cache that a killed swap had moved
+aside. A build also holds the lock of the collection its split belongs to,
+shared with other cache builds, so a collection writer refuses to replace the
+collection while a cache of it is being built, and a build refuses to start
+(with `--skip-existing`, waits) while the collection is being written. An
+overwrite replaces the old cache only once the new one is done, and puts it
+back if the swap fails. The folder, its files and the folder that holds the old
+cache during a swap take their mode from your umask, so a group that may read
+the collection may read its caches, and one that may write it may recover a
+killed swap. A run
+that finds its cache rebuilt while in use stops rather than mix files of two
+builds.
+
+`--skip-existing` keeps caches that pass these checks, were encoded at the
+precision the build would use and hold every file whole, and rebuilds the
+others, so a preempted job can rerun the same command. It checks under the lock,
+so a second job waits for a running build of the same cache and then keeps it.
+
+A data-loader worker keeps at most 64 cache files open at once and closes the
+least recently read; `JEPA_CACHE_OPEN_FILES` changes the limit.
+
 ## Hugging Face Hub
 
 Published collections live on the Hugging Face Hub, one dataset repo per
