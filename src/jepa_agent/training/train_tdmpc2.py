@@ -76,7 +76,9 @@ def make_reward_fn(
 
         def shaped(states: torch.Tensor, goal_state: torch.Tensor) -> torch.Tensor:
             diff = (states - goal_state) / std
-            return -diff.pow(2).mean(dim=-1).sqrt()
+            # float32 like the sparse reward: two_hot scatters it into a float32
+            # target, and states can be float64 (e.g. OGBench Cube)
+            return (-diff.pow(2).mean(dim=-1).sqrt()).float()
 
         return shaped
     raise ValueError(f"Unknown reward {kind!r}; expected 'sparse' or 'shaped'")

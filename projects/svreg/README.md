@@ -28,6 +28,9 @@ The configs come in three sets.
   first-person maze settings for SVReg and Slow SVReg, one file per method and goal
   set, with planning configs `configs/paper/plan_ego_<maze>_<easy|hard>.yaml`
   ([reproduction.md](reproduction.md#first-person-mazes)).
+- `configs/paper/cube/` holds the paper's OGBench Cube settings for SVReg and Slow
+  SVReg, trained on the paper's own Cube data from the Hub, with the planning config
+  `configs/paper/plan_cube.yaml` ([reproduction.md](reproduction.md#ogbench-cube)).
 - `configs/paper/reacher/` holds the paper's DM Control Reacher setting for SVReg,
   with planning config `configs/paper/plan_reacher.yaml`
   ([reproduction.md](reproduction.md#dm-control-reacher)).
@@ -54,6 +57,8 @@ commands with `bin/ja submit --`, as described in
 python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
 # first-person mazes: paper/ego_<umaze|medium>/<svreg|slow_svreg>_<easy|hard>
 python projects/svreg/train.py --config-name=paper/ego_umaze/slow_svreg_hard training.seed=0
+# OGBench Cube: paper/cube/<svreg|slow_svreg>
+python projects/svreg/train.py --config-name=paper/cube/slow_svreg training.seed=0
 # DM Control Reacher (data from the Hub)
 python projects/svreg/train.py --config-name=paper/reacher/svreg training.seed=0
 # shared recipe: shared_recipe/<task>/<sigreg|vicreg|svreg|slow_svreg|slow_svreg_id>
@@ -71,6 +76,7 @@ python projects/svreg/plan.py --config-name=paper/plan_pusht seed=100 \
 python projects/svreg/plan.py --config-name=paper/plan_umaze seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_medium seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_ego_umaze_hard seed=100 ckpt_path=...
+python projects/svreg/plan.py --config-name=paper/plan_cube seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_reacher seed=100 ckpt_path=...
 ```
 
