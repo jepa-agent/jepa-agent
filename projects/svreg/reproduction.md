@@ -240,14 +240,15 @@ configs use them:
 |---|---|---|
 | train episodes | LeWM 0–1999, in file order | a random 90% of all 10k (split seed 42) |
 | held-out episodes | `val` 9000–9124, `planning` 9000–9999 | the other 10% as `val` |
-| action statistics | train split only | train, then val |
+| action statistics | train split only, population std; the checkpoint carries them and planning reads them back | train split, `mean_std_guarded`; carried by the checkpoint the same way |
 | planning goals | `cube_recorded`: stored state and frame 25 env steps ahead | `task_source=dset` on `val/`, stationary pairs included |
 
 **Model and training.** `small_resnet_gem` (GroupNorm, GeM power initialised at 3)
 with latent width 384, the ViT predictor (the gated one for Slow SVReg), and model
 frameskip 5 with windows starting at every env step. Frames use the ImageNet mean and
-std, and actions are normalized with the training split's mean and std, in planning as
-well. Batch 64, bf16, 50k steps, slice seed 20260909, the paper's sampler and no
+std, and actions are normalized with the training split's mean and std, which the
+checkpoint records and planning reads back (a checkpoint from before they were recorded
+plans with `+dataset.stats_from=train`). Batch 64, bf16, 50k steps, slice seed 20260909, the paper's sampler and no
 validation passes. `svreg_cube.py` holds the loader and the transform.
 
 **Planning.** CEM with 300 samples, 30 elites and 10 iterations, a 25-step horizon
