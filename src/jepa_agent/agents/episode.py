@@ -157,10 +157,11 @@ class BatchEpisode:
         ``fs_actions_to_success`` is its block-attributed counterpart."""
         self.success_any_env_step = np.zeros(batch, dtype=bool)
         """(B,) STICKY: some executed env step met the env's success verdict,
-        whatever ``success_check`` counts. Under ``BLOCK_END`` this is what
-        ``EVERY_ENV_STEP`` would have reported for the same run (an episode
-        runs on until a block ends in success, so nothing is cut short);
-        under ``EVERY_ENV_STEP`` it equals :attr:`done`."""
+        whatever ``success_check`` counts. Under ``BLOCK_END`` this is the
+        ``EVERY_ENV_STEP`` verdict of the executed trajectory (an episode
+        runs on until a block ends in success, so nothing is cut short); a
+        separate ``EVERY_ENV_STEP`` run replans differently and can differ.
+        Under ``EVERY_ENV_STEP`` it equals :attr:`done`."""
         self.env_steps_to_success_any_env_step = np.full(batch, np.inf)
         """(B,) env steps until the first success verdict at any env step,
         ``np.inf`` where there was none; never above

@@ -111,9 +111,14 @@ the same.
 
 A run reports both readings. `final_eval/success_rate` follows `success_check`,
 and `final_eval/success_rate_any_env_step` counts an episode whose state met
-the goal at any executed env step. Under `block_end` the second number is what
-`every_env_step` would report for the same run, so one evaluation gives both;
-under `every_env_step` the two are equal.
+the goal at any executed env step. Under `block_end` the second number is the
+`every_env_step` verdict of the trajectories this run executed; under
+`every_env_step` the two are equal. A separate `every_env_step` run can still
+differ from it: that run replans at other steps, which shifts the planner's noise
+for later samples of a per-sample run and, for AdaJEPA, the set of live episodes
+it adapts on. An env step here is a state the env wrapper returns, after any
+action repeat inside the wrapper (DMC, OGBench, ManiSkill), so a success between
+those repeats is not seen.
 
 Each run also writes `episodes.npz` (`save_episodes: true` by default): every
 episode's executed actions, in model units and in raw env units, with both

@@ -22,8 +22,8 @@ results.
   (`save_episodes: true` by default), so a run can be replayed in the simulator
   without planning again. Runs also report
   `final_eval/success_rate_any_env_step`, success at any executed env step:
-  under `success_check: block_end` it is the `every_env_step` result of the
-  same run. `final_eval/success_rate` is unchanged.
+  under `success_check: block_end` it is the `every_env_step` verdict of the
+  trajectories the run executed. `final_eval/success_rate` is unchanged.
 - `+dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
 - `+dataset.frozen_features=<name>` serves a frozen DINOv2 backbone's cached output, skipping video and backbone.
 - `scripts/build_cache.py` builds frame caches and sharded float16 feature caches beside a dataset's splits.
