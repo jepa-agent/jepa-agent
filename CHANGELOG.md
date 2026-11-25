@@ -153,8 +153,6 @@ results.
   `side` for collections written before it was recorded) from its own video,
   every other from the sibling collection `<collection>-<view>`, which must record
   that view and hold the loaded episodes (lengths and states) (#142).
-- Collection loaders take `stats_splits`, which computes the normalization
-  statistics from the named splits only (#142).
 
 #### Models and training
 

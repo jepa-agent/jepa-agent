@@ -103,8 +103,7 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     assert torch.equal(mixed.frames(0, list(range(T))), torch.from_numpy(frames[:T]))
 
     # the loader trains on the named training regimes and validates on the held-out
-    # ones, at the task's real widths, with one set of statistics for both (here
-    # over both sides, so the pinned load below can name the same splits)
+    # ones, at the task's real widths, with one set of statistics for both
     _, trajs = load_maniskill_slice_train_val(
         None,
         "maniskill_pushcube",
@@ -113,7 +112,6 @@ def test_convert_layout_and_conventions(raw, tmp_path):
         val_splits=["val-expert", "val-mixed-a"],
         num_hist=2,
         num_pred=1,
-        stats_from="train_val",
     )
     train: Any = trajs["train"]
     val: Any = trajs["valid"]
@@ -124,20 +122,6 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     assert torch.equal(state, mixed.column("observation.state")[0, :, : SPEC.state_dim])
     want = (mixed.column("action")[0, :, : SPEC.action_dim] - train.action_mean) / train.action_std
     assert torch.allclose(act, want)
-
-    # stats_splits pins the normalization to named splits, whatever is loaded
-    _, pinned = load_maniskill_slice_train_val(
-        None,
-        "maniskill_pushcube",
-        str(out),
-        train_splits=["mixed-a"],
-        val_splits=["val-mixed-a"],
-        stats_splits=["expert", "mixed-a", "val-expert", "val-mixed-a"],
-    )
-    pinned_train: Any = pinned["train"]
-    pinned_val: Any = pinned["valid"]
-    assert torch.equal(pinned_train.action_mean, train.action_mean)
-    assert torch.equal(pinned_val.state_std, val.state_std)
 
 
 def test_convert_refuses_live_padding_in_expert(raw, tmp_path):

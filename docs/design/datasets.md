@@ -68,9 +68,7 @@ this convention carry none, and planning, resuming or probing one on a
 normalized dataset refuses to guess: pass `+dataset.stats_from=train_val`, the
 old rule over both splits, or `+dataset.stats_from=constants` for PushT, which
 used fixed statistics from DINO-WM (`+dataset.stats_from=train` opts into the
-new rule). A collection config's `stats_splits` computes them over the named splits
-instead, so runs that load different splits can share one normalization.
-States stay raw.
+new rule). States stay raw.
 
 ## Frame and feature caches
 

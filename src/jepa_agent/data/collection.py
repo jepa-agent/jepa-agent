@@ -389,7 +389,6 @@ def load_collection_slice_train_val(
     frameskip: int = 1,
     window_stride: int = 1,
     stats_from: str = "train",
-    stats_splits: Sequence[str] | None = None,
     norm_stats: Mapping[str, Any] | None = None,
     views: Sequence[str] | None = None,
     frame_cache: bool = False,
@@ -398,12 +397,11 @@ def load_collection_slice_train_val(
     """Train on the named ``train_splits`` (concatenated in order), validate on
     ``val_splits``. ``n_rollout`` keeps the first n episodes of each side. With
     ``normalize_action`` both sides normalize with one set of statistics over
-    the valid rows of the training side (``stats_from="train"``), of both
-    sides, train then val (``"train_val"``, the pre-convention rule), or of the
-    named ``stats_splits`` instead (so runs that load different splits can share
-    one normalization). A checkpoint's ``norm_stats`` are adopted instead, with
-    a warning when they differ from the computed ones
-    (:mod:`jepa_agent.data.stats`). ``views``: see :class:`CollectionDataset`.
+    the valid rows of the training side (``stats_from="train"``) or of both
+    sides, train then val (``"train_val"``, the pre-convention rule). A
+    checkpoint's ``norm_stats`` are adopted instead, with a warning when they
+    differ from the training side's (:mod:`jepa_agent.data.stats`). ``views``:
+    see :class:`CollectionDataset`.
     ``frame_cache`` reads each split's frame cache instead of its video,
     ``frozen_features`` its feature cache of that name
     (:mod:`jepa_agent.data.feature_cache`). ``window_stride`` is passed to the
@@ -427,14 +425,7 @@ def load_collection_slice_train_val(
     if normalize_action or norm_stats is not None:
         computed: dict[str, torch.Tensor] | None = None
         if normalize_action:
-            if stats_splits is not None:
-                sides: tuple[CollectionDataset, ...] = (
-                    CollectionDataset(
-                        spec, env_name, [root / s for s in stats_splits], normalize_action=False
-                    ),
-                )
-            else:
-                sides = (train,) if stats_from == "train" else (train, val)
+            sides = (train,) if stats_from == "train" else (train, val)
             computed = {}
             for kind, attr in STATS_KINDS:
                 rows = torch.cat([d.valid_rows(getattr(d, attr)) for d in sides])
