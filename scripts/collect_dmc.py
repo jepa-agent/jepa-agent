@@ -34,7 +34,7 @@ import numpy as np
 import torch
 
 from jepa_agent.data.envs.dmc import FORMAT
-from jepa_agent.data.lerobot import convert_staged
+from jepa_agent.data.lerobot import collection_out, convert_staged, staging_path
 from jepa_agent.envs.dmc.spec import TASK_SPECS, get_task_spec
 
 
@@ -127,9 +127,10 @@ def collect(
     if workers < 1:
         raise ValueError("workers must be positive")
     spec = get_task_spec(env_name)
+    output = collection_out(output)  # resolved first: convert_staged replaces this folder
     if output.exists():
         raise FileExistsError(f"{output} exists")
-    final, output = output, output.parent / f".{output.name}.raw"
+    final, output = output, staging_path(output)
     if output.exists():  # left by an interrupted run
         shutil.rmtree(output)
     output.mkdir(parents=True)

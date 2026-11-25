@@ -58,10 +58,12 @@ becomes zero and remains valid, matching the raw collection.
 """
 
 import argparse
+import glob
 import hashlib
 import json
 import logging
 import multiprocessing
+import os
 import pickle
 import shutil
 import subprocess
@@ -78,7 +80,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import torch
 
-from jepa_agent.data.video_io import get_video_decoder, video_decoder_cls
+from jepa_agent.data.video_io import forget_videos, get_video_decoder, video_decoder_cls
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
@@ -165,7 +167,8 @@ class LeRobotV3Reader:
                 f"{what}; `bin/ja data fetch <name>` (python -m jepa_agent.hub fetch) "
                 "downloads a published collection into $DATASET_DIR, `bin/ja data convert` "
                 "(python -m jepa_agent.data.lerobot convert) converts a legacy dataset, and "
-                "`jepa_agent.data.envs.{maniskill,ogbench}_convert` a named-split collection"
+                "`python -m jepa_agent.data.envs.maniskill.convert` or "
+                "`python -m jepa_agent.data.envs.ogbench_convert` a named-split collection"
             )
         self.info = json.loads(info.read_text())
         sidecar = self.root / "meta" / "jepa_agent.json"
@@ -956,6 +959,7 @@ def convert_frames(
     split_seed: int = DEFAULT_SPLIT_SEED,
     splits: Mapping[str, Sequence[int]] | None = None,
     overwrite: bool = False,
+    extras: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Convert a raw ``.pth`` dataset (point-maze / two-room layout) to LeRobot v3.0.
 
@@ -972,6 +976,8 @@ def convert_frames(
     ``valid=False``. The ``obses`` files must cover exactly
     ``episode_000..N-1`` of the low-dim episodes. Float frames are accepted
     only as exact 0..255 integers, or rounded with ``round_float``.
+    ``extras`` are text files written at the collection's root (a collector's
+    reports) before its ``manifest.json``, so the manifest covers them.
     """
     src, out = Path(src), Path(out)
     _prepare_root(out, overwrite)
@@ -1136,25 +1142,89 @@ def convert_frames(
             "frames": sum(ep.length for ep in episodes),
         }
 
+    for name, text in (extras or {}).items():  # reports, listed in the manifest's outputs
+        (out / name).write_text(text)
     _write_root_files(out, list(split_order), sources)
     return summary
 
 
+def collection_out(out: str | Path) -> Path:
+    """``out`` as an absolute path with no ``.`` or ``..``: the folders written beside a
+    collection are named from its parent and name, which ``.`` (an empty name) or ``x/..``
+    would get wrong. A filesystem root, with no parent to hold them, is refused."""
+    path = Path(os.path.abspath(out))
+    if path.parent == path:
+        raise ValueError(f"{out} is a filesystem root; a collection needs a folder of its own")
+    if path.is_symlink():  # replacing it would replace the link, not the folder it names
+        raise ValueError(f"{out} is a symbolic link; pass the folder it points to")
+    return path
+
+
+def staging_path(out: str | Path) -> Path:
+    """The raw staging folder a collector fills beside ``out`` and :func:`convert_staged`
+    removes (an existing one, left by an interrupted run, is removed first)."""
+    out = collection_out(out)
+    return out.parent / f".{out.name}.raw"
+
+
+def converting_path(out: str | Path) -> Path:
+    """The temporary folder :func:`convert_staged` converts into beside ``out`` (an
+    existing one, left by an interrupted run, is removed first)."""
+    out = collection_out(out)
+    return out.parent / f".{out.name}.converting"
+
+
 def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     """Convert a collector's raw staging folder into ``out`` (frames kind), then
-    remove the staging folder. The conversion is written beside ``out`` and moved
-    into place only once complete, so ``out`` never holds a partial collection."""
-    staging, out = Path(staging), Path(out)
-    tmp = out.parent / f".{out.name}.converting"
+    remove the staging folder. The conversion is written beside ``out`` and swapped
+    in only once complete (:func:`replace_dir`), so ``out`` never holds a partial
+    collection and a failed swap keeps the old one."""
+    staging, out = Path(staging), collection_out(out)
+    tmp = converting_path(out)
     if tmp.exists():  # left by an interrupted run
         shutil.rmtree(tmp)
     summary = convert_frames(staging, tmp / out.name, **kwargs)  # the parent keeps its name
-    if out.exists():
-        shutil.rmtree(out)
-    (tmp / out.name).rename(out)
+    # decoders of a replaced collection's videos, also when the caller removed it first
+    forget_videos(out)
+    replace_dir(tmp / out.name, out)
     tmp.rmdir()
     shutil.rmtree(staging)
     return summary
+
+
+def replace_dir(new: Path, out: Path) -> None:
+    """Rename ``new`` to ``out``. An existing ``out`` is moved aside first and removed
+    only once ``new`` is in place; if that rename fails, it is put back. A process killed
+    in between leaves it in ``.<name>.old-*``, which :func:`recover_replaced` restores."""
+    if not out.exists():
+        new.rename(out)
+        return
+    old = Path(tempfile.mkdtemp(prefix=f".{out.name}.old-", dir=out.parent)) / out.name
+    out.rename(old)
+    try:
+        new.rename(out)
+    except BaseException:
+        old.rename(out)
+        old.parent.rmdir()  # empty again: no stray folder beside out
+        raise
+    shutil.rmtree(old.parent, ignore_errors=True)
+
+
+def recover_replaced(out: Path) -> None:
+    """Clean up after :func:`replace_dir` calls on ``out`` killed partway: put back the
+    old copy of a swap killed between moving it aside and moving the new one in, then
+    remove the old copies left behind. Call it holding the lock of whatever writes
+    ``out``, so no swap is running."""
+    pattern = f".{glob.escape(out.name)}.old-*"
+    olds = sorted(out.parent.glob(pattern), key=lambda p: p.stat().st_mtime)
+    if not out.exists():
+        for parent in reversed(olds):  # the newest old copy was the last one in place
+            if (parent / out.name).is_dir():
+                (parent / out.name).rename(out)
+                log.warning("put back %s, which an interrupted replace left in %s", out, parent)
+                break
+    for parent in olds:
+        shutil.rmtree(parent, ignore_errors=True)
 
 
 #: the cube source, opened once per worker process (never used in the parent)
