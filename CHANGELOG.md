@@ -16,6 +16,10 @@ results.
 
 ### Added
 
+- `training.bn_recalibrate_batches` (default `0`, off) re-estimates the running
+  statistics of trainable BatchNorm layers in the encoder and predictor by cumulative
+  averaging over up to `N` no-grad training batches before each world-model checkpoint
+  save, leaving weights, frozen modules, RNG state, and training data order unchanged.
 - `convert_ogbench_cube` takes named splits of given source episodes (`--split NAME=LO:HI`), which may overlap.
 - `save_task_success=true` writes each planning task's verdict to `logs.json` as `final_eval/task_success`.
 - `projects/svreg` reproduces the paper's Cube cells from the public `jepa-agent/cube_paper80k` collection.
