@@ -114,6 +114,7 @@ def cube(tmp_path):
 
 @pytest.fixture
 def svreg_cube(monkeypatch):
+    pytest.importorskip("torch")  # svreg_cube imports torch at module level
     monkeypatch.syspath_prepend(str(PROJECT))
     import svreg_cube
 
