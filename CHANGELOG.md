@@ -16,6 +16,9 @@ results.
 
 ### Added
 
+- `convert_ogbench_cube` takes named splits of given source episodes (`--split NAME=LO:HI`), which may overlap.
+- `save_task_success=true` writes each planning task's verdict to `logs.json` as `final_eval/task_success`.
+- `projects/svreg` reproduces the paper's Cube cells from the public `jepa-agent/cube_paper80k` collection.
 - Reacher paper parity: `dataset.window_stride` keeps every k-th window start
   in the trajectory slicer, the DM Control loader and the shared collection loader
   (`+dataset.window_stride=k` there; checkpoints record it, and
@@ -252,6 +255,7 @@ results.
 
 ### Changed
 
+- The `ogbench-cube` converter and the collection loader keep float64 states as float64 (LeWM's qpos and qvel).
 - Change the Isaac Lab rope observation camera for collection, planning and
   evaluation: eye `(1.35, -0.75, 1.0)` → `(1.15, -0.85, 0.9)`, target
   `(0.5, 0, 0.02)` → `(0.42, 0, 0.18)`, vertical FOV 26° → 45°.
