@@ -1,0 +1,33 @@
+# @package _global_
+# Reacher-Hard: the paper's two uniform-random trajectories (5k observed frames each, K=5;
+# train seed 42, val seed 43) replayed at action repeat 1 into LeRobot v3, SmallResNet
+# (BatchNorm, average-pooled readout) at 128 px, raw actions, bf16, 50k steps.
+defaults:
+  - /common
+  - override /env: dmc_reacher_hard
+  - override /dataset: dmc_reacher_hard
+  - override /model/encoder: small_resnet
+  - _self_
+
+env:
+  kwargs:
+    render_size: 128
+    action_repeat: 1 # the collection's; the loader checks it against the manifest
+    floor_texture_anchor: corner # the paper's uniform floor on any MuJoCo version
+dataset:
+  data_path: hf://jepa-agent/dmc_reacher_hard_paper5k@371f913187671790dd683585f8f801eae27e5a44
+  normalize_action: false # raw actions, as in the paper's runs; planning matches
+  window_stride: 5 # windows start only at observed frames, as in the paper's sampler
+model:
+  image_size: 128
+  encoder:
+    pool: avg
+training:
+  max_steps: 50000
+  mixed_precision: bf16 # as in the paper's Reacher runs
+  reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
+  # The paper's Reacher runs skipped validation: no epoch-end pass, no mid-epoch probe.
+  validate_every_x_epoch: 0
+  val_batches_per_log: 0
+  log_every_x_iterations: 100
+  save_every_x_iterations: 2500

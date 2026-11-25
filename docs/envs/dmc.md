@@ -27,6 +27,19 @@ at all. Ball-in-cup's
 target is fixed inside the moving cup, so it is part of the scene rather than
 an independent goal.
 
+## Reacher floor
+
+MuJoCo 3.12 anchors the texture of a finite plane at its corner instead of
+its center. Reacher's 0.6 m floor therefore shows one dark cell of its 2 m
+checker under MuJoCo 3.12 and later, and a 2x2 checker under older versions,
+which differs by about 17/255 per pixel. The Reacher env option
+`floor_texture_anchor` selects the floor: `native` (default) draws it as the
+installed MuJoCo does, and `corner` draws the corner-anchored floor on any
+version by shifting the floor texture before the first render. Data
+collected under MuJoCo 3.12 or later, such as the paper Reacher collection,
+needs `env.kwargs.floor_texture_anchor=corner` to plan under an older
+MuJoCo, so that live renders match the training frames.
+
 ## Success criterion
 
 Each criterion compares positions only, and velocities are reported but do

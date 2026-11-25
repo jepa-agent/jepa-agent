@@ -70,7 +70,9 @@ needs `channels`. One whose parts are the keys of a dict is refused.
 train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and
 `model=lewm` selects the whole LeWM model, which you train with
 `training=lewm`. The defaults in `model/jepa_wm.yaml` are a `dino` encoder, a
-`vit` predictor and a `vqvae` decoder head.
+`vit` predictor and a `vqvae` decoder head. `small_resnet` flattens its final
+7x7 map and so needs 224-pixel inputs; `model.encoder.pool=avg` averages the
+map over space instead and works at any input size.
 
 ## Proprio and action fusion
 
@@ -254,6 +256,15 @@ Batches per epoch become the number of full batches, which also sets the
 schedule horizon and the resume position, so resume a run with the setting it
 started with. With several processes each global batch holds the same windows
 as in a single-process run.
+
+The trajectory slicer starts a window at every stored step by default.
+`dataset.window_stride=k` keeps every k-th start. The DM Control loader declares
+it; the shared collection loader (OGBench, ManiSkill, Meta-World, Isaac Lab rope)
+accepts it as `+dataset.window_stride=k`, since those configs do not declare it. When a
+collection stores every raw env step and the model frameskip is k, stride k
+starts windows only at the frames the agent observed. Checkpoints record the
+stride, and a resume with a different stride stops with an error, because the
+saved position refers to a different set of windows.
 
 Checkpoints record completed steps and the position within the epoch, with or
 without a step budget. `save_every_x_iterations` and `log_every_x_iterations`

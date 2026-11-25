@@ -3,8 +3,8 @@
 SVReg trains a JEPA world model end-to-end with online prediction and a sliced
 variance floor, which keeps the latents from collapsing without a stop-gradient.
 Slow SVReg adds a slow block of latent channels and a gated residual predictor.
-This project trains these objectives on PushT and PointMaze and plans with them. The
-objectives live in the `jepa_agent` package
+This project trains these objectives on PushT, PointMaze and DM Control Reacher and
+plans with them. The objectives live in the `jepa_agent` package
 ([docs/design/objectives.md](../../docs/design/objectives.md)), and this directory
 only composes configs and calls into it. Settings and results are in
 [reproduction.md](reproduction.md).
@@ -28,6 +28,9 @@ The configs come in three sets.
   first-person maze settings for SVReg and Slow SVReg, one file per method and goal
   set, with planning configs `configs/paper/plan_ego_<maze>_<easy|hard>.yaml`
   ([reproduction.md](reproduction.md#first-person-mazes)).
+- `configs/paper/reacher/` holds the paper's DM Control Reacher setting for SVReg,
+  with planning config `configs/paper/plan_reacher.yaml`
+  ([reproduction.md](reproduction.md#dm-control-reacher)).
 - `configs/shared_recipe/` holds a comparison that trains every objective with one
   shared setting per task. Its results were measured with `main`.
 
@@ -51,6 +54,8 @@ commands with `bin/ja submit --`, as described in
 python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
 # first-person mazes: paper/ego_<umaze|medium>/<svreg|slow_svreg>_<easy|hard>
 python projects/svreg/train.py --config-name=paper/ego_umaze/slow_svreg_hard training.seed=0
+# DM Control Reacher (data from the Hub)
+python projects/svreg/train.py --config-name=paper/reacher/svreg training.seed=0
 # shared recipe: shared_recipe/<task>/<sigreg|vicreg|svreg|slow_svreg|slow_svreg_id>
 python projects/svreg/train.py --config-name=shared_recipe/umaze/svreg training.seed=0
 ```
@@ -66,6 +71,7 @@ python projects/svreg/plan.py --config-name=paper/plan_pusht seed=100 \
 python projects/svreg/plan.py --config-name=paper/plan_umaze seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_medium seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_ego_umaze_hard seed=100 ckpt_path=...
+python projects/svreg/plan.py --config-name=paper/plan_reacher seed=100 ckpt_path=...
 ```
 
 The shared recipe plans the mazes with the same configs and PushT with

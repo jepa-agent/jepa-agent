@@ -386,6 +386,7 @@ def load_collection_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    window_stride: int = 1,
     stats_splits: Sequence[str] | None = None,
     views: Sequence[str] | None = None,
     frame_cache: bool = False,
@@ -398,7 +399,8 @@ def load_collection_slice_train_val(
     runs that load different splits can share one normalization). ``views``: see
     :class:`CollectionDataset`. ``frame_cache`` reads each split's frame cache instead
     of its video, ``frozen_features`` its feature cache of that name
-    (:mod:`jepa_agent.data.feature_cache`)."""
+    (:mod:`jepa_agent.data.feature_cache`). ``window_stride`` is passed to the slicers
+    (see :class:`~jepa_agent.data.traj_dataset.TrajSlicerDataset`)."""
     root = split_root(data_path)
     train, val = (
         CollectionDataset(
@@ -432,8 +434,12 @@ def load_collection_slice_train_val(
             d.set_normalization_stats(**stats)
     return (
         {
-            "train": TrajSlicerDataset(train, num_hist + num_pred, frameskip),
-            "valid": TrajSlicerDataset(val, num_hist + num_pred, frameskip),
+            "train": TrajSlicerDataset(
+                train, num_hist + num_pred, frameskip, window_stride=window_stride
+            ),
+            "valid": TrajSlicerDataset(
+                val, num_hist + num_pred, frameskip, window_stride=window_stride
+            ),
         },
         {"train": train, "valid": val},
     )
