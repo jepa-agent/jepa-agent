@@ -25,6 +25,9 @@ results.
   older versions; and `projects/svreg/configs/paper/reacher/` with
   `plan_reacher.yaml` reproduce the paper's Reacher result from the public
   `jepa-agent/dmc_reacher_hard_paper5k` collection.
+- `+dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
+- `+dataset.frozen_features=<name>` serves a frozen DINOv2 backbone's cached output, skipping video and backbone.
+- `scripts/build_cache.py` builds frame caches and sharded float16 feature caches beside a dataset's splits.
 - **Egocentric PointMaze**: a first-person camera on the point maze with
   reversible unicycle controls (radius 0.25, camera setback 0.10, maze scale 2,
   gear 200, damping 20, a pi/10 turn limit per raw step, speed cap 10, success
@@ -69,6 +72,11 @@ results.
 
 #### Environments
 
+- `env=maniskill_pickcube_pose` is PickCube under the 7-D controller of push,
+  pull and poke, so one action space covers the four cube tasks (#142).
+- The ManiSkill env takes `views`, which stacks the side camera and a wrist
+  camera on the channel axis, and `hide_goal`, which stops rendering the goal
+  marker (#142).
 - `jepa_agent.make(name, ...)` returns a gymnasium view of any environment,
   `GymEnv`: `reset(seed)` samples a task and returns the first frame with the
   goal frame in `info["goal"]`, `step(action)` runs one env action and returns
@@ -109,6 +117,24 @@ results.
 
 #### Data
 
+- `jepa_agent.data.envs.maniskill.collect.collect` collects ManiSkill episodes
+  from ManiSkill3's PPO baseline (`PPOPolicy.official`, pinned on the Hub), with
+  or without per-episode action noise and per-step action transforms, and records
+  its settings in each split (#142).
+- `python -m jepa_agent.data.envs.maniskill.render` renders another camera view
+  of a ManiSkill collection by replaying its recorded states, into a new sibling
+  collection, taking the task, image size and goal-marker setting from the
+  recording and checking the recorded view's pixels first (#142).
+- Collection writers (ManiSkill collect and render, the mmbench2 converter)
+  refuse an output that already holds a collection unless overwriting, and one
+  that overlaps their inputs; they lock the output while writing, swap the new
+  collection in only when complete, and list their reports in its manifest
+  (#142).
+- Fetching a collection from the Hub keeps what was added to the old copy
+  locally (rendered views, caches) when it replaces the copy; an old copy with
+  no checksum list to tell them by is kept aside whole in `.<name>.local-*`. A
+  second fetch of the same collection waits for the first, and a destination
+  that is a symbolic link is refused (#142).
 - Datasets now use the LeRobot v3.0 format, with one dataset per split, and
   `ja data convert` converts older collections (#114). On a cluster login
   node it prints the `ja submit` command to run it as a job instead.
@@ -122,6 +148,13 @@ results.
 - `scripts/pusht_segment_stats.py` reports how often the agent touches the block
   and how far the block moves in PushT dataset segments, summarized in
   `docs/envs/pusht.md` (#19).
+- Collection loaders take `views`, which stacks camera views on the channel axis
+  in the named order: the view a collection records (its manifest's `view`,
+  `side` for collections written before it was recorded) from its own video,
+  every other from the sibling collection `<collection>-<view>`, which must record
+  that view and hold the loaded episodes (lengths and states) (#142).
+- Collection loaders take `stats_splits`, which computes the normalization
+  statistics from the named splits only (#142).
 
 #### Models and training
 
@@ -257,7 +290,14 @@ results.
 - The v0.1 suites load their checkpoints from Hub model repos pinned to a
   commit, instead of a cluster path.
 - ManiSkill dataset configs need an explicit `data_path`.
+- The ManiSkill mmbench2 converter now runs as
+  `python -m jepa_agent.data.envs.maniskill.convert`, in the new
+  `jepa_agent.data.envs.maniskill` package (#142).
 - OGBench cube models now train on the arm's proprioception.
+- The JEPA trainer's loader workers now serve frames as uint8, and the trainer
+  scales and transforms each batch on the GPU, so a batch crosses processes at a
+  quarter of the bytes. Datasets built on `jepa_agent.data.visual_obs.VisualObs`
+  (every shipped loader) do this; others keep serving finished frames.
 
 #### Planning and evaluation
 
@@ -308,6 +348,10 @@ results.
   sorting it, so a `ConcatEncoder` reloads with its parts in their order.
 - A `Decoder` subclass implements `check_tokens`, which the model factory calls
   to refuse a visual latent the decoder cannot read.
+- `DinoV2Encoder.features()` is gone. `frozen_features(x)` maps frames
+  `(b, t, 3, H, W)` to the backbone's tokens, `encode_frozen(z)` runs the
+  trainable part on them, and a subclass overrides `project(emb)` (as
+  `ProjectedDinoV2Encoder` does) instead of `features`.
 
 #### Cluster and tooling
 
@@ -388,7 +432,9 @@ results.
 - `jepa-agent[envs-maze]` installs can now build `point_maze` without `cv2`.
 - Dataloader workers no longer grow without bound when a dataset reads more
   video files than the decoder cache holds: freed decoder memory is now
-  returned to the OS on Linux.
+  returned to the OS on Linux. The cache also holds 32 decoders instead of 8
+  (`JEPA_VIDEO_DECODER_CACHE`), so a run reading up to 32 videos no longer
+  reopens them.
 - Loading a dataset in the older DINO-WM layout now says so and names
   `ja data fetch` and `ja data convert`, and the cluster guide, the `env.sh`
   template and the README say what `DATASET_DIR` must hold (#147).

@@ -1,5 +1,6 @@
 """DINOv2 encoder as DINO-WM used it: a frozen torch.hub backbone, patch or CLS tokens."""
 
+import hashlib
 import logging
 
 import torch
@@ -19,8 +20,15 @@ class DinoV2Encoder(Encoder):
     Inputs are resized so the patch grid is ``image_size // 16`` per side, the
     stride the pixel decoders reconstruct from; ``num_tokens`` follows from that
     grid and is final at construction, so the predictor can be sized before any
-    forward pass. Subclasses that transform the tokens override :meth:`features`
-    (see :class:`~jepa_agent.models.encoders.dino_projected.ProjectedDinoV2Encoder`).
+    forward pass.
+
+    A forward pass is two steps: :meth:`frozen_features`, the backbone's tokens, then
+    :meth:`encode_frozen`, which runs the trainable part on them (:meth:`project`, the
+    identity here; subclasses such as
+    :class:`~jepa_agent.models.encoders.dino_projected.ProjectedDinoV2Encoder` override
+    it). A feature cache (:mod:`jepa_agent.data.feature_cache`) stores the first step's
+    output, so training on it takes the same path as training on frames;
+    :meth:`cache_identity` names what such a cache must have been built with.
     """
 
     def __init__(
@@ -42,13 +50,57 @@ class DinoV2Encoder(Encoder):
         self.input_size = self.grid * self.patch_size
         self.resize = transforms.Resize(self.input_size, antialias=True)
         self.num_tokens = self.grid**2 if feature_key == "x_norm_patchtokens" else 1
-
-    def features(self, x: torch.Tensor) -> torch.Tensor:
-        """Resized frames ``(n, 3, H, W)`` -> tokens ``(n, num_tokens, emb_dim)``."""
-        emb = self.base_model.forward_features(x)[self.feature_key]
-        return emb.unsqueeze(1) if emb.dim() == 2 else emb  # CLS -> one token per frame
+        # the backbone's own output, which a feature cache holds
+        self.frozen_shape = (self.num_tokens, self.emb_dim)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """(b, t, 3, H, W) -> (b, t, num_tokens, emb_dim)."""
+        return self.encode_frozen(self.frozen_features(x))
+
+    def frozen_features(self, x: torch.Tensor) -> torch.Tensor:
+        """(b, t, 3, H, W) frames -> the backbone's ``(b, t, tokens, dim)``, what a feature
+        cache stores."""
         b, t = x.shape[:2]
-        return self.features(self.resize(x.flatten(0, 1))).unflatten(0, (b, t))
+        emb = self.base_model.forward_features(self.resize(x.flatten(0, 1)))[self.feature_key]
+        emb = emb.unsqueeze(1) if emb.dim() == 2 else emb  # CLS -> one token per frame
+        return emb.unflatten(0, (b, t))
+
+    def encode_frozen(self, z: torch.Tensor) -> torch.Tensor:
+        """Backbone tokens ``(b, t, tokens, dim)``, computed or cached ->
+        ``(b, t, num_tokens, emb_dim)``."""
+        if z.ndim != 4 or tuple(z.shape[2:]) != self.frozen_shape:
+            raise ValueError(
+                f"backbone tokens must be (b, t, {self.frozen_shape[0]}, "
+                f"{self.frozen_shape[1]}), got {tuple(z.shape)}"
+            )
+        b, t = z.shape[:2]
+        # cached tokens are float16: compute in the encoder's own dtype (float32, or bf16
+        # under a planner's bf16-full), as the backbone's tokens are
+        dtype = next(self.parameters()).dtype
+        return self.project(z.flatten(0, 1).to(dtype)).unflatten(0, (b, t))
+
+    def project(self, emb: torch.Tensor) -> torch.Tensor:
+        """Backbone tokens ``(n, tokens, dim)`` -> the encoder's output: the identity for
+        the plain backbone."""
+        return emb
+
+    def cache_identity(self) -> dict[str, object]:
+        """What a feature cache this encoder reads must have been built with: the backbone,
+        its token type and input size, and the sha256 of its weights, so a cache does not
+        pair with the same backbone name under other weights."""
+        return {
+            "backbone": self.name,
+            "feature_key": self.feature_key,
+            "input_size": self.input_size,
+            "weights_sha256": self._weights_sha256(),
+        }
+
+    def _weights_sha256(self) -> str:
+        """Computed each time: a checkpoint may load other weights after construction. The
+        raw bytes of each tensor, so bf16 weights, which numpy cannot hold, hash too."""
+        digest = hashlib.sha256()
+        for key, value in sorted(self.base_model.state_dict().items()):
+            digest.update(key.encode())
+            raw = value.detach().cpu().contiguous().reshape(-1).view(torch.uint8)
+            digest.update(raw.numpy().tobytes())
+        return digest.hexdigest()

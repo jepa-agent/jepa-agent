@@ -1,4 +1,4 @@
-"""maniskill_convert over a synthetic raw mmbench2 layout (plain-dict .pt + PNG strips),
+"""maniskill.convert over a synthetic raw mmbench2 layout (plain-dict .pt + PNG strips),
 and the collection loader over its output (named split datasets, padded widths)."""
 
 import json
@@ -11,7 +11,7 @@ torch = pytest.importorskip("torch")
 PIL_Image = pytest.importorskip("PIL.Image")
 
 from jepa_agent.data.envs.maniskill import load_maniskill_slice_train_val  # noqa: E402
-from jepa_agent.data.envs.maniskill_convert import convert, env_name_for  # noqa: E402
+from jepa_agent.data.envs.maniskill.convert import convert, env_name_for  # noqa: E402
 from jepa_agent.data.lerobot import LeRobotV3Reader  # noqa: E402
 from jepa_agent.envs.maniskill.state import TASKS  # noqa: E402
 
@@ -83,7 +83,7 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     assert conv["state_dims_real"] == SPEC.state_dim
     # one split dataset per regime; the raw staging folder is gone
     splits = ["expert", "mixed-a", "val-expert", "val-mixed-a"]
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["collection", "raw"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".collection.lock", "collection", "raw"]
     assert json.loads((out / "manifest.json").read_text())["splits"] == splits
 
     expert = LeRobotV3Reader(out / "expert")
@@ -123,6 +123,20 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     want = (mixed.column("action")[0, :, : SPEC.action_dim] - train.action_mean) / train.action_std
     assert torch.allclose(act, want)
 
+    # stats_splits pins the normalization to named splits, whatever is loaded
+    _, pinned = load_maniskill_slice_train_val(
+        None,
+        "maniskill_pushcube",
+        str(out),
+        train_splits=["mixed-a"],
+        val_splits=["val-mixed-a"],
+        stats_splits=["expert", "mixed-a", "val-expert", "val-mixed-a"],
+    )
+    pinned_train: Any = pinned["train"]
+    pinned_val: Any = pinned["valid"]
+    assert torch.equal(pinned_train.action_mean, train.action_mean)
+    assert torch.equal(pinned_val.state_std, val.state_std)
+
 
 def test_convert_refuses_live_padding_in_expert(raw, tmp_path):
     root, _ = raw
@@ -134,6 +148,34 @@ def test_convert_refuses_live_padding_in_expert(raw, tmp_path):
     with pytest.raises(ValueError, match="drives action dims"):
         convert(root, TASK, ["expert"], tmp_path / "bad")
     assert not (tmp_path / "bad").exists()
+
+
+def test_convert_refuses_a_regime_linked_in_from_its_output(raw, tmp_path):
+    root, _ = raw
+    out = tmp_path / "coll"
+    convert(root, TASK, ["expert"], out)
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / "expert").symlink_to(root / "expert")
+    (linked / "mixed-a").symlink_to(out)  # a "regime" that is the output itself
+    with pytest.raises(ValueError, match="made from"):
+        convert(linked, TASK, ["expert", "mixed-a"], out, overwrite=True)
+
+
+def test_convert_refuses_a_raw_file_linked_in_from_its_output(raw, tmp_path):
+    root, _ = raw
+    out = tmp_path / "coll"
+    convert(root, TASK, ["expert"], out)
+    linked = tmp_path / "linked" / "expert"
+    linked.mkdir(parents=True)
+    for f in (root / "expert").iterdir():  # the regime folder is outside the output ...
+        (linked / f.name).symlink_to(f)
+    kept = out / "kept.pt"  # ... but one of its files lives in it
+    kept.write_bytes((root / "expert" / f"{TASK}.pt").read_bytes())
+    (linked / f"{TASK}.pt").unlink()
+    (linked / f"{TASK}.pt").symlink_to(kept)
+    with pytest.raises(ValueError, match="made from"):
+        convert(tmp_path / "linked", TASK, ["expert"], out, overwrite=True)
 
 
 def test_convert_refuses_nonempty_out_without_overwrite(raw, tmp_path):

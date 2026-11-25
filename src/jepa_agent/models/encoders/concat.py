@@ -6,7 +6,7 @@ from typing import Any
 
 import torch
 
-from jepa_agent.models.base import Encoder, Fusion, Modality
+from jepa_agent.models.base import FROZEN_FEATURES, Encoder, Fusion, Modality
 
 
 class ConcatEncoder(Encoder):
@@ -31,6 +31,11 @@ class ConcatEncoder(Encoder):
     concatenated axis. ``grids`` records the latent's square token grids
     (:func:`token_grids`), which :class:`~jepa_agent.models.encoders.GridPool` and the
     pixel decoders read.
+
+    A dict input may carry frozen features under ``frozen_features`` (the output of the
+    ``visual`` part's frozen part, cached by :mod:`jepa_agent.data.feature_cache`); the
+    ``visual`` part's ``encode_frozen`` then runs only its trainable part on them, and the
+    frames, when the input also has them, are left to whatever else reads them.
     """
 
     def __init__(
@@ -157,7 +162,7 @@ class ConcatEncoder(Encoder):
                     f"a ConcatEncoder over {list(self.part_names)} takes a dict keyed by part, "
                     f"got {type(x).__name__}; parts that are channel slices need channels"
                 )
-            inputs = [x[name] for name in self.part_names]
+            latents = [self._part_latent(name, x) for name in self.part_names]
         else:
             if isinstance(x, Mapping):
                 raise TypeError(
@@ -169,12 +174,28 @@ class ConcatEncoder(Encoder):
                     f"expected {sum(self.channels.values())} channels, got {x.shape[2]}"
                 )
             inputs = list(x.split(list(self.channels.values()), dim=2))
-        latents = [self.part_encoder(n)(i) for n, i in zip(self.part_names, inputs, strict=True)]
+            latents = [
+                self.part_encoder(n)(i) for n, i in zip(self.part_names, inputs, strict=True)
+            ]
         if len(latents) == 1:
             return latents[0]
         if self.fusion is Fusion.TOKEN:
             return torch.cat(latents, dim=2)
         return torch.cat([z.expand(-1, -1, self.num_tokens, -1) for z in latents], dim=3)
+
+    def _part_latent(self, name: str, x: Mapping[str, Any]) -> torch.Tensor:
+        """Part ``name`` of a dict input through its encoder, or for the ``visual`` part the
+        input's frozen features through the part's ``encode_frozen`` when it carries them."""
+        part = self.part_encoder(name)
+        if name != Modality.VISUAL or FROZEN_FEATURES not in x:
+            return part(x[name])
+        encode_frozen = getattr(part, "encode_frozen", None)
+        if encode_frozen is None:
+            raise ValueError(
+                f"{type(part).__name__} cannot read frozen features: it has no frozen part "
+                "(a multi-view part needs one feature cache per view, which is not supported)"
+            )
+        return encode_frozen(x[FROZEN_FEATURES])
 
     def parts(self, z: torch.Tensor) -> dict[str, torch.Tensor]:
         """Each part's latent out of a concatenated ``z``: under ``BROADCAST`` a one-token
