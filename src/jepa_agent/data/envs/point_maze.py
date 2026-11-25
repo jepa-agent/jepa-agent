@@ -11,23 +11,22 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.stats import by_kind, check_stats_source, resolve_stats
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import resolve_data_path
 
 log = logging.getLogger(__name__)
 
 
-class PointMazeDataset(TrajDataset):
+class PointMazeDataset(VisualObs, TrajDataset):
     states: torch.Tensor
     actions: torch.Tensor
     proprios: torch.Tensor
     seq_lengths: Any  # tensor of valid row counts
     n_rollout: int | None
-    _lerobot: LeRobotV3Reader
     _lerobot_source_episodes: list[int] | None
 
     def __init__(
@@ -37,11 +36,14 @@ class PointMazeDataset(TrajDataset):
         transform: Callable | None = None,
         normalize_action: bool = False,
         action_scale: float = 1.0,
+        frame_cache: bool = False,
+        frozen_features: str | None = None,
     ) -> None:
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
         self.action_scale = action_scale
         self._load(n_rollout)
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
 
         self.action_dim = self.actions.shape[-1]
         self.state_dim = self.states.shape[-1]
@@ -70,7 +72,7 @@ class PointMazeDataset(TrajDataset):
         self.n_rollout = n_rollout
         n = self.n_rollout or reader.num_episodes
         episodes = list(range(reader.num_episodes))[:n]
-        self._lerobot = reader
+        self.readers = [reader]
         sources = reader.episode_field("source_episode")
         # per loaded episode, its index in the source dataset; None when the
         # sidecar records none (a v3.0 dataset not written by our converter)
@@ -129,11 +131,10 @@ class PointMazeDataset(TrajDataset):
         return torch.cat(result, dim=0)
 
     def get_frames(self, idx: int, frames):
-        visual = self.load_visual_frames(idx, frames)
         proprio = self.proprios[idx, frames]
         act = self.actions[idx, frames]
         state = self.states[idx, frames]
-        obs = {"visual": visual, "proprio": proprio}
+        obs = {**self.load_visual_obs(idx, frames), "proprio": proprio}
         return obs, act, state, {}
 
     def __getitem__(self, idx: int):
@@ -141,15 +142,6 @@ class PointMazeDataset(TrajDataset):
 
     def __len__(self) -> int:
         return len(self.seq_lengths)
-
-    def load_visual_frames(self, episode_idx: int, frame_indices):
-        """Load only the requested visual frames for one episode."""
-        raw_visual = self._lerobot.frames(episode_idx, list(frame_indices))
-        visual = raw_visual / 255.0
-        visual = rearrange(visual, "T H W C -> T C H W")
-        if self.transform:
-            visual = self.transform(visual)
-        return visual
 
 
 def load_point_maze_slice_train_val(
@@ -162,8 +154,12 @@ def load_point_maze_slice_train_val(
     frameskip: int = 1,
     stats_from: str = "train",
     norm_stats: Mapping[str, Any] | None = None,
+    frame_cache: bool = False,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Build train/val slicer datasets from the collection's ``train/`` and ``val/``.
+    ``frame_cache`` reads each split's frame cache instead of its video, ``frozen_features`` its
+    feature cache of that name (:mod:`jepa_agent.data.feature_cache`).
 
     ``n_rollout`` keeps the first n episodes of each split. With
     ``normalize_action``, both splits normalize with one set of statistics over
@@ -173,8 +169,15 @@ def load_point_maze_slice_train_val(
     """
     check_stats_source(stats_from)
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
-    dset_train = PointMazeDataset(
-        n_rollout=n_rollout, transform=transform, data_path=root / "train"
+    dset_train, dset_val = (
+        PointMazeDataset(
+            n_rollout=n_rollout,
+            transform=transform,
+            data_path=root / split,
+            frame_cache=frame_cache,
+            frozen_features=frozen_features,
+        )
+        for split in ("train", "val")
     )
     dset_val = PointMazeDataset(n_rollout=n_rollout, transform=transform, data_path=root / "val")
     if normalize_action or norm_stats is not None:

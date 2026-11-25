@@ -10,5 +10,7 @@ kwargs:
   hide_target: true
   density_scale: 1.0
   damping_scale: 1.0
+  # native: the installed MuJoCo's floor; corner: MuJoCo >= 3.12's uniform floor on any version
+  floor_texture_anchor: native
 # dm_control has no gymnasium surface and MuJoCo render contexts are not fork-safe.
 sync_only: true

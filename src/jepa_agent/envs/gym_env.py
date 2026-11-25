@@ -154,6 +154,8 @@ class GymEnv(gymnasium.Env):
             frame = np.asarray(self._obs["visual"])
             if frame.dtype != np.uint8:  # TwoRoom's frames are float32 in [0, 255]
                 frame = np.clip(np.rint(frame), 0, 255).astype(np.uint8)
+            if frame.shape[-1] > 3 and frame.shape[-1] % 3 == 0:  # RGB views side by side
+                frame = np.concatenate(np.split(frame, frame.shape[-1] // 3, axis=-1), axis=1)
             return frame
         return None
 

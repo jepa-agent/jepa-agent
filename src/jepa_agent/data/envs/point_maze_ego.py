@@ -50,7 +50,12 @@ class PointMazeEgoDataset(PointMazeDataset):
 
     def __init__(self, data_path: str | Path, **kwargs: Any) -> None:
         super().__init__(data_path=data_path, normalize_action=False, **kwargs)
-        sidecar = self._lerobot.sidecar
+
+    def _load(self, n_rollout: int | None) -> None:
+        """The split as :class:`PointMazeDataset` loads it, checked against its collector
+        manifest (before any cache is attached)."""
+        super()._load(n_rollout)
+        sidecar = self.readers[0].sidecar
         source = sidecar.get("source_manifest") or {}
         if source.get("format") != PACK_FORMAT:
             raise ValueError(
@@ -60,9 +65,9 @@ class PointMazeEgoDataset(PointMazeDataset):
         self.manifest = validate_fields(source["splits"][sidecar["split"]])
         self.action_low = np.asarray(self.manifest["action_low"], dtype=np.float64)
         self.action_high = np.asarray(self.manifest["action_high"], dtype=np.float64)
-        if self.action_dim != 2 * self.manifest["frameskip"]:
+        if self.actions.shape[-1] != 2 * self.manifest["frameskip"]:
             raise ValueError("manifest frameskip disagrees with action width")
-        if self.state_dim != 7:
+        if self.states.shape[-1] != 7:
             raise ValueError("expected seven-column egocentric states")
         packed = torch.cat(
             [self.actions[i, : int(n)] for i, n in enumerate(self.seq_lengths)]
@@ -85,12 +90,16 @@ def load_point_maze_ego_train_val(
     frameskip: int = 1,
     env_config: Any = None,
     norm_stats: Mapping[str, Any] | None = None,
+    frame_cache: bool = False,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PointMazeEgoDataset]]:
     """Train/val slicers over the root's ``train/`` and ``val/`` trajectories.
 
     Actions stay raw. ``env_config`` (the run's ``env.kwargs``) must agree with
-    the collector manifest on geometry, dynamics, actions, and appearance. A
-    checkpoint's ``norm_stats`` must be the identity these datasets carry.
+    the collector manifest on geometry, dynamics, actions, and appearance.
+    ``frame_cache`` and ``frozen_features`` read each split's caches, as for
+    ``point_maze`` (:mod:`jepa_agent.data.feature_cache`). A checkpoint's
+    ``norm_stats`` must be the identity these datasets carry.
     """
     if normalize_action:
         raise ValueError("egocentric datasets require raw actions (normalize_action=false)")
@@ -108,7 +117,11 @@ def load_point_maze_ego_train_val(
     root = split_root(data_path)
     datasets = {
         split: PointMazeEgoDataset(
-            data_path=root / folder, n_rollout=n_rollout, transform=transform
+            data_path=root / folder,
+            n_rollout=n_rollout,
+            transform=transform,
+            frame_cache=frame_cache,
+            frozen_features=frozen_features,
         )
         for split, folder in (("train", "train"), ("valid", "val"))
     }

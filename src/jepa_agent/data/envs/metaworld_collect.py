@@ -20,7 +20,6 @@ import argparse
 import json
 import os
 import shutil
-from pathlib import Path
 from typing import Any
 
 os.environ.setdefault("MUJOCO_GL", "egl")
@@ -29,7 +28,7 @@ os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
 import numpy as np
 import torch
 
-from jepa_agent.data.lerobot import convert_staged
+from jepa_agent.data.lerobot import collection_out, convert_staged, staging_path
 from jepa_agent.envs.metaworld.state import MT50_TASKS, OBS_DIM, STATE_HEAD, SUCCESS_IDX, slug
 from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
 
@@ -52,10 +51,10 @@ def collect(
     if task not in ENV_POLICY_MAP:
         raise ValueError(f"no scripted oracle for {task!r} in metaworld.policies.ENV_POLICY_MAP")
 
-    final = Path(out_dir)
+    final = collection_out(out_dir)  # resolved first: convert_staged replaces this folder
     if final.exists():
         raise FileExistsError(f"{final} exists")
-    out = final.parent / f".{final.name}.raw"
+    out = staging_path(final)
     if out.exists():  # left by an interrupted run
         shutil.rmtree(out)
     (out / "obses").mkdir(parents=True)

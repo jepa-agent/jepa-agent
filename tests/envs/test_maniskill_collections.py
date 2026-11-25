@@ -1,7 +1,7 @@
 """ManiSkill env against the converted mmbench2 collections (data-gated).
 
 Set ``MANISKILL_COLLECTIONS`` to a directory of converted collections (one
-subdirectory per collection, see ``jepa_agent.data.envs.maniskill_convert``) to
+subdirectory per collection, see ``jepa_agent.data.envs.maniskill.convert``) to
 enable these; each collection is matched to its env by its split datasets'
 ``robot_type``, and the tests skip otherwise. Two tiers:
 

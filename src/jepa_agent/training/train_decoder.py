@@ -35,7 +35,9 @@ import torch
 from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
+from jepa_agent.data.feature_cache import check_feature_caches
 from jepa_agent.data.stats import require_stats_source, stats_of
+from jepa_agent.data.visual_obs import require_frames
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
 from jepa_agent.models.base import Encoder, Modality, WorldModel
@@ -121,14 +123,16 @@ class DecoderProbeTrainer:
         if resume is not None and resume.norm_stats is not None:
             norm_stats = resume.norm_stats
         require_stats_source(norm_stats, cfg.dataset, str(cfg.ckpt_path))
-        slicers, traj = hydra.utils.call(
+        slicers, trajs = hydra.utils.call(
             cfg.dataset,
             num_hist=self.num_hist,
             num_pred=self.horizon,
             frameskip=self.frameskip,
             **({"norm_stats": norm_stats} if norm_stats is not None else {}),
         )
-        self.norm_stats = stats_of(traj["train"])
+        require_frames(trajs.values(), "the decoder probe reconstructs frames")
+        check_feature_caches(trajs.values(), cfg, self.model.encoder)  # vs the checkpoint
+        self.norm_stats = stats_of(trajs["train"])
         num_workers = int(training.get("num_workers", 0))
         self.dataloaders = {
             split: torch.utils.data.DataLoader(

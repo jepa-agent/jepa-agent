@@ -14,11 +14,11 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from einops import rearrange
 
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
 from jepa_agent.data.stats import STATS_KINDS, by_kind, check_stats_source, resolve_stats
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
+from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.envs.dmc.spec import DMCTaskSpec, get_task_spec
 from jepa_agent.hub import resolve_data_path
 
@@ -82,7 +82,7 @@ def _mean_std(rows: torch.Tensor, strict: bool = True) -> tuple[torch.Tensor, to
     return mean, std
 
 
-class DMControlDataset(TrajDataset):
+class DMControlDataset(VisualObs, TrajDataset):
     """Random-policy DM Control episodes: one split folder of a collection."""
 
     def __init__(
@@ -93,14 +93,16 @@ class DMControlDataset(TrajDataset):
         normalize_action: bool = False,
         action_repeat: int = 2,
         env_name: str | None = None,
+        frame_cache: bool = False,
+        frozen_features: str | None = None,
     ) -> None:
         self.data_path = resolve_data_path(data_path)
         self.transform = transform
         reader = LeRobotV3Reader(self.data_path)
+        self.readers = [reader]
         manifest = reader.sidecar.get("source_manifest")
         if not isinstance(manifest, dict):
             raise ValueError(f"{self.data_path}: its sidecar has no DM Control manifest")
-        self._lerobot = reader
         states = reader.column("observation.state")
         actions = reader.column("action")
         seq_lengths = torch.tensor(reader.valid_counts)
@@ -155,6 +157,7 @@ class DMControlDataset(TrajDataset):
         self.state_dim = spec.state_dim
         self.proprio_dim = spec.state_dim
         log.info("Loaded %d %s episodes from %s", n, spec.env_name, self.data_path)
+        self.attach_caches(frame_cache=frame_cache, frozen_features=frozen_features)
 
         if normalize_action:
             self.set_normalization_stats(
@@ -213,16 +216,10 @@ class DMControlDataset(TrajDataset):
             [self.actions[i, : self.get_seq_length(i)] for i in range(len(self))], dim=0
         )
 
-    def load_visual_frames(self, episode_idx: int, frame_indices: Sequence[int]) -> torch.Tensor:
-        frame_indices = list(frame_indices)
-        raw = self._lerobot.frames(episode_idx, frame_indices)
-        visual = rearrange(raw.float() / 255.0, "t h w c -> t c h w")
-        return self.transform(visual) if self.transform else visual
-
     def get_frames(self, idx: int, frames: Sequence[int]):
         frame_indices = list(frames)
         obs = {
-            "visual": self.load_visual_frames(idx, frame_indices),
+            **self.load_visual_obs(idx, frame_indices),
             "proprio": self.proprios[idx, frame_indices],
         }
         return (
@@ -246,12 +243,18 @@ def load_dmc_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    window_stride: int = 1,
     stats_from: str = "train",
     norm_stats: Mapping[str, Any] | None = None,
+    frame_cache: bool = False,
+    frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """The collection's ``train/`` and ``val/`` datasets, sliced into windows.
 
-    ``n_rollout`` keeps the first n episodes of each split. With
+    ``frame_cache`` reads each split's frame cache instead of its video, ``frozen_features`` its
+    feature cache of that name (:mod:`jepa_agent.data.feature_cache`).
+    ``n_rollout`` keeps the first n episodes of each split. ``window_stride``
+    keeps every k-th window start (see :class:`TrajSlicerDataset`). With
     ``normalize_action`` both splits normalize with one set of statistics over
     the valid rows of the train split (``stats_from="train"``) or of both splits
     together (``"train_val"``), in collection order either way. A checkpoint's
@@ -266,6 +269,8 @@ def load_dmc_slice_train_val(
             transform=transform,
             action_repeat=action_repeat,
             env_name=env_name,
+            frame_cache=frame_cache,
+            frozen_features=frozen_features,
         )
         for key, folder in (("train", "train"), ("valid", "val"))
     }
@@ -293,6 +298,7 @@ def load_dmc_slice_train_val(
         for d in splits.values():
             d.set_normalization_stats(**stats)
     slices = {
-        key: TrajSlicerDataset(d, num_hist + num_pred, frameskip) for key, d in splits.items()
+        key: TrajSlicerDataset(d, num_hist + num_pred, frameskip, window_stride=window_stride)
+        for key, d in splits.items()
     }
     return slices, dict(splits)

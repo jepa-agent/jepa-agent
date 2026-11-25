@@ -32,6 +32,7 @@ from tqdm import tqdm
 
 from jepa_agent.data.stats import require_stats_source, stats_of
 from jepa_agent.data.traj_dataset import read_episode_window
+from jepa_agent.data.visual_obs import require_frames
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
 from jepa_agent.models.checkpoint import LATEST_CKPT, load_checkpoint, save_checkpoint
@@ -203,6 +204,7 @@ class TDMPC2Trainer:
                 else {}
             ),
         )
+        require_frames(traj_dsets.values(), "the TD-MPC2 encoder reads frames", features=False)
         self.norm_stats = stats_of(traj_dsets["train"])
         self.horizon = int(training.horizon)
         reward_fn = make_reward_fn(

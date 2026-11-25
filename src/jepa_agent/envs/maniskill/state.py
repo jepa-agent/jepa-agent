@@ -81,7 +81,7 @@ def _set_pos(vec: np.ndarray, layout: Mapping[str, slice], key: str, xyz: np.nda
 # -- sim helpers (torch/SAPIEN imported lazily, only when called) ------------
 
 
-def _np(x: Any) -> np.ndarray:
+def as_numpy(x: Any) -> np.ndarray:
     """Torch-or-numpy -> numpy, squeezing the sim's leading batch dim of 1."""
     arr = x.detach().cpu().numpy() if hasattr(x, "detach") else np.asarray(x)
     if arr.ndim > 0 and arr.shape[0] == 1:
@@ -90,7 +90,7 @@ def _np(x: Any) -> np.ndarray:
 
 
 def _pose7(actor: Any) -> np.ndarray:
-    return _np(actor.pose.raw_pose).astype(np.float64)
+    return as_numpy(actor.pose.raw_pose).astype(np.float64)
 
 
 def _set_actor(actor: Any, pose7: np.ndarray, kinematic: bool = False) -> None:
@@ -129,6 +129,9 @@ class ManiSkillTask(ABC):
     model_id: str | None = None
     #: mmbench2 carries no proprioception; the collections store a zeros(1) placeholder.
     proprio_dim: int = 1
+    #: Attributes of the unwrapped env that only mark the goal (no collision shapes);
+    #: ``ManiSkillAgentEnv(hide_goal=True)`` stops rendering them.
+    goal_markers: tuple[str, ...] = ()
 
     @property
     def state_dim(self) -> int:
@@ -140,8 +143,8 @@ class ManiSkillTask(ABC):
 
     def build_state(self, base: Any) -> np.ndarray:
         """Read the live sim into the task's state vector (``qpos`` + ``qvel`` + extra)."""
-        qpos = _np(base.agent.robot.get_qpos())
-        qvel = _np(base.agent.robot.get_qvel())
+        qpos = as_numpy(base.agent.robot.get_qpos())
+        qvel = as_numpy(base.agent.robot.get_qvel())
         parts = [qpos, qvel, *self._extra_state(base)]
         state = np.concatenate([np.asarray(p, dtype=np.float64).ravel() for p in parts])
         assert state.shape == (self.state_dim,), (self.env_id, state.shape, self.state_dim)
@@ -195,6 +198,8 @@ class _PickToGoalTask(ManiSkillTask):
     derivation is shared; each subclass differs only in layout/state I/O.
     """
 
+    goal_markers = ("goal_site",)
+
     def eval(self, goal_state: np.ndarray, cur_state: np.ndarray) -> EvalResult:
         lay = self.layout
         obj_to_goal = float(np.linalg.norm(cur_state[lay["obj_to_goal_pos"]]))
@@ -227,10 +232,10 @@ class PickCube(_PickToGoalTask):
     )  # 42 dims
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         cube = _pose7(base.cube)
-        goal_p = _np(base.goal_site.pose.p)
-        grasped = np.array([float(_np(base.agent.is_grasping(base.cube)))])
+        goal_p = as_numpy(base.goal_site.pose.p)
+        grasped = np.array([float(as_numpy(base.agent.is_grasping(base.cube)))])
         return [grasped, tcp_pose, goal_p, cube, cube[:3] - tcp_pose[:3], goal_p - cube[:3]]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -238,6 +243,16 @@ class PickCube(_PickToGoalTask):
         _set_actor(base.cube, state[lay["obj_pose"]])
         goal = np.concatenate([state[lay["goal_pos"]], [1.0, 0.0, 0.0, 0.0]])
         _set_actor(base.goal_site, goal, kinematic=True)
+
+
+class PickCubePose(PickCube):
+    """PickCube-v1 under the 7-D ``pd_ee_delta_pose`` controller of the other cube tasks
+    (state, restore and success unchanged), so one action space covers all four and
+    ManiSkill's ``pd_ee_delta_pose`` PickCube policy can drive it. mmbench2's PickCube
+    data is 4-D ``pd_ee_delta_pos`` (``maniskill_pickcube``)."""
+
+    control_mode = "pd_ee_delta_pose"
+    action_dim = 7
 
 
 class PickBanana(_PickToGoalTask):
@@ -258,11 +273,11 @@ class PickBanana(_PickToGoalTask):
     )  # 45 dims
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         tcp_p = tcp_pose[:3]
         obj = _pose7(base.obj)
-        goal_p = _np(base.goal_site.pose.p)
-        grasped = np.array([float(_np(base.agent.is_grasping(base.obj)))])
+        goal_p = as_numpy(base.goal_site.pose.p)
+        grasped = np.array([float(as_numpy(base.agent.is_grasping(base.obj)))])
         return [tcp_pose, goal_p, grasped, goal_p - tcp_p, obj, obj[:3] - tcp_p, goal_p - obj[:3]]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -282,6 +297,7 @@ class _GoalRegionCubeTask(ManiSkillTask):
 
     control_mode = "pd_ee_delta_pose"
     action_dim = 7
+    goal_markers = ("goal_region",)
     layout = _layout(qpos=9, qvel=9, tcp_pose=7, goal_pos=3, obj_pose=7)  # 35 dims
     #: cube xy within this radius of the goal region center (upstream goal_radius).
     GOAL_RADIUS = 0.1
@@ -299,8 +315,8 @@ class _GoalRegionCubeTask(ManiSkillTask):
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
-        goal_p = _np(base.goal_region.pose.p)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
+        goal_p = as_numpy(base.goal_region.pose.p)
         return [tcp_pose, goal_p, _pose7(base.obj)]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -330,6 +346,7 @@ class PullCube(_GoalRegionCubeTask):
 
 class PokeCube(ManiSkillTask):
     env_id = "PokeCube-v1"
+    goal_markers = ("goal_region",)
     control_mode = "pd_ee_delta_pose"
     action_dim = 7
     layout = _layout(
@@ -359,12 +376,12 @@ class PokeCube(ManiSkillTask):
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         tcp_p = tcp_pose[:3]
         cube = _pose7(base.cube)
         peg = _pose7(base.peg)
-        goal_region_p = _np(base.goal_region.pose.p)
-        peg_head_p = _np(base.peg_head_pos)
+        goal_region_p = as_numpy(base.goal_region.pose.p)
+        peg_head_p = as_numpy(base.peg_head_pos)
         return [
             tcp_pose,
             cube,
@@ -415,7 +432,7 @@ class PullCubeTool(ManiSkillTask):
         return EvalResult(success=base_dist < self.BASE_RADIUS, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         return [tcp_pose, _pose7(base.cube), _pose7(base.l_shape_tool)]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -433,6 +450,7 @@ class PullCubeTool(ManiSkillTask):
 
 class Reach(ManiSkillTask):
     env_id = "Reach-v1"  # mmbench2's task, vendored in envs/maniskill/tasks.py
+    goal_markers = ("goal_site",)
     control_mode = "pd_ee_delta_pos"
     action_dim = 4
     layout = _layout(qpos=9, qvel=9, tcp_pose=7, goal_pos=3, tcp_to_goal_pos=3)  # 31 dims
@@ -447,8 +465,8 @@ class Reach(ManiSkillTask):
         return EvalResult(success=tcp_to_goal <= GOAL_THRESH, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
-        goal_p = _np(base.goal_site.pose.p)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
+        goal_p = as_numpy(base.goal_site.pose.p)
         return [tcp_pose, goal_p, goal_p - tcp_pose[:3]]
 
     def _restore_actors(self, base: Any, state: np.ndarray) -> None:
@@ -498,7 +516,7 @@ class StackCube(ManiSkillTask):
         return EvalResult(success=success, metrics={"state_dist": state_dist})
 
     def _extra_state(self, base: Any) -> list[np.ndarray]:
-        tcp_pose = _np(base.agent.tcp.pose.raw_pose)
+        tcp_pose = as_numpy(base.agent.tcp.pose.raw_pose)
         tcp_p = tcp_pose[:3]
         a = _pose7(base.cubeA)
         b = _pose7(base.cubeB)
@@ -517,10 +535,11 @@ class StackCube(ManiSkillTask):
         goal[lay["cubeA_to_cubeB_pos"]] = b - _pos(goal, lay, "cubeA_pose")
 
 
-#: Keyed by registry env name. State dims (42/54/35/45/35/39/31/48) match the
+#: Keyed by registry env name. State dims (42/42/54/35/45/35/39/31/48) match the
 #: collections' last live column; ``ManiSkillDataset`` re-checks on every load.
 TASKS: dict[str, ManiSkillTask] = {
     "maniskill_pickcube": PickCube(),
+    "maniskill_pickcube_pose": PickCubePose(),
     "maniskill_pokecube": PokeCube(),
     "maniskill_pushcube": PushCube(),
     "maniskill_pickbanana": PickBanana(),
