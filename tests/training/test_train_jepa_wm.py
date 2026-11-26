@@ -616,6 +616,18 @@ def test_iteration_cadences_count_steps_across_epochs(tmp_path, monkeypatch):
     assert [r["global_step"] for r in records if "iter" in r] == [40]
 
 
+def test_step_saves_in_one_epoch_keep_separate_files(tmp_path, monkeypatch):
+    """Several step saves inside one epoch each keep their own file."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_schedule_cfg(["training.save_every_x_iterations=8"]))
+    assert trainer.steps_per_epoch == 20
+    trainer.run()
+    # steps 8 and 16 fall in epoch 1; 24, 32 and 40 in epoch 2
+    for step in (8, 16, 24, 32, 40):
+        ckpt = load_checkpoint(f"checkpoints/model_step{step}.pt")
+        assert ckpt.meta["global_step"] == step
+
+
 def test_null_budget_resumes_mid_epoch_checkpoint(tmp_path, monkeypatch):
     """Without max_steps, a mid-epoch checkpoint resumes at its next batch
     instead of skipping the rest of its epoch."""
