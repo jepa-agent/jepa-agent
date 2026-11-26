@@ -32,8 +32,10 @@ Both sets share the task recipes in `configs/paper/<task>/common.yaml`.
   of the latent plus a learned per-channel gate on the residual, initialised at 0.1.
 - **Actions.** One frame is 5 env steps, and the five 2D actions of a frame are
   concatenated and fed to a learned 10-dimensional action encoder. PushT trains on
-  normalized actions. The mazes train on raw actions
-  (`dataset.normalize_action=false`), as the paper's runs did.
+  actions normalized with the DINO-WM statistics (`dataset.stats_from=constants`),
+  as the paper's runs did; the repo's default is now the training split's own. The
+  mazes train on raw actions (`dataset.normalize_action=false`), as the paper's runs
+  did.
 - **Optimization.** Batch 32, fp32, Adam for the encoder, AdamW 5e-4 for the predictor
   and action encoder, no learning-rate schedule and no gradient clipping.
 - **Budget.** `training.max_steps` ends a run at 50k optimizer steps on PushT, 10k on
@@ -61,7 +63,7 @@ frameskip 1, and like the paper's runs they skip the epoch-end validation
 (`training.validate_every_x_epoch=0`). The shared recipe reads `main`'s collections.
 
 Every paper setting, top-down and first-person, also uses the paper's sampler
-(`training.reshuffle_each_epoch=true`). Each epoch draws a fresh permutation of the
+(`training.reshuffle_each_epoch=true` with `training.drop_last=true`). Each epoch draws a fresh permutation of the
 training windows from the training seed plus 9999 and drops the incomplete last
 batch. The shared recipe keeps `main`'s default order, one fixed permutation with the
 last batch kept.
@@ -291,14 +293,15 @@ configs use them:
 |---|---|---|
 | train episodes | LeWM 0–1999, in file order | a random 90% of all 10k (split seed 42) |
 | held-out episodes | `val` 9000–9124, `planning` 9000–9999 | the other 10% as `val` |
-| action statistics | train split only | train, then val |
+| action statistics | train split only, population std; the checkpoint carries them and planning reads them back | train split, `mean_std_guarded`; carried by the checkpoint the same way |
 | planning goals | `cube_recorded`: stored state and frame 25 env steps ahead | `task_source=dset` on `val/`, stationary pairs included |
 
 **Model and training.** `small_resnet_gem` (GroupNorm, GeM power initialised at 3)
 with latent width 384, the ViT predictor (the gated one for Slow SVReg), and model
 frameskip 5 with windows starting at every env step. Frames use the ImageNet mean and
-std, and actions are normalized with the training split's mean and std, in planning as
-well. Batch 64, bf16, 50k steps, slice seed 20260909, the paper's sampler and no
+std, and actions are normalized with the training split's mean and std, which the
+checkpoint records and planning reads back (a checkpoint from before they were recorded
+plans with `+dataset.stats_from=train`). Batch 64, bf16, 50k steps, slice seed 20260909, the paper's sampler and no
 validation passes. `svreg_cube.py` holds the loader and the transform.
 
 **Planning.** CEM with 300 samples, 30 elites and 10 iterations, a 25-step horizon
@@ -370,9 +373,9 @@ under older MuJoCo versions ([docs/envs/dmc.md](../../docs/envs/dmc.md#reacher-f
 average-pooled readout (`model.encoder.pool=avg`) and latent width 128, the ViT
 predictor, model frameskip 5 and `dataset.window_stride=5`, so windows start only at
 observed frames, as in the paper's sampler. Raw actions, batch 32, bf16, 50k steps, the
-paper's sampler (`training.reshuffle_each_epoch=true`), and no validation
-(`training.validate_every_x_epoch=0`, `training.val_batches_per_log=0`), as in the
-paper's runs.
+paper's sampler (`training.reshuffle_each_epoch=true` with `training.drop_last=true`),
+and no validation (`training.validate_every_x_epoch=0`, `training.val_batches_per_log=0`),
+as in the paper's runs.
 
 **Planning.** CEM with 200 samples, 30 elites and 30 iterations, a 50-step horizon,
 20 replans of 5 env steps, the `all` objective, actions clamped to ±1, and 100

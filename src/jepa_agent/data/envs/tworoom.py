@@ -7,12 +7,14 @@ the packed lossless video.
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import torch
 
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
+from jepa_agent.data.stats import by_kind, check_stats_source, resolve_stats
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import resolve_data_path
@@ -109,9 +111,9 @@ class TwoRoomDataset(VisualObs, TrajDataset):
     ) -> None:
         """Adopt precomputed ``(mean, std)`` per kind and normalize with them.
 
-        The slice factory passes the statistics of the train and val splits
-        together, one set over the whole dataset. Constructed directly on one
-        split folder, a dataset normalizes with that split's own statistics.
+        The slice factory passes the training split's statistics (or a
+        checkpoint's) to both splits. Constructed directly on one split folder,
+        a dataset normalizes with that split's own statistics.
         """
         self.action_mean, self.action_std = action
         self.state_mean, self.state_std = state
@@ -162,17 +164,23 @@ def load_tworoom_slice_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 1,
+    stats_from: str = "train",
+    norm_stats: Mapping[str, Any] | None = None,
     frame_cache: bool = False,
     frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, TrajDataset]]:
     """Build train/val slicer datasets from the collection's ``train/`` and ``val/``.
 
     ``n_rollout`` keeps the first n episodes of each split. With
-    ``normalize_action``, both splits share one set of statistics over their
-    rows together, the statistics of the whole collection. ``frame_cache`` reads each
-    split's frame cache instead of its video, ``frozen_features`` its feature cache of that name
-    instead of frames (:mod:`jepa_agent.data.feature_cache`).
+    ``normalize_action``, both splits normalize with one set of statistics over
+    the train split (``stats_from="train"``) or over both splits together
+    (``"train_val"``, the statistics of the whole collection). A checkpoint's
+    ``norm_stats`` are adopted instead (:mod:`jepa_agent.data.stats`).
+    ``frame_cache`` reads each split's frame cache instead of its video,
+    ``frozen_features`` its feature cache of that name instead of frames
+    (:mod:`jepa_agent.data.feature_cache`).
     """
+    check_stats_source(stats_from)
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
     dset_train, dset_val = (
         TwoRoomDataset(
@@ -184,8 +192,16 @@ def load_tworoom_slice_train_val(
         )
         for split in ("train", "val")
     )
-    if normalize_action:
-        stats = _combined_stats((dset_train, dset_val))
+    if normalize_action or norm_stats is not None:
+        sides = (dset_train,) if stats_from == "train" else (dset_train, dset_val)
+        computed = None
+        if normalize_action:
+            computed = {
+                f"{kind}_{which}": value
+                for kind, (mean, std) in _combined_stats(sides).items()
+                for which, value in (("mean", mean), ("std", std))
+            }
+        stats = by_kind(resolve_stats(computed, norm_stats, "tworoom"))
         dset_train.set_normalization_stats(**stats)
         dset_val.set_normalization_stats(**stats)
     datasets = {
@@ -199,7 +215,7 @@ def load_tworoom_slice_train_val(
 def _combined_stats(
     dsets: Sequence[TwoRoomDataset],
 ) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
-    """(mean, std) of action/state/proprio over the rows of every split.
+    """(mean, std) of action/state/proprio over the rows of the given splits.
 
     The episodes are stacked in source episode order, so the float sum runs in
     the order of the whole source dataset and the values equal its

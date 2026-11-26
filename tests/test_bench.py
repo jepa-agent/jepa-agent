@@ -151,7 +151,12 @@ def test_the_example_spec_loads(monkeypatch):
     assert spec.suite == "pointmaze-cem"
     assert spec.entry == "projects/temporal-straightening/plan.py"
     assert spec.config == "plan_cem"
-    assert spec.overrides == ["env=point_maze", "dataset=point_maze", "n_evals=50"]
+    assert spec.overrides == [
+        "env=point_maze",
+        "dataset=point_maze",
+        "+dataset.stats_from=train_val",
+        "n_evals=50",
+    ]
     assert spec.data_path == (
         "hf://agentic-learning-ai-lab/jepa-agent-point_maze@e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29"
     )
@@ -219,6 +224,8 @@ def test_every_committed_suite_composes(monkeypatch, tmp_path, path):
     assert cfg.task_source == "file"
     assert cfg.seed == spec.eval_seeds[0]
     assert (cfg.env.name, cfg.objective.mode, cfg.objective.alpha) == (env, mode, alpha)
+    # the pinned exports predate recorded statistics, so each spec names their rule
+    assert cfg.dataset.stats_from == ("constants" if env == "pusht" else "train_val")
 
 
 @pytest.mark.parametrize(

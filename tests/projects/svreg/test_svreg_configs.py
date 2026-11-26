@@ -276,3 +276,20 @@ def test_reacher_paper_configs():
     assert plan.dataset.normalize_action is False
     assert list(plan.raw_action_low) == [-1.0, -1.0] and list(plan.raw_action_high) == [1.0, 1.0]
     assert plan_protocol(plan) == (200, 30, 30, 50, 50, 20, 5, 100, "dset", "every_env_step", "all")
+
+
+PAPER_TRAIN_CONFIGS = sorted(
+    str(p.relative_to(CONFIG_DIR).with_suffix(""))
+    for p in (CONFIG_DIR / "paper").glob("*/*.yaml")
+    if p.stem != "common"
+)
+
+
+@pytest.mark.parametrize("name", PAPER_TRAIN_CONFIGS)
+def test_reshuffled_paper_configs_drop_the_last_batch(monkeypatch, name):
+    # the trainer refuses reshuffle_each_epoch without drop_last at start-up,
+    # after composition, so check every paper training config here
+    monkeypatch.setenv("DATASET_DIR", "/data")
+    cfg = make_cfg(name)
+    if cfg.training.get("reshuffle_each_epoch", False):
+        assert cfg.training.get("drop_last", False) is True

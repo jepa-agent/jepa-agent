@@ -1065,6 +1065,38 @@ def test_push_model_keeps_a_fetched_collections_repo_and_drops_its_path(tmp_path
     assert "/scratch" not in card and "/scratch" not in config_text
 
 
+def test_push_model_publishes_the_normalization_statistics_and_refuses_bad_ones(tmp_path, fake_api):
+    """An export's norm_stats (six named lists of finite floats) are published;
+    an extra key, a string, a NaN or an infinity refuses the push."""
+    src = an_export(tmp_path / "export")
+    config = json.loads((src / CONFIG_FILE).read_text())
+    stats = {
+        "action_mean": [0.1, 0.2],
+        "action_std": [1.0, 2.0],
+        "state_mean": [0.0, 0.0],
+        "state_std": [1.0, 1.0],
+        "proprio_mean": [0.0, 0.0],
+        "proprio_std": [1.0, 1.0],
+    }
+    config["norm_stats"] = stats
+    (src / CONFIG_FILE).write_text(json.dumps(config))
+    hub.push_model(src, "m", "mit")
+    published = json.loads(fake_api.uploaded[CONFIG_FILE].decode())
+    assert published["norm_stats"] == stats
+    for bad in (
+        {**stats, "extra": [1.0]},
+        {**stats, "action_std": ["1.0", "2.0"]},
+        {**stats, "action_std": [float("nan"), 1.0]},
+        {**stats, "action_std": [float("inf"), 1.0]},
+        {**stats, "action_std": []},
+        {**stats, "action_std": [True, False]},
+    ):
+        config["norm_stats"] = bad
+        (src / CONFIG_FILE).write_text(json.dumps(config))
+        with pytest.raises(ValueError, match="norm_stats"):
+            hub.push_model(src, "m", "mit")
+
+
 def test_push_model_refuses_values_that_cannot_be_published(tmp_path, fake_api):
     """The published fields are validated, not blocklisted: a value that is
     not one plain token refuses the push — a path wherever it lives (/mnt,

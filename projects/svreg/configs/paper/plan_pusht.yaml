@@ -16,6 +16,8 @@ hydra:
     chdir: true # run dir = hydra.run.dir, so logs.json lands next to the run
   run:
     dir: outputs/svreg/${hydra:job.config_name}/seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
+dataset:
+  stats_from: constants # must match training
 objective:
   alpha: 1
 task_source: dset

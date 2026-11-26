@@ -12,6 +12,7 @@ defaults:
 
 frameskip: 1
 training:
+  drop_last: true # the reshuffled sampler drops the incomplete last batch
   reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
   # The paper's runs skipped the epoch-end validation; on one long trajectory its open-loop
   # rollouts decode the whole episode. Mid-epoch val probes still log val_loss.

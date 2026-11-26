@@ -11,6 +11,8 @@ config: plan_cem
 overrides:
   - env=pusht
   - dataset=pusht
+  # the export predates recorded statistics; it normalized with the DINO-WM constants
+  - +dataset.stats_from=constants
   - objective.alpha=1
   - n_evals=50
 dataset:

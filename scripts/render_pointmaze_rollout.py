@@ -1,7 +1,8 @@
 """Render dataset or planning-NPZ actions beside a geometry diagnostic view.
 
 Dataset inputs contain manifest.json/states.pth/actions.pth. Planning NPZ inputs
-contain exec_actions (B,T,2) and optional states (B,T+1,S). Without states,
+contain exec_actions (B,T,2) and optional states (B,T+1,S); an episodes.npz row is
+cut at its executed length (num_fs_actions * frameskip). Without states,
 --task-spec supplies the starting pose for replay. Planning inputs require
 --manifest from the matching collection. Uses raw poses and controls only; no world-model inference.
 """
@@ -92,6 +93,8 @@ def main():
     else:
         with np.load(args.input, allow_pickle=False) as dump:
             actions = dump["exec_actions"][args.episode]
+            if "num_fs_actions" in dump:  # episodes.npz rows are NaN past the executed length
+                actions = actions[: dump["num_fs_actions"][args.episode] * dump["frameskip"]]
             if "states" in dump:
                 states, cadence = dump["states"][args.episode], 1
             else:

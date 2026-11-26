@@ -138,8 +138,10 @@ the defaults you need to reproduce the papers.
 ## Checkpoints and loading
 
 Training writes checkpoints that hold each part's weights, the resolved model
-config and the data dimensions. Loading rebuilds the model from that stored
-config, so you do not need the original command line. Older checkpoints from
+config, the data dimensions and the normalization statistics of the training
+split (`ckpt.norm_stats`, see `docs/design/datasets.md`). Loading rebuilds the
+model from that stored config, so you do not need the original command line,
+and planning scales its data with the stored statistics. Older checkpoints from
 before the current layout load and upgrade automatically.
 
 ```python
@@ -242,8 +244,11 @@ as its horizon, including when computing the warmup length.
 By default every epoch reads the training windows in the order the dataset
 shuffled them once at build time. In a single-process run the last batch keeps
 whatever windows remain; distributed loading may pad batches with repeated
-windows under accelerate. Set `training.reshuffle_each_epoch=true` to draw a
-fresh permutation each epoch and drop the incomplete last batch. This option
+windows under accelerate. Set `training.drop_last=true` to drop that
+incomplete last batch instead; a checkpoint records the setting and resumes
+only with the same one. Set `training.reshuffle_each_epoch=true` to draw a
+fresh permutation each epoch; it always drops the incomplete last batch, so
+it must be set together with `training.drop_last=true`. This option
 requires a sized map-style dataset. The permutation's seed is
 `training.seed + training.reshuffle_seed_offset` (default offset 9999), and
 epoch *e* uses the *e*-th permutation of that generator.

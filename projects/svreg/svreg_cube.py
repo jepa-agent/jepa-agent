@@ -5,8 +5,10 @@ defaults in two data details, kept here so the paper configs reproduce them
 without changing the shared loader:
 
 - Actions are normalized with the mean and population std over the training
-  split only (terminal zero actions included). Planning then reads the same
-  statistics from the training split, whichever split supplies its goals.
+  split only (terminal zero actions included). The checkpoint carries them, and
+  planning and resume hand them back as ``norm_stats``, whichever split supplies
+  the goals; a checkpoint from before they were recorded takes
+  ``+dataset.stats_from=train``, the only rule this loader knows.
 - Frames use the ImageNet mean and std, the normalization of LeWM's Cube models.
 
 Planning uses the paper's goals (task source ``cube_recorded``, registered on
@@ -25,7 +27,7 @@ per-task verdicts that ``save_task_success=true`` writes to ``logs.json``.
 
 import argparse
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +37,7 @@ from torchvision import transforms
 
 from jepa_agent.agents.base import ObsGoal
 from jepa_agent.data.envs.ogbench import load_ogbench_slice_train_val
+from jepa_agent.data.stats import by_kind, check_stats_source, identity_stats, resolve_stats
 from jepa_agent.envs.ogbench.state import CUBE_BLOCK_SLICE, CUBE_SUCCESS_DIST
 from jepa_agent.planning.tasks import TASK_SOURCES, TaskContext, TaskSpec
 
@@ -60,12 +63,18 @@ def load_cube_paper_train_val(
     num_hist: int = 0,
     num_pred: int = 0,
     frameskip: int = 5,
+    stats_from: str = "train",
+    norm_stats: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The ``train`` split and ``val_split`` of a Cube collection, both with
     actions normalized by the training split's statistics (states and proprio
-    stay raw). The other arguments are those of ``load_ogbench_slice_train_val``."""
+    stay raw). A checkpoint's ``norm_stats`` are adopted instead, with a warning
+    when they differ (:mod:`jepa_agent.data.stats`); ``stats_from`` accepts only
+    ``"train"``, the paper's rule. The other arguments are those of
+    ``load_ogbench_slice_train_val``."""
     if not normalize_action:
         raise ValueError("the paper's Cube runs normalize actions")
+    check_stats_source(stats_from, ("train",))
     slicers, datasets = load_ogbench_slice_train_val(
         transform,
         env_name,
@@ -78,15 +87,15 @@ def load_cube_paper_train_val(
         num_pred=num_pred,
         frameskip=frameskip,
     )
-    actions = datasets["train"].valid_rows(datasets["train"].actions).double()
+    train: Any = datasets["train"]  # a CollectionDataset: the statistics attributes
+    actions = train.valid_rows(train.actions).double()
     mean = actions.mean(dim=0)
     std = (actions.square().mean(dim=0) - mean.square()).clamp_min(1e-12).sqrt()
+    computed = identity_stats(train.action_dim, train.state_dim, train.proprio_dim)
+    computed["action_mean"], computed["action_std"] = mean.float(), std.float()
+    stats = by_kind(resolve_stats(computed, norm_stats, "cube"))
     for dataset in datasets.values():
-        dataset.set_normalization_stats(
-            action=(mean.float(), std.float()),
-            state=(torch.zeros(dataset.state_dim), torch.ones(dataset.state_dim)),
-            proprio=(torch.zeros(dataset.proprio_dim), torch.ones(dataset.proprio_dim)),
-        )
+        dataset.set_normalization_stats(**stats)
     return slicers, datasets
 
 
