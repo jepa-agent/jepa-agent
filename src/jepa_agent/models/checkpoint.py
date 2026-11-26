@@ -38,7 +38,7 @@ log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 2
 
-#: The run directory's resume point: the trainers write it next to every epoch checkpoint.
+#: The run directory's resume point: the trainers rewrite it at every checkpoint save.
 LATEST_CKPT = "checkpoints/model_latest.pt"
 
 #: JEPAWorldModel submodules checkpointed by name, when they hold state.

@@ -523,9 +523,9 @@ class Trainer:
     # -- checkpointing ------------------------------------------------------
 
     def save_ckpt(self, *, step: bool = False) -> Path | None:
-        """Write ``model_latest.pt`` and a named copy: ``model_<epoch>.pt``, or
-        ``model_step<global_step>.pt`` for a ``save_every_x_iterations`` save, so the
-        step saves of one epoch do not replace each other."""
+        """Write ``model_latest.pt`` and a named copy: ``model_<epoch>.pt`` at the end
+        of an epoch, or ``model_step<global_step>.pt`` for a step save, so step saves
+        in the same epoch do not overwrite each other."""
         self.accelerator.wait_for_everyone()
         self._unsaved = False  # cleared here on every rank, so they stay agreed
         if not self.accelerator.is_main_process:

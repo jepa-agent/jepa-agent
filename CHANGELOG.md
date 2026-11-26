@@ -265,7 +265,7 @@ results.
 
 ### Changed
 
-- A `training.save_every_x_iterations` checkpoint of the JEPA trainer is written to `checkpoints/model_step<step>.pt`, where it used to overwrite `model_<epoch>.pt`, so the step saves of one epoch are all kept. `model_latest.pt` and the epoch-end `model_<epoch>.pt` are unchanged.
+- JEPA trainer: each `training.save_every_x_iterations` save now gets its own file, `checkpoints/model_step<step>.pt`. It used to overwrite `model_<epoch>.pt`, so only the last step save of each epoch was kept. Epoch-end saves and `model_latest.pt` are unchanged.
 - Normalization statistics come from the training split only, and checkpoints
   carry them. Every loader factory computes action, state and proprio mean/std
   over its train split and normalizes val with the same numbers (before: both
