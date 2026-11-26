@@ -15,7 +15,7 @@ draws' starts and goals on each maze, and ``stats`` prints the table in
 ``docs/envs/pointmaze.md``.
 
     python scripts/pointmaze_leveled_tasks.py sample point_maze_medium \\
-        --out tasks --dsets $DATASET_DIR easy=2:3.5:3000000 hard=3.5:5:4000000 long=5:inf:2000000
+        --out tasks --dsets $DATASET_DIR easy=2:3.5:3000000 medium=3.5:5:4000000 hard=5:inf:2000000
     python scripts/pointmaze_leveled_tasks.py examples tasks docs/assets/pointmaze
     python scripts/pointmaze_leveled_tasks.py maps tasks docs/assets/pointmaze
     python scripts/pointmaze_leveled_tasks.py stats tasks
@@ -50,7 +50,7 @@ EVAL_SEEDS = (100, 101, 102, 42, 43)
 """Test seeds 100-102 take rows 0-149 of a level; validation seeds 42-43 rows 150-249."""
 GOAL_H = 25
 """Written into every file; a run's ``goal_H`` replaces it (``task_source=file``)."""
-LEVEL_ORDER = ("easy", "hard", "long")
+LEVEL_ORDER = ("easy", "medium", "hard")
 
 
 # -- geodesic path and a scripted controller ------------------------------------

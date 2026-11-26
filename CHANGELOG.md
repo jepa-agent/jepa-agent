@@ -280,6 +280,12 @@ results.
 
 ### Changed
 
+- PointMaze Medium leveled tasks: the two upper levels are named `medium` (3.5 to 5 cells) and
+  `hard` (5 cells and up); they were `hard` and `long`. The task dataset's folders are renamed from
+  revision `1d975e7febd96e15aaf46beb71f331c1688d4f05` on, and `point_maze_medium/hard` there now
+  holds the 5-cells-and-up tasks. A path pinned to `7ec6f3f763df76538455d138a2572e06c6874870` or
+  earlier still loads the old folder names; the task files are the same. The U-maze levels are
+  unchanged.
 - Normalization statistics come from the training split only, and checkpoints
   carry them. Every loader factory computes action, state and proprio mean/std
   over its train split and normalizes val with the same numbers (before: both

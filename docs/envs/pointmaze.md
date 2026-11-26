@@ -98,7 +98,7 @@ set, since a run over it would score the validation rows too. `tasks.json`
 lists every task's seed, distances, bends and scripted steps.
 `task_source=file` loads any file, by local path or as
 `hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@<revision>/<env>/<level>/<file>`
-(the published sets are revision `7ec6f3f763df76538455d138a2572e06c6874870`),
+(the published sets are revision `1d975e7febd96e15aaf46beb71f331c1688d4f05`),
 and `scripts/pointmaze_leveled_tasks.py` regenerates them. The evaluation
 protocol and results are on the temporal-straightening reproduction page.
 
@@ -118,18 +118,24 @@ corners at all.
 A level is a band of geodesic distance, the shortest path around the walls in
 maze cells, over the env's own random start and goal distribution (the
 `random_state` sampler). A position is uniform over the free space, 0.1 maze
-units from the walls, and start and goal are at rest. The bands are the same for both mazes, because a
+units from the walls, and start and goal are at rest. The band edges are the same for both mazes, because a
 planner's reach is set by cells and corners rather than by the size of the
-maze. The U-maze has no long level: the longest task in its hard set is 4.6
-cells, short of the 5-cell band.
+maze. Medium has three levels, easy, medium and hard. The U-maze has two: the
+longest task in its hard set is 4.6 cells, short of the 5-cell edge, so its
+hard level is everything from 3.5 cells up and covers the band that Medium
+calls medium.
+
+The two upper Medium levels were named hard and long until the task set's
+revision `7ec6f3f763df76538455d138a2572e06c6874870`; that revision still loads
+under the old folder names, and the task files are the same.
 
 | maze | level | geodesic (cells) | share of random pairs | median geodesic | mean bends | controller reached | scripted steps (median) |
 |---|---|---|---|---|---|---|---|
 | U-maze | easy | 2 to 3.5 | 39% | 2.6 | 1.1 | 99% | 13 |
 | U-maze | hard | 3.5 and up | 7% | 3.8 | 1.9 | 100% | 21 |
 | Medium | easy | 2 to 3.5 | 27% | 2.8 | 1.0 | 98% | 14 |
-| Medium | hard | 3.5 to 5 | 30% | 4.3 | 1.7 | 96% | 21 |
-| Medium | long | 5 and up | 21% | 5.7 | 2.3 | 96% | 29 |
+| Medium | medium | 3.5 to 5 | 30% | 4.3 | 1.7 | 96% | 21 |
+| Medium | hard | 5 and up | 21% | 5.7 | 2.3 | 96% | 29 |
 
 Bends count the corners of the shortest path. Scripted steps are the env
 steps a heuristic controller needs to reach the goal, driving at the velocity
@@ -167,29 +173,29 @@ the level by distance.
 |---|---|---|
 | ![Medium easy, 2.2 cells, in view](../assets/pointmaze/point_maze_medium_easy_0.png) | ![Medium easy, 2.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_easy_1.png) | ![Medium easy, 3.4 cells, 1 bend](../assets/pointmaze/point_maze_medium_easy_2.png) |
 
-**Medium hard**
+**Medium medium**
 
 | 3.7 cells, 2 bends | 4.3 cells, 3 bends | 4.9 cells, 1 bend |
 |---|---|---|
-| ![Medium hard, 3.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_0.png) | ![Medium hard, 4.3 cells, 3 bends](../assets/pointmaze/point_maze_medium_hard_1.png) | ![Medium hard, 4.9 cells, 1 bend](../assets/pointmaze/point_maze_medium_hard_2.png) |
+| ![Medium medium, 3.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_medium_0.png) | ![Medium medium, 4.3 cells, 3 bends](../assets/pointmaze/point_maze_medium_medium_1.png) | ![Medium medium, 4.9 cells, 1 bend](../assets/pointmaze/point_maze_medium_medium_2.png) |
 
-**Medium long**
+**Medium hard**
 
 | 5.1 cells, 1 bend | 5.7 cells, 2 bends | 6.8 cells, 2 bends |
 |---|---|---|
-| ![Medium long, 5.1 cells, 1 bend](../assets/pointmaze/point_maze_medium_long_0.png) | ![Medium long, 5.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_1.png) | ![Medium long, 6.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_long_2.png) |
+| ![Medium hard, 5.1 cells, 1 bend](../assets/pointmaze/point_maze_medium_hard_0.png) | ![Medium hard, 5.7 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_1.png) | ![Medium hard, 6.8 cells, 2 bends](../assets/pointmaze/point_maze_medium_hard_2.png) |
 
 **Test draws on the maze**
 
 Starts (green) and goals (red) of the three test draws, 150 tasks per level,
 on the maze grid in the frames' orientation. Positions are uniform over the
 free space 0.1 maze units from the walls; the U-maze hard level is tip to tip,
-and the Medium long level leaves the central cells almost empty.
+and the Medium hard level leaves the central cells almost empty.
 
 | U-maze easy | U-maze hard |
 |---|---|
 | ![U-maze easy, test starts and goals](../assets/pointmaze/point_maze_easy_tasks.png) | ![U-maze hard, test starts and goals](../assets/pointmaze/point_maze_hard_tasks.png) |
 
-| Medium easy | Medium hard | Medium long |
+| Medium easy | Medium medium | Medium hard |
 |---|---|---|
-| ![Medium easy, test starts and goals](../assets/pointmaze/point_maze_medium_easy_tasks.png) | ![Medium hard, test starts and goals](../assets/pointmaze/point_maze_medium_hard_tasks.png) | ![Medium long, test starts and goals](../assets/pointmaze/point_maze_medium_long_tasks.png) |
+| ![Medium easy, test starts and goals](../assets/pointmaze/point_maze_medium_easy_tasks.png) | ![Medium medium, test starts and goals](../assets/pointmaze/point_maze_medium_medium_tasks.png) | ![Medium hard, test starts and goals](../assets/pointmaze/point_maze_medium_hard_tasks.png) |
