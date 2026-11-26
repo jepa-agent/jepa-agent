@@ -17,6 +17,10 @@ results.
 
 ### Added
 
+- `training.bn_recalibrate_batches` (default `0`, off) re-estimates the running
+  statistics of trainable BatchNorm layers in the encoder and predictor by cumulative
+  averaging over up to `N` no-grad training batches before each world-model checkpoint
+  save, leaving weights, frozen modules, RNG state, and training data order unchanged.
 - `projects/svreg`: the top-down maze paper settings train on the paper's own
   collections, now public as `jepa-agent/point_maze_umaze_paper5k` and
   `jepa-agent/point_maze_medium_paper20k` (one uniform-random trajectory each,

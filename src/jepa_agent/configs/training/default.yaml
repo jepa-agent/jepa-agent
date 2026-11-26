@@ -9,6 +9,7 @@ validate_every_x_epoch: 1 # epoch-end validation (open-loop rollouts, full val p
 num_workers: 8
 save_every_x_epoch: 1
 save_every_x_iterations: 0 # 0 disables intra-epoch checkpoints
+bn_recalibrate_batches: 0 # training batches to re-estimate BatchNorm running stats before saving; 0 = off
 export_weights: false # end of a successful run: write export/model.safetensors + config.json
 log_every_x_iterations: 1000 # mid-epoch wandb flush of running means; 0 = per-epoch only
 val_batches_per_log: 8 # held-out batches probed as val_* at each mid-epoch flush; 0 disables
