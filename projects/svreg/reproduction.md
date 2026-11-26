@@ -12,8 +12,10 @@ its ID arm), and its results were measured with `main`.
 Run everything from the repo root. `$DATASET_DIR` must hold `pusht_noise/`,
 `point_maze/` and `point_maze_medium/`, each with `train/` and `val/` splits (see
 [datasets](../../docs/design/datasets.md)), and for the first-person mazes
-`point_maze_ego_umaze_unique/` and `point_maze_ego_medium_unique/`. Reacher reads its
-collection from the Hub. On SLURM, run `source env.sh` and wrap
+`point_maze_ego_umaze_unique/` and `point_maze_ego_medium_unique/`. The top-down maze
+paper settings and Reacher read their training collections from the Hub. The top-down
+maze planning configs read the paper's planning tasks from the Hub as well and still
+load `point_maze/` and `point_maze_medium/` for the planner's dataset. On SLURM, run `source env.sh` and wrap
 any command with `bin/ja submit --`, as described in
 [docs/cluster.md](../../docs/cluster.md).
 
@@ -44,9 +46,21 @@ Both sets share the task recipes in `configs/paper/<task>/common.yaml`.
 Each file in `configs/paper/<task>/` sets one method's encoder learning rate and floor
 weight λ. Slow SVReg sets its slow weight to 1/λ, and VICReg its covariance weight to
 0.04 λ. The paper selected each setting by its mean success over six training seeds
-on a separate planning seed (seed 7). The table lists the selected settings with the paper's
-results on hard goals (PointMaze) and on PushT, as the mean ± s.d. over six training
-seeds.
+on a separate planning seed (seed 7), for each goal set on its own. The table lists the
+selected settings with the paper's results, as the mean ± s.d. over six training seeds.
+`<method>.yaml` holds the setting selected on hard maze goals, and `<method>_easy.yaml`
+the one selected on easy goals where it differs. On U-maze, Slow SVReg uses one setting
+for both goal sets.
+
+The top-down maze paper settings train on the paper's own collections, which
+`configs/paper/<task>/paper_data.yaml` reads from the Hub:
+`hf://jepa-agent/point_maze_umaze_paper5k@0cd03cef` and
+`hf://jepa-agent/point_maze_medium_paper20k@3d273d3b`. Each holds one uniform-random
+exploration trajectory for training (seed 0; 5k frames on U-maze, 20k on Medium) and
+one 5k-frame validation trajectory (seed 42). Stored frames are five env steps apart
+and each stored action packs those five raw actions, so these settings use model
+frameskip 1, and like the paper's runs they skip the epoch-end validation
+(`training.validate_every_x_epoch=0`). The shared recipe reads `main`'s collections.
 
 Every paper setting, top-down and first-person, also uses the paper's sampler
 (`training.reshuffle_each_epoch=true` with `training.drop_last=true`). Each epoch draws a fresh permutation of the
@@ -54,17 +68,21 @@ training windows from the training seed plus 9999 and drops the incomplete last
 batch. The shared recipe keeps `main`'s default order, one fixed permutation with the
 last batch kept.
 
-| task | method | λ | encoder lr | paper success (%) |
-|---|---|---|---|---|
-| U-maze | SVReg | 100 | 1e-4 | 96.4 ± 1.3 |
-| U-maze | Slow SVReg | 100 | 1e-4 | 98.7 ± 0.7 |
-| U-maze | VICReg | 1 | 1e-3 | 94.3 ± 2.3 |
-| Medium | SVReg | 30 | 1e-4 | 81.3 ± 2.3 |
-| Medium | Slow SVReg | 10 | 1e-3 | 84.7 ± 2.7 |
-| Medium | VICReg | 0.1 | 1e-4 | 77.2 ± 2.3 |
-| PushT | SVReg | 100 | 1e-4 | 75.0 ± 8.6 |
-| PushT | Slow SVReg | 100 | 1e-4 | 87.3 ± 3.8 |
-| PushT | VICReg | 1 | 1e-5 | 55.0 ± 3.6 |
+| task | method | goals | config | λ | encoder lr | paper success (%) |
+|---|---|---|---|---|---|---|
+| U-maze | SVReg | easy | `svreg_easy` | 10 | 5e-4 | 99.7 ± 0.4 |
+| U-maze | SVReg | hard | `svreg` | 100 | 1e-4 | 96.4 ± 1.3 |
+| U-maze | Slow SVReg | easy | `slow_svreg` | 100 | 1e-4 | 99.7 ± 0.4 |
+| U-maze | Slow SVReg | hard | `slow_svreg` | 100 | 1e-4 | 98.7 ± 0.7 |
+| U-maze | VICReg | hard | `vicreg` | 1 | 1e-3 | 94.3 ± 2.3 |
+| Medium | SVReg | easy | `svreg_easy` | 100 | 1e-4 | 98.0 ± 1.3 |
+| Medium | SVReg | hard | `svreg` | 30 | 1e-4 | 81.3 ± 2.3 |
+| Medium | Slow SVReg | easy | `slow_svreg_easy` | 10 | 1e-5 | 97.9 ± 0.8 |
+| Medium | Slow SVReg | hard | `slow_svreg` | 10 | 1e-3 | 84.7 ± 2.7 |
+| Medium | VICReg | hard | `vicreg` | 0.1 | 1e-4 | 77.2 ± 2.3 |
+| PushT | SVReg | | `svreg` | 100 | 1e-4 | 75.0 ± 8.6 |
+| PushT | Slow SVReg | | `slow_svreg` | 100 | 1e-4 | 87.3 ± 3.8 |
+| PushT | VICReg | | `vicreg` | 1 | 1e-5 | 55.0 ± 3.6 |
 
 Train six seeds per cell, then plan each checkpoint with task seeds 100, 101 and 102.
 
@@ -79,9 +97,11 @@ for seed in 100 101 102; do
 done
 ```
 
-The planning configs are `configs/paper/plan_{pusht,umaze,medium}.yaml`. All three run
+The planning configs are `configs/paper/plan_{pusht,umaze,medium}.yaml`, and
+`configs/paper/plan_{umaze,medium}_easy.yaml` for easy maze goals. All of them run
 CEM MPC with 200 samples, 30 elites and 30 iterations, 20 replans that each execute 5
-env steps, and 50 episodes with goals from the validation split.
+env steps, and 50 episodes. PushT draws its goals from the validation split, and the
+mazes load the paper's own tasks (below).
 
 - PushT uses 25-step goals and a 25-step horizon and the staged objective
   (`objective.alpha=1`), which scores the final predicted step on the first replan
@@ -89,8 +109,13 @@ env steps, and 50 episodes with goals from the validation split.
   clamped to ±4 in normalized units, the data's action range. The config writes this
   bound in env units, since `raw_action_low` and `raw_action_high` convert through
   the planning dataset's action normalization.
-- The mazes use 50-step goals at least 3 maze units from the start, a 50-step
-  horizon, the `all` objective and actions clamped to ±1 in env units.
+- The mazes use the `all` objective and actions clamped to ±1 in env units. Hard
+  goals lie 50 steps ahead and at least 3 maze units from the start along the maze
+  (geodesic), with a 50-step horizon. Easy goals lie 25 steps ahead with no distance
+  filter, with a 25-step horizon. The plan configs load the paper's own tasks for task
+  seeds 100–102 from the collections on the Hub. With `task_source=dset` they draw new
+  ones from the validation split of `point_maze/` and `point_maze_medium/`, with the
+  goal the frame the env renders after replaying the recorded actions.
   `dataset.normalize_action=false` matches the training run.
 
 Each success rate is `final_eval/success_rate` from a run's `logs.json`, averaged over
@@ -108,18 +133,47 @@ seeds 100–102 (50 episodes each), fall within the paper's spread:
 | VICReg | 50.7 | 63.3 | 60.0 | 58.0 ± 6.6 | 55.0 ± 3.6 |
 
 These runs predate `training.reshuffle_each_epoch` and repeated one window order every
-epoch. The top-down maze paper configs have not been rerun, because their data differ
-(difference 1 below).
+epoch.
+
+### Top-down maze rerun with this code
+
+The paper settings, trained for three seeds on the paper's collections and planned
+with task seeds 100–102 (50 episodes each), fall within the paper's spread. Planning
+used the paper's own tasks: the start state, goal state and goal frame of each
+episode, as the paper's planner saved them. The plan configs load them from each
+collection's `tasks/` folder (`task_source=file`). The planning env is
+`main`'s locked one, which pins MuJoCo 3.3 through Meta-World. The paper planned under
+MuJoCo 3.12. The last column re-plans the same checkpoints on the same tasks in an env
+synced without the Meta-World extra, which resolves MuJoCo 3.12.
+
+| maze | method | goals | seed 0 | seed 1 | seed 2 | mean ± s.d. | MuJoCo 3.12 | paper (six seeds) |
+|---|---|---|---|---|---|---|---|---|
+| U-maze | SVReg | easy | 98.7 | 100.0 | 100.0 | 99.6 ± 0.8 | 99.6 ± 0.4 | 99.7 ± 0.4 |
+| U-maze | SVReg | hard | 98.7 | 98.7 | 97.3 | 98.2 ± 0.8 | 97.8 ± 0.8 | 96.4 ± 1.3 |
+| U-maze | Slow SVReg | easy | 100.0 | 99.3 | 99.3 | 99.6 ± 0.4 | 99.8 ± 0.4 | 99.7 ± 0.4 |
+| U-maze | Slow SVReg | hard | 99.3 | 98.0 | 98.0 | 98.4 ± 0.8 | 98.4 ± 0.4 | 98.7 ± 0.7 |
+| Medium | SVReg | easy | 98.0 | 96.0 | 98.0 | 97.3 ± 1.2 | 98.7 ± 1.2 | 98.0 ± 1.3 |
+| Medium | SVReg | hard | 84.0 | 82.0 | 77.3 | 81.1 ± 3.4 | 78.4 ± 1.4 | 81.3 ± 2.3 |
+| Medium | Slow SVReg | easy | 98.7 | 99.3 | 99.3 | 99.1 ± 0.4 | 97.6 ± 1.0 | 97.9 ± 0.8 |
+| Medium | Slow SVReg | hard | 82.0 | 80.0 | 85.3 | 82.4 ± 2.7 | 83.6 ± 2.7 | 84.7 ± 2.7 |
+
+The seed columns and their mean were planned under MuJoCo 3.3. Between the two
+versions, a training seed's success moves by at most 1.3 points on U-maze and at most
+4.0 points on Medium, with no consistent direction (mean change −0.25 over the 24
+seeds).
+
+Under MuJoCo 3.3 the planning env renders the paper's goal states to within 0.02 grey
+levels (mean absolute difference) of the paper's goal frames, but its contact dynamics
+differ: replaying a task's recorded actions from its start state ends 0.05 maze units
+(median) from the paper's goal state after 25 steps and 0.2–0.4 after 50 steps.
 
 ### Differences from the paper
 
-These configs reproduce the paper's model, objective, optimization and planning
-settings. Two parts of the paper's runs are not on `main` yet, so the maze results
-may differ from Table 1.
+These configs reproduce the paper's data, model, objective, optimization and planning
+settings, with two exceptions.
 
-1. **Maze data.** The paper trains each maze on one uniform-random exploration
-   trajectory, 5k frames on U-maze and 20k on Medium. These configs read `main`'s
-   PointMaze collections.
+1. **MuJoCo version.** The paper planned the top-down mazes under MuJoCo 3.12, and
+   `main`'s lock pins 3.3 through Meta-World. The rerun above gives both.
 2. **SIGReg-BN.** The paper's SIGReg baseline adds a BatchNorm MLP projector to the
    encoder, which `main` does not have, so the paper settings leave this baseline out.
    Its SIGReg term also differs from the shared recipe's: statistics pooled over the

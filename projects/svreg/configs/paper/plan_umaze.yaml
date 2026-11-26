@@ -1,5 +1,6 @@
 # @package _global_
-# PointMaze U-maze CEM MPC: 50-step goals, 20 replans of 5 env steps, raw actions in [-1, 1].
+# PointMaze U-maze CEM MPC, hard goals: 50-step goals at least 3 maze units apart,
+# 20 replans of 5 env steps, raw actions in [-1, 1].
 defaults:
   - /base/plan
   - override /objective: all
@@ -20,7 +21,10 @@ goal_H: 50
 max_replans: 20
 n_evals: 50
 seed: 100
-task_source: dset
+# the paper's own tasks (start state, goal state and goal frame), task seeds 100-102;
+# task_source=dset draws new ones from the validation split
+task_source: file
+task_spec_path: hf://jepa-agent/point_maze_umaze_paper5k@0cd03cef8392c09344b862541e2fdd88d7400e35/tasks/hard_seed${seed}.npz
 success_check: block_end
 raw_action_low: [-1.0, -1.0]
 raw_action_high: [1.0, 1.0]
@@ -36,5 +40,5 @@ planner:
   opt_steps: 30
 wandb:
   mode: disabled
-min_start_measures:
+min_start_measures: # with task_source=dset
   goal_distance: 3.0
