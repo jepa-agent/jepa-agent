@@ -54,7 +54,8 @@ commands with `bin/ja submit --`, as described in
 ## Training
 
 ```bash
-# paper settings: paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>; mazes add *_easy for easy goals
+# paper settings: paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>; easy maze goals use
+# paper/umaze/svreg_easy, paper/medium/svreg_easy and paper/medium/slow_svreg_easy
 python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
 # first-person mazes: paper/ego_<umaze|medium>/<svreg|slow_svreg>_<easy|hard>
 python projects/svreg/train.py --config-name=paper/ego_umaze/slow_svreg_hard training.seed=0

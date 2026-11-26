@@ -100,7 +100,8 @@ done
 The planning configs are `configs/paper/plan_{pusht,umaze,medium}.yaml`, and
 `configs/paper/plan_{umaze,medium}_easy.yaml` for easy maze goals. All of them run
 CEM MPC with 200 samples, 30 elites and 30 iterations, 20 replans that each execute 5
-env steps, and 50 episodes with goals from the validation split.
+env steps, and 50 episodes. PushT draws its goals from the validation split, and the
+mazes load the paper's own tasks (below).
 
 - PushT uses 25-step goals and a 25-step horizon and the staged objective
   (`objective.alpha=1`), which scores the final predicted step on the first replan
