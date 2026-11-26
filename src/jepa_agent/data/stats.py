@@ -85,6 +85,33 @@ def as_lists(stats: Mapping[str, torch.Tensor]) -> dict[str, list[float]]:
     return {key: [float(v) for v in torch.as_tensor(stats[key]).flatten()] for key in STATS_KEYS}
 
 
+def reduce_action_stats(stats: Mapping[str, Any], action_dim: int) -> NormStats:
+    """Adapt packed action statistics to the loaded data's action width.
+
+    Every packed move must use exactly the same mean and std. Averaging
+    different statistics would change the model's inputs. Same-width statistics
+    and all state/proprio statistics retain their values.
+    """
+    out = as_tensors(stats)
+    if action_dim < 1:
+        raise ValueError("action_dim must be positive")
+    for key in ("action_mean", "action_std"):
+        value = out[key]
+        if value.numel() % action_dim:
+            raise ValueError(
+                f"norm_stats[{key!r}] width {value.numel()} cannot be reduced to "
+                f"one raw move of width {action_dim}: expected a multiple of that width"
+            )
+        moves = value.reshape(-1, action_dim)
+        if not torch.equal(moves, moves[:1].expand_as(moves)):
+            raise ValueError(
+                f"norm_stats[{key!r}] cannot be reduced to one raw move of width "
+                f"{action_dim}: packed moves have different statistics"
+            )
+        out[key] = moves[0].clone()
+    return out
+
+
 def resolve_stats(
     computed: NormStats | None, provided: Mapping[str, Any] | None, where: str
 ) -> NormStats:
