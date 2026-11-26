@@ -179,7 +179,8 @@ against 86.0 for its straightened arm.
 The spatial encoders have one straightened arm each, pooled curvature at λ=0.1. The
 global encoders were swept over λ in {0.1, 0.01, 0.001}, and the λ per encoder and
 maze is chosen on the validation draws, seeds 42 and 43 (`seeds/task_spec_s42` and `_s43`), by the mean
-of open-loop and MPC success over the easy and hard levels.
+of open-loop and MPC success over two levels per maze: easy and hard on the U-maze, easy and
+medium on Medium (the 3.5-to-5-cell level, named hard when the selection ran).
 Open-loop validation alone picks on the U-maze but not on Medium, where every arm is
 within a task of the baseline, so MPC validation decides there.
 
