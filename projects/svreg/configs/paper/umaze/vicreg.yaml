@@ -16,5 +16,6 @@ model:
       covar:
         weight: 0.04 # 0.04 * lambda
 training:
+  drop_last: true # the reshuffled sampler drops the incomplete last batch
   reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
   encoder_lr: 1e-3

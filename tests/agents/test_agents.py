@@ -423,6 +423,38 @@ def test_feedback_carries_the_env_verdicts_under_either_protocol():
         )
 
 
+@pytest.mark.parametrize(
+    ("lo", "hi"),
+    [(2.5, 3.5), (3.5, 4.5), (3.0, np.inf), (0.5, 1.5), (100.0, np.inf)],
+    ids=["mid-block only", "block end only", "mid-block and on", "first step only", "never"],
+)
+def test_any_env_step_success_of_a_block_end_run_is_the_every_env_step_result(lo, hi):
+    """One ``block_end`` run answers both protocols: its any-env-step verdict
+    and reach step equal what an ``every_env_step`` run of the same trajectory
+    reports, and the block-end verdict never succeeds where that one fails."""
+    block_end = drive_line(LineEnv(lo=lo, hi=hi))
+    every_step = drive_line(LineEnv(lo=lo, hi=hi), success_check=SuccessCheck.EVERY_ENV_STEP)
+    assert np.array_equal(block_end.success_any_env_step, every_step.done)
+    assert np.array_equal(
+        block_end.env_steps_to_success_any_env_step, every_step.env_steps_to_success
+    )
+    assert not (block_end.done & ~block_end.success_any_env_step).any()
+    assert (block_end.env_steps_to_success_any_env_step <= block_end.env_steps_to_success).all()
+    # under every_env_step the two verdicts are one
+    assert np.array_equal(every_step.success_any_env_step, every_step.done)
+    assert np.array_equal(
+        every_step.env_steps_to_success_any_env_step, every_step.env_steps_to_success
+    )
+
+
+def test_any_env_step_reach_is_sticky_at_its_first_step():
+    # in at env step 3, out at 4, never in again: the budget runs out under block_end
+    episode = drive_line(LineEnv(lo=2.5, hi=3.5))
+    assert episode.num_replans == 4 and not episode.done[0]
+    assert episode.success_any_env_step[0]
+    assert np.array_equal(episode.env_steps_to_success_any_env_step, [3.0])
+
+
 def test_mid_block_success_attribution_under_every_env_step():
     """Every-env-step protocol: success at the 1st env step of a 2-env-step fs
     action still executes the block in full and the block-end metric matches

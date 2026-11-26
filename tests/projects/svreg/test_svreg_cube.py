@@ -146,6 +146,107 @@ def test_actions_normalize_with_train_statistics(cube, svreg_cube):
     assert datasets["valid"].states.dtype == torch.float64
 
 
+class _Stop(Exception):
+    pass
+
+
+def _plan_cfg(out, **dataset):
+    from omegaconf import open_dict
+
+    cfg = make_cfg("paper/plan_cube")
+    with open_dict(cfg):
+        cfg.ckpt_path = "run/checkpoints/model_latest.pt"
+        cfg.dataset.data_path = str(out)
+        cfg.dataset.transform.img_size = 8
+        cfg.dataset.update(dataset)
+    return cfg
+
+
+def _patch_runner(monkeypatch, svreg_cube, norm_stats):
+    """run_planning up to the environment: a fake checkpoint, the real loader
+    (recorded), then stop."""
+    import torch
+    from omegaconf import OmegaConf
+
+    from jepa_agent.planning import runner
+
+    ckpt = SimpleNamespace(
+        meta={"frameskip": 5, "epoch": 1},
+        config=OmegaConf.create({"image_size": 8, "predictor": {"num_hist": 3, "num_pred": 1}}),
+        norm_stats=norm_stats,
+    )
+    monkeypatch.setattr(runner, "load_model", lambda path, device: (torch.nn.Linear(1, 1), ckpt))
+    loaded = {}
+    original = svreg_cube.load_cube_paper_train_val
+
+    def record(*args, **kwargs):
+        loaded["kwargs"] = kwargs
+        result = original(*args, **kwargs)
+        loaded["datasets"] = result[1]
+        return result
+
+    monkeypatch.setattr(svreg_cube, "load_cube_paper_train_val", record)
+
+    def stop(*args, **kwargs):
+        raise _Stop
+
+    monkeypatch.setattr(runner, "build_vector_env", stop)
+    return runner, loaded
+
+
+def test_planning_scales_cube_actions_with_the_checkpoints_statistics(
+    cube, svreg_cube, monkeypatch, caplog
+):
+    """Through run_planning: the checkpoint's statistics reach the Cube loader
+    and the planning split normalizes with them, not with the training split's."""
+    import logging
+
+    import torch
+
+    from jepa_agent.data.stats import identity_stats
+
+    out, raw = cube
+    _, plain = svreg_cube.load_cube_paper_train_val(
+        None, "ogbench_cube_single", str(out), val_split="planning"
+    )
+    stats = identity_stats(
+        plain["train"].action_dim, plain["train"].state_dim, plain["train"].proprio_dim
+    )
+    stats["action_mean"], stats["action_std"] = torch.full((5,), 0.5), torch.full((5,), 2.0)
+    runner, loaded = _patch_runner(monkeypatch, svreg_cube, stats)
+    with (
+        caplog.at_level(logging.WARNING, logger="jepa_agent.data.stats"),
+        pytest.raises(_Stop),
+    ):
+        runner.run_planning(_plan_cfg(out))
+    assert all(torch.equal(loaded["kwargs"]["norm_stats"][k], stats[k]) for k in stats)
+    planning = loaded["datasets"]["valid"]
+    assert torch.equal(planning.action_mean, stats["action_mean"])
+    assert torch.allclose(planning.actions[0], (torch.from_numpy(raw["action"][160:200]) - 0.5) / 2)
+    assert any(
+        "action_mean" in rec.message for rec in caplog.records
+    )  # they differ from the data's
+
+
+def test_planning_a_legacy_cube_checkpoint_needs_the_train_rule(cube, svreg_cube, monkeypatch):
+    import torch
+
+    out, raw = cube
+    runner, loaded = _patch_runner(monkeypatch, svreg_cube, None)
+    with pytest.raises(ValueError, match=r"\+dataset.stats_from"):
+        runner.run_planning(_plan_cfg(out))
+    assert loaded == {}
+    with pytest.raises(_Stop):
+        runner.run_planning(_plan_cfg(out, stats_from="train"))
+    assert "norm_stats" not in loaded["kwargs"]
+    train = loaded["datasets"]["train"]
+    assert torch.allclose(train.action_mean, torch.from_numpy(raw["action"][:160]).mean(0))
+    with pytest.raises(ValueError, match="stats_from"):
+        svreg_cube.load_cube_paper_train_val(
+            None, "ogbench_cube_single", str(out), val_split="planning", stats_from="train_val"
+        )
+
+
 def test_recorded_goals_are_stored_states_and_frames(cube, svreg_cube):
     from jepa_agent.agents.base import ObsGoal
     from jepa_agent.planning.tasks import TASK_SOURCES

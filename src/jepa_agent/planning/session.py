@@ -40,7 +40,7 @@ from jepa_agent.envs.core import ObsDict
 from jepa_agent.envs.vector import SyncVectorAgentEnv, VectorAgentEnv
 from jepa_agent.logging import NullRun, RunLogger
 from jepa_agent.models.base import WorldModel
-from jepa_agent.planning.report import save_latents, save_video, summarize
+from jepa_agent.planning.report import save_episodes, save_latents, save_video, summarize
 from jepa_agent.planning.tasks import TaskContext, prepare_task_spec
 
 log = logging.getLogger(__name__)
@@ -69,7 +69,7 @@ class PlanningSession:
             ``per_sample``, ``reuse_actions``, ``adapt``), ``planner`` (flat GD/CEM
             node with ``_target_`` and ``horizon_env_steps``), ``objective`` (node
             with ``_target_``), ``n_plot_samples``, and optional ``decode_for_viz``,
-            ``save_latents``, ``debug_dset_init``, ``task_spec_path``,
+            ``save_latents``, ``save_episodes``, ``debug_dset_init``, ``task_spec_path``,
             ``segments_path``, ``env_kwargs_override``.
         dset: dataset (or stats stub) providing normalization stats + transform.
         env: vectorized eval env with ``n_evals`` member envs; the per-sample
@@ -166,6 +166,9 @@ class PlanningSession:
         self.n_plot_samples = int(self.cfg["n_plot_samples"])
         self.decode_for_viz = bool(self.cfg.get("decode_for_viz", True))
         self.save_latents = bool(self.cfg.get("save_latents", True))
+        # every episode's executed actions and verdicts (episodes.npz): small,
+        # and enough to replay the run without planning again
+        self.save_episodes = bool(self.cfg.get("save_episodes", True))
         # env-stride frames are only needed for the video / latent artifacts
         self.keep_env_stride_frames = self.n_plot_samples > 0
 
@@ -247,6 +250,10 @@ class PlanningSession:
         # per-replan records stream in as each replan finishes (_stream_replan)
         with contextlib.suppress(FileNotFoundError):
             os.remove(self.per_iter_filename)
+        # a reused run directory must not keep another run's actions beside
+        # this run's task_spec.npz (save_episodes off, or a run that dies early)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove("episodes.npz")
         if self.per_sample:
             episodes = [self._run_sample(i, warm_start) for i in range(self.n_evals)]
             action_len = np.concatenate([episode.fs_actions_to_success for episode in episodes])
@@ -261,6 +268,8 @@ class PlanningSession:
             action_len = episode.fs_actions_to_success.copy()
             records = self._episode_records(episode, sample_idx=None)
         self.episodes = episodes
+        if self.save_episodes:
+            save_episodes(episodes)
         if self.adaptation is not None:
             # final artifacts come from the model exactly as it entered planning
             self.adaptation.restore()

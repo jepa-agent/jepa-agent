@@ -312,3 +312,19 @@ def test_trainer_feeds_the_model_scaled_actions(tmp_path, monkeypatch):
     from jepa_agent.models.checkpoint import load_checkpoint
 
     assert load_checkpoint(path).meta["discount"] == 0.95
+
+
+def test_drop_last_drops_the_short_train_batch(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg()
+    cfg.training.batch_size = 3
+    kept = TDMPC2Trainer(cfg).dataloaders
+    cfg.training.drop_last = True
+    dropped = TDMPC2Trainer(cfg).dataloaders
+    n = sum(len(batch[1]) for batch in kept["train"])  # windows in the train split
+    assert n % 3 != 0  # the fixture has a short last batch to drop
+    assert (len(kept["train"]), len(dropped["train"])) == (n // 3 + 1, n // 3)
+    assert len(dropped["valid"]) == len(kept["valid"])
+    cfg.training.batch_size = n + 1
+    with pytest.raises(ValueError, match="drop_last needs at least one full batch"):
+        TDMPC2Trainer(cfg)

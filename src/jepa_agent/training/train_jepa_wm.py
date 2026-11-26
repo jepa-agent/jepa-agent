@@ -61,6 +61,7 @@ from tqdm import tqdm
 
 import jepa_agent
 from jepa_agent.data.feature_cache import check_feature_caches
+from jepa_agent.data.stats import require_stats_source, stats_of
 from jepa_agent.data.traj_dataset import resolve_episode
 from jepa_agent.data.visual_obs import finish_frames, require_frames
 from jepa_agent.helpers import move_to_device, seed_everything
@@ -334,17 +335,31 @@ class Trainer:
                 broadcast_object_list(shared)
             assert shared[0] is not None
             resolved = resolve_data_path(shared[0])
+        # a resumed run normalizes with the statistics its checkpoint recorded,
+        # not statistics recomputed over whatever the data is now (the loader
+        # warns when the two differ)
+        resume_ckpt = load_checkpoint(LATEST_CKPT) if Path(LATEST_CKPT).exists() else None
+        if resume_ckpt is not None:
+            require_stats_source(resume_ckpt.norm_stats, cfg.dataset, LATEST_CKPT)
         self.datasets, traj_dsets = hydra.utils.call(
             cfg.dataset,
             num_hist=cfg.model.predictor.num_hist,
             num_pred=cfg.model.predictor.num_pred,
             frameskip=cfg.frameskip,
             **({"data_path": str(resolved)} if resolved is not None else {}),
+            **(
+                {"norm_stats": resume_ckpt.norm_stats}
+                if resume_ckpt is not None and resume_ckpt.norm_stats is not None
+                else {}
+            ),
         )
         self.train_traj_dset = traj_dsets["train"]
         self.val_traj_dset = traj_dsets["valid"]
         self.action_dim = self.datasets["train"].action_dim
         self.proprio_dim = self.datasets["train"].proprio_dim
+        # the statistics the data was scaled with: saved in every checkpoint, so
+        # planning and resume scale the same way without rebuilding the dataset
+        self.norm_stats = stats_of(self.train_traj_dset)
         # what the run is: recorded in every checkpoint and carried into exports
         self.git_commit = _git_commit()
         self.dataset_prov = dataset_provenance(data_path, resolved=resolved)
@@ -356,11 +371,28 @@ class Trainer:
         ]
 
         num_workers = int(training.get("num_workers", 0))
+        # opt-in: drop the incomplete last train batch (off: it is kept)
+        self.drop_last = bool(training.get("drop_last", False))
+        reshuffle = bool(training.get("reshuffle_each_epoch", False))
+        if reshuffle and not self.drop_last:
+            # its sampler always drops the tail, so the config has to say so
+            raise ValueError(
+                "training.reshuffle_each_epoch=true drops the incomplete last batch; "
+                "set training.drop_last=true with it"
+            )
+        # (the reshuffle sampler makes this check itself)
+        too_few = len(self.datasets["train"]) < int(training.batch_size)
+        if self.drop_last and not reshuffle and too_few:
+            raise ValueError(
+                f"drop_last needs at least one full batch: {len(self.datasets['train'])} "
+                f"windows < batch_size {training.batch_size}"
+            )
         dataloaders = {
             split: torch.utils.data.DataLoader(
                 self.datasets[split],
                 batch_size=per_device_batch,
                 shuffle=False,  # already shuffled in TrajSlicerDataset
+                drop_last=self.drop_last and split == "train",
                 num_workers=num_workers,
                 pin_memory=True,
                 persistent_workers=num_workers > 0,
@@ -421,8 +453,8 @@ class Trainer:
         # resume from the run directory if a checkpoint is present
         optim_states: dict[str, Any] | None = None
         wandb_run_id: str | None = None
-        if Path(LATEST_CKPT).exists():
-            ckpt = load_checkpoint(LATEST_CKPT)
+        if resume_ckpt is not None:
+            ckpt = resume_ckpt
             for name, state_dict in ckpt.state_dicts.items():
                 load_component_state(getattr(model, name), state_dict)
             optim_states = ckpt.optim_state_dicts
@@ -435,6 +467,14 @@ class Trainer:
             if saved != bool(training.get("reshuffle_each_epoch", False)):
                 raise ValueError(
                     f"{LATEST_CKPT} was saved with training.reshuffle_each_epoch={saved}; "
+                    "resume with the same setting"
+                )
+            # so does drop_last. Reshuffled runs always dropped the tail, and
+            # their older checkpoints do not carry the key.
+            saved_drop = bool(ckpt.meta.get("drop_last", False))
+            if self.train_batch_sampler is None and saved_drop != self.drop_last:
+                raise ValueError(
+                    f"{LATEST_CKPT} was saved with training.drop_last={saved_drop}; "
                     "resume with the same setting"
                 )
             saved_stride = int(ckpt.meta.get("window_stride", 1))
@@ -609,41 +649,41 @@ class Trainer:
     def save_ckpt(self) -> Path | None:
         self.accelerator.wait_for_everyone()
         self._unsaved = False  # cleared here on every rank, so they stay agreed
-        path: Path | None = None
-        if self.accelerator.is_main_process:
-            if self.bn_recalibrate_batches > 0:
-                self._recalibrate_bn()
-            meta: dict[str, Any] = {
-                "epoch": self.epoch,
-                "frameskip": int(self.cfg.frameskip),
-                "wandb_run_id": getattr(self.wandb_run, "id", None),
-            }
-            meta.update(global_step=self.global_step, step_in_epoch=self.step_in_epoch)
-            meta["reshuffle_each_epoch"] = self.train_batch_sampler is not None
-            meta["window_stride"] = int(self.cfg.dataset.get("window_stride", 1))
-            if env_name := self.cfg.get("env", {}).get("name"):
-                meta["env"] = str(env_name)  # the environment the run trained on
-            if self.git_commit:
-                meta["git_commit"] = self.git_commit
-            if self.dataset_prov:
-                meta["dataset"] = self.dataset_prov
-            if self.cache_prov:
-                meta["caches"] = self.cache_prov
-            optimizers = {
-                name: getattr(opt, "optimizer", opt) for name, opt in self.optimizers.items()
-            }
-            path = Path(f"checkpoints/model_{self.epoch}.pt")
-            for target in (path, Path(LATEST_CKPT)):
-                save_checkpoint(
-                    target,
-                    self.wm,
-                    config=self.cfg.model,
-                    action_dim=self.action_dim,
-                    proprio_dim=self.proprio_dim,
-                    optimizers=optimizers,
-                    meta=meta,
-                )
-            log.info("Saved checkpoint to %s", path)
+        if not self.accelerator.is_main_process:
+            return None
+        if self.bn_recalibrate_batches > 0:
+            self._recalibrate_bn()
+        meta: dict[str, Any] = {
+            "epoch": self.epoch,
+            "frameskip": int(self.cfg.frameskip),
+            "wandb_run_id": getattr(self.wandb_run, "id", None),
+        }
+        meta.update(global_step=self.global_step, step_in_epoch=self.step_in_epoch)
+        meta["reshuffle_each_epoch"] = self.train_batch_sampler is not None
+        meta["drop_last"] = self.drop_last
+        meta["window_stride"] = int(self.cfg.dataset.get("window_stride", 1))
+        if env_name := self.cfg.get("env", {}).get("name"):
+            meta["env"] = str(env_name)  # the environment the run trained on
+        if self.git_commit:
+            meta["git_commit"] = self.git_commit
+        if self.dataset_prov:
+            meta["dataset"] = self.dataset_prov
+        if self.cache_prov:
+            meta["caches"] = self.cache_prov
+        optimizers = {name: getattr(opt, "optimizer", opt) for name, opt in self.optimizers.items()}
+        path = Path(f"checkpoints/model_{self.epoch}.pt")
+        for target in (path, Path(LATEST_CKPT)):
+            save_checkpoint(
+                target,
+                self.wm,
+                config=self.cfg.model,
+                action_dim=self.action_dim,
+                proprio_dim=self.proprio_dim,
+                optimizers=optimizers,
+                meta=meta,
+                norm_stats=self.norm_stats,
+            )
+        log.info("Saved checkpoint to %s", path)
         return path
 
     # -- loop ---------------------------------------------------------------
@@ -780,7 +820,7 @@ class Trainer:
         loader = self.dataloaders["train"]
         if start_step:
             loader = self.accelerator.skip_first_batches(loader, start_step)
-            if self.train_batch_sampler is not None:
+            if self.drop_last:
                 # Accelerate's skip wrapper does not preserve _drop_last.
                 loader._drop_last = True
         for i, (obs, act, _state) in enumerate(

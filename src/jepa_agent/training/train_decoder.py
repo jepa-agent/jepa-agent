@@ -36,6 +36,7 @@ from omegaconf import DictConfig, OmegaConf
 from tqdm import tqdm
 
 from jepa_agent.data.feature_cache import check_feature_caches
+from jepa_agent.data.stats import require_stats_source, stats_of
 from jepa_agent.data.visual_obs import require_frames
 from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.logging import MetricAccumulator, init_wandb
@@ -114,17 +115,37 @@ class DecoderProbeTrainer:
         self.objective = objective
 
         log.info("Loading dataset ...")
+        # the probe sees data scaled as the base checkpoint's training data was; a
+        # resumed probe, as its own checkpoint recorded (the same unless the base
+        # predates recorded statistics)
+        resume = load_checkpoint(LATEST_CKPT) if Path(LATEST_CKPT).exists() else None
+        norm_stats = ckpt.norm_stats
+        if resume is not None and resume.norm_stats is not None:
+            norm_stats = resume.norm_stats
+        require_stats_source(norm_stats, cfg.dataset, str(cfg.ckpt_path))
         slicers, trajs = hydra.utils.call(
-            cfg.dataset, num_hist=self.num_hist, num_pred=self.horizon, frameskip=self.frameskip
+            cfg.dataset,
+            num_hist=self.num_hist,
+            num_pred=self.horizon,
+            frameskip=self.frameskip,
+            **({"norm_stats": norm_stats} if norm_stats is not None else {}),
         )
         require_frames(trajs.values(), "the decoder probe reconstructs frames")
         check_feature_caches(trajs.values(), cfg, self.model.encoder)  # vs the checkpoint
+        self.norm_stats = stats_of(trajs["train"])
         num_workers = int(training.get("num_workers", 0))
+        drop_last = bool(training.get("drop_last", False))
+        if drop_last and len(slicers["train"]) < int(training.batch_size):
+            raise ValueError(
+                f"drop_last needs at least one full batch: {len(slicers['train'])} "
+                f"windows < batch_size {training.batch_size}"
+            )
         self.dataloaders = {
             split: torch.utils.data.DataLoader(
                 slicers[split],
                 batch_size=int(training.batch_size),
                 shuffle=False,  # already shuffled in TrajSlicerDataset
+                drop_last=drop_last and split == "train",
                 num_workers=num_workers,
                 pin_memory=True,
                 persistent_workers=num_workers > 0,
@@ -135,8 +156,7 @@ class DecoderProbeTrainer:
         self.optimizer = torch.optim.Adam(self.head.parameters(), lr=float(training.lr))
         self.epoch = 0
         wandb_run_id = None
-        if Path(LATEST_CKPT).exists():
-            resume = load_checkpoint(LATEST_CKPT)
+        if resume is not None:
             self.model.heads.load_state_dict(resume.state_dicts["heads"], strict=True)
             if resume.optim_state_dicts and DECODER in resume.optim_state_dicts:
                 self.optimizer.load_state_dict(resume.optim_state_dicts[DECODER])
@@ -218,6 +238,7 @@ class DecoderProbeTrainer:
                 optimizers={DECODER: self.optimizer},
                 meta=meta,
                 kind=self.kind,
+                norm_stats=self.norm_stats,
             )
         log.info("Saved checkpoint to %s", path)
         return path

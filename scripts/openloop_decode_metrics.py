@@ -7,6 +7,9 @@ frames of the same episode. A copy-last-context-frame baseline is scored with th
 same metrics so the model's numbers have a floor to beat.
 
 Needs a checkpoint whose model carries a decoder (the post-hoc decoder runs).
+Actions and proprio are scaled with the checkpoint's own statistics; a
+checkpoint from before they were recorded needs ``--stats_from`` to name the
+rule it trained under.
 
 Usage::
 
@@ -24,10 +27,22 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from jepa_agent.data.collection import mean_std_guarded
 from jepa_agent.data.envs.maniskill import ManiSkillDataset
 from jepa_agent.data.lerobot import split_root
+from jepa_agent.data.stats import STATS_KINDS, STATS_SOURCES, NormStats, as_tensors, by_kind
 from jepa_agent.data.transforms import default_transform
 from jepa_agent.models.checkpoint import load_jepa_wm
+
+
+def split_stats(dset: ManiSkillDataset) -> NormStats:
+    """Mean and std of a dataset's valid rows, per kind, as a statistics mapping."""
+    stats: NormStats = {}
+    for kind, attr in STATS_KINDS:
+        stats[f"{kind}_mean"], stats[f"{kind}_std"] = mean_std_guarded(
+            dset.valid_rows(getattr(dset, attr))
+        )
+    return stats
 
 
 def windows(dset: ManiSkillDataset, episodes: list[int], num_hist: int, horizon: int, stride: int):
@@ -46,6 +61,13 @@ def main() -> None:
     p.add_argument("--horizon", type=int, default=5)
     p.add_argument("--stride", type=int, default=4, help="window start stride within an episode")
     p.add_argument("--batch", type=int, default=16, help="windows per forward pass")
+    p.add_argument(
+        "--stats_from",
+        choices=STATS_SOURCES,
+        help="for a checkpoint that records no normalization statistics: the rule it "
+        "trained under, 'train' (the collection's splits not named val-*) or 'train_val' "
+        "(every split, what checkpoints from before recorded statistics trained under)",
+    )
     p.add_argument("--out", required=True)
     args = p.parse_args()
 
@@ -58,14 +80,39 @@ def main() -> None:
 
     root = split_root(args.data_path)
     sidecar = json.loads((root / args.splits[0] / "meta" / "jepa_agent.json").read_text())
-    # every split, so actions and proprio normalize with the whole collection's
-    # statistics (as in training); only the --splits episodes are scored
+    # every split is loaded (only the --splits episodes are scored); actions and
+    # proprio scale with the checkpoint's statistics, as in its training
     names = json.loads((root / "manifest.json").read_text())["splits"]
+    env_name = sidecar["source_manifest"]["env_name"]
     dset = ManiSkillDataset(
-        env_name=sidecar["source_manifest"]["env_name"],
+        env_name=env_name,
         data_path=[root / s for s in names],
         transform=default_transform(224),
+        normalize_action=False,
     )
+    if ckpt.norm_stats is not None:
+        stats = as_tensors(ckpt.norm_stats)
+    elif args.stats_from is None:
+        raise SystemExit(
+            f"{args.ckpt} records no normalization statistics (it trained before they "
+            "were saved); pass --stats_from train_val to reproduce the old rule, or "
+            "--stats_from train to scale under the current one"
+        )
+    else:
+        sides = (
+            names
+            if args.stats_from == "train_val"
+            else [s for s in names if not s.startswith("val")]
+        )
+        source = (
+            dset
+            if sides == names
+            else ManiSkillDataset(
+                env_name=env_name, data_path=[root / s for s in sides], normalize_action=False
+            )
+        )
+        stats = split_stats(source)
+    dset.set_normalization_stats(**by_kind(stats))
     counts = [reader.num_episodes for reader in dset.readers]
     starts = dict(zip(names, accumulate([0, *counts]), strict=False))
     episodes = [starts[s] + e for s in args.splits for e in range(counts[names.index(s)])]

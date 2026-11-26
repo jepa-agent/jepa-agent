@@ -78,6 +78,33 @@ def test_checkpoint_round_trip(cfg, tmp_path):
         assert torch.equal(p1, p2)
 
 
+def test_checkpoint_carries_the_normalization_statistics(cfg, tmp_path):
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    stats = {
+        "action_mean": torch.tensor([0.1, -0.2]),
+        "action_std": torch.tensor([1.5, 2.0]),
+        "state_mean": torch.zeros(PROPRIO_DIM),
+        "state_std": torch.ones(PROPRIO_DIM),
+        "proprio_mean": torch.full((PROPRIO_DIM,), 0.5),
+        "proprio_std": torch.full((PROPRIO_DIM,), 2.5),
+    }
+    path = tmp_path / "model.pt"
+    save_checkpoint(
+        path,
+        model,
+        config=cfg.model,
+        action_dim=ACTION_DIM,
+        proprio_dim=PROPRIO_DIM,
+        norm_stats=stats,
+    )
+    ckpt = load_checkpoint(path)
+    assert ckpt.norm_stats is not None
+    assert all(torch.equal(ckpt.norm_stats[key], stats[key]) for key in stats)
+    # without them (a checkpoint from before they were recorded) the field is None
+    save_checkpoint(path, model, config=cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    assert load_checkpoint(path).norm_stats is None
+
+
 def test_load_checkpoint_rejects_unknown_version(cfg, tmp_path):
     model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
     path = tmp_path / "model.pt"

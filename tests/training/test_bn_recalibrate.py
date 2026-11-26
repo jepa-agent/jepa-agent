@@ -16,7 +16,7 @@ from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 from torch.nn.modules.batchnorm import _BatchNorm  # noqa: E402
 
-from jepa_agent.models.checkpoint import load_jepa_wm  # noqa: E402
+from jepa_agent.models.checkpoint import load_checkpoint, load_jepa_wm  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
 
 RESNET_OVERRIDES = [
@@ -266,6 +266,7 @@ def test_bn_recalibrate_preserves_rng_state_and_training_data_order(tmp_path, mo
         "training.epochs=2",
         "training.batch_size=6",
         "training.reshuffle_each_epoch=true",
+        "training.drop_last=true",
         "training.save_every_x_iterations=3",
         "training.validate_every_x_epoch=0",
     ]
@@ -397,3 +398,20 @@ def test_bn_recalibrate_non_main_rank_skips_recalibration(tmp_path, monkeypatch)
     assert trainer.save_ckpt() is None
     assert events == ["barrier"]
     assert not Path("checkpoints/model_latest.pt").exists()
+
+
+def test_bn_recalibrate_checkpoint_keeps_norm_stats_and_drop_last(tmp_path, monkeypatch):
+    """A checkpoint saved with recalibration on still carries the normalization
+    statistics and the drop_last flag."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(
+        _make_resnet_cfg("training.bn_recalibrate_batches=2", "training.drop_last=true")
+    )
+    path = trainer.save_ckpt()
+    assert path is not None
+    ckpt = load_checkpoint(path)
+    assert ckpt.meta["drop_last"] is True
+    assert ckpt.norm_stats is not None
+    assert set(ckpt.norm_stats) == set(trainer.norm_stats)
+    for key, value in trainer.norm_stats.items():
+        assert torch.equal(ckpt.norm_stats[key], value)

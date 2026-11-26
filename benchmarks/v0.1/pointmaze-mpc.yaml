@@ -11,6 +11,8 @@ config: plan_mpc
 overrides:
   - env=point_maze
   - dataset=point_maze
+  # the export predates recorded statistics; it normalized with both splits together
+  - +dataset.stats_from=train_val
   - n_evals=50
 dataset:
   # DINO-WM's U-maze point_maze release (CC BY 4.0) as LeRobot v3.0 on the Hub

@@ -10,6 +10,8 @@ config: plan_gd
 overrides:
   - env=point_maze_medium
   - dataset=point_maze_medium
+  # the export predates recorded statistics; it normalized with both splits together
+  - +dataset.stats_from=train_val
   - n_evals=50
 dataset:
   data_path: hf://agentic-learning-ai-lab/jepa-agent-point_maze_medium

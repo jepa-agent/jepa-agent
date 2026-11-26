@@ -123,20 +123,6 @@ def test_convert_layout_and_conventions(raw, tmp_path):
     want = (mixed.column("action")[0, :, : SPEC.action_dim] - train.action_mean) / train.action_std
     assert torch.allclose(act, want)
 
-    # stats_splits pins the normalization to named splits, whatever is loaded
-    _, pinned = load_maniskill_slice_train_val(
-        None,
-        "maniskill_pushcube",
-        str(out),
-        train_splits=["mixed-a"],
-        val_splits=["val-mixed-a"],
-        stats_splits=["expert", "mixed-a", "val-expert", "val-mixed-a"],
-    )
-    pinned_train: Any = pinned["train"]
-    pinned_val: Any = pinned["valid"]
-    assert torch.equal(pinned_train.action_mean, train.action_mean)
-    assert torch.equal(pinned_val.state_std, val.state_std)
-
 
 def test_convert_refuses_live_padding_in_expert(raw, tmp_path):
     root, _ = raw

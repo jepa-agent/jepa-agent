@@ -1,6 +1,8 @@
 """Decoder probe: fits a decoder head on a frozen checkpoint of either family and
 writes a checkpoint that decodes while planning exactly as before."""
 
+from typing import Any
+
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -9,6 +11,7 @@ pytest.importorskip("hydra")
 from omegaconf import OmegaConf, open_dict  # noqa: E402
 from training_helpers import smoke_train_cfg  # noqa: E402
 
+from jepa_agent.data.stats import STATS_KEYS  # noqa: E402
 from jepa_agent.models import build_jepa_wm  # noqa: E402
 from jepa_agent.models.checkpoint import load_jepa_wm, load_model, save_checkpoint  # noqa: E402
 from jepa_agent.models.heads import ViewsDecoder  # noqa: E402
@@ -229,9 +232,52 @@ def test_probe_resumes_to_the_total_budget(tmp_path, tdmpc2_ckpt, monkeypatch):
     assert (run_dir / "checkpoints" / "model_2.pt").exists()
 
 
+def test_probe_checkpoints_carry_statistics_and_a_legacy_probe_falls_back_to_the_base(
+    tmp_path, tdmpc2_ckpt, monkeypatch
+):
+    """The probe records the dataset's statistics; resuming prefers its own
+    checkpoint's and falls back to the base checkpoint's when the probe's
+    checkpoint predates them."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    monkeypatch.chdir(run_dir)
+    DecoderProbeTrainer(make_cfg(tdmpc2_ckpt, "load_synthetic_dataset64", TCONV)).run()
+    probe = load_model("checkpoints/model_latest.pt")[1]
+    assert probe.norm_stats is not None and set(probe.norm_stats) == set(STATS_KEYS)
+    payload = torch.load("checkpoints/model_latest.pt", weights_only=True)
+    payload["norm_stats"] = None  # a probe checkpoint from before they were recorded
+    torch.save(payload, "checkpoints/model_latest.pt")
+    base_stats = load_model(tdmpc2_ckpt)[1].norm_stats
+    resumed = DecoderProbeTrainer(
+        make_cfg(tdmpc2_ckpt, "load_synthetic_dataset64", TCONV, epochs=2)
+    )
+    assert resumed.epoch == 1
+    slicer: Any = resumed.dataloaders["train"].dataset
+    received = slicer.dataset.norm_stats_received
+    if base_stats is None:
+        assert received is None  # the base predates them too: nothing to hand over
+    else:
+        assert all(torch.equal(received[key], base_stats[key]) for key in STATS_KEYS)
+
+
 def test_probe_rejects_terms_on_other_heads(tmp_path, tdmpc2_ckpt, monkeypatch):
     monkeypatch.chdir(tmp_path)
     cfg = make_cfg(tdmpc2_ckpt, "load_synthetic_dataset64", TCONV)
     cfg.objective.losses.recon_mse.head = "agg"
     with pytest.raises(ValueError, match="fits 'decoder' only"):
+        DecoderProbeTrainer(cfg)
+
+
+def test_probe_drop_last_drops_the_short_train_batch(tmp_path, tdmpc2_ckpt, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg(tdmpc2_ckpt, "load_synthetic_dataset64", TCONV, batch_size=3)
+    kept = DecoderProbeTrainer(cfg).dataloaders
+    cfg.training.drop_last = True
+    dropped = DecoderProbeTrainer(cfg).dataloaders
+    n = sum(len(batch[1]) for batch in kept["train"])  # windows in the train split
+    assert n % 3 != 0  # the fixture has a short last batch to drop
+    assert (len(kept["train"]), len(dropped["train"])) == (n // 3 + 1, n // 3)
+    assert len(dropped["valid"]) == len(kept["valid"])
+    cfg.training.batch_size = n + 1
+    with pytest.raises(ValueError, match="drop_last needs at least one full batch"):
         DecoderProbeTrainer(cfg)

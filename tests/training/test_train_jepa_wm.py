@@ -13,6 +13,7 @@ pytest.importorskip("hydra")
 from hydra import compose, initialize_config_module  # noqa: E402
 from omegaconf import open_dict  # noqa: E402
 
+from jepa_agent.data.stats import STATS_KEYS  # noqa: E402
 from jepa_agent.models.checkpoint import load_checkpoint, load_jepa_wm  # noqa: E402
 from jepa_agent.models.export import export_weights  # noqa: E402
 from jepa_agent.training import Trainer  # noqa: E402
@@ -103,6 +104,46 @@ def test_trainer_smoke_and_resume(tmp_path, monkeypatch):
     assert completed.epoch == 2
     completed.run()
     assert not Path("checkpoints/model_3.pt").exists()
+
+
+def test_checkpoint_carries_the_training_splits_statistics_and_resume_reads_them(
+    tmp_path, monkeypatch
+):
+    """The trainer records the train dataset's six statistics in every
+    checkpoint; a resumed run hands them to the loader instead of recomputing."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg())
+    assert trainer.train_traj_dset.norm_stats_received is None
+    trainer.run()
+    ckpt = load_checkpoint("checkpoints/model_latest.pt")
+    assert ckpt.norm_stats is not None
+    for key in STATS_KEYS:
+        assert torch.equal(ckpt.norm_stats[key], getattr(trainer.train_traj_dset, key))
+    resumed = Trainer(make_cfg(["training.epochs=2"]))
+    received = resumed.train_traj_dset.norm_stats_received
+    assert received is not None
+    assert all(torch.equal(received[key], ckpt.norm_stats[key]) for key in STATS_KEYS)
+
+
+def test_resuming_a_legacy_checkpoint_on_a_normalized_dataset_needs_its_rule(tmp_path, monkeypatch):
+    """A checkpoint that recorded no statistics cannot be resumed under a guessed
+    rule: the run names it with +dataset.stats_from, else refuses."""
+    monkeypatch.chdir(tmp_path)
+    Trainer(make_cfg()).run()
+    payload = torch.load("checkpoints/model_latest.pt", weights_only=True)
+    payload["norm_stats"] = None  # as a checkpoint from before they were recorded
+    torch.save(payload, "checkpoints/model_latest.pt")
+
+    def cfg_with(**dataset):
+        cfg = make_cfg(["training.epochs=2"])
+        with open_dict(cfg):
+            cfg.dataset.update(dataset)
+        return cfg
+
+    with pytest.raises(ValueError, match=r"\+dataset.stats_from"):
+        Trainer(cfg_with(normalize_action=True))
+    Trainer(cfg_with())  # a raw dataset needs no rule
+    Trainer(cfg_with(normalize_action=True, stats_from="train"))
 
 
 def test_mid_epoch_logging_includes_val_probe(tmp_path, monkeypatch):
@@ -612,7 +653,7 @@ def test_max_steps_rejects_invalid_budget(value):
 
 # -- training.reshuffle_each_epoch ------------------------------------------
 
-RESHUFFLE = ["training.reshuffle_each_epoch=true"]
+RESHUFFLE = ["training.reshuffle_each_epoch=true", "training.drop_last=true"]
 
 
 def record_train_batches(trainer, monkeypatch):
@@ -763,6 +804,50 @@ def test_resume_refuses_a_flipped_reshuffle(tmp_path, monkeypatch, first_on):
         Trainer(make_cfg(first if first_on else flip))
 
 
+# -- training.drop_last -------------------------------------------------------
+
+DROP_LAST = ["training.drop_last=true"]
+
+
+def test_drop_last_drops_the_short_train_batch_only(tmp_path, monkeypatch):
+    """On: the same fixed window order, without the incomplete last train batch;
+    the validation loader keeps its own."""
+    monkeypatch.chdir(tmp_path)
+    trainer = Trainer(make_cfg(["training.epochs=2", "training.batch_size=6", *DROP_LAST]))
+    seen = record_train_batches(trainer, monkeypatch)
+    trainer.run()
+    assert trainer.train_batch_sampler is None
+    assert trainer.dataloaders["train"]._drop_last is True
+    assert trainer.dataloaders["valid"]._drop_last is False
+    assert trainer.steps_per_epoch == 6  # 40 windows: six batches of six, four dropped
+    full = [list(range(start, start + 6)) for start in range(0, 36, 6)]
+    assert seen == [(epoch, batch) for epoch in (1, 2) for batch in full]
+
+
+@pytest.mark.parametrize("first_on", [False, True])
+def test_resume_refuses_a_flipped_drop_last(tmp_path, monkeypatch, first_on):
+    """Like reshuffle_each_epoch, the option changes steps per epoch."""
+    monkeypatch.chdir(tmp_path)
+    first = ["training.epochs=1", "training.save_every_x_epoch=1", "training.batch_size=6"]
+    flip = [*first, *DROP_LAST]
+    Trainer(make_cfg(flip if first_on else first)).run()
+    with pytest.raises(ValueError, match="drop_last"):
+        Trainer(make_cfg(first if first_on else flip))
+
+
+def test_reshuffle_requires_drop_last(tmp_path, monkeypatch):
+    """The reshuffled sampler cannot keep the tail, so the config must say it drops."""
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match=r"set training\.drop_last=true"):
+        Trainer(make_cfg(["training.reshuffle_each_epoch=true"]))
+
+
+def test_drop_last_needs_one_full_batch(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="drop_last needs at least one full batch"):
+        Trainer(make_cfg(["training.batch_size=64", *DROP_LAST]))
+
+
 @pytest.mark.parametrize("stride", [1, 2])
 @pytest.mark.parametrize("legacy", [False, True])
 def test_resume_refuses_a_changed_window_stride(tmp_path, monkeypatch, stride, legacy):
@@ -906,9 +991,12 @@ def test_loader_workers_serve_uint8_frames_the_trainer_finishes_on_the_device(
         assert torch.equal(a, b)
 
 
+@pytest.mark.parametrize("sampler", ["reshuffle", "drop_last"])
 @pytest.mark.parametrize("rank", [0, 1])
 @pytest.mark.parametrize("start_step", [0, 2])
-def test_reshuffle_prepared_loader_keeps_all_rank_metrics(tmp_path, monkeypatch, rank, start_step):
+def test_drop_last_prepared_loader_keeps_all_rank_metrics(
+    tmp_path, monkeypatch, sampler, rank, start_step
+):
     from accelerate import Accelerator
     from accelerate.data_loader import prepare_data_loader
 
@@ -930,7 +1018,7 @@ def test_reshuffle_prepared_loader_keeps_all_rank_metrics(tmp_path, monkeypatch,
 
     monkeypatch.setattr(Accelerator, "num_processes", property(lambda self: 2))
     monkeypatch.setattr(Accelerator, "prepare", prepare_with_sharded_loaders)
-    cfg = make_cfg([*RESHUFFLE, "training.batch_size=8"])
+    cfg = make_cfg([*(RESHUFFLE if sampler == "reshuffle" else DROP_LAST), "training.batch_size=8"])
     with open_dict(cfg):
         cfg.dataset.n_traj = 1
         cfg.dataset.traj_len = 43  # 41 windows: 0 < 41 % 8 < 2

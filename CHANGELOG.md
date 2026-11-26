@@ -20,6 +20,14 @@ results.
   statistics of trainable BatchNorm layers in the encoder and predictor by cumulative
   averaging over up to `N` no-grad training batches before each world-model checkpoint
   save, leaving weights, frozen modules, RNG state, and training data order unchanged.
+- **Planning runs keep what they executed**: every run writes `episodes.npz`
+  with each episode's executed actions (model units and raw env units), its
+  success verdict and first-reach step, one row per task in `task_spec.npz`
+  (`save_episodes: true` by default), so a run can be replayed in the simulator
+  without planning again. Runs also report
+  `final_eval/success_rate_any_env_step`, success at any executed env step:
+  under `success_check: block_end` it is the `every_env_step` verdict of the
+  trajectories the run executed. `final_eval/success_rate` is unchanged.
 - `convert_ogbench_cube` takes named splits of given source episodes (`--split NAME=LO:HI`), which may overlap.
 - `save_task_success=true` writes each planning task's verdict to `logs.json` as `final_eval/task_success`.
 - `projects/svreg` reproduces the paper's Cube cells from the public `jepa-agent/cube_paper80k` collection.
@@ -63,6 +71,10 @@ results.
 - `training.reshuffle_each_epoch` draws a fresh window order every epoch, seeded
   by `training.seed + training.reshuffle_seed_offset`, and drops the incomplete
   last batch when enabled (off by default).
+- `training.drop_last` drops the incomplete last train batch in the JEPA, decoder-probe and
+  TD-MPC2 trainers (off by default). A JEPA checkpoint records it and resumes only with the
+  same setting, and all three refuse it with fewer windows than one batch.
+  `training.reshuffle_each_epoch=true` now requires `training.drop_last=true`.
 - `training.validate_every_x_epoch` runs the epoch-end validation (open-loop rollouts and the full val pass) every n epochs; 0 skips it (default 1).
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
 - JEPA checkpoints record completed optimizer steps, and a mid-epoch checkpoint resumes at its next batch. `save_every_x_iterations` and `log_every_x_iterations` count completed steps across epochs, so intervals longer than an epoch fire, with their mid-epoch validation probe; logged `global_step` is the number of completed steps, one more than older runs logged for the same step. A resume skips the done batches without loading them.
@@ -160,8 +172,6 @@ results.
   `side` for collections written before it was recorded) from its own video,
   every other from the sibling collection `<collection>-<view>`, which must record
   that view and hold the loaded episodes (lengths and states) (#142).
-- Collection loaders take `stats_splits`, which computes the normalization
-  statistics from the named splits only (#142).
 
 #### Models and training
 
@@ -258,6 +268,21 @@ results.
 - `RELEASING.md` describes versioning and how a release is cut.
 
 ### Changed
+
+- Normalization statistics come from the training split only, and checkpoints
+  carry them. Every loader factory computes action, state and proprio mean/std
+  over its train split and normalizes val with the same numbers (before: both
+  splits together; PushT: fixed DINO-WM constants). The trainers save the six
+  statistics as `norm_stats` in every checkpoint and export; planning, resume
+  and the decoder probe pass them to the loader, which adopts them and warns
+  when the data's own differ. Checkpoints from before this carry none, so
+  planning, resuming or probing one on a normalized dataset now requires
+  `+dataset.stats_from=train_val` (PushT: `constants`) to reproduce what they
+  trained under, or `train` to accept the new rule; the `benchmarks/v0.1` specs
+  name the rule their pinned exports trained under, and
+  `scripts/openloop_decode_metrics.py` scores with the checkpoint's statistics
+  (`--stats_from` for a checkpoint without them). A DM Control column that is
+  constant within `train/` alone now refuses to normalize where train+val did not.
 
 - The `ogbench-cube` converter and the collection loader keep float64 states as float64 (LeWM's qpos and qvel).
 - Change the Isaac Lab rope observation camera for collection, planning and

@@ -64,6 +64,16 @@ CONFIG_FILE = "config.json"
 # the one export format this module publishes; jepa_agent.models.export writes
 # it, and a config recording any other refuses the push and the load alike
 EXPORT_FORMAT_VERSION = 1
+# the normalization statistics an export's config.json carries, as six named
+# lists (jepa_agent.data.stats builds the tensors); hub.py validates them alone
+NORM_STATS_KEYS = (
+    "action_mean",
+    "action_std",
+    "state_mean",
+    "state_std",
+    "proprio_mean",
+    "proprio_std",
+)
 _CHUNK = 1 << 20
 
 
@@ -1114,6 +1124,27 @@ def _published_config(config: Any) -> dict[str, Any]:
     if (recorded_version := config.get("jepa_agent_version")) is not None:
         _check_version(recorded_version, "the jepa_agent_version")
         out["jepa_agent_version"] = recorded_version
+    if (stats := config.get("norm_stats")) is not None:
+        out["norm_stats"] = _published_norm_stats(stats)
+    return out
+
+
+def _published_norm_stats(stats: Any) -> dict[str, list[float]]:
+    """The normalization statistics as the six named lists of finite floats
+    (:data:`jepa_agent.data.stats.STATS_KEYS`), nothing else."""
+    if not isinstance(stats, dict) or set(stats) != set(NORM_STATS_KEYS):
+        raise ValueError(f"{CONFIG_FILE}'s norm_stats must hold exactly {list(NORM_STATS_KEYS)}")
+    out: dict[str, list[float]] = {}
+    for key in NORM_STATS_KEYS:
+        values = stats[key]
+        if not isinstance(values, list) or not values:
+            raise ValueError(f"{CONFIG_FILE}'s norm_stats[{key!r}] is not a non-empty list")
+        for value in values:
+            if isinstance(value, bool) or not isinstance(value, int | float) or value != value:
+                raise ValueError(f"{CONFIG_FILE}'s norm_stats[{key!r}] holds a non-number")
+            if value in (float("inf"), float("-inf")):
+                raise ValueError(f"{CONFIG_FILE}'s norm_stats[{key!r}] holds an infinity")
+        out[key] = [float(v) for v in values]
     return out
 
 

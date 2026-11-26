@@ -22,7 +22,6 @@ from jepa_agent.data.collection import (  # noqa: E402
     Episode,
     _same_episodes,
     collection_view,
-    load_collection_slice_train_val,
     view_path,
 )
 from jepa_agent.data.transforms import default_transform  # noqa: E402
@@ -316,20 +315,3 @@ def test_the_camera_a_collection_records_falls_back_to_its_sources_then_side():
     assert collection_view(reader({"sources": [{"view": "wrist"}, {"view": "wrist"}]})) == "wrist"
     assert collection_view(reader({"sources": [{"path": "x"}]})) == "side"  # older collections
     assert collection_view(reader({})) == "side"
-
-
-def test_stats_splits_normalize_from_the_named_splits_only(tmp_path):
-    writer = CollectionWriter(Spec(), "toy", tmp_path / "play")
-    writer.add_split("train", iter(episodes(2)), {"path": "toy"})
-    writer.add_split("val", iter(episodes(2, torch.float32)[:1]), {"path": "toy"})
-    writer.write("toy")
-    _, both = load_collection_slice_train_val(Spec(), None, "toy", str(tmp_path / "play"))
-    _, train = load_collection_slice_train_val(
-        Spec(), None, "toy", str(tmp_path / "play"), stats_splits=["train"]
-    )
-    alone = CollectionDataset(Spec(), "toy", tmp_path / "play" / "train")
-    expected = alone.valid_rows(alone.states)
-    val, val_both = train["valid"], both["valid"]
-    assert isinstance(val, CollectionDataset) and isinstance(val_both, CollectionDataset)
-    torch.testing.assert_close(val.state_mean, expected.mean(0))
-    assert not torch.allclose(val_both.state_mean, val.state_mean)

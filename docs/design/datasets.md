@@ -55,11 +55,20 @@ from its sibling collection, which must record that view and hold the loaded
 episodes (the same lengths and states; a render of the first n episodes serves
 `n_rollout` of n or fewer).
 
-With `normalize_action`, actions are normalized with statistics shared by the
-train and val sides, or computed from the splits a collection config names in
-`stats_splits`, so runs that load different splits can share one normalization.
-PushT is the exception and normalizes with fixed statistics stored in its
-loader.
+With `normalize_action`, actions and proprio are normalized with the mean and
+std of the training split, and the val split uses the same numbers, so val is
+held out of them. The trainer saves the statistics in every checkpoint, and
+planning, resume and the decoder probe hand them back to the loader as
+`norm_stats` instead of recomputing them; a loader that normalizes also computes
+its own and warns when they no longer match (a config with `normalize_action:
+false` adopts the checkpoint's without that check). The `segments` task source
+builds no dataset and takes the checkpoint's statistics directly, falling back to
+the PushT constants. The model never stores them. Checkpoints from before
+this convention carry none, and planning, resuming or probing one on a
+normalized dataset refuses to guess: pass `+dataset.stats_from=train_val`, the
+old rule over both splits, or `+dataset.stats_from=constants` for PushT, which
+used fixed statistics from DINO-WM (`+dataset.stats_from=train` opts into the
+new rule). States stay raw.
 
 ## Frame and feature caches
 

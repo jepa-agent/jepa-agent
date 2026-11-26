@@ -25,6 +25,7 @@ model:
 training:
   max_steps: 50000
   mixed_precision: bf16 # as in the paper's Reacher runs
+  drop_last: true # the reshuffled sampler drops the incomplete last batch
   reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
   # The paper's Reacher runs skipped validation: no epoch-end pass, no mid-epoch probe.
   validate_every_x_epoch: 0

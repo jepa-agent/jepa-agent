@@ -29,6 +29,7 @@ training:
   mixed_precision: bf16
   max_steps: 50000
   num_workers: 8
+  drop_last: true # the reshuffled sampler drops the incomplete last batch
   reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
   validate_every_x_epoch: 0 # the paper's Cube runs never validated
   val_batches_per_log: 0
