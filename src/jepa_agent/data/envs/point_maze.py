@@ -13,7 +13,7 @@ from typing import Any
 import torch
 
 from jepa_agent.data.lerobot import LeRobotV3Reader, split_root
-from jepa_agent.data.stats import by_kind, check_stats_source, resolve_stats
+from jepa_agent.data.stats import by_kind, check_stats_source, reduce_action_stats, resolve_stats
 from jepa_agent.data.traj_dataset import TrajDataset, TrajSlicerDataset
 from jepa_agent.data.visual_obs import VisualObs
 from jepa_agent.hub import resolve_data_path
@@ -165,7 +165,9 @@ def load_point_maze_slice_train_val(
     ``normalize_action``, both splits normalize with one set of statistics over
     the train split (``stats_from="train"``) or over both splits together
     (``"train_val"``, the statistics of the whole collection). A checkpoint's
-    ``norm_stats`` are adopted instead (:mod:`jepa_agent.data.stats`).
+    ``norm_stats`` are adopted instead (:mod:`jepa_agent.data.stats`). Packed
+    action statistics reduce to this collection's action width only when every
+    packed move has identical statistics; otherwise the loader raises ValueError.
     """
     check_stats_source(stats_from)
     root = split_root(data_path)  # once, so an hf:// root resolves before the split joins
@@ -188,7 +190,12 @@ def load_point_maze_slice_train_val(
                 for kind, (mean, std) in _combined_stats(sides).items()
                 for which, value in (("mean", mean), ("std", std))
             }
-        stats = by_kind(resolve_stats(computed, norm_stats, "point_maze"))
+        provided = (
+            reduce_action_stats(norm_stats, dset_train.action_dim)
+            if norm_stats is not None
+            else None
+        )
+        stats = by_kind(resolve_stats(computed, provided, "point_maze"))
         dset_train.set_normalization_stats(**stats)
         dset_val.set_normalization_stats(**stats)
     datasets = {

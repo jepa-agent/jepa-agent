@@ -20,10 +20,11 @@ project page at
 The configs come in three sets.
 
 - `configs/paper/` holds the paper's Table 1 settings for SVReg, Slow SVReg and
-  VICReg on PushT, U-maze and Medium, one file per task and method, with the encoder
-  learning rate and regularization weight selected for that cell. Parts of the paper's
-  setup are not on `main` yet, so these configs do not reproduce Table 1 exactly
-  ([reproduction.md](reproduction.md#differences-from-the-paper) lists them).
+  VICReg on PushT, U-maze and Medium, one file per task, method and maze goal set,
+  with the encoder learning rate and regularization weight selected for that cell. The
+  maze settings train on the paper's own collections from the Hub
+  ([reproduction.md](reproduction.md#differences-from-the-paper) lists what still
+  differs from the paper).
 - `configs/paper/ego_umaze/` and `configs/paper/ego_medium/` hold the paper's
   first-person maze settings for SVReg and Slow SVReg, one file per method and goal
   set, with planning configs `configs/paper/plan_ego_<maze>_<easy|hard>.yaml`
@@ -53,7 +54,8 @@ commands with `bin/ja submit --`, as described in
 ## Training
 
 ```bash
-# paper settings: paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>
+# paper settings: paper/<pusht|umaze|medium>/<svreg|slow_svreg|vicreg>; easy maze goals use
+# paper/umaze/svreg_easy, paper/medium/svreg_easy and paper/medium/slow_svreg_easy
 python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
 # first-person mazes: paper/ego_<umaze|medium>/<svreg|slow_svreg>_<easy|hard>
 python projects/svreg/train.py --config-name=paper/ego_umaze/slow_svreg_hard training.seed=0
@@ -75,6 +77,7 @@ python projects/svreg/plan.py --config-name=paper/plan_pusht seed=100 \
     ckpt_path=outputs/svreg/paper/pusht/slow_svreg/seed0/checkpoints/model_latest.pt
 python projects/svreg/plan.py --config-name=paper/plan_umaze seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_medium seed=100 ckpt_path=...
+python projects/svreg/plan.py --config-name=paper/plan_umaze_easy seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_ego_umaze_hard seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_cube seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_reacher seed=100 ckpt_path=...

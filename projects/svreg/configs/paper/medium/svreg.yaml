@@ -1,7 +1,9 @@
 # @package _global_
-# SVReg, the setting selected for Table 1: lambda 30, encoder lr 1e-4.
+# SVReg, the setting selected for Table 1 on hard goals:
+# lambda 30, encoder lr 1e-4.
 defaults:
   - common
+  - paper_data
   - override /model/objective: svreg
   - _self_
 

@@ -278,6 +278,22 @@ checkpoints without step progress retain the completed-epoch interpretation. Che
 number generator state, so resumed stochastic operations can differ from an
 uninterrupted run.
 
+### BatchNorm running-statistics recalibration
+
+Models with BatchNorm layers (such as `vit_tiny`'s projector, `adaln`'s `pred_proj`,
+`small_resnet`, `resnet_spatial`, or `ChannelProjector` with `norm_type: batch`) are
+planned in eval mode, which uses the saved running mean and variance. Because EMA
+running statistics can lag behind rapidly changing weights, set
+`training.bn_recalibrate_batches=N` (default `0`, off) to re-estimate the running
+statistics of every trainable BatchNorm layer that the encoder and predictor forward
+reaches, by cumulative averaging (`momentum=None`) over up to `N` no-grad training
+batches before each checkpoint write (head BatchNorm layers keep their saved
+statistics), with non-BatchNorm layers (dropout, frozen modules) held in eval mode
+and parameters, RNG state, and data order left unchanged. The extra cost is up to
+`N` forward passes of the encoder and predictor per checkpoint save (a no-op when
+the model has no trainable BatchNorm layers). The validation loss logged each epoch
+is measured before recalibration, so it does not match the saved checkpoint exactly.
+
 ## W&B logging
 
 Logging is set by the `wandb.*` config keys `entity`, `project` and `mode`, and

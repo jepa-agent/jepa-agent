@@ -12,10 +12,25 @@ results.
 
 ### Fixed
 
+- Top-down PointMaze planning accepts packed-action checkpoint statistics when every stored move uses the same normalization.
 - Egocentric PointMaze validates wrapped simulators, samples unsolved random goals, reports final strict success, and preserves datasets during failed packing.
 
 ### Added
 
+- `training.bn_recalibrate_batches` (default `0`, off) re-estimates the running
+  statistics of trainable BatchNorm layers in the encoder and predictor by cumulative
+  averaging over up to `N` no-grad training batches before each world-model checkpoint
+  save, leaving weights, frozen modules, RNG state, and training data order unchanged.
+- `projects/svreg`: the top-down maze paper settings train on the paper's own
+  collections, now public as `jepa-agent/point_maze_umaze_paper5k` and
+  `jepa-agent/point_maze_medium_paper20k` (one uniform-random trajectory each,
+  packed losslessly), at model frameskip 1 through
+  `configs/paper/{umaze,medium}/paper_data.yaml`. Easy-goal settings
+  (`svreg_easy`, Medium `slow_svreg_easy`) and planning configs
+  (`plan_{umaze,medium}_easy.yaml`) cover the paper's easy maze goals. The maze
+  plan configs load the paper's own planning tasks from the same collections
+  (`task_source: file`, task seeds 100-102). The shared recipe still reads
+  `main`'s collections.
 - **Planning runs keep what they executed**: every run writes `episodes.npz`
   with each episode's executed actions (model units and raw env units), its
   success verdict and first-reach step, one row per task in `task_spec.npz`

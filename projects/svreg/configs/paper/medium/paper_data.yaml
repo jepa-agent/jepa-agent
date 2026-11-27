@@ -1,0 +1,12 @@
+# @package _global_
+# The paper's collection, which the paper settings train on: one 20k-frame uniform-random
+# trajectory (seed 0) and a 5k-frame validation trajectory (seed 42). Stored frames are
+# five env steps apart and each stored action packs those five raw actions, so the model
+# frameskip is 1.
+frameskip: 1
+dataset:
+  data_path: hf://jepa-agent/point_maze_medium_paper20k@3d273d3b63c964c2bdc6d91c479b9d7adf08a32d
+training:
+  # The paper's runs skipped the epoch-end validation; on one long trajectory its
+  # open-loop rollouts decode the whole episode. Mid-epoch val probes still log val_loss.
+  validate_every_x_epoch: 0

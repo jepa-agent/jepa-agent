@@ -34,15 +34,18 @@ through it. The decoder's optimizer steps from that epoch on; every other
 optimizer steps every iteration.
 """
 
+import itertools
 import json
 import logging
 import math
+import random
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import hydra
+import numpy as np
 import torch
 from accelerate import Accelerator
 from accelerate.utils import (
@@ -52,6 +55,7 @@ from accelerate.utils import (
 )
 from omegaconf import DictConfig, OmegaConf
 from torch import nn
+from torch.nn.modules.batchnorm import _BatchNorm
 from torch.utils.data import Sampler
 from tqdm import tqdm
 
@@ -60,7 +64,7 @@ from jepa_agent.data.feature_cache import check_feature_caches
 from jepa_agent.data.stats import require_stats_source, stats_of
 from jepa_agent.data.traj_dataset import resolve_episode
 from jepa_agent.data.visual_obs import finish_frames, require_frames
-from jepa_agent.helpers import seed_everything
+from jepa_agent.helpers import move_to_device, seed_everything
 from jepa_agent.hub import dataset_provenance, pin_data_path, resolve_data_path
 from jepa_agent.logging import MetricAccumulator, NullRun, init_wandb
 from jepa_agent.models.base import Modality
@@ -124,6 +128,43 @@ def _serve_uint8_frames(worker_id: int) -> None:
 
 def _trainable(module: nn.Module) -> list[nn.Parameter]:
     return [p for p in module.parameters() if p.requires_grad]
+
+
+def _is_trainable_bn(root: nn.Module, name: str, module: _BatchNorm) -> bool:
+    """Whether a BatchNorm module should be recalibrated: tracks running stats and
+    is not frozen. Parameter-free (``affine=False``) BNs inherit frozenness from
+    their nearest enclosing submodule with parameters."""
+    if not module.track_running_stats:
+        return False
+    params = list(module.parameters())
+    if params:
+        return any(p.requires_grad for p in params)
+    parts = name.split(".")
+    for depth in range(len(parts) - 1, 0, -1):
+        parent = root.get_submodule(".".join(parts[:depth]))
+        parent_params = list(parent.parameters())
+        if parent_params:
+            return any(p.requires_grad for p in parent_params)
+    return False
+
+
+def _save_rng_state() -> tuple[Any, Any, torch.Tensor, list[torch.Tensor] | None]:
+    cuda_state = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    return (
+        random.getstate(),
+        np.random.get_state(),  # noqa: NPY002 -- matches seed_everything
+        torch.random.get_rng_state(),
+        cuda_state,
+    )
+
+
+def _restore_rng_state(state: tuple[Any, Any, torch.Tensor, list[torch.Tensor] | None]) -> None:
+    py_state, np_state, torch_cpu_state, torch_cuda_state = state
+    random.setstate(py_state)
+    np.random.set_state(np_state)  # noqa: NPY002 -- matches seed_everything
+    torch.random.set_rng_state(torch_cpu_state)
+    if torch_cuda_state is not None:
+        torch.cuda.set_rng_state_all(torch_cuda_state)
 
 
 def warmup_cosine_factor(counter: int, *, warmup_steps: int, max_steps: int) -> float:
@@ -275,6 +316,7 @@ class Trainer:
             f"{self.accelerator.num_processes} processes"
         )
         per_device_batch = training.batch_size // self.accelerator.num_processes
+        self.per_device_batch = int(per_device_batch)
 
         seed_everything(training.seed)
         log.info("Loading dataset ...")
@@ -398,6 +440,13 @@ class Trainer:
         ):
             raise ValueError("training.validate_every_x_epoch must be an integer >= 0")
         self.save_every_x_iterations = int(training.get("save_every_x_iterations", 0))
+        self.bn_recalibrate_batches = training.get("bn_recalibrate_batches", 0)
+        if (
+            isinstance(self.bn_recalibrate_batches, bool)
+            or not isinstance(self.bn_recalibrate_batches, int)
+            or self.bn_recalibrate_batches < 0
+        ):
+            raise ValueError("training.bn_recalibrate_batches must be an integer >= 0")
         self.log_every_x_iterations = int(training.get("log_every_x_iterations", 1000))
         self.num_reconstruct_samples = int(training.get("num_reconstruct_samples", 2))
 
@@ -522,6 +571,81 @@ class Trainer:
 
     # -- checkpointing ------------------------------------------------------
 
+    def _recalibratable_bns(self) -> list[_BatchNorm]:
+        """Trainable BatchNorm modules in ``self.wm`` that track running statistics."""
+        return [
+            module
+            for name, module in self.wm.named_modules()
+            if isinstance(module, _BatchNorm) and _is_trainable_bn(self.wm, name, module)
+        ]
+
+    @torch.no_grad()
+    def _recalibrate_bn(self) -> None:
+        """Re-estimate running statistics of trainable BatchNorm layers over up to
+        ``self.bn_recalibrate_batches`` training batches with cumulative averaging
+        (``momentum=None``) and non-BN layers (e.g. dropout, frozen modules) in eval
+        mode. Uses a separate iterator and restores RNG state so training data order
+        and randomness are untouched."""
+        bns = self._recalibratable_bns()
+        if not bns:
+            return
+        train_dset = self.datasets["train"]
+        if len(train_dset) == 0:
+            return
+
+        rng_state = _save_rng_state()
+        prev_modes = {module: module.training for module in self.wm.modules()}
+        prev_momentum = [bn.momentum for bn in bns]
+        prev_stats = [
+            (
+                bn.running_mean.clone() if bn.running_mean is not None else None,
+                bn.running_var.clone() if bn.running_var is not None else None,
+                bn.num_batches_tracked.clone() if bn.num_batches_tracked is not None else None,
+            )
+            for bn in bns
+        ]
+        completed = False
+        try:
+            self.wm.eval()
+            for bn in bns:
+                bn.momentum = None
+                bn.reset_running_stats()
+                bn.train()
+
+            loader = torch.utils.data.DataLoader(
+                train_dset,
+                batch_size=self.per_device_batch,
+                shuffle=True,
+                drop_last=len(train_dset) >= self.per_device_batch,
+                generator=torch.Generator(device="cpu").manual_seed(int(self.cfg.training.seed)),
+                num_workers=0,
+            )
+            for obs, act, _state in itertools.islice(loader, self.bn_recalibrate_batches):
+                obs = move_to_device(dict(obs), self.device)
+                obs = self._finish_frames(obs, "train")
+                act = act.to(self.device)
+                with self.accelerator.autocast():
+                    z = self.wm.encode(obs)
+                    self.wm.predict(z[:, : self.wm.num_hist], act[:, : self.wm.num_hist])
+            completed = True
+        finally:
+            for bn, momentum, (mean, var, count) in zip(
+                bns, prev_momentum, prev_stats, strict=True
+            ):
+                bn.momentum = momentum
+                if not completed or (
+                    bn.num_batches_tracked is not None and int(bn.num_batches_tracked.item()) == 0
+                ):
+                    if mean is not None and bn.running_mean is not None:
+                        bn.running_mean.copy_(mean)
+                    if var is not None and bn.running_var is not None:
+                        bn.running_var.copy_(var)
+                    if count is not None and bn.num_batches_tracked is not None:
+                        bn.num_batches_tracked.copy_(count)
+            for module, was_training in prev_modes.items():
+                module.train(was_training)
+            _restore_rng_state(rng_state)
+
     def save_ckpt(self, *, step: bool = False) -> Path | None:
         """Write ``model_latest.pt`` and a named copy: ``model_<epoch>.pt`` at the end
         of an epoch, or ``model_step<global_step>.pt`` for a step save, so step saves
@@ -530,6 +654,8 @@ class Trainer:
         self._unsaved = False  # cleared here on every rank, so they stay agreed
         if not self.accelerator.is_main_process:
             return None
+        if self.bn_recalibrate_batches > 0:
+            self._recalibrate_bn()
         meta: dict[str, Any] = {
             "epoch": self.epoch,
             "frameskip": int(self.cfg.frameskip),

@@ -1,0 +1,23 @@
+# @package _global_
+# Slow SVReg, the setting selected for Table 1 on easy goals: lambda 10, slow weight 0.1,
+# encoder lr 1e-5.
+defaults:
+  - common
+  - paper_data
+  - override /model/objective: slow_svreg
+  - override /model/predictor: vit_gated
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+model:
+  objective:
+    losses:
+      variance_floor:
+        weight: 10.0
+        slow_weight: 0.1 # 1 / lambda
+training:
+  drop_last: true # the reshuffled sampler drops the incomplete last batch
+  reshuffle_each_epoch: true # the paper's sampler: a fresh window order each epoch
+  encoder_lr: 1e-5

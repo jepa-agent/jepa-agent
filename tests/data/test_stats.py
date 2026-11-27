@@ -12,10 +12,36 @@ from jepa_agent.data.stats import (  # noqa: E402
     check_stats_source,
     identity_stats,
     normalizes,
+    reduce_action_stats,
     require_stats_source,
     resolve_stats,
     stats_of,
 )
+
+
+@pytest.mark.parametrize("width,packed", [(2, 1), (2, 5), (3, 4)])
+def test_reduce_action_stats_preserves_each_moves_normalization(width, packed):
+    stats = identity_stats(width, 4, 4)
+    stats["action_mean"] = torch.arange(width).float().repeat(packed)
+    stats["action_std"] = torch.arange(1, width + 1).float().repeat(packed)
+    original = {key: value.clone() for key, value in stats.items()}
+    reduced = reduce_action_stats(as_lists(stats), width)
+    for key in STATS_KEYS:
+        expected = original[key][:width] if key.startswith("action_") else original[key]
+        assert torch.equal(reduced[key], expected)
+        assert torch.equal(stats[key], original[key])
+
+
+@pytest.mark.parametrize("key", ["action_mean", "action_std"])
+def test_reduce_action_stats_refuses_different_moves_or_incompatible_width(key):
+    stats = identity_stats(10, 4, 4)
+    stats[key][-1] += 0.1
+    with pytest.raises(ValueError, match=f"{key}.*packed moves have different statistics"):
+        reduce_action_stats(stats, 2)
+    with pytest.raises(ValueError, match=f"{key}.*expected a multiple"):
+        reduce_action_stats({**identity_stats(10, 4, 4), key: torch.ones(9)}, 2)
+    with pytest.raises(ValueError, match="action_dim must be positive"):
+        reduce_action_stats(stats, 0)
 
 
 def _stats(scale=1.0):
