@@ -1,6 +1,7 @@
 """Registered-env collection contracts; the fake replaces only the simulator boundary."""
 
 from importlib.metadata import PackageNotFoundError
+from typing import Any
 
 import numpy as np
 import pytest
@@ -277,7 +278,7 @@ class FakeVectorRope:
 
 
 def test_vector_collection_preserves_episode_order_and_outgoing_actions():
-    env = FakeVectorRope()
+    env: Any = FakeVectorRope()
     episodes = list(collector._collect_episodes(env, [42, 43, 44], pushes=3))
     assert len(episodes) == 3 and env.steps == 6
     for seed, ep in zip([42, 43, 44], episodes, strict=True):
@@ -290,7 +291,7 @@ def test_vector_collection_preserves_episode_order_and_outgoing_actions():
 
 
 def test_vector_collection_rejects_invalid_action():
-    env = FakeVectorRope()
+    env: Any = FakeVectorRope()
     env.sample_random_action = lambda seeds, states: np.full((2, 4), np.inf)
     with pytest.raises(ValueError, match="invalid push"):
         list(collector._collect_episodes(env, [42, 43], pushes=1))
