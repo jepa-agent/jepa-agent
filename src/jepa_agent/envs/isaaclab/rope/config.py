@@ -12,9 +12,9 @@ class RopeSceneConfig(IsaacLabSceneConfig):
     camera_eye: tuple[float, float, float] = (0.95, -0.50, 0.85)
     camera_target: tuple[float, float, float] = (0.52, -0.04, -0.25)
     camera_fov: float = 56.0
-    scene_camera_eye: tuple[float, float, float] = camera_eye
-    scene_camera_target: tuple[float, float, float] = camera_target
-    scene_camera_fov: float = camera_fov
+    scene_camera_eye: tuple[float, float, float] | None = None
+    scene_camera_target: tuple[float, float, float] | None = None
+    scene_camera_fov: float | None = None
     rope_length: float = 0.26
     rope_segments: int = 12
     rope_radius: float = 0.008

@@ -444,6 +444,9 @@ class IsaacLabScene:
                 cfg.camera_target,
             )
         else:
+            assert cfg.scene_camera_eye is not None
+            assert cfg.scene_camera_target is not None
+            assert cfg.scene_camera_fov is not None
             size, fov, eye, target = (
                 cfg.scene_image_size,
                 cfg.scene_camera_fov,

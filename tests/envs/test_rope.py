@@ -193,6 +193,33 @@ class TestConstruction:
         assert cfg.camera_target == cfg.scene_camera_target
         assert cfg.camera_fov == cfg.scene_camera_fov
 
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"camera_eye": (1.0, -0.4, 0.9)},
+            {"camera_target": (0.5, 0.0, -0.1)},
+            {"camera_fov": 60.0},
+        ],
+    )
+    def test_camera_overrides_carry_to_default_scene_view(self, overrides):
+        cfg = RopeSceneConfig(**overrides)
+        assert cfg.scene_camera_eye == cfg.camera_eye
+        assert cfg.scene_camera_target == cfg.camera_target
+        assert cfg.scene_camera_fov == cfg.camera_fov
+
+    def test_explicit_scene_camera_overrides_are_preserved(self):
+        cfg = RopeSceneConfig(
+            camera_eye=(1.0, 0.0, 0.9),
+            scene_camera_eye=(0.95, -0.5, 0.85),
+            camera_target=(0.5, 0.0, 0.0),
+            scene_camera_target=(0.52, -0.04, -0.25),
+            camera_fov=60.0,
+            scene_camera_fov=56.0,
+        )
+        assert cfg.scene_camera_eye == (0.95, -0.5, 0.85)
+        assert cfg.scene_camera_target == (0.52, -0.04, -0.25)
+        assert cfg.scene_camera_fov == 56.0
+
     @pytest.mark.parametrize("view", ["obs", "scene"])
     def test_close_cameras_keep_the_table_in_frame(self, view):
         cfg = RopeSceneConfig()

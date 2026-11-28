@@ -45,9 +45,9 @@ class IsaacLabSceneConfig:
     camera_target: tuple[float, float, float] = (0.5, 0.0, 0.02)
     camera_fov: float = 26.0
     scene_image_size: int = 448
-    scene_camera_eye: tuple[float, float, float] = (1.45, -1.15, 0.95)
-    scene_camera_target: tuple[float, float, float] = (0.4, 0.0, 0.25)
-    scene_camera_fov: float = 45.0
+    scene_camera_eye: tuple[float, float, float] | None = (1.45, -1.15, 0.95)
+    scene_camera_target: tuple[float, float, float] | None = (0.4, 0.0, 0.25)
+    scene_camera_fov: float | None = 45.0
 
     @property
     def frame_dt(self) -> float:
@@ -73,6 +73,9 @@ class IsaacLabSceneConfig:
         return 0.0
 
     def __post_init__(self) -> None:
+        for name in ("camera_eye", "camera_target", "camera_fov"):
+            if getattr(self, "scene_" + name) is None:
+                object.__setattr__(self, "scene_" + name, getattr(self, name))
         dimensions = (
             *self.table_center,
             *self.table_size,

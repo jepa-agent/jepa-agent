@@ -53,11 +53,12 @@ vertical FOV 56°. This locally validated framing keeps the complete table and
 its legs in view, with the push tool and robot shadows. Collection stores
 224×224 RGB from this pose; the 448×448 preview uses the identical framing.
 
-These defaults replace the earlier workspace camera and infinite tabletop. Images, datasets, videos and trained models from that earlier camera
-are not interchangeable with the new observations. Regenerate old-camera data
-and retrain, or explicitly restore all three old camera settings when using an
-old model. Existing external collections and checkpoints have not been audited
-for their camera settings; compatibility must be checked from their provenance.
+These defaults replace the earlier workspace camera and infinite tabletop.
+Earlier images and checkpoints belong to a different RGB domain. Restoring only
+the three camera settings does not restore that domain: table geometry and
+lighting have also changed. Regenerate training data and retrain, or use the
+complete historical environment revision recorded with the checkpoint. External
+collections and checkpoints must be checked against their recorded provenance.
 
 ## One planar rope model
 
@@ -225,3 +226,8 @@ The preview writes scene/observation videos, a reset-frame poster, and JSON with
 camera configuration, states and actions. Native collection batches worlds in
 one Newton model. Padding for an incomplete batch is discarded; 20 pushes yield
 21 rows per episode, with outgoing actions and a terminal zero action.
+
+Scene camera overrides are optional. When omitted, they inherit the corresponding
+observation-camera values at configuration construction, including overrides of
+`camera_eye`, `camera_target` and `camera_fov`. Explicit `scene_camera_*` values
+are preserved for independent preview framing.
