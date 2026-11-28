@@ -160,9 +160,8 @@ class IsaacLabScene:
         The whole scene is emitted once into a template and replicated: frame cost
         is dominated by kernel *dispatch* rather than by the work inside each
         kernel (measured flat from 4 to 96 object bodies), so N worlds ride in the
-        same launches as one. The ground plane is added once to the outer builder,
-        after replication — it is shared, and replicating an infinite plane per
-        world would only stack coincident planes. This follows Newton's own
+        same launches as one. The static table and floor are shared, added once
+        after replication so worlds do not stack coincident surfaces. This follows Newton's own
         ``example_franka_cable_ik_pick_place``, which is multi-world by design.
         """
         cfg = self.cfg
@@ -218,30 +217,75 @@ class IsaacLabScene:
                 builder.shape_material_kd[shape] = CONTACT_KD
                 builder.shape_material_mu[shape] = CONTACT_MU
 
-        self.ground_shapes = [
-            builder.add_ground_plane(
-                height=cfg.table_height,
-                cfg=newton.ModelBuilder.ShapeConfig(
-                    ke=CONTACT_KE,
-                    kd=CONTACT_KD,
-                    mu=CONTACT_MU,
-                    margin=CONTACT_MARGIN,
-                    gap=CONTACT_GAP,
-                ),
-                # Newton's default ground is near-black (0.125, 0.125, 0.15), which
-                # renders the object as a bright shape floating in a void. A light,
-                # matte tabletop puts it and the white arm against a plain
-                # background.
-                color=(0.62, 0.59, 0.54),
-                label="table",
-            )
-        ]
+        self.ground_shapes = self._emit_table(builder)
 
         builder.color()
         self.sim.reset()
         self.model: Any = self.manager.get_model()
         self.device = self.model.device
         self.control: Any = self.manager.get_control()
+
+    def _emit_table(self, builder: Any) -> list[int]:
+        """A finite tabletop, four legs and arm pedestal above a lower floor."""
+        cfg = self.cfg
+        material = newton.ModelBuilder.ShapeConfig(
+            ke=CONTACT_KE,
+            kd=CONTACT_KD,
+            mu=CONTACT_MU,
+            margin=CONTACT_MARGIN,
+            gap=CONTACT_GAP,
+        )
+        x, y = cfg.table_center
+        hx, hy = (0.5 * side for side in cfg.table_size)
+        floor = cfg.table_height - cfg.table_floor_depth
+
+        def box(label, centre, half_size, color):
+            return builder.add_shape_box(
+                -1,
+                xform=wp.transform(wp.vec3(*centre), identity_quat()),
+                hx=half_size[0],
+                hy=half_size[1],
+                hz=half_size[2],
+                cfg=material,
+                color=color,
+                label=label,
+            )
+
+        shapes = [
+            box(
+                "table",
+                (x, y, cfg.table_height - 0.5 * cfg.table_thickness),
+                (hx, hy, 0.5 * cfg.table_thickness),
+                (0.62, 0.59, 0.54),
+            )
+        ]
+        leg_half = 0.5 * (cfg.table_floor_depth - cfg.table_thickness)
+        for index, (sx, sy) in enumerate(itertools.product((-1, 1), repeat=2)):
+            shapes.append(
+                box(
+                    f"table_leg_{index}",
+                    (x + sx * (hx - 0.035), y + sy * (hy - 0.035), floor + leg_half),
+                    (0.02, 0.02, leg_half),
+                    (0.16, 0.20, 0.25),
+                )
+            )
+        shapes.append(
+            box(
+                "robot_pedestal",
+                (0.0, 0.0, 0.5 * (floor + cfg.table_height)),
+                (0.12, 0.14, 0.5 * cfg.table_floor_depth),
+                (0.22, 0.27, 0.32),
+            )
+        )
+        shapes.append(
+            builder.add_ground_plane(
+                height=floor,
+                cfg=material,
+                color=(0.24, 0.28, 0.34),
+                label="floor",
+            )
+        )
+        return shapes
 
     @property
     def state_0(self) -> Any:
@@ -386,7 +430,8 @@ class IsaacLabScene:
         if self._renderer is None:
             self._renderer = self.sim.get_or_create_backend(
                 NewtonWarpRendererCfg(
-                    enable_shadows=False,
+                    enable_shadows=self.cfg.enable_shadows,
+                    create_default_light=False,
                     use_cuda_graph=self.cfg.use_cuda_graph,
                 )
             )
@@ -412,6 +457,12 @@ class IsaacLabScene:
             camera_cfg, str(self.device), self.world_count, (), self.world_count
         )
         data = self._renderer.create_render_data(spec)
+        if not self._cameras:
+            direction = np.asarray(cfg.light_direction, dtype=np.float64)
+            direction /= np.linalg.norm(direction)
+            self._renderer.newton_sensor.utils.create_default_light(
+                enable_shadows=cfg.enable_shadows, direction=wp.vec3(*direction.tolist())
+            )
         image = ProxyArray(
             wp.zeros((self.world_count, size, size, 4), dtype=wp.uint8, device=self.device)
         )

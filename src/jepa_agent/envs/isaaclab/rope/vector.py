@@ -122,7 +122,12 @@ class RopeVectorAgentEnv(VectorAgentEnv):
         self.scene.reset(None)
         base = self.scene.rope_state()[0]
         length = self.scene_config.rope_length
-        placed = np.stack([rope_state.random_start_placement(s, base, length) for s in seeds])
+        placed = np.stack(
+            [
+                rope_state.random_start_placement(s, base, length, config=self.scene_config)
+                for s in seeds
+            ]
+        )
         self.scene.reset(placed)
         # One settle for the whole batch — the reason this is worth batching at
         # all: the single-env path pays these 60 frames per environment.

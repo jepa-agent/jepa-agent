@@ -17,6 +17,7 @@ from jepa_agent.data.collection import CollectionWriter, Episode
 from jepa_agent.data.lerobot import collection_out
 from jepa_agent.envs.isaaclab import require_isaaclab
 from jepa_agent.envs.isaaclab.rope import state as rope_state
+from jepa_agent.envs.isaaclab.rope.vector import RopeVectorAgentEnv
 from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv
 from jepa_agent.envs.registration import make_env
 from jepa_agent.hub import sha256_file, write_checksums
@@ -66,7 +67,55 @@ def _collect_episode(env: RopeAgentEnv, seed: int, pushes: int) -> Episode:
     )
 
 
-def _provenance(env: RopeAgentEnv, seed: int, pushes: int) -> dict:
+def _collect_episodes(env: RopeVectorAgentEnv, seeds: list[int], pushes: int) -> Iterator[Episode]:
+    """Collect native batches, padding the final batch without publishing its padding."""
+    for offset in range(0, len(seeds), env.num_envs):
+        batch = seeds[offset : offset + env.num_envs]
+        padded = batch + [batch[-1]] * (env.num_envs - len(batch))
+        streams = [np.random.SeedSequence(seed).spawn(2) for seed in padded]
+        starts = [int(start.generate_state(1)[0]) for start, _ in streams]
+        rngs = [np.random.default_rng(action) for _, action in streams]
+        obs, states = env.reset(starts, env.sample_random_start_state(starts))
+        frames, state_rows, proprio_rows, action_rows = [], [], [], []
+        for t in range(pushes + 1):
+            frames.append(np.asarray(obs["visual"]).copy())
+            state_rows.append(np.asarray(states).copy())
+            proprio_rows.append(np.asarray(obs["proprio"]).copy())
+            if t == pushes:
+                action_rows.append(np.zeros((env.num_envs, env.action_dim), dtype=np.float32))
+                break
+            actions = env.sample_random_action(
+                [int(rng.integers(0, 2**32)) for rng in rngs], states
+            )
+            if (
+                actions.shape != (env.num_envs, env.action_dim)
+                or not np.isfinite(actions).all()
+                or (actions < env.action_low).any()
+                or (actions > env.action_high).any()
+            ):
+                raise ValueError("sampler produced an invalid push")
+            action_rows.append(actions.copy())
+            next_obs, next_states = env.step(actions[:, None])
+            obs = {key: value[:, 0] for key, value in next_obs.items()}
+            states = next_states[:, 0]
+        states, actions, proprios = (
+            np.stack(values, axis=1) for values in (state_rows, action_rows, proprio_rows)
+        )
+        if not all(np.isfinite(values).all() for values in (states, actions, proprios)):
+            raise ValueError("nonfinite state/action/proprio in collected episode")
+        images = np.stack(frames, axis=1)
+        for i, seed in enumerate(batch):
+            log.info("collected seed=%d (%d pushes, batch=%d)", seed, pushes, env.num_envs)
+            yield Episode(
+                states=torch.from_numpy(states[i]),
+                actions=torch.from_numpy(actions[i]),
+                rewards=torch.zeros(pushes + 1),
+                proprio=torch.from_numpy(proprios[i]),
+                frames=torch.from_numpy(images[i]),
+            )
+
+
+def _provenance(env: RopeAgentEnv | RopeVectorAgentEnv, seed: int, pushes: int) -> dict:
     """Snapshot generator sources and runtime versions before simulation starts."""
     rope = Path(rope_state.__file__).parent
     sources = [Path(__file__), *rope.glob("*.py"), *rope.parent.glob("*.py")]
@@ -106,14 +155,20 @@ def _claim_output(out: Path) -> Iterator[None]:
         claim.rmdir()
 
 
-def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> None:
+def collect(
+    out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42, num_envs: int = 1
+) -> None:
     """Collect whole episodes, split 90/10, and publish only after staged conversion."""
-    if episodes < 2 or pushes < 1 or seed < 0:
-        raise ValueError("episodes must be >= 2, pushes positive and seed non-negative")
-    out = collection_out(out)  # resolved once: the claim and the staging folders sit beside it
+    if episodes < 2 or pushes < 1 or seed < 0 or num_envs < 1:
+        raise ValueError("episodes must be >= 2, pushes and num_envs positive, seed non-negative")
+    out = collection_out(out)  # the claim and staging folders sit beside the resolved output
     with _claim_output(out):
         require_isaaclab()
-        env = cast(RopeAgentEnv, make_env("isaaclab_rope"))
+        env = (
+            RopeVectorAgentEnv(num_envs=num_envs)
+            if num_envs > 1
+            else cast(RopeAgentEnv, make_env("isaaclab_rope"))
+        )
         started = time.monotonic()
         writer: CollectionWriter | None = None
         try:
@@ -123,17 +178,19 @@ def collect(out: Path, episodes: int = 32, pushes: int = 20, seed: int = 42) -> 
                 order = np.random.default_rng(seed).permutation(episodes).tolist()
                 n_val = max(1, round(episodes * 0.1))
                 for split, ids in (("train", order[n_val:]), ("val", order[:n_val])):
-                    writer.add_split(
-                        split,
-                        (_collect_episode(env, seed + episode, pushes) for episode in ids),
-                        {**source, "episode_seeds": [seed + i for i in ids]},
+                    seeds = [seed + episode for episode in ids]
+                    collected = (
+                        _collect_episodes(env, seeds, pushes)
+                        if isinstance(env, RopeVectorAgentEnv)
+                        else (_collect_episode(env, s, pushes) for s in seeds)
                     )
+                    writer.add_split(split, collected, {**source, "episode_seeds": seeds})
             finally:
                 env.close()
             writer.write(task="isaaclab_rope")
         except BaseException:
             if writer is not None:
-                writer.release()  # its staging stays, to inspect; out is free again
+                writer.release()  # preserve staging for inspection, while releasing its claim
             raise
         write_checksums(out)
         log.info("wrote %d episodes to %s in %.1fs", episodes, out, time.monotonic() - started)
@@ -145,6 +202,7 @@ def main() -> None:
     parser.add_argument("--episodes", type=int, default=32)
     parser.add_argument("--pushes", type=int, default=20)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--num-envs", type=int, default=1, help="native worlds per GPU process")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     collect(**vars(args))

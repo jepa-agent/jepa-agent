@@ -187,6 +187,91 @@ class TestActionSampling:
 
 
 class TestConstruction:
+    def test_observation_uses_the_approved_scene_framing(self):
+        cfg = RopeSceneConfig()
+        assert cfg.camera_eye == cfg.scene_camera_eye
+        assert cfg.camera_target == cfg.scene_camera_target
+        assert cfg.camera_fov == cfg.scene_camera_fov
+
+    @pytest.mark.parametrize("view", ["obs", "scene"])
+    def test_close_cameras_keep_the_table_in_frame(self, view):
+        cfg = RopeSceneConfig()
+        prefix = "" if view == "obs" else "scene_"
+        eye = np.asarray(getattr(cfg, prefix + "camera_eye"))
+        target = np.asarray(getattr(cfg, prefix + "camera_target"))
+        distance = np.linalg.norm(target - eye)
+        assert distance < 1.35
+        forward = (target - eye) / distance
+        right = np.cross(forward, [0.0, 0.0, 1.0])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, forward)
+        centre, half = np.asarray(cfg.table_center), 0.5 * np.asarray(cfg.table_size)
+        corners = np.array(
+            [
+                [centre[0] + sx * half[0], centre[1] + sy * half[1], z]
+                for sx in (-1, 1)
+                for sy in (-1, 1)
+                for z in (
+                    (cfg.table_height,)
+                    if view == "obs"
+                    else (cfg.table_height, cfg.table_height - cfg.table_floor_depth)
+                )
+            ]
+        )
+        delta = corners - eye
+        depth = delta @ forward
+        assert (depth > 0).all()
+        tangent = np.tan(0.5 * np.deg2rad(getattr(cfg, prefix + "camera_fov")))
+        pixels = 0.5 + np.stack([delta @ right, -(delta @ up)], axis=-1) / (
+            2 * depth[:, None] * tangent
+        )
+        assert (pixels >= 0.06).all() and (pixels <= 0.94).all()
+        assert np.ptp(pixels, axis=0).max() > 0.65
+
+    def test_resized_table_drives_action_and_spawn_bounds(self):
+        env = RopeAgentEnv(table_center=(0.51, 0.03), table_size=(0.48, 0.62))
+        cfg = env.scene_config
+        np.testing.assert_allclose(cfg.workspace_x, (0.32, 0.70))
+        np.testing.assert_allclose(cfg.workspace_y, (-0.23, 0.29))
+        np.testing.assert_allclose(env.action_low, (0.32, -0.23, 0.32, -0.23))
+        np.testing.assert_allclose(env.action_high, (0.70, 0.29, 0.70, 0.29))
+        half_segment = 0.5 * cfg.rope_length / cfg.rope_segments
+        base = rs.transform_state(
+            straight_rope(n=12, x0=0.4 + half_segment, x1=0.66 - half_segment),
+            0.7,
+            (0.0, 0.0),
+        )
+        for seed in range(100):
+            placed = rs.random_start_placement(seed, base, cfg.rope_length, config=cfg)
+            cloud = rs.positions(placed)[:, :2]
+            lo = np.array([cfg.workspace_x[0], cfg.workspace_y[0]])
+            hi = np.array([cfg.workspace_x[1], cfg.workspace_y[1]])
+            assert (cloud.min(axis=0) - cfg.rope_radius >= lo).all()
+            assert (cloud.max(axis=0) + cfg.rope_radius <= hi).all()
+            action = env.sample_random_action(seed, placed).reshape(2, 2)
+            assert (action >= lo - 1e-7).all() and (action <= hi + 1e-7).all()
+            goal = rs.positions(env.sample_random_goal_state(seed, placed))[:, :2]
+            assert (goal.min(axis=0) - cfg.rope_radius >= lo).all()
+            assert (goal.max(axis=0) + cfg.rope_radius <= hi).all()
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"table_size": (-0.5, 0.78)},
+            {"table_size": (0.3, 0.78)},
+            {"table_center": (float("nan"), 0.0)},
+            {"table_thickness": 0.0},
+            {"light_direction": (0.0, 0.0, 0.0)},
+        ],
+    )
+    def test_invalid_table_or_light_is_rejected(self, kwargs):
+        with pytest.raises(ValueError):
+            RopeAgentEnv(**kwargs)
+
+    def test_oversized_placement_is_rejected_instead_of_leaving_table(self):
+        with pytest.raises(ValueError, match="fit"):
+            rs.placement_bounds(np.array([1.0, 1.0]))
+
     def test_rope_fits_with_approach_room_on_every_side(self):
         """Both spans must exceed the rope plus a margin at each end, or a rope at
         that yaw can only ever be approached from one side."""
@@ -532,3 +617,31 @@ def test_scene_ownership_and_lazy_cameras(rope_env):
 def test_negative_push_settle_duration_is_rejected():
     with pytest.raises(ValueError, match="settle_frames"):
         RopeAgentEnv(settle_frames=-1)
+
+
+@pytest.mark.gpu
+@pytest.mark.env
+def test_finite_table_and_native_shadows(rope_env):
+    import newton
+
+    scene = rope_env.scene
+    labels = list(scene.model.shape_label)
+    table = next(i for i, name in enumerate(labels) if name == "table")
+    floor = next(i for i, name in enumerate(labels) if name == "floor")
+    assert scene.model.shape_type.numpy()[table] == int(newton.GeoType.BOX)
+    assert scene.model.shape_type.numpy()[floor] == int(newton.GeoType.PLANE)
+    np.testing.assert_allclose(
+        scene.model.shape_scale.numpy()[table],
+        [0.5 * x for x in (*scene.cfg.table_size, scene.cfg.table_thickness)],
+    )
+    scene.render("obs")
+    scene._renderer.cfg.use_cuda_graph = False
+    sensor = scene._renderer.newton_sensor
+    with_shadows = scene.render("obs").copy()
+    sensor.default_render_config.enable_shadows = False
+    without_shadows = scene.render("obs").copy()
+    sensor.default_render_config.enable_shadows = True
+    restored = scene.render("obs")
+    np.testing.assert_array_equal(with_shadows, restored)
+    darker = without_shadows.astype(float).mean(axis=-1) - with_shadows.astype(float).mean(axis=-1)
+    assert np.count_nonzero(darker > 20) > 200

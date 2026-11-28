@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 CONTACT_KE = 60000.0
@@ -17,6 +18,13 @@ WORKSPACE_Y = (-0.34, 0.34)
 @dataclass(frozen=True)
 class IsaacLabSceneConfig:
     table_height: float = 0.0
+    table_center: tuple[float, float] = (0.52, 0.0)
+    table_size: tuple[float, float] = (0.50, 0.78)
+    table_thickness: float = 0.045
+    table_floor_depth: float = 0.75
+    table_edge_margin: float = 0.05
+    enable_shadows: bool = True
+    light_direction: tuple[float, float, float] = (0.45, 0.55, -1.0)
     tool_length: float = 0.12
     tool_radius: float = 0.008
     world_count: int = 1
@@ -46,6 +54,16 @@ class IsaacLabSceneConfig:
         return 1.0 / float(self.fps)
 
     @property
+    def workspace_x(self) -> tuple[float, float]:
+        half = 0.5 * self.table_size[0] - self.table_edge_margin
+        return self.table_center[0] - half, self.table_center[0] + half
+
+    @property
+    def workspace_y(self) -> tuple[float, float]:
+        half = 0.5 * self.table_size[1] - self.table_edge_margin
+        return self.table_center[1] - half, self.table_center[1] + half
+
+    @property
     def object_contact_radius(self) -> float:
         """Surface radius [m] of the manipulated object, for the contact gate.
 
@@ -55,6 +73,25 @@ class IsaacLabSceneConfig:
         return 0.0
 
     def __post_init__(self) -> None:
+        dimensions = (
+            *self.table_center,
+            *self.table_size,
+            self.table_height,
+            self.table_thickness,
+            self.table_floor_depth,
+            self.table_edge_margin,
+            *self.light_direction,
+        )
+        if not all(math.isfinite(x) for x in dimensions):
+            raise ValueError("table and lighting values must be finite")
+        if not 0 < self.table_thickness < self.table_floor_depth:
+            raise ValueError("table thickness must be positive and less than floor depth")
+        if self.table_edge_margin < max(self.tool_radius, self.object_contact_radius):
+            raise ValueError("table edge margin must clear the tool and object radii")
+        if min(self.table_size) <= 2 * self.table_edge_margin:
+            raise ValueError("table must contain a usable workspace")
+        if self.light_direction[2] >= 0:
+            raise ValueError("light_direction must point down toward the table")
         if self.settle_frames < 0:
             raise ValueError("settle_frames must be non-negative")
         contact_at = self.tool_radius + self.object_contact_radius
