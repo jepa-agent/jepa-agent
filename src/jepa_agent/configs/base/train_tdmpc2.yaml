@@ -31,7 +31,7 @@ model:
   tau: 0.01 # EMA rate of the target Q ensemble
 
 training:
-  seed: 0
+  seed: ${seed}
   batch_size: 256
   drop_last: false # true: drop the incomplete last train batch
   epochs: 5

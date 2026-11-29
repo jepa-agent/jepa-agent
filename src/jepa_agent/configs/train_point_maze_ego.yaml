@@ -26,7 +26,7 @@ model:
     num_pred: 1
 
 training:
-  seed: 0
+  seed: ${seed}
   epochs: 10000
   batch_size: 32
   num_workers: 4

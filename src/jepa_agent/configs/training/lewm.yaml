@@ -2,7 +2,7 @@
 # encoder + action encoder + predictor, AdamW with weight decay, bf16, grad
 # clipping, and a per-step warmup-cosine LR. No decoder, so decoder_start_epoch
 # never applies.
-seed: 0
+seed: ${seed}
 epochs: 10 # the paper's setting; the reference config's max_epochs is 100
 max_steps: null # optional total optimizer-step cap; epochs remains an upper bound
 batch_size: 128 # global; must be divisible by the number of processes

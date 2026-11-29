@@ -19,6 +19,7 @@ checkpoints have a v1 layout: the ``tdmpc2`` kind was born at v2.
 
 import copy
 import logging
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -138,7 +139,13 @@ def save_checkpoint(
     }
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(payload, path)
+    # Written beside and swapped in, so a killed save never leaves a truncated file.
+    temp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        torch.save(payload, temp_path)
+        os.replace(temp_path, path)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
 
 def load_checkpoint(path: str | Path, map_location: str = "cpu") -> Checkpoint:

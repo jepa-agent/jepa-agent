@@ -12,6 +12,9 @@ results.
 
 ### Fixed
 
+- TD-MPC2 resumes within its epoch budget, restores Q scaling, and supports configured, picklable rewards (#182).
+- Trainer checkpoints use atomic replacement so interrupted saves preserve the previous checkpoint (#183).
+- Training configs inherit the top-level seed while allowing explicit `training.seed` overrides (#184).
 - Top-down PointMaze planning accepts packed-action checkpoint statistics when every stored move uses the same normalization.
 - Egocentric PointMaze validates wrapped simulators, samples unsolved random goals, reports final strict success, and preserves datasets during failed packing.
 
