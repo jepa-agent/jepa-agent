@@ -12,6 +12,9 @@ results.
 
 ### Fixed
 
+- DMC and Meta-World collectors lock their output through staging and conversion to protect running collections (#185).
+- The Cube paper loader accepts frame and frozen-feature cache options for training and cache builds (#186).
+
 - Top-down PointMaze planning accepts packed-action checkpoint statistics when every stored move uses the same normalization.
 - Egocentric PointMaze validates wrapped simulators, samples unsolved random goals, reports final strict success, and preserves datasets during failed packing.
 
