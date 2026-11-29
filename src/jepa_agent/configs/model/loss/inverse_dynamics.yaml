@@ -5,6 +5,7 @@ model:
     inverse_dynamics: # Renaming requires changing this key and the loss's head together.
       _target_: jepa_agent.models.heads.InverseDynamicsHead
       hidden_dim: 512
+      trainable: true
   objective:
     losses:
       inverse_dynamics:

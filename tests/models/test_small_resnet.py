@@ -53,3 +53,19 @@ def test_flatten_checkpoint_keeps_legacy_keys_and_loads_strictly():
     fresh.load_state_dict(state, strict=True)
     for key, value in fresh.state_dict().items():
         assert torch.equal(value, state[key])
+
+
+def test_resnet18_normalizes_default_transform_frames():
+    from jepa_agent.data.transforms import default_transform
+    from jepa_agent.models.encoders.resnet import ResNet18Encoder
+
+    model = ResNet18Encoder(pretrained=False).eval()
+    raw = torch.linspace(0, 1, 2 * 3 * 32 * 32).reshape(2, 3, 32, 32)
+    inputs = []
+    model.resnet.register_forward_pre_hook(lambda _module, args: inputs.append(args[0]))
+    with torch.no_grad():
+        output = model(default_transform(32)(raw).unsqueeze(0))
+    mean = raw.new_tensor([0.485, 0.456, 0.406]).view(1, 3, 1, 1)
+    std = raw.new_tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
+    torch.testing.assert_close(inputs[0], (raw - mean) / std)
+    assert output.shape == (1, 2, 1, 512)

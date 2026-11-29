@@ -12,6 +12,10 @@ results.
 
 ### Fixed
 
+- ResNet18 restores frames to [0, 1] before applying ImageNet normalization (#187).
+- Cube recorded goals restore raw proprio units before planner preprocessing (#187).
+- `InverseDynamicsHead` accepts `trainable` for inference-only heads (#187).
+- World-model checkpoint saves synchronize recalibrated BatchNorm buffers across DDP ranks (#187).
 - Top-down PointMaze planning accepts packed-action checkpoint statistics when every stored move uses the same normalization.
 - Egocentric PointMaze validates wrapped simulators, samples unsolved random goals, reports final strict success, and preserves datasets during failed packing.
 
