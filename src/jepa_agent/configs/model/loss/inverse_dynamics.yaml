@@ -15,7 +15,7 @@ model:
 training:
   optimizers:
     head_inverse_dynamics:
-      modules: ["heads.${model.objective.losses.inverse_dynamics.head}"]
+      modules: ["heads.${oc.select:model.objective.losses.inverse_dynamics.head,inverse_dynamics}"]
       # Match the predictor group, or LeWM's joint model group, including overrides.
       optimizer: ${oc.select:training.optimizers.predictor.optimizer,${oc.select:training.optimizers.model.optimizer}}
       lr: ${oc.select:training.optimizers.predictor.lr,${oc.select:training.optimizers.model.lr}}

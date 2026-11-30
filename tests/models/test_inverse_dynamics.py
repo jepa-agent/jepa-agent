@@ -365,3 +365,4 @@ def test_inverse_dynamics_head_trainable_flag(trainable):
     assert head.trainable is trainable
     assert all(p.requires_grad is trainable for p in head.parameters())
     assert head({Modality.VISUAL: torch.randn(2, 3, 2, 8)}).shape == (2, 2, 6)
+    assert ("head_inverse_dynamics" in build_optimizers(wm, cfg.training)) is trainable
