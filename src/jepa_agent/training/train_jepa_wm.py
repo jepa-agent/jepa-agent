@@ -810,7 +810,7 @@ class Trainer:
             or not isinstance(final_fraction, int | float)
             or not 0.0 <= float(final_fraction) <= 1.0
         ):
-            raise ValueError("training.lr_schedule.final_fraction must lie in [0, 1]")
+            raise ValueError("training.lr_schedule.final_fraction must be a number in [0, 1]")
         self.final_lr_fraction = float(final_fraction)
 
     def _schedule_meta(self) -> dict[str, Any] | None:
@@ -819,6 +819,8 @@ class Trainer:
             return None
         return {
             "type": str(self.lr_schedule_cfg.type),
+            # the counter is rebuilt from (epoch, step-in-epoch), so it also depends on this
+            "steps_per_epoch": int(self.steps_per_epoch),
             "warmup_steps": int(self.warmup_steps),
             "total_optimizer_steps": int(self.total_optimizer_steps),
             "final_fraction": float(self.final_lr_fraction),

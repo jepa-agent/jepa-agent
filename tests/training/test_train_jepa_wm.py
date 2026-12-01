@@ -501,7 +501,9 @@ def test_lr_schedule_final_fraction_reaches_the_optimizer(tmp_path, monkeypatch)
     assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * 0.1)
 
 
-@pytest.mark.parametrize("value", [-0.1, 1.5, True, False, None])
+@pytest.mark.parametrize(
+    "value", [-0.1, 1.5, True, False, None, "0.1", float("nan"), float("inf"), float("-inf")]
+)
 def test_lr_schedule_final_fraction_rejects_invalid_values(tmp_path, monkeypatch, value):
     monkeypatch.chdir(tmp_path)
     cfg = make_schedule_cfg()
@@ -509,6 +511,15 @@ def test_lr_schedule_final_fraction_rejects_invalid_values(tmp_path, monkeypatch
         cfg.training.lr_schedule.final_fraction = value
     with pytest.raises(ValueError, match=r"training\.lr_schedule\.final_fraction"):
         Trainer(cfg)
+
+
+@pytest.mark.parametrize("value", [0, 1, 1.0])
+def test_lr_schedule_final_fraction_accepts_the_endpoints(tmp_path, monkeypatch, value):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg()
+    with open_dict(cfg):
+        cfg.training.lr_schedule.final_fraction = value
+    assert Trainer(cfg).final_lr_fraction == float(value)
 
 
 def test_checkpoint_records_lr_schedule_and_resume_guards_changes(tmp_path, monkeypatch):
@@ -520,11 +531,32 @@ def test_checkpoint_records_lr_schedule_and_resume_guards_changes(tmp_path, monk
     meta = load_checkpoint("checkpoints/model_latest.pt").meta
     assert meta["lr_schedule"] == {
         "type": "warmup_cosine",
+        "steps_per_epoch": 20,
         "warmup_steps": 15,
         "total_optimizer_steps": 30,
         "final_fraction": 0.1,
     }
     assert Trainer(cfg).global_step == 30  # same schedule resumes
+    # a changed batch size keeps horizon and warmup (max_steps caps both) but moves the
+    # step counter rebuilt from (epoch, step-in-epoch): it raises
+    smaller_batch = make_cfg(
+        ["training.batch_size=1", "training.epochs=2", "training.max_steps=30"]
+    )
+    with open_dict(smaller_batch):
+        smaller_batch.training.lr_schedule = {
+            "type": "warmup_cosine",
+            "warmup_fraction": 0.5,
+            "final_fraction": 0.1,
+        }
+    with pytest.raises(ValueError, match="same schedule and horizon"):
+        Trainer(smaller_batch)
+
+    # changed warmup length raises
+    changed_warmup = make_schedule_cfg(["training.max_steps=30"], warmup_fraction=0.25)
+    with open_dict(changed_warmup):
+        changed_warmup.training.lr_schedule.final_fraction = 0.1
+    with pytest.raises(ValueError, match="same schedule and horizon"):
+        Trainer(changed_warmup)
 
     # changed horizon (max_steps) raises
     changed_horizon = make_schedule_cfg(["training.max_steps=40"])
