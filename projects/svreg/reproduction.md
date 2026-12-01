@@ -259,6 +259,17 @@ each), fall within the paper's spread:
 | Medium | Slow SVReg | easy | 99.3 | 98.7 | 98.7 | 98.9 ± 0.4 | 99.4 ± 0.5 |
 | Medium | Slow SVReg | hard | 93.3 | 88.7 | 88.7 | 90.2 ± 2.7 | 92.9 ± 3.2 |
 
+### First-person mazes with a warmup-cosine schedule
+
+`configs/cosine/ego_{umaze,medium}/slow_svreg_hard.yaml` match the paper's
+Slow SVReg settings for hard goals and change only the horizon and learning-rate
+schedule: 40k steps, a linear warmup over the first 5% of them, then a cosine
+decay to 10% of the peak learning rate (`final_fraction: 0.1`). A run writes to
+`outputs/svreg/cosine/ego_<maze>/slow_svreg_hard/seed<seed>/` and plans with
+`configs/paper/plan_ego_<maze>_hard.yaml`.
+
+TODO(benchmark table).
+
 ## OGBench Cube
 
 `configs/paper/cube/{svreg,slow_svreg}.yaml` train SVReg and Slow SVReg for the

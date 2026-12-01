@@ -239,7 +239,12 @@ Validation also runs after each completed epoch, or every n epochs with
 `training.validate_every_x_epoch=n` (0 skips the epoch-end validation; the
 mid-epoch validation probe still runs). The optional warmup-cosine
 schedule uses the smaller of the step budget and epochs × batches per epoch
-as its horizon, including when computing the warmup length.
+as its horizon, including when computing the warmup length; its optional
+`final_fraction` (default `0`, must lie in `[0, 1]`) sets the factor the
+cosine decays to at the horizon. Checkpoints record the schedule and
+horizon (`None` without one), and resuming with a different schedule or
+horizon raises an error; older checkpoints without the key resume as
+before.
 
 By default every epoch reads the training windows in the order the dataset
 shuffled them once at build time. In a single-process run the last batch keeps

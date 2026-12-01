@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf, open_dict
 
 CONFIG_DIR = Path(__file__).parents[3] / "projects" / "svreg" / "configs"
 TASKS = {"pusht": "pusht", "umaze": "point_maze", "medium": "point_maze_medium"}
@@ -242,6 +243,50 @@ def test_first_person_paper_configs(monkeypatch, maze, goals, method):
     )
     assert (plan.objective.alpha, plan.objective.base) == (0, 2)
     assert cfg.env.name == plan.env.name == TASKS[maze]
+
+
+@pytest.mark.parametrize("maze", ["umaze", "medium"])
+def test_first_person_cosine_configs(monkeypatch, maze):
+    goals = "hard"
+    monkeypatch.setenv("DATASET_DIR", "/data")
+    with initialize_config_dir(config_dir=str(CONFIG_DIR), version_base="1.3"):
+        paper = compose(
+            config_name=f"paper/ego_{maze}/slow_svreg_{goals}",
+            return_hydra_config=True,
+        )
+        cosine = compose(
+            config_name=f"cosine/ego_{maze}/slow_svreg_{goals}",
+            return_hydra_config=True,
+        )
+    # run dir keeps the common pattern and resolves to a separate folder per config name
+    pattern = "outputs/svreg/${hydra:job.config_name}/seed${training.seed}"
+    paper_run = OmegaConf.to_container(paper.hydra.run, resolve=False)
+    cosine_run = OmegaConf.to_container(cosine.hydra.run, resolve=False)
+    assert isinstance(paper_run, dict) and isinstance(cosine_run, dict)
+    assert paper_run["dir"] == cosine_run["dir"] == pattern
+    assert cosine.hydra.job.config_name == f"cosine/ego_{maze}/slow_svreg_{goals}"
+    assert cosine.hydra.job.config_name != paper.hydra.job.config_name
+
+    with open_dict(paper):
+        del paper.hydra
+    with open_dict(cosine):
+        del cosine.hydra
+    paper_dict = OmegaConf.to_container(paper, resolve=True)
+    cosine_dict = OmegaConf.to_container(cosine, resolve=True)
+    assert isinstance(paper_dict, dict) and isinstance(cosine_dict, dict)
+
+    assert cosine_dict["training"]["max_steps"] == 40000
+    assert cosine_dict["training"]["lr_schedule"] == {
+        "type": "warmup_cosine",
+        "warmup_fraction": 0.05,
+        "final_fraction": 0.1,
+    }
+    assert paper_dict["training"]["lr_schedule"] is None
+
+    for key in ("max_steps", "lr_schedule"):
+        paper_dict["training"].pop(key)
+        cosine_dict["training"].pop(key)
+    assert cosine_dict == paper_dict
 
 
 def test_reacher_paper_configs():
