@@ -6,6 +6,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+- Rope observations now use the locally validated close scene view, with a finite
+  tabletop, table-derived spawn/action bounds, native robot shadows, and batched
+  collection that preserves episode seeds and transition alignment.
+
 No version has been released yet. If you work from an earlier checkout, the
 Changed and Removed groups list what breaks your configs, data, checkpoints or
 results.
