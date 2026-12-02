@@ -1,6 +1,7 @@
 # @package _global_
-# First-person PointMaze Medium Slow SVReg (hard goals) with a 40k-step
-# warmup-cosine schedule decaying to 10% of the peak lr.
+# First-person PointMaze Medium Slow SVReg (hard goals) with a warmup-cosine schedule:
+# the paper setting's step budget, a linear warmup over the first 5% of the steps, then a
+# cosine decay to 10% of the peak lr.
 defaults:
   - /paper/ego_medium/common
   - override /model/objective: slow_svreg
@@ -18,7 +19,6 @@ model:
         slow_weight: 0.1
 training:
   encoder_lr: 5e-4
-  max_steps: 40000
   lr_schedule:
     type: warmup_cosine
     warmup_fraction: 0.05

@@ -262,13 +262,38 @@ each), fall within the paper's spread:
 ### First-person mazes with a warmup-cosine schedule
 
 `configs/cosine/ego_{umaze,medium}/slow_svreg_hard.yaml` match the paper's
-Slow SVReg settings for hard goals and change only the horizon and learning-rate
-schedule: 40k steps, a linear warmup over the first 5% of them, then a cosine
-decay to 10% of the peak learning rate (`final_fraction: 0.1`). A run writes to
+Slow SVReg settings for hard goals and change only the learning-rate schedule:
+a linear warmup over the first 5% of the steps, then a cosine decay to 10% of
+the peak learning rate (`final_fraction: 0.1`), over the paper's step budget
+(10k on U-maze, 20k on Medium). A run writes to
 `outputs/svreg/cosine/ego_<maze>/slow_svreg_hard/seed<seed>/` and plans with
 `configs/paper/plan_ego_<maze>_hard.yaml`.
 
-TODO(benchmark table).
+Three training seeds per schedule, trained and planned on one machine and planned
+with task seeds 100–102 (50 episodes each) on hard goals. Constant is the paper
+setting; cosine is the config above. Success (%) per training seed, then
+mean ± s.d.:
+
+| maze | steps | constant | cosine |
+|---|---|---|---|
+| U-maze | 10k | 95.3 / 95.3 / 97.3 (96.0 ± 1.2) | 94.7 / 99.3 / 96.0 (96.7 ± 2.4) |
+| Medium | 20k | 78.0 / 86.7 / 93.3 (86.0 ± 7.7) | 98.7 / 95.3 / 97.3 (97.1 ± 1.7) |
+| U-maze | 40k | 97.3 / 95.3 / 96.7 (96.4 ± 1.0) | 96.0 / 92.7 / 95.3 (94.7 ± 1.8) |
+| Medium | 40k | 94.7 / 92.0 / 90.7 (92.4 ± 2.0) | 95.3 / 91.3 / 95.3 (94.0 ± 2.3) |
+
+With a constant learning rate, the training loss of the Slow SVReg Medium runs
+spikes from time to time, and two of the three 20k-step runs ended inside a spike:
+the loss of their last full epoch was 2.2 and 3.8 times the run's lowest, and
+they planned worst. Every 20k-step cosine run ended at its lowest full-epoch loss
+and planned above the constant run of the same seed (+11.1 ± 8.6 points; three
+seeds are too few for a significance claim). On U-maze no run ended in a spike,
+and planning shows no clear difference. The constant 40k-step Medium runs kept
+spiking until a few epochs before the end but happened to end near their lowest
+loss. At 40k steps both schedules reach a higher held-out loss than cosine at the
+paper's budget, and the 40k cosine runs plan 3.1 ± 1.0 points below the 20k ones
+on every Medium seed, so the cosine configs keep the paper's step budget. The
+cosine schedule averages 55% of the peak learning rate over a run, so the
+comparison does not separate its shape from a lower learning rate.
 
 ## OGBench Cube
 

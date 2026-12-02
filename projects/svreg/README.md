@@ -32,8 +32,8 @@ The configs come in three sets.
 - `configs/cosine/ego_umaze/` and `configs/cosine/ego_medium/` hold opt-in
   warmup-cosine variants of the first-person Slow SVReg settings for hard goals
   (`slow_svreg_hard.yaml`): each matches the `paper/ego_*` setting except
-  for a 40k-step horizon with a 5% linear warmup and cosine decay to 10% of the
-  peak learning rate
+  for the learning rate, which warms up linearly over the first 5% of the steps
+  and then decays by cosine to 10% of the peak
   ([reproduction.md](reproduction.md#first-person-mazes-with-a-warmup-cosine-schedule)).
 - `configs/paper/cube/` holds the paper's OGBench Cube settings for SVReg and Slow
   SVReg, trained on the paper's own Cube data from the Hub, with the planning config

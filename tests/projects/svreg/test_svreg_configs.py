@@ -275,7 +275,6 @@ def test_first_person_cosine_configs(monkeypatch, maze):
     cosine_dict = OmegaConf.to_container(cosine, resolve=True)
     assert isinstance(paper_dict, dict) and isinstance(cosine_dict, dict)
 
-    assert cosine_dict["training"]["max_steps"] == 40000
     assert cosine_dict["training"]["lr_schedule"] == {
         "type": "warmup_cosine",
         "warmup_fraction": 0.05,
@@ -283,10 +282,9 @@ def test_first_person_cosine_configs(monkeypatch, maze):
     }
     assert paper_dict["training"]["lr_schedule"] is None
 
-    for key in ("max_steps", "lr_schedule"):
-        paper_dict["training"].pop(key)
-        cosine_dict["training"].pop(key)
-    assert cosine_dict == paper_dict
+    paper_dict["training"].pop("lr_schedule")
+    cosine_dict["training"].pop("lr_schedule")
+    assert cosine_dict == paper_dict  # same step budget and everything else
 
 
 def test_reacher_paper_configs():
