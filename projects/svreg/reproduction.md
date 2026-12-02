@@ -281,6 +281,13 @@ mean ± s.d.:
 | U-maze | 40k | 97.3 / 95.3 / 96.7 (96.4 ± 1.0) | 96.0 / 92.7 / 95.3 (94.7 ± 1.8) |
 | Medium | 40k | 94.7 / 92.0 / 90.7 (92.4 ± 2.0) | 95.3 / 91.3 / 95.3 (94.0 ± 2.3) |
 
+![Training loss of the 20k-step Medium runs, constant vs warmup-cosine](../../docs/assets/svreg/ego_medium_lr_schedule_loss.png)
+
+The training loss of the 20k-step Medium runs, as window means between the
+trainer's logged points (1,000-step marks and epoch ends; per-step losses are
+not logged), on a log scale. Dots mark spikes, windows more than twice the
+median of the previous ten; stars mark the final checkpoint.
+
 With a constant learning rate, the training loss of the Slow SVReg Medium runs
 spikes from time to time, and two of the three 20k-step runs ended inside a spike:
 the loss of their last full epoch was 2.2 and 3.8 times the run's lowest, and
