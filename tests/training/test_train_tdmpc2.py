@@ -328,3 +328,74 @@ def test_drop_last_drops_the_short_train_batch(tmp_path, monkeypatch):
     cfg.training.batch_size = n + 1
     with pytest.raises(ValueError, match="drop_last needs at least one full batch"):
         TDMPC2Trainer(cfg)
+
+
+@pytest.mark.parametrize("completed", [0, 1, 3, 4])
+def test_run_stops_at_total_epoch_budget(tmp_path, monkeypatch, completed):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_cfg()
+    cfg.training.epochs = 3
+    trainer = TDMPC2Trainer(cfg)
+    trainer.epoch = completed
+    trainer.dataloaders = {split: torch.utils.data.DataLoader([]) for split in ("train", "valid")}
+    saved = []
+    monkeypatch.setattr(trainer, "save_ckpt", lambda: saved.append(trainer.epoch))
+    trainer.run()
+    assert saved == list(range(completed + 1, 4))
+    assert trainer.epoch == max(completed, 3)
+
+
+def test_q_scale_checkpoint_resume_and_legacy_default(tmp_path, monkeypatch):
+    from jepa_agent.models.checkpoint import LATEST_CKPT
+
+    monkeypatch.chdir(tmp_path)
+    trainer = TDMPC2Trainer(make_cfg())
+    trainer.q_scale.update(torch.tensor([0.0, 1000.0]))
+    trainer.save_ckpt()
+    assert TDMPC2Trainer(make_cfg()).q_scale.value == trainer.q_scale.value != 1.0
+    payload = torch.load(LATEST_CKPT, weights_only=True)
+    del payload["meta"]["q_scale"]
+    torch.save(payload, LATEST_CKPT)
+    assert TDMPC2Trainer(make_cfg()).q_scale.value == 1.0
+
+
+def test_trainer_sparse_reward_uses_resolved_env_kwargs(tmp_path, monkeypatch):
+    import jepa_agent.envs.registration as registration
+
+    seen = []
+
+    class RadiusEnv:
+        def __init__(self, name, success_radius=0.5):
+            seen.append((name, success_radius))
+            self.radius = success_radius
+
+        def evaluate(self, state, goal):
+            return EvalResult(success=bool(np.linalg.norm(state - goal) < self.radius), metrics={})
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(registration, "make_env", RadiusEnv)
+    cfg = make_cfg()
+    cfg.training.reward = "sparse"
+    cfg.env.kwargs = {"success_radius": "${frameskip}"}
+    trainer = TDMPC2Trainer(cfg)
+    for dataset in trainer.datasets.values():
+        rewards = dataset.reward_fn(torch.tensor([[1.5, 0.0], [3.0, 0.0]]), torch.zeros(2))
+        assert rewards.tolist() == [1.0, 0.0]
+    assert seen == [("dummy", FRAMESKIP)]
+
+
+@pytest.mark.parametrize("kind", ["sparse", "shaped"])
+def test_reward_dataset_is_picklable_for_spawn(kind, monkeypatch):
+    import pickle
+
+    import jepa_agent.envs.registration as registration
+
+    class StubEnv:
+        def evaluate(self, state, goal):
+            return EvalResult(success=bool(np.linalg.norm(state - goal) < 0.5), metrics={})
+
+    monkeypatch.setattr(registration, "make_env", lambda name, **kwargs: StubEnv())
+    dataset = make_slicer(reward_fn=make_reward_fn(kind, "dummy", torch.zeros(2), torch.ones(2)))
+    expected = dataset[0][-1]  # builds the sparse reward's env before pickling
+    restored = pickle.loads(pickle.dumps(dataset))
+    assert torch.equal(restored[0][-1], expected)

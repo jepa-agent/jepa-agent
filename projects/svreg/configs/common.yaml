@@ -19,7 +19,7 @@ model:
     num_pred: 1
   action_emb_dim: 10
 training:
-  seed: 0
+  seed: ${seed}
   epochs: 10000 # ceiling; training.max_steps ends the run
   batch_size: 32
   num_workers: 4

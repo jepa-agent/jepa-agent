@@ -19,6 +19,7 @@ resume from ``model_latest.pt``, config-driven wandb) match
 """
 
 import logging
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -44,11 +45,41 @@ log = logging.getLogger(__name__)
 # -- rewards -------------------------------------------------------------------
 
 
+class SparseReward:
+    def __init__(self, env_name: str, env_kwargs: dict[str, Any]) -> None:
+        self.env_name = env_name
+        self.env_kwargs = env_kwargs
+        self.env: Any = None  # built lazily, once per dataloader worker
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "env": None}
+
+    def __call__(self, states: torch.Tensor, goal_state: torch.Tensor) -> torch.Tensor:
+        if self.env is None:
+            from jepa_agent.envs.registration import make_env
+
+            self.env = make_env(self.env_name, **self.env_kwargs)
+        goal = goal_state.numpy()
+        return torch.tensor(
+            [float(self.env.evaluate(s, goal).success) for s in states.numpy()],
+            dtype=torch.float32,
+        )
+
+
+def shaped_reward(
+    states: torch.Tensor, goal_state: torch.Tensor, *, std: torch.Tensor
+) -> torch.Tensor:
+    diff = (states - goal_state) / std
+    # States can be float64; discrete regression targets need float32.
+    return (-diff.pow(2).mean(dim=-1).sqrt()).float()
+
+
 def make_reward_fn(
     kind: str,
     env_name: str,
     state_mean: torch.Tensor,
     state_std: torch.Tensor,
+    env_kwargs: dict[str, Any] | None = None,
 ):
     """``(states (H, S) raw, goal_state (S,) raw) -> rewards (H,)``.
 
@@ -57,31 +88,9 @@ def make_reward_fn(
     - ``shaped``: negative z-scored L2 state distance (per-dim RMS).
     """
     if kind == "sparse":
-        env_box: list[Any] = []  # lazily built once per process (dataloader workers)
-
-        def sparse(states: torch.Tensor, goal_state: torch.Tensor) -> torch.Tensor:
-            if not env_box:
-                from jepa_agent.envs.registration import make_env
-
-                env_box.append(make_env(env_name))
-            env = env_box[0]
-            goal = goal_state.numpy()
-            return torch.tensor(
-                [float(env.evaluate(s, goal).success) for s in states.numpy()],
-                dtype=torch.float32,
-            )
-
-        return sparse
+        return SparseReward(env_name, env_kwargs or {})
     if kind == "shaped":
-        std = state_std.clamp(min=1e-6)
-
-        def shaped(states: torch.Tensor, goal_state: torch.Tensor) -> torch.Tensor:
-            diff = (states - goal_state) / std
-            # float32 like the sparse reward: two_hot scatters it into a float32
-            # target, and states can be float64 (e.g. OGBench Cube)
-            return (-diff.pow(2).mean(dim=-1).sqrt()).float()
-
-        return shaped
+        return partial(shaped_reward, std=state_std.clamp(min=1e-6))
     raise ValueError(f"Unknown reward {kind!r}; expected 'sparse' or 'shaped'")
 
 
@@ -214,6 +223,11 @@ class TDMPC2Trainer:
             cfg.env.name,
             traj_dsets["train"].state_mean,
             traj_dsets["train"].state_std,
+            env_kwargs=(
+                OmegaConf.to_container(cfg.env.kwargs, resolve=True)  # type: ignore[arg-type]
+                if cfg.env.get("kwargs")
+                else {}
+            ),
         )
         self.datasets = {
             split: HindsightSlicerDataset(
@@ -292,6 +306,8 @@ class TDMPC2Trainer:
         self.total_epochs = int(training.epochs)
         self.save_every_x_epoch = int(training.save_every_x_epoch)
         self.q_scale = RunningScale()
+        if resume_ckpt is not None and "q_scale" in resume_ckpt.meta:
+            self.q_scale.value = float(resume_ckpt.meta["q_scale"])
 
         self.wandb_run = init_wandb(
             cfg,
@@ -429,6 +445,7 @@ class TDMPC2Trainer:
             "epoch": self.epoch,
             "frameskip": int(self.cfg.frameskip),
             "discount": self.discount,
+            "q_scale": self.q_scale.value,
             "wandb_run_id": getattr(self.wandb_run, "id", None),
         }
         path = Path(f"checkpoints/model_{self.epoch}.pt")
@@ -449,7 +466,7 @@ class TDMPC2Trainer:
 
     def run(self) -> None:
         init_epoch = self.epoch + 1
-        for epoch in range(init_epoch, init_epoch + self.total_epochs):
+        for epoch in range(init_epoch, self.total_epochs + 1):
             self.epoch = epoch
             self.model.train()
             for batch in tqdm(self.dataloaders["train"], desc=f"Epoch {epoch} Train"):

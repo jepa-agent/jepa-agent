@@ -388,3 +388,55 @@ def test_tdmpc2_checkpoint_carries_optional_decoder(tmp_path):
     assert isinstance(loaded, TDMPC2) and isinstance(loaded.heads["decoder"], TransposedConvDecoder)
     for p, q in zip(model.parameters(), loaded.parameters(), strict=True):
         assert torch.equal(p, q)
+
+
+def test_checkpoint_save_failure_preserves_previous_file(cfg, tmp_path, monkeypatch):
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    path = tmp_path / "model_latest.pt"
+
+    def save(epoch):
+        save_checkpoint(
+            path,
+            model,
+            config=cfg.model,
+            action_dim=ACTION_DIM,
+            proprio_dim=PROPRIO_DIM,
+            meta={"epoch": epoch},
+        )
+
+    save(1)
+    original_save = torch.save
+
+    def interrupted_save(payload, target):
+        with open(target, "wb") as f:
+            f.write(b"truncated")
+        raise OSError("interrupted write")
+
+    monkeypatch.setattr(torch, "save", interrupted_save)
+    with pytest.raises(OSError, match="interrupted write"):
+        save(2)
+    assert load_checkpoint(path).meta["epoch"] == 1
+    assert list(tmp_path.iterdir()) == [path]
+    monkeypatch.setattr(torch, "save", original_save)
+    save(2)
+    assert load_checkpoint(path).meta["epoch"] == 2
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_checkpoint_save_replaces_stale_temp_file(cfg, tmp_path):
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    path = tmp_path / "model_latest.pt"
+    temp_path = tmp_path / ".model_latest.pt.tmp"
+    temp_path.write_bytes(b"interrupted save" * 100000)
+
+    save_checkpoint(
+        path,
+        model,
+        config=cfg.model,
+        action_dim=ACTION_DIM,
+        proprio_dim=PROPRIO_DIM,
+        meta={"epoch": 2},
+    )
+
+    assert load_checkpoint(path).meta["epoch"] == 2
+    assert list(tmp_path.iterdir()) == [path]
