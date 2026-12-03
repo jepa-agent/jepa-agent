@@ -497,7 +497,12 @@ def test_lr_schedule_final_fraction_reaches_the_optimizer(tmp_path, monkeypatch)
     base = trainer.base_lrs["predictor"]
     trainer._apply_lr(2, 10)  # global step 30: halfway through the 20-step cosine
     assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * 0.55)
-    trainer._apply_lr(3, 0)  # global step 40: horizon
+    # the last update training runs (global step 39) sits just above the floor
+    trainer._apply_lr(2, 19)
+    last = 0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * 19 / 20))
+    assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * last)
+    assert base * 0.1 < trainer.optimizers["predictor"].param_groups[0]["lr"] < base * 0.11
+    trainer._apply_lr(3, 0)  # global step 40: horizon (never trained), exactly the floor
     assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * 0.1)
 
 

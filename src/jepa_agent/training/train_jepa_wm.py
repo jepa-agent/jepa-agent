@@ -177,7 +177,9 @@ def warmup_cosine_factor(
     linear from 0 over ``warmup_steps`` optimizer steps, then a cosine decay to
     ``final_fraction`` (default 0) at ``max_steps``. The caller owns the counter,
     so the LR stays a pure function of (epoch, step-in-epoch) and resume needs no
-    schedule state."""
+    schedule state. Training's last update runs at ``max_steps - 1``, where the
+    factor sits above the floor by ``(1 - final_fraction) * (1 - cos(pi / decay)) / 2``
+    (``decay = max_steps - warmup_steps``), as in the reference schedule."""
     if counter < warmup_steps:
         return counter / warmup_steps
     decay = max(max_steps - warmup_steps, 1)
