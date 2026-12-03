@@ -324,3 +324,34 @@ def test_cube_paper_loader_forwards_loader_options(svreg_cube, monkeypatch, opti
     monkeypatch.setattr(svreg_cube, "load_ogbench_slice_train_val", load)
     with pytest.raises(_Stop):
         svreg_cube.load_cube_paper_train_val(None, "ogbench_cube_single", "unused", **options)
+
+
+def test_recorded_goals_restore_raw_proprio(cube, svreg_cube):
+    import torch
+
+    from jepa_agent.agents.base import ObsGoal
+
+    out, _ = cube
+    _, datasets = svreg_cube.load_cube_paper_train_val(
+        None, "ogbench_cube_single", str(out), val_split="planning"
+    )
+    dset = datasets["valid"]
+    raw = dset.proprios.clone()
+    mean = torch.full((dset.proprio_dim,), 3.0)
+    std = torch.full((dset.proprio_dim,), 2.0)
+    dset.set_normalization_stats(
+        action=(dset.action_mean, dset.action_std),
+        proprio=(mean, std),
+        state=(dset.state_mean, dset.state_std),
+    )
+    ctx = SimpleNamespace(
+        dset=dset, env_name="ogbench_cube_single", goal_H=25, frameskip=5, seed=7, n_evals=4
+    )
+    spec = svreg_cube.from_cube_recorded(ctx)
+    assert isinstance(spec.goal, ObsGoal)
+    for i, start in enumerate(spec.state_0):
+        episode, row = torch.nonzero((dset.states == torch.from_numpy(start)).all(-1))[0]
+        goal = row + ctx.goal_H
+        actual = torch.from_numpy(spec.goal.obs["proprio"][i, 0])
+        torch.testing.assert_close(actual, raw[episode, goal])
+        torch.testing.assert_close((actual - mean) / std, dset.proprios[episode, goal])

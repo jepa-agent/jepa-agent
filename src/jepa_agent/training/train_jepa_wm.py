@@ -652,10 +652,16 @@ class Trainer:
         in the same epoch do not overwrite each other."""
         self.accelerator.wait_for_everyone()
         self._unsaved = False  # cleared here on every rank, so they stay agreed
+        if self.bn_recalibrate_batches > 0:
+            if self.accelerator.is_main_process:
+                self._recalibrate_bn()
+            if torch.distributed.is_available() and torch.distributed.is_initialized():
+                for bn in self._recalibratable_bns():
+                    for buffer in (bn.running_mean, bn.running_var, bn.num_batches_tracked):
+                        if buffer is not None:
+                            torch.distributed.broadcast(buffer, src=0)
         if not self.accelerator.is_main_process:
             return None
-        if self.bn_recalibrate_batches > 0:
-            self._recalibrate_bn()
         meta: dict[str, Any] = {
             "epoch": self.epoch,
             "frameskip": int(self.cfg.frameskip),

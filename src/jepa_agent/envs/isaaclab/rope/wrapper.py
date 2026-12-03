@@ -17,7 +17,6 @@ import numpy as np
 
 from jepa_agent.envs.core import AgentEnv, EvalResult, ObsDict
 from jepa_agent.envs.isaaclab import require_isaaclab
-from jepa_agent.envs.isaaclab.config import WORKSPACE_X, WORKSPACE_Y
 from jepa_agent.envs.isaaclab.rope import state as rope_state
 from jepa_agent.envs.isaaclab.rope.config import RopeSceneConfig
 
@@ -58,12 +57,9 @@ class RopeAgentEnv(AgentEnv):
         self._device = device
         self._scene: Any = None
 
-        self.action_low = np.array(
-            [WORKSPACE_X[0], WORKSPACE_Y[0], WORKSPACE_X[0], WORKSPACE_Y[0]], dtype=np.float32
-        )
-        self.action_high = np.array(
-            [WORKSPACE_X[1], WORKSPACE_Y[1], WORKSPACE_X[1], WORKSPACE_Y[1]], dtype=np.float32
-        )
+        x, y = self.scene_config.workspace_x, self.scene_config.workspace_y
+        self.action_low = np.array([x[0], y[0], x[0], y[0]], dtype=np.float32)
+        self.action_high = np.array([x[1], y[1], x[1], y[1]], dtype=np.float32)
 
     # -- sim construction (lazy) ------------------------------------------------
 
@@ -105,7 +101,9 @@ class RopeAgentEnv(AgentEnv):
         """
         self.scene.reset(None)
         base = self.scene.rope_state()[0]
-        placed = rope_state.random_start_placement(seed, base, self.scene_config.rope_length)
+        placed = rope_state.random_start_placement(
+            seed, base, self.scene_config.rope_length, config=self.scene_config
+        )
         self.scene.reset(placed[None])
         self.scene.settle(self.start_settle_frames)
         return self.scene.rope_state()[0]
@@ -126,8 +124,12 @@ class RopeAgentEnv(AgentEnv):
         # the draw, so goal sampling always terminates. Clamping the extremes
         # rather than the centroid keeps the whole rope inside, whatever its yaw.
         cloud = rope_state.positions(goal)[:, :2]
-        extent = 0.5 * (cloud.max(axis=0) - cloud.min(axis=0))
-        low, high = rope_state.placement_bounds(extent)
+        padding = (
+            0.5 * self.scene_config.rope_length / self.scene_config.rope_segments
+            + self.scene_config.rope_radius
+        )
+        extent = 0.5 * (cloud.max(axis=0) - cloud.min(axis=0)) + padding
+        low, high = rope_state.placement_bounds(extent, config=self.scene_config)
         centre = 0.5 * (cloud.max(axis=0) + cloud.min(axis=0))
         shift = np.clip(centre, low, high) - centre
         if np.any(shift):
@@ -141,7 +143,9 @@ class RopeAgentEnv(AgentEnv):
         rollout video need it, and it must be resampled each step because a
         useful push depends on where the rope currently is.
         """
-        return rope_state.sample_push_action(np.random.default_rng(int(seed)), state)
+        return rope_state.sample_push_action(
+            np.random.default_rng(int(seed)), state, config=self.scene_config
+        )
 
     def reset(self, seed: int, state: np.ndarray) -> tuple[ObsDict, np.ndarray]:
         self.scene.reset(np.asarray(state, dtype=np.float32)[None])

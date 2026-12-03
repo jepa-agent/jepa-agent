@@ -415,3 +415,51 @@ def test_bn_recalibrate_checkpoint_keeps_norm_stats_and_drop_last(tmp_path, monk
     assert set(ckpt.norm_stats) == set(trainer.norm_stats)
     for key, value in trainer.norm_stats.items():
         assert torch.equal(ckpt.norm_stats[key], value)
+
+
+def _save_on_two_ranks(rank, store, workdir):
+    import os
+    from datetime import timedelta
+    from unittest.mock import patch
+
+    os.chdir(workdir)
+    os.environ["ACCELERATE_USE_CPU"] = "true"
+    trainer = Trainer(
+        _make_resnet_cfg("training.bn_recalibrate_batches=2", "training.validate_every_x_epoch=0")
+    )
+    bns = trainer._recalibratable_bns()
+    _poison_bn_stats(bns, mean=50.0 + rank, var=100.0 + rank)
+    torch.distributed.init_process_group(
+        "gloo",
+        init_method=f"file://{store}",
+        rank=rank,
+        world_size=2,
+        timeout=timedelta(seconds=30),
+    )
+    try:
+        with (
+            patch.object(
+                type(trainer.accelerator), "is_main_process", property(lambda _: rank == 0)
+            ),
+            patch.object(trainer.accelerator, "wait_for_everyone", torch.distributed.barrier),
+        ):
+            path = trainer.save_ckpt()
+        assert (path is not None) == (rank == 0)
+        for bn in bns:
+            assert bn.num_batches_tracked is not None
+            assert bn.num_batches_tracked.item() == 2
+            for buffer in (bn.running_mean, bn.running_var, bn.num_batches_tracked):
+                copies = [torch.empty_like(buffer) for _ in range(2)]
+                torch.distributed.all_gather(copies, buffer)
+                assert torch.equal(copies[0], copies[1])
+    finally:
+        torch.distributed.destroy_process_group()
+
+
+def test_bn_recalibrate_save_synchronizes_all_ranks(tmp_path):
+    torch.multiprocessing.spawn(
+        _save_on_two_ranks,
+        args=(str(tmp_path / "store"), str(tmp_path)),
+        nprocs=2,
+        join=True,
+    )

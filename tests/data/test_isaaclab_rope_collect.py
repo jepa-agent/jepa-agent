@@ -1,6 +1,7 @@
 """Registered-env collection contracts; the fake replaces only the simulator boundary."""
 
 from importlib.metadata import PackageNotFoundError
+from typing import Any
 
 import numpy as np
 import pytest
@@ -233,3 +234,78 @@ def test_checksum_interruption_can_be_recovered_without_recollection(
     assert not (tmp_path / ".data.collecting").exists()
     write_checksums(out)
     assert verify_checksums(out) == []
+
+
+class FakeVectorRope:
+    action_dim = 4
+    action_low = np.full(4, -1.0)
+    action_high = np.full(4, 1.0)
+
+    def __init__(self, num_envs=2):
+        self.num_envs = num_envs
+        self.steps = 0
+        self.scene_config = FakeRope().scene_config
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+    def sample_random_start_state(self, seeds):
+        return np.stack([np.full(84, seed % 100, np.float32) for seed in seeds])
+
+    def reset(self, seeds, states):
+        self.current = states.copy()
+        return self._obs(), self.current.copy()
+
+    def _obs(self):
+        return {
+            "visual": np.broadcast_to(
+                self.current[:, :1, None, None].astype(np.uint8), (self.num_envs, 16, 16, 3)
+            ).copy(),
+            "proprio": np.zeros((self.num_envs, 1), np.float32),
+        }
+
+    def sample_random_action(self, seeds, states):
+        return np.stack(
+            [np.random.default_rng(seed).uniform(-1, 1, 4).astype(np.float32) for seed in seeds]
+        )
+
+    def step(self, actions):
+        assert actions.shape == (self.num_envs, 1, 4)
+        self.steps += 1
+        self.current += actions[:, 0, :1]
+        return {k: v[:, None] for k, v in self._obs().items()}, self.current[:, None].copy()
+
+
+def test_vector_collection_preserves_episode_order_and_outgoing_actions():
+    env: Any = FakeVectorRope()
+    episodes = list(collector._collect_episodes(env, [42, 43, 44], pushes=3))
+    assert len(episodes) == 3 and env.steps == 6
+    for seed, ep in zip([42, 43, 44], episodes, strict=True):
+        assert ep.states.shape == (4, 84)
+        torch.testing.assert_close(ep.states[1:, 0] - ep.states[:-1, 0], ep.actions[:-1, 0])
+        assert not ep.actions[-1].any()
+        start = np.random.SeedSequence(seed).spawn(2)[0].generate_state(1)[0]
+        assert ep.states[0, 0] == start % 100
+        assert ep.frames[:, 0, 0, 0].tolist() == ep.states[:, 0].to(torch.uint8).tolist()
+
+
+def test_vector_collection_rejects_invalid_action():
+    env: Any = FakeVectorRope()
+    env.sample_random_action = lambda seeds, states: np.full((2, 4), np.inf)
+    with pytest.raises(ValueError, match="invalid push"):
+        list(collector._collect_episodes(env, [42, 43], pushes=1))
+
+
+def test_vector_collect_publishes_only_requested_seeds(fake, tmp_path, monkeypatch, video_runtime):
+    monkeypatch.setattr(collector, "RopeVectorAgentEnv", FakeVectorRope)
+    out = tmp_path / "data"
+    collector.collect(out, episodes=7, pushes=2, seed=42, num_envs=4)
+    from jepa_agent.data.lerobot import LeRobotV3Reader
+
+    train, val = (LeRobotV3Reader(out / split) for split in ("train", "val"))
+    assert (train.num_episodes, val.num_episodes) == (6, 1)
+    sources = train.sidecar["source_manifest"]["sources"]
+    seeds = [s for source in sources for s in source["episode_seeds"]]
+    assert sorted(seeds) == list(range(42, 49))
+    assert train.valid_counts == [3] * 6
