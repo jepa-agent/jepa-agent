@@ -38,7 +38,7 @@ class ResNet18Encoder(Encoder):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x, bt = _frames(x)
-        out = self.flatten(self.resnet(self.normalize(x)))
+        out = self.flatten(self.resnet(self.normalize(x * 0.5 + 0.5)))
         if self.unit_norm:
             out = F.normalize(out, p=2, dim=-1)
         return out.unflatten(0, bt).unsqueeze(2)

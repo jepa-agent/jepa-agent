@@ -279,6 +279,7 @@ def test_recipe_declares_head_and_preserves_default_architecture(tmp_path):
     assert resolved["heads"]["inverse_dynamics"] == {
         "_target_": "jepa_agent.models.heads.InverseDynamicsHead",
         "hidden_dim": 512,
+        "trainable": True,
     }
     assert "hidden_dim" not in resolved["objective"]["losses"]["inverse_dynamics"]
     wm = build_jepa_wm(cfg.model, action_dim=6, proprio_dim=2)
@@ -350,3 +351,18 @@ def test_checkpoint_without_id_loss_keeps_its_config(tmp_path):
     save_checkpoint(path, wm, config=cfg.model, action_dim=6, proprio_dim=2)
     _, ckpt = load_model(path)
     assert OmegaConf.to_container(ckpt.config) == OmegaConf.to_container(cfg.model, resolve=True)
+
+
+@pytest.mark.parametrize("trainable", [False, True])
+def test_inverse_dynamics_head_trainable_flag(trainable):
+    cfg = smoke_train_cfg(ID)
+    cfg.model.heads.inverse_dynamics.trainable = trainable  # the recipe declares the key
+    if not trainable:
+        with open_dict(cfg):
+            del cfg.model.objective.losses.inverse_dynamics
+    wm = build_jepa_wm(cfg.model, action_dim=6, proprio_dim=2)
+    head = wm.heads["inverse_dynamics"]
+    assert head.trainable is trainable
+    assert all(p.requires_grad is trainable for p in head.parameters())
+    assert head({Modality.VISUAL: torch.randn(2, 3, 2, 8)}).shape == (2, 2, 6)
+    assert ("head_inverse_dynamics" in build_optimizers(wm, cfg.training)) is trainable

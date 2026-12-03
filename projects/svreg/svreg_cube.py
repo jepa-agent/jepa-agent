@@ -133,7 +133,8 @@ def from_cube_recorded(ctx: TaskContext) -> TaskSpec:
         goal = start + ctx.goal_H
         reader, local = dset._episodes[episode]  # the raw stored frame, before any transform
         frames.append(reader.frames(local, [goal]).numpy())
-        proprios.append(dset.proprios[episode, goal : goal + 1].float().numpy())
+        proprio = dset.proprios[episode, goal : goal + 1] * dset.proprio_std + dset.proprio_mean
+        proprios.append(proprio.float().numpy())
         actions.append(dset.actions[episode, start:goal].reshape(steps, -1))
     return TaskSpec(
         env_name=ctx.env_name,
