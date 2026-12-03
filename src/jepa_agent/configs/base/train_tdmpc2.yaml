@@ -31,10 +31,10 @@ model:
   tau: 0.01 # EMA rate of the target Q ensemble
 
 training:
-  seed: 0
+  seed: ${seed}
   batch_size: 256
   drop_last: false # true: drop the incomplete last train batch
-  epochs: 5
+  epochs: 5 # total budget; a resumed run completes it
   save_every_x_epoch: 1
   num_workers: 8
   horizon: 3 # latent rollout length, fs actions

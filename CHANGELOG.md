@@ -16,6 +16,8 @@ results.
 
 ### Fixed
 
+- TD-MPC2 resumes within its epoch budget, restores Q scaling, and supports configured, picklable rewards (#182).
+- Trainer checkpoints use atomic replacement so interrupted saves preserve the previous checkpoint (#183).
 - ResNet18 restores frames to [0, 1] before applying ImageNet normalization; ResNet18 checkpoints trained before this need retraining (#187).
 - Cube recorded goals restore raw proprio units before planner preprocessing (#187).
 - `InverseDynamicsHead` accepts `trainable` for inference-only heads, and removing the ID loss from its recipe no longer breaks optimizer setup (#187).
@@ -288,6 +290,7 @@ results.
 
 ### Changed
 
+- `seed=N` now trains with seed N instead of seed 0, unless `training.seed` is explicitly overridden (#184).
 - JEPA trainer: each `training.save_every_x_iterations` save now gets its own file, `checkpoints/model_step<step>.pt`. It used to overwrite `model_<epoch>.pt`, so only the last step save of each epoch was kept. Epoch-end saves and `model_latest.pt` are unchanged.
 - Normalization statistics come from the training split only, and checkpoints
   carry them. Every loader factory computes action, state and proprio mean/std
