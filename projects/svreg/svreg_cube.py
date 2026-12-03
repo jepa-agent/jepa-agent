@@ -27,7 +27,7 @@ per-task verdicts that ``save_task_success=true`` writes to ``logs.json``.
 
 import argparse
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +67,8 @@ def load_cube_paper_train_val(
     norm_stats: Mapping[str, Any] | None = None,
     frame_cache: bool = False,
     frozen_features: str | None = None,
+    window_stride: int = 1,
+    views: Sequence[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The ``train`` split and ``val_split`` of a Cube collection, both with
     actions normalized by the training split's statistics (states and proprio
@@ -90,6 +92,8 @@ def load_cube_paper_train_val(
         frameskip=frameskip,
         frame_cache=frame_cache,
         frozen_features=frozen_features,
+        window_stride=window_stride,
+        views=views,
     )
     train: Any = datasets["train"]  # a CollectionDataset: the statistics attributes
     actions = train.valid_rows(train.actions).double()

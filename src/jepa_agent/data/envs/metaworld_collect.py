@@ -28,7 +28,7 @@ os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
 import numpy as np
 import torch
 
-from jepa_agent.data.lerobot import collection_out, convert_staged, staging_path
+from jepa_agent.data.lerobot import collection_out, convert_staged, recover_replaced, staging_path
 from jepa_agent.envs.metaworld.state import MT50_TASKS, OBS_DIM, STATE_HEAD, SUCCESS_IDX, slug
 from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
 from jepa_agent.hub import lock_beside
@@ -56,6 +56,7 @@ def collect(
     final.parent.mkdir(parents=True, exist_ok=True)
     lock = lock_beside(final)
     try:
+        recover_replaced(final)
         if final.exists():
             raise FileExistsError(f"{final} exists")
         out = staging_path(final)

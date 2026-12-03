@@ -306,21 +306,21 @@ def test_success_split_scores_goals_that_move_the_cube(tmp_path, svreg_cube):
     assert svreg_cube.success_split(tmp_path) == {"all": 0.5, "ge_4cm": 0.5, "n_ge_4cm": 2, "n": 4}
 
 
-@pytest.mark.parametrize(("frame_cache", "frozen_features"), [(False, None), (True, "dino")])
-def test_cube_paper_loader_forwards_cache_options(
-    svreg_cube, monkeypatch, frame_cache, frozen_features
-):
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"frame_cache": False, "frozen_features": None},
+        {"frame_cache": True, "frozen_features": "dino"},
+        {"window_stride": 2},
+        {"views": ["front", "wrist"]},
+    ],
+)
+def test_cube_paper_loader_forwards_loader_options(svreg_cube, monkeypatch, options):
     def load(*args, **kwargs):
-        assert kwargs["frame_cache"] == frame_cache
-        assert kwargs["frozen_features"] == frozen_features
+        for key, value in options.items():
+            assert kwargs[key] == value
         raise _Stop
 
     monkeypatch.setattr(svreg_cube, "load_ogbench_slice_train_val", load)
     with pytest.raises(_Stop):
-        svreg_cube.load_cube_paper_train_val(
-            None,
-            "ogbench_cube_single",
-            "unused",
-            frame_cache=frame_cache,
-            frozen_features=frozen_features,
-        )
+        svreg_cube.load_cube_paper_train_val(None, "ogbench_cube_single", "unused", **options)

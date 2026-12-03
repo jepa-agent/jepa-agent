@@ -34,7 +34,7 @@ import numpy as np
 import torch
 
 from jepa_agent.data.envs.dmc import FORMAT
-from jepa_agent.data.lerobot import collection_out, convert_staged, staging_path
+from jepa_agent.data.lerobot import collection_out, convert_staged, recover_replaced, staging_path
 from jepa_agent.envs.dmc.spec import TASK_SPECS, get_task_spec
 from jepa_agent.hub import lock_beside
 
@@ -132,6 +132,7 @@ def collect(
     output.parent.mkdir(parents=True, exist_ok=True)
     lock = lock_beside(output)
     try:
+        recover_replaced(output)
         if output.exists():
             raise FileExistsError(f"{output} exists")
         final, output = output, staging_path(output)
