@@ -16,6 +16,9 @@ results.
 
 ### Fixed
 
+- DMC and Meta-World collectors lock their output through staging and conversion to protect running collections and restore old copies left by interrupted replacements (#185).
+- The Cube paper loader accepts frame and frozen-feature cache options, window stride and views for training and cache builds (#186).
+
 - TD-MPC2 resumes within its epoch budget, restores Q scaling, and supports configured, picklable rewards (#182).
 - Trainer checkpoints use atomic replacement so interrupted saves preserve the previous checkpoint (#183).
 - ResNet18 restores frames to [0, 1] before applying ImageNet normalization; ResNet18 checkpoints trained before this need retraining (#187).
