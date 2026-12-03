@@ -30,6 +30,15 @@ results.
 
 ### Added
 
+- `training.lr_schedule.final_fraction` (default `0`, in `[0, 1]`) sets the
+  cosine floor of `warmup_cosine` schedules. JEPA checkpoints record the active
+  schedule (`type`, `warmup_steps`, `total_optimizer_steps`, `final_fraction`,
+  or `None` without one) and refuse to resume with a changed schedule or
+  horizon; older checkpoints without the key resume unchanged.
+- `projects/svreg/configs/cosine/ego_{umaze,medium}/slow_svreg_hard.yaml`:
+  opt-in warmup-cosine (`warmup_fraction: 0.05`, `final_fraction: 0.1`) variants
+  of the first-person maze Slow SVReg configs for hard goals, at the paper's step
+  budget.
 - `training.bn_recalibrate_batches` (default `0`, off) re-estimates the running
   statistics of trainable BatchNorm layers in the encoder and predictor by cumulative
   averaging over up to `N` no-grad training batches before each world-model checkpoint

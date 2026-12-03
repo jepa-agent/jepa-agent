@@ -473,6 +473,183 @@ def test_optimizer_weight_decay_reaches_the_optimizer(tmp_path, monkeypatch):
     assert groups["predictor"]["weight_decay"] == pytest.approx(1e-3)
 
 
+def test_warmup_cosine_final_fraction():
+    factor = lambda c: warmup_cosine_factor(c, warmup_steps=10, max_steps=100, final_fraction=0.1)
+    assert factor(0) == 0.0  # warmup is unchanged
+    assert factor(5) == 0.5
+    assert factor(9) == 0.9
+    assert factor(10) == pytest.approx(1.0)
+    assert factor(55) == pytest.approx((1.0 + 0.1) / 2)  # midpoint between 1 and floor
+    assert factor(100) == pytest.approx(0.1)  # floor at the horizon
+    # final_fraction=0 is bit-identical to the reference expression
+    for c in (0, 5, 9, 10, 33, 55, 77, 99, 100):
+        ref = c / 10 if c < 10 else 0.5 * (1 + math.cos(math.pi * (c - 10) / 90))
+        assert warmup_cosine_factor(c, warmup_steps=10, max_steps=100) == ref
+        assert warmup_cosine_factor(c, warmup_steps=10, max_steps=100, final_fraction=0.0) == ref
+
+
+def test_lr_schedule_final_fraction_reaches_the_optimizer(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg()
+    with open_dict(cfg):
+        cfg.training.lr_schedule.final_fraction = 0.1
+    trainer = Trainer(cfg)
+    base = trainer.base_lrs["predictor"]
+    trainer._apply_lr(2, 10)  # global step 30: halfway through the 20-step cosine
+    assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * 0.55)
+    # the last update training runs (global step 39) sits just above the floor
+    trainer._apply_lr(2, 19)
+    last = 0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * 19 / 20))
+    assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * last)
+    assert base * 0.1 < trainer.optimizers["predictor"].param_groups[0]["lr"] < base * 0.11
+    trainer._apply_lr(3, 0)  # global step 40: horizon (never trained), exactly the floor
+    assert trainer.optimizers["predictor"].param_groups[0]["lr"] == pytest.approx(base * 0.1)
+
+
+@pytest.mark.parametrize(
+    "value", [-0.1, 1.5, True, False, None, "0.1", float("nan"), float("inf"), float("-inf")]
+)
+def test_lr_schedule_final_fraction_rejects_invalid_values(tmp_path, monkeypatch, value):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg()
+    with open_dict(cfg):
+        cfg.training.lr_schedule.final_fraction = value
+    with pytest.raises(ValueError, match=r"training\.lr_schedule\.final_fraction"):
+        Trainer(cfg)
+
+
+@pytest.mark.parametrize("value", [0, 1, 1.0])
+def test_lr_schedule_final_fraction_accepts_the_endpoints(tmp_path, monkeypatch, value):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg()
+    with open_dict(cfg):
+        cfg.training.lr_schedule.final_fraction = value
+    assert Trainer(cfg).final_lr_fraction == float(value)
+
+
+def test_checkpoint_records_lr_schedule_and_resume_guards_changes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cfg = make_schedule_cfg(["training.max_steps=30"])
+    with open_dict(cfg):
+        cfg.training.lr_schedule.final_fraction = 0.1
+    Trainer(cfg).run()
+    meta = load_checkpoint("checkpoints/model_latest.pt").meta
+    assert meta["lr_schedule"] == {
+        "type": "warmup_cosine",
+        "steps_per_epoch": 20,
+        "warmup_steps": 15,
+        "total_optimizer_steps": 30,
+        "final_fraction": 0.1,
+    }
+    assert Trainer(cfg).global_step == 30  # same schedule resumes
+    # a changed batch size keeps horizon and warmup (max_steps caps both) but moves the
+    # step counter rebuilt from (epoch, step-in-epoch): it raises
+    smaller_batch = make_cfg(
+        ["training.batch_size=1", "training.epochs=2", "training.max_steps=30"]
+    )
+    with open_dict(smaller_batch):
+        smaller_batch.training.lr_schedule = {
+            "type": "warmup_cosine",
+            "warmup_fraction": 0.5,
+            "final_fraction": 0.1,
+        }
+    with pytest.raises(ValueError, match="same schedule and horizon"):
+        Trainer(smaller_batch)
+
+    # changed warmup length raises
+    changed_warmup = make_schedule_cfg(["training.max_steps=30"], warmup_fraction=0.25)
+    with open_dict(changed_warmup):
+        changed_warmup.training.lr_schedule.final_fraction = 0.1
+    with pytest.raises(ValueError, match="same schedule and horizon"):
+        Trainer(changed_warmup)
+
+    # changed horizon (max_steps) raises
+    changed_horizon = make_schedule_cfg(["training.max_steps=40"])
+    with open_dict(changed_horizon):
+        changed_horizon.training.lr_schedule.final_fraction = 0.1
+    with pytest.raises(ValueError, match="same schedule and horizon"):
+        Trainer(changed_horizon)
+
+    # changed floor raises
+    changed_floor = make_schedule_cfg(["training.max_steps=30"])
+    with open_dict(changed_floor):
+        changed_floor.training.lr_schedule.final_fraction = 0.2
+    with pytest.raises(ValueError, match="same schedule and horizon"):
+        Trainer(changed_floor)
+
+    # dropping the schedule on resume raises
+    with pytest.raises(ValueError, match="same schedule and horizon"):
+        Trainer(make_cfg(["training.batch_size=2", "training.epochs=2", "training.max_steps=30"]))
+
+    # a checkpoint without a schedule records None and refuses one added on resume
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    monkeypatch.chdir(plain)
+    plain_cfg = make_cfg(["training.batch_size=2"])
+    Trainer(plain_cfg).run()
+    assert load_checkpoint("checkpoints/model_latest.pt").meta["lr_schedule"] is None
+    assert Trainer(plain_cfg).global_step == 20
+    with pytest.raises(ValueError, match="same schedule and horizon"):
+        Trainer(make_schedule_cfg(["training.epochs=1"]))
+
+    # older checkpoints without the key resume as before
+    payload = torch.load("checkpoints/model_latest.pt", weights_only=True)
+    del payload["meta"]["lr_schedule"]
+    torch.save(payload, "checkpoints/model_latest.pt")
+    assert Trainer(make_schedule_cfg(["training.epochs=1"])).global_step == 20
+
+
+def test_lr_schedule_resume_matches_uninterrupted_lrs_per_step(tmp_path, monkeypatch):
+    def cfg():
+        out = make_schedule_cfg(["training.max_steps=30", "training.save_every_x_iterations=7"])
+        with open_dict(out):
+            out.training.lr_schedule.final_fraction = 0.1
+        return out
+
+    def record_lrs(trainer, sink):
+        apply_lr = trainer._apply_lr
+
+        def wrapped(epoch, step):
+            out = apply_lr(epoch, step)
+            sink.append(
+                {name: float(opt.param_groups[0]["lr"]) for name, opt in trainer.optimizers.items()}
+            )
+            return out
+
+        monkeypatch.setattr(trainer, "_apply_lr", wrapped)
+
+    straight_dir = tmp_path / "straight"
+    straight_dir.mkdir()
+    monkeypatch.chdir(straight_dir)
+    straight = Trainer(cfg())
+    straight_lrs: list[dict[str, float]] = []
+    record_lrs(straight, straight_lrs)
+    straight.run()
+    assert len(straight_lrs) == 30
+
+    broken_dir = tmp_path / "broken"
+    broken_dir.mkdir()
+    monkeypatch.chdir(broken_dir)
+    first = Trainer(cfg())
+    resumed_lrs: list[dict[str, float]] = []
+    record_lrs(first, resumed_lrs)
+    save = first.save_ckpt
+
+    def interrupt_after_save(**kwargs):
+        save(**kwargs)
+        raise RuntimeError("interrupted after checkpoint")
+
+    monkeypatch.setattr(first, "save_ckpt", interrupt_after_save)
+    with pytest.raises(RuntimeError, match="interrupted after checkpoint"):
+        first.run()
+    assert len(resumed_lrs) == 7
+
+    second = Trainer(cfg())
+    record_lrs(second, resumed_lrs)
+    second.run()
+    assert resumed_lrs == straight_lrs
+
+
 @pytest.mark.parametrize("budget, expected", [(3, 3), (10, 10), (13, 13), (25, 20), (None, 20)])
 def test_max_steps_budget_and_final_checkpoint(tmp_path, monkeypatch, budget, expected):
     monkeypatch.chdir(tmp_path)

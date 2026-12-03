@@ -19,7 +19,10 @@ group with nothing trainable is not built, and every trainable parameter must
 land in exactly one group. Optional ``training.grad_clip`` clips the global grad
 norm before stepping (the pre-clip norm is logged as ``grad_norm``), and
 optional ``training.lr_schedule`` scales each group's lr by a warmup-cosine
-factor advanced per optimizer step.
+factor advanced per optimizer step (its optional ``final_fraction`` is the
+factor the cosine ends at; default 0). Checkpoints record the lr schedule
+(type, warmup and total optimizer steps, final fraction); resume refuses a
+changed schedule or horizon.
 
 Loader workers serve frames as uint8 and the trainer scales and transforms each
 batch on the device (:func:`~jepa_agent.data.visual_obs.finish_frames`), so a
@@ -167,15 +170,21 @@ def _restore_rng_state(state: tuple[Any, Any, torch.Tensor, list[torch.Tensor] |
         torch.cuda.set_rng_state_all(torch_cuda_state)
 
 
-def warmup_cosine_factor(counter: int, *, warmup_steps: int, max_steps: int) -> float:
+def warmup_cosine_factor(
+    counter: int, *, warmup_steps: int, max_steps: int, final_fraction: float = 0.0
+) -> float:
     """stable-pretraining's ``LinearWarmupCosineAnnealingLR`` as LeWM used it:
-    linear from 0 over ``warmup_steps`` optimizer steps, then a cosine decay to 0
-    at ``max_steps``. The caller owns the counter, so the LR stays a pure
-    function of (epoch, step-in-epoch) and resume needs no schedule state."""
+    linear from 0 over ``warmup_steps`` optimizer steps, then a cosine decay to
+    ``final_fraction`` (default 0) at ``max_steps``. The caller owns the counter,
+    so the LR stays a pure function of (epoch, step-in-epoch) and resume needs no
+    schedule state. Training's last update runs at ``max_steps - 1``, where the
+    factor sits above the floor by ``(1 - final_fraction) * (1 - cos(pi / decay)) / 2``
+    (``decay = max_steps - warmup_steps``), as in the reference schedule."""
     if counter < warmup_steps:
         return counter / warmup_steps
     decay = max(max_steps - warmup_steps, 1)
-    return 0.5 * (1 + math.cos(math.pi * (counter - warmup_steps) / decay))
+    cosine = 0.5 * (1 + math.cos(math.pi * (counter - warmup_steps) / decay))
+    return final_fraction + (1.0 - final_fraction) * cosine
 
 
 class EpochPermutationBatchSampler(Sampler[list[int]]):
@@ -430,6 +439,7 @@ class Trainer:
         self.lr_schedule_cfg = training.get("lr_schedule", None)
         self.warmup_steps = 0
         self.total_optimizer_steps = 0
+        self.final_lr_fraction = 0.0
         self.save_every_x_epoch = int(training.save_every_x_epoch)
         # epoch-end validation (open-loop rollouts + the full val pass) every n epochs; 0 = never
         self.validate_every_x_epoch = training.get("validate_every_x_epoch", 1)
@@ -518,6 +528,16 @@ class Trainer:
         self.step_in_epoch = int(resume_progress.get("step_in_epoch", self.steps_per_epoch))
         if self.lr_schedule_cfg is not None:
             self._init_lr_schedule()
+        # a cosine checkpoint's lr is a function of its horizon, so a changed
+        # horizon would resume onto a different curve. Older checkpoints lack the key.
+        if "lr_schedule" in resume_progress:
+            saved_schedule = resume_progress["lr_schedule"]
+            current_schedule = self._schedule_meta()
+            if saved_schedule != current_schedule:
+                raise ValueError(
+                    f"{LATEST_CKPT} was saved with lr schedule {saved_schedule}, the config "
+                    f"gives {current_schedule}; resume with the same schedule and horizon"
+                )
         if self.accelerator.is_main_process:
             self.wandb_run = init_wandb(
                 cfg,
@@ -675,6 +695,7 @@ class Trainer:
             meta["env"] = str(env_name)  # the environment the run trained on
         if self.git_commit:
             meta["git_commit"] = self.git_commit
+        meta["lr_schedule"] = self._schedule_meta()
         if self.dataset_prov:
             meta["dataset"] = self.dataset_prov
         if self.cache_prov:
@@ -780,7 +801,8 @@ class Trainer:
         return [name for name in self.optimizers if name != DECODER or decoder_active]
 
     def _init_lr_schedule(self) -> None:
-        """``training.lr_schedule``: only ``warmup_cosine`` with ``warmup_fraction``."""
+        """``training.lr_schedule``: ``warmup_cosine`` with ``warmup_fraction`` and
+        optional ``final_fraction`` (default 0)."""
         schedule = self.lr_schedule_cfg
         if str(schedule.type) != "warmup_cosine":
             raise ValueError(f"unsupported lr_schedule.type {schedule.type!r}: warmup_cosine")
@@ -790,6 +812,27 @@ class Trainer:
         self.warmup_steps = max(
             1, int(float(schedule.warmup_fraction) * self.total_optimizer_steps)
         )
+        final_fraction = schedule.get("final_fraction", 0.0)
+        if (
+            isinstance(final_fraction, bool)
+            or not isinstance(final_fraction, int | float)
+            or not 0.0 <= float(final_fraction) <= 1.0
+        ):
+            raise ValueError("training.lr_schedule.final_fraction must be a number in [0, 1]")
+        self.final_lr_fraction = float(final_fraction)
+
+    def _schedule_meta(self) -> dict[str, Any] | None:
+        """The lr schedule as it runs (None without one), for checkpoint meta."""
+        if self.lr_schedule_cfg is None:
+            return None
+        return {
+            "type": str(self.lr_schedule_cfg.type),
+            # the counter is rebuilt from (epoch, step-in-epoch), so it also depends on this
+            "steps_per_epoch": int(self.steps_per_epoch),
+            "warmup_steps": int(self.warmup_steps),
+            "total_optimizer_steps": int(self.total_optimizer_steps),
+            "final_fraction": float(self.final_lr_fraction),
+        }
 
     def _apply_lr(self, epoch: int, step: int) -> dict[str, list[float]]:
         """Set every optimizer's lr for this iteration and return it per group,
@@ -797,7 +840,10 @@ class Trainer:
         function of (epoch, step-in-epoch), so resume needs no schedule state."""
         counter = (epoch - 1) * self.steps_per_epoch + step
         factor = warmup_cosine_factor(
-            counter, warmup_steps=self.warmup_steps, max_steps=self.total_optimizer_steps
+            counter,
+            warmup_steps=self.warmup_steps,
+            max_steps=self.total_optimizer_steps,
+            final_fraction=self.final_lr_fraction,
         )
         lrs = {}
         for name, opt in self.optimizers.items():

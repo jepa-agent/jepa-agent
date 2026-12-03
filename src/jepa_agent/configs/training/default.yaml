@@ -48,4 +48,4 @@ optimizers:
     lr: ${training.decoder_lr}
 mixed_precision: bf16 # accelerate mixed-precision mode; 'no' on CPU
 grad_clip: null # clip the global grad norm to this value before stepping; null = off
-lr_schedule: null # optional warmup_cosine schedule; see training/lewm.yaml
+lr_schedule: null # optional warmup_cosine schedule (optional final_fraction, default 0); see training/lewm.yaml
