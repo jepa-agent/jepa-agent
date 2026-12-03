@@ -3,7 +3,8 @@
 # clipping, and a per-step warmup-cosine LR. No decoder, so decoder_start_epoch
 # never applies.
 seed: ${seed}
-epochs: 10 # the paper's setting; the reference config's max_epochs is 100
+# The paper uses 10 epochs; the reference config's max_epochs is 100.
+epochs: 10 # total budget; a resumed run completes it
 max_steps: null # optional total optimizer-step cap; epochs remains an upper bound
 batch_size: 128 # global; must be divisible by the number of processes
 drop_last: false # true: drop the incomplete last train batch

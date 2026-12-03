@@ -27,7 +27,7 @@ model:
 
 training:
   seed: ${seed}
-  epochs: 10000
+  epochs: 10000 # total budget; a resumed run completes it
   batch_size: 32
   num_workers: 4
   save_every_x_epoch: 10000

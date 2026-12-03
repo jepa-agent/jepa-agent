@@ -421,3 +421,22 @@ def test_checkpoint_save_failure_preserves_previous_file(cfg, tmp_path, monkeypa
     save(2)
     assert load_checkpoint(path).meta["epoch"] == 2
     assert list(tmp_path.iterdir()) == [path]
+
+
+def test_checkpoint_save_replaces_stale_temp_file(cfg, tmp_path):
+    model = build_jepa_wm(cfg.model, action_dim=ACTION_DIM, proprio_dim=PROPRIO_DIM)
+    path = tmp_path / "model_latest.pt"
+    temp_path = tmp_path / ".model_latest.pt.tmp"
+    temp_path.write_bytes(b"interrupted save" * 100000)
+
+    save_checkpoint(
+        path,
+        model,
+        config=cfg.model,
+        action_dim=ACTION_DIM,
+        proprio_dim=PROPRIO_DIM,
+        meta={"epoch": 2},
+    )
+
+    assert load_checkpoint(path).meta["epoch"] == 2
+    assert list(tmp_path.iterdir()) == [path]

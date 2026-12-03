@@ -140,7 +140,7 @@ def save_checkpoint(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     # Written beside and swapped in, so a killed save never leaves a truncated file.
-    temp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    temp_path = path.with_name(f".{path.name}.tmp")
     try:
         torch.save(payload, temp_path)
         os.replace(temp_path, path)

@@ -1,5 +1,5 @@
 seed: ${seed}
-epochs: 20
+epochs: 20 # total budget; a resumed run completes it
 max_steps: null # optional total optimizer-step cap; epochs remains an upper bound
 batch_size: 32 # global; must be divisible by the number of processes
 drop_last: false # true: drop the incomplete last train batch
