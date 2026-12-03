@@ -6,6 +6,10 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+- Rope observations now use the locally validated close scene view, with a finite
+  tabletop, table-derived spawn/action bounds, native robot shadows, and batched
+  collection that preserves episode seeds and transition alignment.
+
 No version has been released yet. If you work from an earlier checkout, the
 Changed and Removed groups list what breaks your configs, data, checkpoints or
 results.
@@ -14,6 +18,10 @@ results.
 
 - TD-MPC2 resumes within its epoch budget, restores Q scaling, and supports configured, picklable rewards (#182).
 - Trainer checkpoints use atomic replacement so interrupted saves preserve the previous checkpoint (#183).
+- ResNet18 restores frames to [0, 1] before applying ImageNet normalization; ResNet18 checkpoints trained before this need retraining (#187).
+- Cube recorded goals restore raw proprio units before planner preprocessing (#187).
+- `InverseDynamicsHead` accepts `trainable` for inference-only heads, and removing the ID loss from its recipe no longer breaks optimizer setup (#187).
+- World-model checkpoint saves synchronize recalibrated BatchNorm buffers across DDP ranks (#187).
 - Top-down PointMaze planning accepts packed-action checkpoint statistics when every stored move uses the same normalization.
 - Egocentric PointMaze validates wrapped simulators, samples unsolved random goals, reports final strict success, and preserves datasets during failed packing.
 

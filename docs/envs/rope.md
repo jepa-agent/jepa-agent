@@ -47,17 +47,18 @@ old cable datasets are unsupported.
 
 ## Observation camera
 
-Collection, planning and evaluation use the same fixed workspace view from
-`RopeSceneConfig`: eye `(1.15, -0.85, 0.9)` m, target `(0.42, 0, 0.18)` m,
-vertical FOV 45°. This framing keeps the rope workspace, push tool and nearby
-arm visible. Collection instantiates no wrist or overhead camera.
+Collection, planning and evaluation use the same fixed scene view from
+`RopeSceneConfig`: eye `(0.95, -0.50, 0.85)` m, target `(0.52, -0.04, -0.25)` m,
+vertical FOV 56°. This locally validated framing keeps the complete table and
+its legs in view, with the push tool and robot shadows. Collection stores
+224×224 RGB from this pose; the 448×448 preview uses the identical framing.
 
-These defaults replace eye `(1.35, -0.75, 1.0)`, target `(0.5, 0, 0.02)` and
-26° FOV. Images, datasets, videos and trained models from that earlier camera
-are not interchangeable with the new observations. Regenerate old-camera data
-and retrain, or explicitly restore all three old camera settings when using an
-old model. Existing external collections and checkpoints have not been audited
-for their camera settings; compatibility must be checked from their provenance.
+These defaults replace the earlier workspace camera and infinite tabletop.
+Earlier images and checkpoints belong to a different RGB domain. Restoring only
+the three camera settings does not restore that domain: table geometry and
+lighting have also changed. Regenerate training data and retrain, or use the
+complete historical environment revision recorded with the checkpoint. External
+collections and checkpoints must be checked against their recorded provenance.
 
 ## One planar rope model
 
@@ -195,3 +196,38 @@ uv run python projects/adajepa/train.py \
 
 Set `DATASET_DIR` or override `dataset.data_path`. With 21 rows, `frameskip=1`
 meets the default open-loop validation requirement; `frameskip=5` needs 26 rows.
+
+
+## Finite table and scene observations
+
+The 0.50 x 0.78 m table is centered at `(0.52, 0)`, with its top at z=0 and
+legs extending to a floor 0.75 m below. A separate pedestal supports the robot.
+`table_center`, `table_size`, and `table_edge_margin` jointly define the geometry,
+action bounds, and scalar/batched start and goal placement. The default 5 cm
+inset retains reachable XY bounds `(0.32, 0.72)` and `(-0.34, 0.34)`; sampling
+reserves the full rope geometry plus approach clearance and rejects a rope that
+cannot fit. The planar rope can still be pushed outside the workspace: edges
+are not containment walls and off-table falling is not modeled.
+
+Stored RGB observations use the approved scene framing at 224 x 224: eye
+`(0.95, -0.50, 0.85)`, target `(0.52, -0.04, -0.25)`, vertical FOV 56 degrees.
+The overview uses the same framing at 448 x 448. The whole table, including its
+legs, remains inside the frame. Both views were checked locally before remote
+collection. A directional key light `(0.45, 0.55, -1)` and ambient fill provide
+native robot shadows; `enable_shadows=False` disables shadow rays for comparisons.
+Existing datasets/checkpoints using the old camera belong to a different RGB domain.
+
+```bash
+python scripts/render_rope_rollout.py --environment-preview --seed 0 --pushes 4 --render-every 4 --out outputs/rope/scene-preview.mp4
+python scripts/collect_isaaclab_rope.py --out outputs/rope/data --episodes 1000 --pushes 20 --num-envs 64
+```
+
+The preview writes scene/observation videos, a reset-frame poster, and JSON with
+camera configuration, states and actions. Native collection batches worlds in
+one Newton model. Padding for an incomplete batch is discarded; 20 pushes yield
+21 rows per episode, with outgoing actions and a terminal zero action.
+
+Scene camera overrides are optional. When omitted, they inherit the corresponding
+observation-camera values at configuration construction, including overrides of
+`camera_eye`, `camera_target` and `camera_fov`. Explicit `scene_camera_*` values
+are preserved for independent preview framing.
