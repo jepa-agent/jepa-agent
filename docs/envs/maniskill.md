@@ -11,7 +11,9 @@ tasks.
 
 The simulator is built on first use. You can therefore build the env and
 score stored states on a node without Vulkan, for example inside dataloader
-workers, but stepping and rendering need a GPU node with Vulkan.
+workers, but stepping and rendering need a GPU node with Vulkan. Rendering
+fails with `vk::DeviceLostError` on some H200 nodes, so run planning and
+collection on L40S or RTX 6000 nodes; training uses CUDA only.
 
 ## Interface
 

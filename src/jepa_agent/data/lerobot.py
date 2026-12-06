@@ -1282,7 +1282,8 @@ def convert_staged(staging: Path, out: Path, **kwargs: Any) -> dict[str, Any]:
     """Convert a collector's raw staging folder into ``out`` (frames kind), then
     remove the staging folder. The conversion is written beside ``out`` and swapped
     in only once complete (:func:`replace_dir`), so ``out`` never holds a partial
-    collection and a failed swap keeps the old one."""
+    collection and a failed swap keeps the old one. The caller must hold
+    ``lock_beside(out)`` from before staging checks until this function returns."""
     staging, out = Path(staging), collection_out(out)
     tmp = converting_path(out)
     if tmp.exists():  # left by an interrupted run

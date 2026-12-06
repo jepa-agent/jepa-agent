@@ -38,7 +38,7 @@ objective:
       weight: 0.0
 
 training:
-  seed: 0
+  seed: ${seed}
   batch_size: 64
   drop_last: false # true: drop the incomplete last train batch
   epochs: 10 # total budget; a resumed run completes it

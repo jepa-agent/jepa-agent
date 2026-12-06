@@ -264,6 +264,7 @@ space or on the Hub.
 | `put %-patterns in the file name` | `--output` has a `%` pattern in its directory |
 | dataloader memory grows until the job is killed | `APPTAINERENV_LD_PRELOAD` (jemalloc) removed from `env.sh` |
 | GL context errors from mujoco | `MUJOCO_GL` not `egl` on a GPU node (use `osmesa` only on CPU nodes) |
+| ManiSkill planning dies with `vk::DeviceLostError` at the first frame | SAPIEN's Vulkan rendering fails on some H200 nodes; run rendering jobs on L40S or RTX 6000 nodes. Training uses CUDA only and runs anywhere |
 
 ## Runs without a container
 

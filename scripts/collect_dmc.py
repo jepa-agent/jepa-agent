@@ -34,8 +34,9 @@ import numpy as np
 import torch
 
 from jepa_agent.data.envs.dmc import FORMAT
-from jepa_agent.data.lerobot import collection_out, convert_staged, staging_path
+from jepa_agent.data.lerobot import collection_out, convert_staged, recover_replaced, staging_path
 from jepa_agent.envs.dmc.spec import TASK_SPECS, get_task_spec
+from jepa_agent.hub import lock_beside
 
 
 @dataclass(frozen=True)
@@ -128,110 +129,118 @@ def collect(
         raise ValueError("workers must be positive")
     spec = get_task_spec(env_name)
     output = collection_out(output)  # resolved first: convert_staged replaces this folder
-    if output.exists():
-        raise FileExistsError(f"{output} exists")
-    final, output = output, staging_path(output)
-    if output.exists():  # left by an interrupted run
-        shutil.rmtree(output)
-    output.mkdir(parents=True)
-    (output / "obses").mkdir()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    lock = lock_beside(output)
+    try:
+        recover_replaced(output)
+        if output.exists():
+            raise FileExistsError(f"{output} exists")
+        final, output = output, staging_path(output)
+        if output.exists():  # left by an interrupted run
+            shutil.rmtree(output)
+        output.mkdir(parents=True)
+        (output / "obses").mkdir()
 
-    cfg = CollectConfig(
-        env_name=env_name,
-        render_size=image_size,
-        action_repeat=action_repeat,
-        render_backend=render_backend,
-        output=str(output.resolve()),
-    )
-    jobs = [(episode, seed + episode, steps) for episode in range(episodes)]
-    states = np.empty((episodes, steps, spec.state_dim), dtype=np.float64)
-    actions = np.empty((episodes, steps, spec.action_dim), dtype=np.float32)
+        cfg = CollectConfig(
+            env_name=env_name,
+            render_size=image_size,
+            action_repeat=action_repeat,
+            render_backend=render_backend,
+            output=str(output.resolve()),
+        )
+        jobs = [(episode, seed + episode, steps) for episode in range(episodes)]
+        states = np.empty((episodes, steps, spec.state_dim), dtype=np.float64)
+        actions = np.empty((episodes, steps, spec.action_dim), dtype=np.float32)
 
-    collected = 0
+        collected = 0
 
-    def record(result: tuple[int, np.ndarray, np.ndarray]) -> None:
-        nonlocal collected
-        episode, episode_states, episode_actions = result
-        states[episode] = episode_states
-        actions[episode] = episode_actions
-        collected += 1
-        with (output / "collection_progress.jsonl").open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"episode": collected, "episodes": episodes}) + "\n")
-        print(f"collected episode {collected}/{episodes}", flush=True)
+        def record(result: tuple[int, np.ndarray, np.ndarray]) -> None:
+            nonlocal collected
+            episode, episode_states, episode_actions = result
+            states[episode] = episode_states
+            actions[episode] = episode_actions
+            collected += 1
+            with (output / "collection_progress.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps({"episode": collected, "episodes": episodes}) + "\n")
+            print(f"collected episode {collected}/{episodes}", flush=True)
 
-    if workers == 1:
-        env = _make_env(cfg)
-        try:
-            for job in jobs:
-                record(_collect_episode(env, output, job))
+        if workers == 1:
+            env = _make_env(cfg)
+            try:
+                for job in jobs:
+                    record(_collect_episode(env, output, job))
+            finally:
+                env.close()
+        else:
+            # Reuse one simulator for a modest chunk while still returning progress
+            # regularly and ensuring every task closes its render context cleanly.
+            chunk_size = max(1, len(jobs) // (workers * 8))
+            chunks = [jobs[start : start + chunk_size] for start in range(0, len(jobs), chunk_size)]
+            ctx = mp.get_context("spawn")
+            with ctx.Pool(min(workers, len(chunks))) as pool:
+                for results in pool.imap_unordered(
+                    _collect_chunk, [(cfg, chunk) for chunk in chunks]
+                ):
+                    for result in results:
+                        record(result)
+
+        torch.save(torch.from_numpy(states), output / "states.pth")
+        torch.save(torch.from_numpy(actions), output / "actions.pth")
+        torch.save(torch.full((episodes,), steps, dtype=torch.int64), output / "seq_lengths.pth")
+        manifest = {
+            "format": FORMAT,
+            "created": datetime.now(UTC).isoformat(),
+            "env_name": spec.env_name,
+            "suite": {"domain": spec.domain, "task": spec.task},
+            "versions": {
+                "jepa_agent": version("jepa-agent"),
+                "dm_control": version("dm-control"),
+                "mujoco": version("mujoco"),
+            },
+            "episodes": episodes,
+            "steps_per_episode": steps,
+            "state_layout": spec.state_layout,
+            "states": {"shape": [spec.state_dim], "dtype": "float64"},
+            "goal": spec.goal_contract,
+            "frames": {
+                "shape": [image_size, image_size, 3],
+                "layout": "HWC",
+                "dtype": "uint8",
+            },
+            "conventions": {
+                "action": "outgoing",
+                "action_boundary": "sampled",
+                "control_steps_per_frame": action_repeat,
+                "proprio": {"source": "state", "slice": [0, spec.state_dim]},
+                "native_target_visible": spec.native_target_visible,
+            },
+            "collector": {
+                "render_size": cfg.render_size,
+                "action_repeat": cfg.action_repeat,
+                "render_backend": cfg.render_backend,
+                "seed": seed,
+                "workers": workers,
+                "policy": "uniform_random",
+            },
+        }
+        (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        probe = _make_env(cfg)
+        try:  # the frame period: one control step per action repeat
+            fps = round(1 / (probe.env.control_timestep() * action_repeat))
         finally:
-            env.close()
-    else:
-        # Reuse one simulator for a modest chunk while still returning progress
-        # regularly and ensuring every task closes its render context cleanly.
-        chunk_size = max(1, len(jobs) // (workers * 8))
-        chunks = [jobs[start : start + chunk_size] for start in range(0, len(jobs), chunk_size)]
-        ctx = mp.get_context("spawn")
-        with ctx.Pool(min(workers, len(chunks))) as pool:
-            for results in pool.imap_unordered(_collect_chunk, [(cfg, chunk) for chunk in chunks]):
-                for result in results:
-                    record(result)
-
-    torch.save(torch.from_numpy(states), output / "states.pth")
-    torch.save(torch.from_numpy(actions), output / "actions.pth")
-    torch.save(torch.full((episodes,), steps, dtype=torch.int64), output / "seq_lengths.pth")
-    manifest = {
-        "format": FORMAT,
-        "created": datetime.now(UTC).isoformat(),
-        "env_name": spec.env_name,
-        "suite": {"domain": spec.domain, "task": spec.task},
-        "versions": {
-            "jepa_agent": version("jepa-agent"),
-            "dm_control": version("dm-control"),
-            "mujoco": version("mujoco"),
-        },
-        "episodes": episodes,
-        "steps_per_episode": steps,
-        "state_layout": spec.state_layout,
-        "states": {"shape": [spec.state_dim], "dtype": "float64"},
-        "goal": spec.goal_contract,
-        "frames": {
-            "shape": [image_size, image_size, 3],
-            "layout": "HWC",
-            "dtype": "uint8",
-        },
-        "conventions": {
-            "action": "outgoing",
-            "action_boundary": "sampled",
-            "control_steps_per_frame": action_repeat,
-            "proprio": {"source": "state", "slice": [0, spec.state_dim]},
-            "native_target_visible": spec.native_target_visible,
-        },
-        "collector": {
-            "render_size": cfg.render_size,
-            "action_repeat": cfg.action_repeat,
-            "render_backend": cfg.render_backend,
-            "seed": seed,
-            "workers": workers,
-            "policy": "uniform_random",
-        },
-    }
-    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    probe = _make_env(cfg)
-    try:  # the frame period: one control step per action repeat
-        fps = round(1 / (probe.env.control_timestep() * action_repeat))
+            probe.close()
+        convert_staged(
+            output,
+            final,
+            fps=fps,
+            task=f"{spec.domain}/{spec.task}",
+            robot_type=spec.env_name,
+            source=f"scripts/collect_dmc.py: {spec.env_name}, {episodes} uniform-random episodes, "
+            f"seed {seed}",
+        )
+        print(f"finished {episodes} episodes at {final}")
     finally:
-        probe.close()
-    convert_staged(
-        output,
-        final,
-        fps=fps,
-        task=f"{spec.domain}/{spec.task}",
-        robot_type=spec.env_name,
-        source=f"scripts/collect_dmc.py: {spec.env_name}, {episodes} uniform-random episodes, "
-        f"seed {seed}",
-    )
-    print(f"finished {episodes} episodes at {final}")
+        os.close(lock)
 
 
 def main() -> None:

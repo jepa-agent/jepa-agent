@@ -1,0 +1,25 @@
+# @package _global_
+# First-person PointMaze U-maze Slow SVReg (hard goals) with a warmup-cosine schedule:
+# the paper setting's step budget, a linear warmup over the first 5% of the steps, then a
+# cosine decay to 10% of the peak lr.
+defaults:
+  - /paper/ego_umaze/common
+  - override /model/objective: slow_svreg
+  - override /model/predictor: vit_gated
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+model:
+  objective:
+    losses:
+      variance_floor:
+        weight: 10.0
+        slow_weight: 0.1
+training:
+  encoder_lr: 5e-4
+  lr_schedule:
+    type: warmup_cosine
+    warmup_fraction: 0.05
+    final_fraction: 0.1

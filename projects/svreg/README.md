@@ -29,6 +29,12 @@ The configs come in three sets.
   first-person maze settings for SVReg and Slow SVReg, one file per method and goal
   set, with planning configs `configs/paper/plan_ego_<maze>_<easy|hard>.yaml`
   ([reproduction.md](reproduction.md#first-person-mazes)).
+- `configs/cosine/ego_umaze/` and `configs/cosine/ego_medium/` hold opt-in
+  warmup-cosine variants of the first-person Slow SVReg settings for hard goals
+  (`slow_svreg_hard.yaml`): each matches the `paper/ego_*` setting except
+  for the learning rate, which warms up linearly over the first 5% of the steps
+  and then decays by cosine to 10% of the peak
+  ([reproduction.md](reproduction.md#first-person-mazes-with-a-warmup-cosine-schedule)).
 - `configs/paper/cube/` holds the paper's OGBench Cube settings for SVReg and Slow
   SVReg, trained on the paper's own Cube data from the Hub, with the planning config
   `configs/paper/plan_cube.yaml` ([reproduction.md](reproduction.md#ogbench-cube)).
@@ -59,6 +65,8 @@ commands with `bin/ja submit --`, as described in
 python projects/svreg/train.py --config-name=paper/pusht/slow_svreg training.seed=0
 # first-person mazes: paper/ego_<umaze|medium>/<svreg|slow_svreg>_<easy|hard>
 python projects/svreg/train.py --config-name=paper/ego_umaze/slow_svreg_hard training.seed=0
+# first-person mazes with a warmup-cosine schedule: cosine/ego_<umaze|medium>/slow_svreg_hard
+python projects/svreg/train.py --config-name=cosine/ego_medium/slow_svreg_hard training.seed=0
 # OGBench Cube: paper/cube/<svreg|slow_svreg>
 python projects/svreg/train.py --config-name=paper/cube/slow_svreg training.seed=0
 # DM Control Reacher (data from the Hub)

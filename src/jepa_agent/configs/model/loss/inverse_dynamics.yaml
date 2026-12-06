@@ -5,6 +5,7 @@ model:
     inverse_dynamics: # Renaming requires changing this key and the loss's head together.
       _target_: jepa_agent.models.heads.InverseDynamicsHead
       hidden_dim: 512
+      trainable: true
   objective:
     losses:
       inverse_dynamics:
@@ -14,7 +15,7 @@ model:
 training:
   optimizers:
     head_inverse_dynamics:
-      modules: ["heads.${model.objective.losses.inverse_dynamics.head}"]
+      modules: ["heads.${oc.select:model.objective.losses.inverse_dynamics.head,inverse_dynamics}"]
       # Match the predictor group, or LeWM's joint model group, including overrides.
       optimizer: ${oc.select:training.optimizers.predictor.optimizer,${oc.select:training.optimizers.model.optimizer}}
       lr: ${oc.select:training.optimizers.predictor.lr,${oc.select:training.optimizers.model.lr}}

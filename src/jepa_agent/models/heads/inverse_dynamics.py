@@ -15,8 +15,10 @@ class InverseDynamicsHead(Head):
     two pooled vectors preserves their order. No normalization or BatchNorm.
     """
 
-    def __init__(self, emb_dim: int, action_dim: int, hidden_dim: int = 512):
-        super().__init__()
+    def __init__(
+        self, emb_dim: int, action_dim: int, hidden_dim: int = 512, trainable: bool = True
+    ):
+        super().__init__(trainable=trainable)
         if min(emb_dim, action_dim, hidden_dim) <= 0:
             raise ValueError("inverse dynamics dimensions must be positive")
         self.mlp = nn.Sequential(

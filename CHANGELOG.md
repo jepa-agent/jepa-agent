@@ -6,17 +6,39 @@ Versions follow [SemVer](https://semver.org) (0.x: minor = features, patch = fix
 
 ## [Unreleased]
 
+- Rope observations now use the locally validated close scene view, with a finite
+  tabletop, table-derived spawn/action bounds, native robot shadows, and batched
+  collection that preserves episode seeds and transition alignment.
+
 No version has been released yet. If you work from an earlier checkout, the
 Changed and Removed groups list what breaks your configs, data, checkpoints or
 results.
 
 ### Fixed
 
+- DMC and Meta-World collectors lock their output through staging and conversion to protect running collections and restore old copies left by interrupted replacements (#185).
+- The Cube paper loader accepts frame and frozen-feature cache options, window stride and views for training and cache builds (#186).
+
+- TD-MPC2 resumes within its epoch budget, restores Q scaling, and supports configured, picklable rewards (#182).
+- Trainer checkpoints use atomic replacement so interrupted saves preserve the previous checkpoint (#183).
+- ResNet18 restores frames to [0, 1] before applying ImageNet normalization; ResNet18 checkpoints trained before this need retraining (#187).
+- Cube recorded goals restore raw proprio units before planner preprocessing (#187).
+- `InverseDynamicsHead` accepts `trainable` for inference-only heads, and removing the ID loss from its recipe no longer breaks optimizer setup (#187).
+- World-model checkpoint saves synchronize recalibrated BatchNorm buffers across DDP ranks (#187).
 - Top-down PointMaze planning accepts packed-action checkpoint statistics when every stored move uses the same normalization.
 - Egocentric PointMaze validates wrapped simulators, samples unsolved random goals, reports final strict success, and preserves datasets during failed packing.
 
 ### Added
 
+- `training.lr_schedule.final_fraction` (default `0`, in `[0, 1]`) sets the
+  cosine floor of `warmup_cosine` schedules. JEPA checkpoints record the active
+  schedule (`type`, `warmup_steps`, `total_optimizer_steps`, `final_fraction`,
+  or `None` without one) and refuse to resume with a changed schedule or
+  horizon; older checkpoints without the key resume unchanged.
+- `projects/svreg/configs/cosine/ego_{umaze,medium}/slow_svreg_hard.yaml`:
+  opt-in warmup-cosine (`warmup_fraction: 0.05`, `final_fraction: 0.1`) variants
+  of the first-person maze Slow SVReg configs for hard goals, at the paper's step
+  budget.
 - `training.bn_recalibrate_batches` (default `0`, off) re-estimates the running
   statistics of trainable BatchNorm layers in the encoder and predictor by cumulative
   averaging over up to `N` no-grad training batches before each world-model checkpoint
@@ -286,6 +308,8 @@ results.
   holds the 5-cells-and-up tasks. A path pinned to `7ec6f3f763df76538455d138a2572e06c6874870` or
   earlier still loads the old folder names; the task files are the same. The U-maze levels are
   unchanged.
+- `seed=N` now trains with seed N instead of seed 0, unless `training.seed` is explicitly overridden (#184).
+- JEPA trainer: each `training.save_every_x_iterations` save now gets its own file, `checkpoints/model_step<step>.pt`. It used to overwrite `model_<epoch>.pt`, so only the last step save of each epoch was kept. Epoch-end saves and `model_latest.pt` are unchanged.
 - Normalization statistics come from the training split only, and checkpoints
   carry them. Every loader factory computes action, state and proprio mean/std
   over its train split and normalizes val with the same numbers (before: both

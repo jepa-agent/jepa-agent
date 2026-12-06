@@ -239,7 +239,12 @@ Validation also runs after each completed epoch, or every n epochs with
 `training.validate_every_x_epoch=n` (0 skips the epoch-end validation; the
 mid-epoch validation probe still runs). The optional warmup-cosine
 schedule uses the smaller of the step budget and epochs × batches per epoch
-as its horizon, including when computing the warmup length.
+as its horizon, including when computing the warmup length; its optional
+`final_fraction` (default `0`, must lie in `[0, 1]`) sets the factor the
+cosine decays to at the horizon. Checkpoints record the schedule and
+horizon (`None` without one), and resuming with a different schedule or
+horizon raises an error; older checkpoints without the key resume as
+before.
 
 By default every epoch reads the training windows in the order the dataset
 shuffled them once at build time. In a single-process run the last batch keeps
@@ -270,7 +275,9 @@ saved position refers to a different set of windows.
 
 Checkpoints record completed steps and the position within the epoch, with or
 without a step budget. `save_every_x_iterations` and `log_every_x_iterations`
-count completed steps across epochs. Resume with the same budget and data layout
+count completed steps across epochs. Step saves (`save_every_x_iterations`) go to
+`checkpoints/model_step<step>.pt` and epoch-end saves to `checkpoints/model_<epoch>.pt`;
+both also update `model_latest.pt`. Resume with the same budget and data layout
 to continue toward the same total, skipping batches already processed. Older
 checkpoints without step progress retain the completed-epoch interpretation. Checkpoints do not restore random
 number generator state, so resumed stochastic operations can differ from an
