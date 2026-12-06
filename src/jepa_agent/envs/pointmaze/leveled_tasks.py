@@ -15,7 +15,7 @@ draws' starts and goals on each maze, and ``stats`` prints the table in
 ``docs/envs/pointmaze.md``.
 
     python -m jepa_agent.envs.pointmaze.leveled_tasks sample point_maze_medium \\
-        --out tasks --dsets $DATASET_DIR easy=2:3.5:3000000 hard=3.5:5:4000000 long=5:inf:2000000
+        --out tasks --dsets $DATASET_DIR easy=2:3.5:3000000 medium=3.5:5:4000000 hard=5:inf:2000000
     python -m jepa_agent.envs.pointmaze.leveled_tasks examples tasks docs/assets/pointmaze
     python -m jepa_agent.envs.pointmaze.leveled_tasks maps tasks docs/assets/pointmaze
     python -m jepa_agent.envs.pointmaze.leveled_tasks stats tasks
@@ -49,7 +49,21 @@ EVAL_SEEDS = (100, 101, 102, 42, 43)
 """Test seeds 100-102 take rows 0-149 of a level; validation seeds 42-43 rows 150-249."""
 GOAL_H = 25
 """Written into every file; a run's ``goal_H`` replaces it (``task_source=file``)."""
-LEVEL_ORDER = ("easy", "hard", "long")
+
+
+def level_dirs(env_dir: Path) -> list[Path]:
+    """A maze's level folders, shortest band first. The order comes from each
+    level's ``geodesic_range`` in ``tasks.json``, not from its name, so a task set
+    under other level names (revisions up to 7ec6f3f call Medium's upper levels
+    ``hard`` and ``long``) is reported in full."""
+    if not env_dir.is_dir():
+        return []
+    found = []
+    for d in env_dir.iterdir():
+        f = d / "tasks.json"
+        if f.exists():
+            found.append((json.loads(f.read_text())["geodesic_range"][0], d))
+    return [d for _, d in sorted(found, key=lambda x: (x[0], x[1].name))]
 
 
 # -- geodesic path and a scripted controller ------------------------------------
@@ -293,10 +307,8 @@ def examples(args: argparse.Namespace) -> None:
         env = PointMazeAgentEnv(maze=maze)
         marked = PointMazeAgentEnv(maze=maze, with_target=True)
         to_px = _pixel_map(env, maze)
-        for level in LEVEL_ORDER:
-            d = args.tasks / env_name / level
-            if not d.exists():
-                continue
+        for d in level_dirs(args.tasks / env_name):
+            level = d.name
             meta = json.loads((d / "tasks.json").read_text())
             spec = TaskSpec.load(d / "task_spec.npz", env_name)
             assert spec.state_g is not None, f"{d}: task_spec.npz has no state_g"
@@ -337,10 +349,8 @@ def maps(args: argparse.Namespace) -> None:
     sc, n_test = 32, 150  # pixels per cell; rows 0-149 are the three test draws
     for env_name, (maze, _) in MAZES.items():
         arr = parse_maze(MAZE_SPECS[maze])
-        for level in LEVEL_ORDER:
-            d = args.tasks / env_name / level
-            if not d.exists():
-                continue
+        for d in level_dirs(args.tasks / env_name):
+            level = d.name
             spec = TaskSpec.load(d / "task_spec.npz", env_name)
             assert spec.state_g is not None, f"{d}: task_spec.npz has no state_g"
             im = Image.new("RGB", (arr.shape[0] * sc, arr.shape[1] * sc), (43, 52, 68))
@@ -376,11 +386,9 @@ def stats(args: argparse.Namespace) -> None:
     )
     print("|---|---|---|---|---|---|---|---|")
     for env_name in MAZES:
-        for level in LEVEL_ORDER:
-            f = args.tasks / env_name / level / "tasks.json"
-            if not f.exists():
-                continue
-            meta = json.loads(f.read_text())
+        for d in level_dirs(args.tasks / env_name):
+            level = d.name
+            meta = json.loads((d / "tasks.json").read_text())
             rows = meta["tasks"]
             lo, hi = meta["geodesic_range"]
             band = f"{lo:g} to {hi:g}" if hi else f"{lo:g} and up"

@@ -137,8 +137,9 @@ The dataset-segment tasks saturate on the point mazes, so this section scores th
 Table 1 checkpoints on the leveled tasks instead. The [PointMaze page](../../docs/envs/pointmaze.md)
 describes the levels, their statistics and the task files. A level is a band of
 geodesic start-to-goal distance over the env's random start and goal distribution.
-Easy is 2 to 3.5 cells and hard 3.5 to 5, or 3.5 and up on the U-maze, where it means
-tip to tip. Medium has a long level at 5 cells and up.
+Easy is 2 to 3.5 cells on both mazes. The U-maze has one more level, hard, at 3.5 cells
+and up, where it means tip to tip. Medium has two more: medium at 3.5 to 5 cells and hard
+at 5 cells and up (named hard and long before the task set's current revision).
 
 ### Protocol
 
@@ -148,8 +149,8 @@ deviation over the draws. The goal the planner sees is the env's frame at the go
 state, and success is the env's rule, the point within half a cell of the goal.
 
 The planners are the `plan_gd` and `plan_mpc` configs of this project. Open-loop GD keeps
-its 25-step horizon on the easy level and plans and executes 50 steps on the hard and
-long levels, where a scripted controller already needs 21 to 29 steps; the run's
+its 25-step horizon on the easy level and plans and executes 50 steps on every level
+above easy, where a scripted controller already needs 21 to 29 steps; the run's
 `goal_H` sets the horizon, so the same file serves both. MPC keeps its 20 replans of 5
 steps on every level.
 
@@ -157,7 +158,7 @@ steps on every level.
 python projects/temporal-straightening/plan.py --config-name=plan_gd \
     env=point_maze dataset=point_maze ckpt_path=<checkpoint> \
     task_source=file n_evals=50 seed=100 \
-    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@7ec6f3f763df76538455d138a2572e06c6874870/point_maze/hard/seeds/task_spec_s100.npz \
+    task_spec_path=hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@1d975e7febd96e15aaf46beb71f331c1688d4f05/point_maze/hard/seeds/task_spec_s100.npz \
     goal_H=50 planner.horizon_env_steps=50 agent.n_taken_env_steps=50
 ```
 
@@ -178,7 +179,8 @@ against 86.0 for its straightened arm.
 The spatial encoders have one straightened arm each, pooled curvature at λ=0.1. The
 global encoders were swept over λ in {0.1, 0.01, 0.001}, and the λ per encoder and
 maze is chosen on the validation draws, seeds 42 and 43 (`seeds/task_spec_s42` and `_s43`), by the mean
-of open-loop and MPC success over the easy and hard levels.
+of open-loop and MPC success over two levels per maze: easy and hard on the U-maze, easy and
+medium on Medium (the 3.5-to-5-cell level, named hard when the selection ran).
 Open-loop validation alone picks on the U-maze but not on Medium, where every arm is
 within a task of the baseline, so MPC validation decides there.
 
@@ -215,32 +217,32 @@ Success rate (%), mean ± std over the three test draws, baseline / straightened
 | encoder | level | GD base | GD straightened | MPC base | MPC straightened |
 |---|---|---|---|---|---|
 | DINO channel | easy | 42.0 ± 1.6 | 39.3 ± 6.8 | 65.3 ± 1.9 | 85.3 ± 3.8 |
-| DINO channel | hard | 4.7 ± 0.9 | 8.0 ± 4.3 | 12.0 ± 3.3 | 43.3 ± 2.5 |
-| DINO channel | long | 0.0 ± 0.0 | 0.7 ± 0.9 | 1.3 ± 0.9 | 2.0 ± 1.6 |
+| DINO channel | medium | 4.7 ± 0.9 | 8.0 ± 4.3 | 12.0 ± 3.3 | 43.3 ± 2.5 |
+| DINO channel | hard | 0.0 ± 0.0 | 0.7 ± 0.9 | 1.3 ± 0.9 | 2.0 ± 1.6 |
 | DINO global | easy | 4.7 ± 3.4 | 8.0 ± 5.9 | 35.3 ± 7.5 | 72.0 ± 4.3 |
-| DINO global | hard | 2.0 ± 0.0 | 2.7 ± 0.9 | 11.3 ± 5.7 | 38.0 ± 4.9 |
-| DINO global | long | 1.3 ± 1.9 | 3.3 ± 0.9 | 6.7 ± 3.4 | 10.0 ± 3.3 |
+| DINO global | medium | 2.0 ± 0.0 | 2.7 ± 0.9 | 11.3 ± 5.7 | 38.0 ± 4.9 |
+| DINO global | hard | 1.3 ± 1.9 | 3.3 ± 0.9 | 6.7 ± 3.4 | 10.0 ± 3.3 |
 | ResNet spatial | easy | 11.3 ± 5.0 | 52.0 ± 6.5 | 39.3 ± 2.5 | 98.7 ± 1.9 |
-| ResNet spatial | hard | 1.3 ± 0.9 | 10.0 ± 6.5 | 16.7 ± 6.6 | 78.7 ± 9.8 |
-| ResNet spatial | long | 0.0 ± 0.0 | 1.3 ± 0.9 | 1.3 ± 0.9 | 35.3 ± 0.9 |
+| ResNet spatial | medium | 1.3 ± 0.9 | 10.0 ± 6.5 | 16.7 ± 6.6 | 78.7 ± 9.8 |
+| ResNet spatial | hard | 0.0 ± 0.0 | 1.3 ± 0.9 | 1.3 ± 0.9 | 35.3 ± 0.9 |
 | ResNet global | easy | 10.0 ± 1.6 | 16.7 ± 4.1 | 36.0 ± 5.9 | 49.3 ± 8.4 |
-| ResNet global | hard | 6.0 ± 4.3 | 4.0 ± 1.6 | 12.7 ± 4.1 | 16.0 ± 2.8 |
-| ResNet global | long | 2.0 ± 1.6 | 1.3 ± 1.9 | 7.3 ± 5.0 | 8.7 ± 3.4 |
+| ResNet global | medium | 6.0 ± 4.3 | 4.0 ± 1.6 | 12.7 ± 4.1 | 16.0 ± 2.8 |
+| ResNet global | hard | 2.0 ± 1.6 | 1.3 ± 1.9 | 7.3 ± 5.0 | 8.7 ± 3.4 |
 
 The leveled tasks separate the arms where the dataset-segment tasks did not. Under
 that protocol, as run by the upstream code on these same checkpoints (the Table 1
 README), the U-maze MPC comparison is 93 against 100 for DINO channel and 76 against
 98 for DINO global. This port's own runs of its retrained arms, in the tables above,
-give 77 against 100 and 82 against 99. On the hard level the comparison is 15 against
+give 77 against 100 and 82 against 99. On the U-maze hard level the comparison is 15 against
 79 and 8 against 98.
 
 Straightening is a large MPC gain for every spatial encoder and for DINO global, and
 a small one for ResNet global, whose U-maze hard MPC score falls. The straightened
-spatial ResNet is the strongest Medium model and the only arm above 10% on the long
+spatial ResNet is the strongest Medium model and the only arm above 10% on the Medium hard
 level, where every other arm is near zero.
 
 Open-loop planning on Medium stays below
-55% on the easy level and below 10% on the hard and long levels for every arm;
+55% on the easy level and below 10% on the medium and hard levels for every arm;
 straightening lifts it for the spatial ResNet on the easy level (11 to 52) and not for
 the DINO arms. The standard deviation over the three draws runs from 0 to 11 points
 across the cells, and both arms are scored on the same tasks, so compare arms paired
