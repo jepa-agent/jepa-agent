@@ -302,6 +302,12 @@ results.
 
 ### Changed
 
+- PointMaze Medium leveled tasks: the two upper levels are named `medium` (3.5 to 5 cells) and
+  `hard` (5 cells and up); they were `hard` and `long`. The task dataset's folders are renamed from
+  revision `1d975e7febd96e15aaf46beb71f331c1688d4f05` on, and `point_maze_medium/hard` there now
+  holds the 5-cells-and-up tasks. A path pinned to `7ec6f3f763df76538455d138a2572e06c6874870` or
+  earlier still loads the old folder names; the task files are the same. The U-maze levels are
+  unchanged.
 - `seed=N` now trains with seed N instead of seed 0, unless `training.seed` is explicitly overridden (#184).
 - JEPA trainer: each `training.save_every_x_iterations` save now gets its own file, `checkpoints/model_step<step>.pt`. It used to overwrite `model_<epoch>.pt`, so only the last step save of each epoch was kept. Epoch-end saves and `model_latest.pt` are unchanged.
 - Normalization statistics come from the training split only, and checkpoints
