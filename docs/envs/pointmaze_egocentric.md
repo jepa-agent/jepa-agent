@@ -1,74 +1,128 @@
-# Egocentric PointMaze driving toolkit
+# Egocentric PointMaze
 
-`PointMazeAgentEnv(view="egocentric")` provides a first-person camera and
-reversible unicycle controls. The shared U-maze and medium configuration groups
-select two-unit cells. Top-down PointMaze retains its original defaults and
-sampling stream. There is no separate legacy egocentric preset.
+`PointMazeAgentEnv(view="egocentric")` gives the [point maze](pointmaze.md) a
+first-person camera and reversible unicycle controls, thrust and turn. The
+`point_maze_ego` and `point_maze_medium_ego` config groups set the driving
+defaults below, with maze cells two world units wide. The top-down env keeps
+its own defaults and sampling.
 
-## Geometry and dynamics
+## Interface
 
-| Option | Egocentric driving default | Meaning |
+| | |
+|---|---|
+| registry names | `point_maze`, `point_maze_medium` with `view=egocentric`; config groups `point_maze_ego`, `point_maze_medium_ego` |
+| state | `[x, y, vel_x, vel_y, heading, cos(heading), sin(heading)]` |
+| action | `(thrust, turn)` in [−1, 1] × [−1, 1]; `forward_only=true` limits thrust to [0, 1] |
+| observation | `visual` uint8 HWC first-person render at `render_size` (default 224); `proprio` = state. The training example is pixels only |
+| constructor knobs | the [geometry and dynamics options](#geometry-and-dynamics), plus `wall_style`, `wall_seed`, `n_landmarks` and `success_heading_tol` |
+| per-episode `reset` params | none |
+| dataset | LeRobot v3.0 root whose `train/` and `val/` each hold one long driving trajectory; see [Dataset](#dataset) |
+| vectorization | no gymnasium surface, so `SyncVectorAgentEnv` only |
+
+## Simulation
+
+### Geometry and dynamics
+
+| Option | Default | Meaning |
 | --- | --- | --- |
-| `maze_scale` | API/CLI: 1.0; shared ego configs: 2.0 | Horizontal cell size |
-| `agent_radius` | 0.25 | Collision sphere radius; mass independent of radius |
-| `ego_cam_back` | 0.10 | Camera setback along heading |
+| `maze_scale` | 2.0 in the ego configs, 1.0 in the API and CLI | Horizontal cell size |
+| `agent_radius` | 0.25 | Collision sphere radius; the mass does not depend on it |
+| `ego_cam_back` | 0.10 | Camera setback along the heading |
 | `ego_cam_height` | 0.3 | Camera height, independent of scale |
 | `ego_fovy` | 120 | Vertical field of view in degrees |
-| `action_mode` | `unicycle` | Raw columns `(thrust, turn)` |
-| `forward_only` | false | Thrust and turn bounds `[-1,1]`; true restricts thrust to `[0,1]` and suppresses negative longitudinal velocity |
-| `max_turn` | π/10 | Heading increment per raw env step at full turn |
-| `lateral_damping` | 1.0 | Remove lateral velocity after heading update |
-| `motor_gear` | 200 | Force per unit motor control |
-| `damping_scale` | 20 | Joint damping (base damping is 1) |
-| `density_scale` | 1.0 | Scale the nominal radius-independent mass |
-| `max_speed` | 10 | Euclidean speed cap at each physics tick |
-| `wall_friction` | 1.0 | Sliding friction on explicit agent–wall pairs, `condim=3` |
-| `success_radius` | `0.5 * maze_scale` | Position success radius; ego configs use 1.0 |
+| `action_mode` | `unicycle` | Action columns `(thrust, turn)` |
+| `forward_only` | false | True limits thrust to [0, 1] and removes backward velocity |
+| `max_turn` | π/10 | Heading change per raw env step at full turn |
+| `lateral_damping` | 1.0 | Fraction of sideways velocity removed after each heading update |
+| `motor_gear` | 200 | Force per unit thrust |
+| `damping_scale` | 20 | Joint damping, against a base of 1 |
+| `density_scale` | 1.0 | Scale on the nominal mass |
+| `max_speed` | 10 | Speed cap at each physics tick |
+| `wall_friction` | 1.0 | Sliding friction between the agent and the walls |
+| `success_radius` | 1.0 in the ego configs, `0.5 * maze_scale` in the API | Position success radius |
 
-Each raw environment step integrates five 0.01-second physics ticks. Turning at
-zero thrust is allowed. Zero thrust decelerates through joint damping; it does
-not stop a moving agent instantly. Wall normal and friction forces are handled
-by MuJoCo, without a custom wall-velocity projection. Ground and visual-only
-geometry retain their contact settings.
+Each raw env step integrates five physics ticks of 0.01 s. The agent can turn
+at zero thrust, and zero thrust slows it through joint damping rather than
+stopping it at once. MuJoCo handles wall contact and friction.
 
-`cell_center` in `envs/pointmaze/geometry.py` defines horizontal coordinates:
-qpos centres are `maze_scale * (cell - 0.2)`, world centres are
-`maze_scale * (cell + 1)`, and the particle origin is `1.2 * maze_scale`.
-Collision walls, visual extensions and unique-wall decals share this transform;
-vertical sizes and camera height are unchanged. The sampler chooses a walkable
-cell uniformly, then samples uniformly within it with rejection below 0.10
-surface clearance. Collection starts at rest with uniform heading. Recorded
-states retain their velocities and headings when restored.
+Cell `c` has its center at qpos `maze_scale * (c − 0.2)`. Walls, visual
+extensions and wall decals scale with `maze_scale`, while heights and the
+camera height do not.
 
-Wall appearances are `uniform`, `sparse`, `dense`, or `unique`. Sparse landmarks
-select four adjacent wall cells in U-maze or six in medium by default;
-`n_landmarks` overrides the count. Unique walls use deterministic per-face colour
-and pattern decals. `wall_seed` controls appearance independently of rollout RNG.
+### Wall appearance
 
-The explicit `world` action mode remains available for egocentric observations;
-its controls are world-axis forces. Direct API defaults for that mode retain
-gear 100, joint damping 1 and componentwise velocity clipping. When overriding
-a driving config to world mode, also set `forward_only=false` and choose matching
-geometry/dynamics and dataset paths. `forward_only=false` permits reverse
-unicycle thrust. `drive` reverses by default; `reflex_drive` generates forward thrust.
+`wall_style` is `uniform`, `sparse`, `dense` or `unique`, and the ego configs
+use `unique`.
 
-## Collection and diagnostics
+- `sparse` marks four adjacent wall cells on the U-maze and six on Medium.
+  `n_landmarks` changes the count.
+- `unique` gives each wall face its own fixed colour and pattern.
 
-Set `DATASET_DIR` to the collection destination. The site-neutral launcher
-collects, for each maze, one training trajectory (seed 0; 5,000 stored frames on
-U-maze, 20,000 on Medium) and one 5,000-frame validation trajectory (seed 42),
-with unique walls, `drive` exploration with the rough-driving overrides
-(`thrust_ar` 0.6, `turn_ar` 0.5, `thrust_noise` 0.5, `turn_noise` 0.6) and
-`--escape`. It packs each pair into a LeRobot v3.0 root,
-`$DATASET_DIR/point_maze_ego_<maze>_unique` (`MAZES` selects mazes, `KEEP_RAW=1`
-keeps the raw collections). These settings follow the paper's first-person maze protocol.
+`wall_seed` sets the appearance independently of the rollout seed.
+
+### World action mode
+
+`action_mode=world` keeps the egocentric camera but takes world-axis forces as
+actions. Its API defaults are the top-down ones: gear 100, joint damping 1 and
+per-axis velocity clipping. To switch a driving config to world mode, also set
+`forward_only=false` and choose matching dynamics and dataset paths.
+
+## Success criterion
+
+```
+success  iff  ‖goal[:2] − cur[:2]‖ < success_radius   (1.0, half a cell, in the ego configs)
+```
+
+`success_heading_tol`, in radians, also requires the wrapped heading error to
+be within the tolerance. `metrics` always reports `heading_error`,
+`position_success`, `strict_position_success` at radius 0.5 and
+`pose_success_30deg`, which needs the primary radius and a heading within 30°.
+
+## Goals
+
+A random start is a uniformly chosen walkable cell, then a uniform point in it
+at least 0.10 from the walls, at rest with a uniform heading. A random goal is
+redrawn until it lies outside the success radius, for up to 10,000 draws.
+
+Planning uses recorded goals (`task_source=pointmaze_recorded`). Each task takes
+a recorded start pose and the pose `goal_H` raw env steps later on the same
+trajectory, and renders the goal with its heading. `min_goal_distance` keeps
+pairs at least that far apart in a straight line, in world units, so one cell
+is 2 units in the ego configs. The first-person protocol uses 4 on the U-maze
+(2 cells), 6 on Medium (3 cells) and 0 for 25-step goals.
+
+The sampler allows 10,000 draws per accepted pair. It logs the acceptance rate
+and raises if too few pairs pass. Pairs are deduplicated only when
+`min_goal_distance > 0`. Save the sampled `task_spec.npz` to reuse the same
+tasks across planners.
+
+## Dataset
+
+### Paper collections
+
+`scripts/collect_pointmaze_ego.sh` collects the datasets of the paper's
+first-person maze protocol. For each maze it collects one training trajectory
+(seed 0; 5,000 stored frames on the U-maze, 20,000 on Medium) and one
+5,000-frame validation trajectory (seed 42). It uses unique walls, `drive`
+exploration with rougher noise (`thrust_ar` 0.6, `turn_ar` 0.5, `thrust_noise`
+0.5, `turn_noise` 0.6) and `--escape`. Each pair is packed into
+`$DATASET_DIR/point_maze_ego_<maze>_unique`.
 
 ```bash
 source env.sh
 bin/ja submit -- bash scripts/collect_pointmaze_ego.sh
 ```
 
-For an individual 20,000-raw-step collection (4,000 stored frames):
+`MAZES` selects the mazes, and `KEEP_RAW=1` keeps the raw collections.
+
+### Single collections
+
+`scripts/collect_pointmaze.py` writes one trajectory in the raw tensor layout:
+`states.pth`, `actions.pth`, `seq_lengths.pth`, `obses/episode_000.pth` and
+`manifest.json`. Each stored action is a block of five raw `(thrust, turn)`
+pairs, the outgoing actions of that frame. The collector never overwrites an
+existing destination. This collection takes 20,000 raw steps and stores 4,000
+frames:
 
 ```bash
 python scripts/collect_pointmaze.py --output "$DATASET_DIR/pointmaze_audit" \
@@ -77,66 +131,8 @@ python scripts/collect_pointmaze.py --output "$DATASET_DIR/pointmaze_audit" \
   --seed 0 --frames 4000 --frameskip 5
 ```
 
-`drive` is the default for unicycle collection. It samples actions independently
-of the scene at every raw env step, starting from `(0.6, 0)`. The target direction
-switches forward → reverse with probability 0.01 per step and reverse → forward
-with probability 0.04 (80% forward target occupancy). Thrust follows
-`mean + 0.95 * (previous - mean) + (0.12 / sqrt(3)) * StudentT(2)`, with signed
-mean ±0.6, restoring the historical drive2 thrust process. Turn remains
-`0.85**(1/5) * previous + 0.0876 * StudentT(2)`. Actions reflect into
-`[-1,1] × [-1,1]`; the reflected action becomes the next AR state.
-`--forward-only` disables target reversals and reflects thrust into `[0,1]`.
-`--drive-config` accepts JSON overrides; the manifest records parameters,
-initial action, bounds, reflection, cadence and state independence.
-
-`--exploration mixture` draws segment lengths uniformly from 50–200 raw env
-steps. At each boundary it selects drive with probability `drive_share` (default
-0.5), otherwise reflex; adjacent segments may select the same sampler. This
-weighted selection permits configurable long-run shares while retaining the
-same duration distribution for both samplers. Set
-`--mixture-config '{"drive_share": 0.7}'` to change the share. Independent policy
-RNG streams and policy states persist across segments. Diagnostics record
-segment labels, executed lengths (the last may be truncated), and step shares.
-
-`--escape` is off by default and applies to drive or mixture. After ten completed
-consecutive env steps below speed 0.1, it reverses at thrust −0.5 for a uniformly
-sampled 5–10 steps with a random fixed turn sign, then turns in place. With
-forward-only bounds it turns in place from the start. Forward clearance >1.0
-(`ReflexConfig.open_clearance`) releases recovery even when stationary; speed
-alone does not release it. A hard 40-step cap also releases recovery and resets
-the stall counter, allowing ten sampler steps before retrying. Clearance releases
-a reversing attempt only after its sampled backing duration. The base sampler
-continues updating while escape overrides actions. Escape counts and
-release reasons are recorded separately from base sampler shares.
-
-`reflex_drive` remains an explicit option. It casts nine rays from −90° to +90° with range
-4.0 against wall boxes expanded by the radius, immediately before each raw
-step. Open-direction choices are randomized and held for 10–30 steps. Sharp
-turns limit thrust to 0.2; forward clearance below `0.4 + 0.26 * speed` reduces
-thrust further. Dead ends and stalled frontal stops latch a deterministic turn
-direction with zero thrust until the centre ray reaches `open_clearance` (1.0).
-Recovery resets the target to that opening and resumes forward thrust. Rays
-starting inside a radius-expanded wall box permit motion away from the physical
-wall, including at conservative square corners and small contact penetrations.
-Pause durations include braking time, so waiting for a stationary turn is bounded.
-
-Noise is AR(1), with coefficients 0.90/0.85 and Student-t(df=3) innovation
-multipliers 0.08/0.15 for thrust/turn. Cruise thrust is 0.6, and values reflect
-into `[0,1] × [-1,1]`. Short 3–8-step uniform-box bursts bypass avoidance;
-a per-step initiation probability of 0.01 targets roughly 5% burst occupancy.
-Occasional zero-thrust stops and stationary turns use initiation probabilities
-0.005 each. `ReflexConfig` exposes policy parameters (`--reflex-config` accepts a JSON object
-of overrides), all serialized under
-`reflex_drive`. Rays and policy state are collection-only, never model inputs.
-`exploration=iid` samples independently from the environment's legal box.
-
-`scripts/collect_pointmaze.py` writes one trajectory in the raw tensor layout:
-`states.pth`, `actions.pth`, `seq_lengths.pth`, and `obses/episode_000.pth`. Each
-stored action is an outgoing block of five raw `(thrust, turn)` pairs; the final
-endpoint is not stored. The collector generates, executes and records each raw
-action in sequence. Existing destinations are never overwritten. The loaders
-read LeRobot v3.0, so a train/val pair of raw collections is packed into one
-root, losslessly and with both manifests in the split sidecars:
+The loaders read LeRobot v3.0, so pack a train and a val collection into one
+root. Packing is lossless and keeps both manifests.
 
 ```bash
 python -m jepa_agent.data.envs.point_maze_ego pack \
@@ -144,28 +140,50 @@ python -m jepa_agent.data.envs.point_maze_ego pack \
   --out "$DATASET_DIR/point_maze_ego_umaze_custom"
 ```
 
-`manifest.json` records geometry, dynamics, camera/appearance, actual action
-bounds, cadence, sampling parameters and `dynamics_version=ego-driving-v1`.
-Its `diagnostics` block summarizes every raw step:
+### Exploration policies
 
-- Stall share (steps in runs of at least 20 steps below speed 0.1) and longest
-  consecutive low-speed run.
-- Surface contact share (clearance ≤0.02), native solver wall-contact share,
-  and their union (`wall_contact_share`).
-- Open-space velocity–heading angle median/p95 (speed >0.5, clearance >0.25).
-  Reverse share uses all moving steps (speed ≥0.1), with velocity opposite the
-  heading; empty populations are null. Low-speed share also includes short stalls.
-- Cell counts, cell coverage, normalized occupancy entropy and speed quantiles.
-- Ten-bin action histograms, action deciles, a 5×5 joint histogram, and occupied
-  joint-bin share; mean/median/p95/max within-block coordinate ranges. Incomplete
-  trailing blocks are excluded from range statistics.
+`--exploration` selects how actions are generated, and the manifest records
+every parameter.
 
-## Loading, training and planning
+- `drive`, the default for unicycle collection, ignores the scene. It starts
+  at `(0.6, 0)` and runs a reflected AR(1) process at every raw env step.
+  Thrust follows `mean + 0.95 * (previous - mean) + (0.12 / sqrt(3)) *
+  StudentT(2)` with mean ±0.6, and turn follows `0.85**(1/5) * previous +
+  0.0876 * StudentT(2)`. The target direction switches from forward to reverse
+  with probability 0.01 per step and back with 0.04, so it is forward 80% of
+  the time. `--forward-only` disables reversals, and `--drive-config` takes
+  JSON overrides.
+- `reflex_drive` casts nine rays from −90° to +90° with range 4.0 before each
+  raw step and holds a random open direction for 10-30 steps. It slows for
+  sharp turns and close walls, and at a dead end it turns in place until the
+  center ray sees 1.0 of clearance. Its thrust and turn carry AR(1) Student-t
+  noise around a cruise thrust of 0.6. Short random bursts, stops and turns in
+  place add variety. `--reflex-config` takes JSON overrides. Rays and policy
+  state are never model inputs.
+- `mixture` switches between `drive` and `reflex_drive` in segments of 50-200
+  raw steps. Each segment is `drive` with probability `drive_share`, 0.5 by
+  default (`--mixture-config '{"drive_share": 0.7}'`).
+- `iid` samples each action uniformly from the env's action box.
 
-Use the packaged `train_point_maze_ego` and `plan_point_maze_ego` examples,
-which reuse the temporal-straightening entry points. For Medium, override both
-`env=point_maze_medium_ego dataset=point_maze_medium_ego` and set
-`min_goal_distance=6.0` when planning:
+`--escape`, off by default, adds stall recovery to `drive` and `mixture`.
+After ten consecutive steps below speed 0.1, it reverses at thrust −0.5 for
+5-10 steps with a random turn sign, then turns in place. Forward clearance
+above 1.0 or a 40-step cap ends the recovery.
+
+### Manifest and diagnostics
+
+`manifest.json` records the geometry, dynamics, camera and appearance, the
+action bounds, the cadence, the sampling parameters and
+`dynamics_version=ego-driving-v1`. Its `diagnostics` block summarizes every
+raw step: stalls, wall contact, the angle between velocity and heading, the
+reverse share, cell coverage, speed quantiles and action histograms.
+
+## Usage
+
+### Training and planning
+
+The packaged `train_point_maze_ego` and `plan_point_maze_ego` configs reuse the
+temporal-straightening entry points.
 
 ```bash
 python projects/temporal-straightening/train.py \
@@ -175,72 +193,58 @@ python projects/temporal-straightening/plan.py \
   ckpt_path=/path/to/checkpoint.pt
 ```
 
-`dataset.data_path` names the packed root; its `train/` and `val/` trajectories
-are the two splits, unsplit. The ego loader requires the packed manifests,
-validates train/validation compatibility and configured environment options, and
-rejects illegal recorded actions. Planning additionally checks the
-constructed simulator against the manifest. Appearance seeds may match across
-splits; rollout seeds should differ.
+For Medium, add `env=point_maze_medium_ego dataset=point_maze_medium_ego` to
+both commands and `min_goal_distance=6.0` when planning.
 
-Training uses model frameskip 1 because frames are stored five env steps apart.
-Planning uses frameskip 5 with raw 2-D statistics, tiled into 10-D model blocks
-in thrust/turn order. `ActionSpaceSpec` converts bounds through normalization.
-When `raw_action_low` and `raw_action_high` are null, planning on an egocentric
-collection clamps the planner's actions to the manifest's action range. The environment rejects
-malformed/nonfinite actions and clips finite actions to its authoritative bounds.
+`dataset.data_path` names the packed root, and its `train/` and `val/`
+trajectories are the two splits. The loader checks the manifests against each
+other and against the env config, and rejects out-of-bounds actions. Planning
+also checks the simulator against the manifest. The splits may share an
+appearance seed but should use different rollout seeds.
 
-The planning example uses `goal_H=50` raw env steps, planner horizon 50 and five
-executed steps per replan. `min_goal_distance=4` filters recorded-pose pairs by
-Euclidean distance at the fixed offset. The distance is in world units, where one
-maze cell is `maze_scale` world units (2 here), unlike the cost-geometry probe,
-whose thresholds are in cells. The paper's first-person protocol uses 4 on
-U-maze (2 cells), 6 on Medium (3 cells) and 0 for 25-step goals.
+Training uses model frameskip 1, because stored frames are already five env
+steps apart. Planning steps the env at frameskip 5 with raw 2-D actions, five
+of which make one 10-D model action. With `raw_action_low` and
+`raw_action_high` left null, the planner's actions are clamped to the
+manifest's action range. The plan config uses `goal_H=50` raw env steps, a
+planner horizon of 50 and five executed steps per replan.
 
-Sampling allows up to 10,000 draws per accepted pair. The log reports accepted/attempted pairs and raises
-when too few distinct far pairs are found. Deduplication applies only when
-`min_goal_distance > 0`; at zero, duplicate pairs are allowed.
-Sampling never lengthens the requested horizon.
-Persist a sampled `task_spec.npz` to reuse identical tasks across planners.
+### Cost-geometry probe
 
-Evaluation reports primary position success, `strict_position_success` at radius
-0.5, heading error and `pose_success_30deg` (primary radius plus 30° heading).
-`success_heading_tol` optionally makes heading part of primary success.
-With `with_target=false`, the inherited simulator reward uses the hidden
-`OFF_TARGET` location. Planning success uses the supplied goal state and
-configurable position radius.
+`python -m jepa_agent.evaluation.pointmaze_cost_geometry` compares a
+checkpoint's planning cost with maze distances. It takes the run's Hydra config
+(`--run`) for the maze scale and agent radius, which `--maze-scale` and
+`--agent-radius` override. It reads frames from a raw collection, so pass the
+validation collection as `--valid-data` (`KEEP_RAW=1` keeps it).
 
-`python -m jepa_agent.evaluation.pointmaze_cost_geometry` accepts a Hydra run
-config and uses its scale and radius. It reads frames from a raw collection, so
-pass `--valid-data` with the validation collection (`KEEP_RAW=1` keeps it). `MazeGrid` also accepts explicit
-`maze_scale`, `offset`, and `agent_radius`; distances are physical units and
-wall erosion prevents diagonal corner cutting. CLI overrides are `--maze-scale`,
-`--coordinate-offset`, and `--agent-radius`. The pair subsets are set in maze cells, so
-they mean the same layout distance at any scale. The `geo<N>` block keeps pairs
-whose path distance is at least N cells, with no upper limit (`--min-geodesic`,
-default 3, so `geo3`). Wall-crossing pairs are under `--wall-max-euclidean`
-cells apart in a straight line and over `--wall-min-geodesic` cells by path
-(defaults 1 and 2).
+Path distances keep the agent clear of the walls and never cut diagonal
+corners. Unlike `min_goal_distance`, the pair subsets are set in maze cells, so
+they mean the same layout at any scale. The `geo<N>` block keeps pairs at least N cells apart
+by path (`--min-geodesic`, default 3). Wall-crossing pairs are under
+`--wall-max-euclidean` cells apart in a straight line and over
+`--wall-min-geodesic` cells by path (defaults 1 and 2).
 
-## Videos and cluster checks
+### Rollout videos
 
-Render a raw-step rollout with ego view, top-down walls, heading/velocity arrows,
-thrust/turn, speed and clearance:
+`scripts/render_pointmaze_rollout.py` renders raw steps with the ego view, the
+top-down walls, heading and velocity arrows, thrust, turn, speed and clearance.
+Output is 20 fps, so 1,800 raw steps give 90 seconds. It needs the `eval` extra
+and a MuJoCo rendering backend.
 
 ```bash
 MUJOCO_GL=egl python scripts/render_pointmaze_rollout.py \
   "$DATASET_DIR/pointmaze_audit" --output rollout.mp4 --max-steps 1800
 ```
 
-Planning latent dumps include `exec_actions`. Use the same renderer with the NPZ
-path, `--task-spec /path/to/task_spec.npz` for its recorded starting pose, and
-`--manifest /path/to/matching/manifest.json`. Dumps that include raw `states`
-can omit `--task-spec`. Enable
-`save_latents=true n_plot_samples=1` in planning to produce the dump. Output is
-20 fps, so 1,800 raw steps give 90 seconds. Video encoding requires the `eval`
-extra and an available MuJoCo rendering backend.
+To render a planning episode, plan with `save_latents=true n_plot_samples=1`
+and pass the latent dump instead of a collection. Add `--manifest` with the
+collection's `manifest.json`, and `--task-spec` with the run's `task_spec.npz`
+for the starting pose, unless the dump includes raw `states`.
 
-Headless tests cover physics, sampling, manifests, bounds and sequential
-collection. Rendering is opt-in:
+### Render checks
+
+The headless tests cover physics, sampling, manifests, bounds and collection.
+The render tests are opt-in:
 
 ```bash
 POINTMAZE_RENDER_SMOKE=1 MUJOCO_GL=egl uv run --no-sync pytest \
@@ -248,6 +252,6 @@ POINTMAZE_RENDER_SMOKE=1 MUJOCO_GL=egl uv run --no-sync pytest \
   tests/data/test_pointmaze_ego_collection.py
 ```
 
-Before a larger collection, run the render smoke checks, a 20k-step collection
-with diagnostics per maze/seed, and inspect a rollout video including contact
-and dead-end recovery. These are validation procedures, not benchmark claims.
+Before a larger collection, run the render tests and a 20k-step collection
+for each maze and seed, check its diagnostics, and watch a rollout video for
+wall contact and dead-end recovery.

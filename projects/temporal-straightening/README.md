@@ -1,81 +1,81 @@
 # Temporal Straightening for Latent Planning
 
-This project holds the entry points and configs for the temporal-straightening paper.
-The method adds a curvature term on latent trajectories,
-`jepa_agent.models.objectives.Curv`. It makes Euclidean distance a better proxy for
-geodesic distance and stabilizes gradient-based planning. The logic lives in the
-`jepa_agent` package, and this directory only composes configs and calls into it. The
-reproduction of the paper's Table 1 is in [reproduction.md](reproduction.md).
+This project trains and evaluates the world models of the temporal-straightening
+paper. The method adds a curvature loss on latent trajectories, which makes
+Euclidean distance a better proxy for geodesic distance and stabilizes
+gradient-based planning. The loss and models live in the `jepa_agent` package,
+and this directory holds only the entry points and configs. The reproduction of
+the paper's Table 1 and further results are in [reproduction.md](reproduction.md).
 
 ## Setup
 
 ```bash
-# envs-metaworld and envs-isaaclab cannot coexist (mujoco pins); drop either.
-# This project needs neither, so it matches CI's test environment.
+# envs-metaworld and envs-isaaclab conflict (MuJoCo pins); this project needs neither
 uv sync --all-extras --no-extra envs-isaaclab
-export DATASET_DIR=/path/to/data   # point_maze/, point_maze_medium/, wall_single/, pusht_noise/
-# headless mujoco rendering:
-export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa
+export DATASET_DIR=/path/to/data   # wall_single/, point_maze/, point_maze_medium/, pusht_noise/
+export MUJOCO_GL=osmesa PYOPENGL_PLATFORM=osmesa   # headless rendering
 ```
 
-On SLURM, run `source env.sh`, which sets the mujoco variables. Then wrap any command
-below with `bin/ja submit --`, as described in [docs/cluster.md](../../docs/cluster.md).
+On Slurm, `source env.sh` sets the rendering variables. Wrap any command below
+in `bin/ja submit --`, as described in [docs/cluster.md](../../docs/cluster.md).
 
 ## Training
 
-The paper's two arms differ by one config name.
+The paper's two arms differ by one config name. The default `train` config is
+the baseline, with stop-gradient targets and no straightening, and `straighten`
+adds the curvature loss at weight 0.1.
 
 ```bash
-# baseline: stop-grad only, no straightening
+# baseline
 uv run python projects/temporal-straightening/train.py env=point_maze dataset=point_maze
 
-# paper method: curvature regularization at 1e-1
+# paper method: curvature loss at weight 0.1
 uv run python projects/temporal-straightening/train.py --config-name=straighten
 ```
 
-Each encoder variant uses the curvature mode the paper gives it.
-
-- Global-feature encoders take curvature per token, the paper's `cos` mode.
-- Patch encoders take it on an MLP pooling head, the paper's `aggcos` mode. The
-  `curv_pooled` recipe registers that head and names it in the curvature term in
-  one place.
+The curvature mode depends on the encoder. Global-feature encoders take
+curvature per token, the paper's `cos` mode. Patch encoders take it on an MLP
+pooling head, the paper's `aggcos` mode, which you add with
+`+model/loss=curv_pooled`.
 
 ```bash
-# global-feature encoders use per-token curvature (legacy mode=cos)
+# global-feature encoders: per-token curvature (cos)
 ... --config-name=straighten model/encoder=dino_global
 ... --config-name=straighten model/encoder=small_resnet
 
-# patch encoders take curvature on an MLP pooling head (legacy aggcos); the
-# curv_pooled recipe registers the head and names it in the term in one place
+# patch encoders: curvature on an MLP pooling head (aggcos)
 ... --config-name=straighten model/encoder=dino_channel +model/loss=curv_pooled
 ... --config-name=straighten model/encoder=resnet_spatial +model/loss=curv_pooled
 ```
 
-The task suite is `env=point_maze|point_maze_medium|tworoom|pusht`, each with the
-matching `dataset=` group, and it does not include the paper's deformable envs.
+Pick the task with `env=point_maze|point_maze_medium|tworoom|pusht` and the
+matching `dataset=`. The paper's deformable environments are not included.
 
 ### Decoder probe
 
-The arms train without a decoder, but decoded rollouts (`decode_for_viz=true`) and the open-loop image metrics need one. To add it, fit a VQ-VAE head on a trained
-checkpoint's frozen latents with the shared probe, `jepa_agent.training.train_decoder`.
+The `train` and `straighten` arms fit a VQ-VAE decoder on detached latents, and
+the ManiSkill and OGBench configs train without one. To decode rollouts
+(`decode_for_viz=true`) or compute the open-loop image metrics for a checkpoint
+without a decoder, fit one on its frozen latents:
 
 ```bash
-python projects/temporal-straightening/train_decoder.py \
-    ckpt_path=<run>/checkpoints/model_latest.pt env=<name> dataset=<name>
+uv run python projects/temporal-straightening/train_decoder.py \
+    ckpt_path=/abs/path/to/run/checkpoints/model_latest.pt env=<name> dataset=<name>
 ```
 
-The head is stored with `trainable: false`, so the output checkpoint plans exactly
-like its base checkpoint.
+The new decoder is not trainable, so the output checkpoint plans exactly like
+the one it came from.
 
 ## Planning
 
-Three protocols match the paper's eval configs. They are open-loop GD, open-loop CEM
-and closed-loop MPC with GD.
+Three configs match the paper's evaluation protocols: open-loop GD
+(`plan_gd`), open-loop CEM (`plan_cem`) and closed-loop MPC with GD
+(`plan_mpc`). Give `ckpt_path` as an absolute path, because the planner runs in
+its own output directory.
 
 ```bash
-# open-loop GD / open-loop CEM / closed-loop MPC+GD
 uv run python projects/temporal-straightening/plan.py --config-name=plan_gd \
-    ckpt_path=/path/checkpoints/model_latest.pt
+    ckpt_path=/abs/path/to/run/checkpoints/model_latest.pt
 uv run python projects/temporal-straightening/plan.py --config-name=plan_cem ckpt_path=...
 uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc ckpt_path=...
 
@@ -83,5 +83,3 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc ckp
 ... env=point_maze_medium dataset=point_maze_medium
 ... env=tworoom dataset=tworoom
 ```
-
-The point mazes and tworoom have no gymnasium interface, so they vectorize in-process (`env.sync_only`), while PushT runs on subprocess workers.

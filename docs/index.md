@@ -9,7 +9,7 @@ for embodied agents.
   state and action layout, the datasets and the success criterion.
 - [Concepts](design/world-model.md) explains the world model, the training
   objectives, the agent loop and the env contract.
-- [Results](projects/adajepa/reproduction.md) holds write-ups and reproduction
+- [Results](projects/adajepa/README.md) holds write-ups and reproduction
   guides for the paper projects.
 - [Project](changelog.md) has the changelog, contributing guide and security
   policy.

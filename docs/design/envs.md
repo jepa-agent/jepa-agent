@@ -38,17 +38,15 @@ print(obs["visual"].shape, states.shape, result.success, sorted(result.metrics))
 Observations are a dict of arrays, such as `visual` frames and `proprio`
 vectors, and everything crossing the boundary is a numpy array.
 
-## The gym view: one episode at a time
+## Gym view
 
-`jepa_agent.make` wraps an env as a `gymnasium.Env`,
-`jepa_agent.envs.gym_env.GymEnv`, for a loop that runs one goal-reaching
-episode with one env action per step. `reset` picks a task, restores the
-world to its start and returns the first frame with the goal frame in
-`info["goal"]`. `step` runs one action, judges the state it lands in with the
-env's own `evaluate`, and returns the gymnasium five-tuple: the reward is the
-success indicator, `terminated` is the verdict at that step, and
-`info["metrics"]` carries the env's diagnostics. The goal state never leaves
-the env.
+`jepa_agent.make` wraps an env as a `gymnasium.Env` that runs one
+goal-reaching episode with one env action per step. `reset` picks a task,
+restores the world to its start and returns the first frame, with the goal
+frame in `info["goal"]`. `step` runs one action and judges the resulting state
+with the env's own `evaluate`. The reward is the success indicator,
+`terminated` is the verdict at that step, and `info["metrics"]` holds the env's
+diagnostics. The goal state never leaves the env.
 
 ```python
 import jepa_agent as ja
@@ -63,30 +61,33 @@ while not done:
     done = terminated or truncated
 ```
 
-Where episodes come from is the `tasks` argument. The default, `"random"`,
-draws the start and goal from the env's own samplers, so it works for every
-env with a random task distribution; an env without one (Meta-World) says so
-and needs `tasks`. A list of `Task` rows is used in order, wrapping around;
-`TaskSpec.rows()` gives the rows of a planning run's task file, so a gym
-loop can run the same tasks a benchmark scored. `None` runs without a goal,
-with no reward and no termination, for data collection and free play. One
-task can also be passed to `reset` as `options={"task": task}`. A task's
-stored goal frame is shown as is, and one is rendered only when the task has
-none, because a re-render need not match: PushT ticks physics on reset.
+The `tasks` argument says where episodes come from.
 
-`max_env_steps` sets `truncated` after that many env actions, so the loop
-above ends on failure too. The name differs from the `max_episode_steps` knob
-of the ManiSkill, OGBench and Meta-World envs, which bounds their own sims.
-`make` returns the `GymEnv` itself, so `env.world` is the `AgentEnv`; through
-`gymnasium.make`, which adds its own wrappers, it is `env.unwrapped.world`.
-With a task list, `reset(seed=s)` runs task `s` (modulo the list's length) and
-unseeded resets continue in order, so a seed always names the same episode.
-`AgentEnv` stays buildable on
-its own through `make_env`, which needs no gymnasium: only `make` imports it,
-on first use. The ids `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1` build
-the same view through `gymnasium.make`, with `tasks=` and `max_env_steps=`
-forwarded. `import jepa_agent` does not register them, so that it stays free
-of gymnasium; import the registration module first:
+- `"random"`, the default, draws the start and goal from the env's own
+  samplers. An env without a random task distribution, such as Meta-World,
+  needs `tasks`.
+- A list of `Task` rows is used in order, wrapping around. `reset(seed=s)`
+  runs task `s` modulo the list's length, and unseeded resets continue in
+  order. `TaskSpec.rows()` gives the rows of a planning run's task file, so a
+  gym loop can run the same tasks a benchmark scored.
+- `None` runs with no goal, reward or termination, for data collection and
+  free play.
+
+You can also pass one task to `reset` as `options={"task": task}`. A task's
+stored goal frame is shown as is, and a goal frame is rendered only when the
+task has none, because a re-render need not match the stored one. PushT, for
+example, ticks physics on reset.
+
+`max_env_steps` sets `truncated` after that many env actions, so the loop above
+also ends on failure. It is separate from the `max_episode_steps` argument of
+the ManiSkill, OGBench and Meta-World envs, which bounds their own simulators.
+
+`make` returns the gym view itself, and `env.world` is the env under it.
+Through `gymnasium.make`, which adds its own wrappers, it is
+`env.unwrapped.world`. The ids `jepa_agent/PushT-v1` and `jepa_agent/PushObj-v1`
+build the same view and forward `tasks=` and `max_env_steps=`. `import
+jepa_agent` does not import gymnasium, so it does not register them. Import the
+registration module first.
 
 ```python
 import jepa_agent.envs.registration  # registers the jepa_agent/* ids
@@ -94,10 +95,9 @@ import jepa_agent.envs.registration  # registers the jepa_agent/* ids
 env = gymnasium.make("jepa_agent/PushT-v1")
 ```
 
-The batched counterpart is the episode in
-[docs/design/agents.md](agents.md), which steps a vector env in the model's
-action currency and holds many tasks at once. The two share the env and its
-verdicts; `GymEnv` adds nothing of its own to either.
+The batched counterpart is the episode in [agents.md](agents.md), which steps a
+vector env in the model's action units and holds many tasks at once. Both use
+the same env and the same verdicts.
 
 ## Knobs and shifted evaluation
 
@@ -139,12 +139,9 @@ silently measure the wrong thing.
 
 Meta-World is the one exception. Its verdict is Meta-World's own success flag,
 which is part of the current state, and the goal state only feeds diagnostic
-metrics.
-
-The gym view above does hold its episode's task, as every gymnasium env
-does, but it is a wrapper: the `AgentEnv` under it still judges through
-`evaluate(state, task)` and remembers nothing, so the batched episode and the
-gym loop score a state the same way.
+metrics. The gym view holds its episode's task, as every gymnasium env does,
+but it still judges through the env's `evaluate`, so a gym loop and a batched
+episode score a state the same way.
 
 ### Evaluation without a simulator
 
@@ -174,14 +171,12 @@ interface module needs only numpy, so simulator code never handles tensors.
 ## Batched execution
 
 Planning runs many episodes at once through a vector env, which steps a batch
-of envs in lockstep. PushT and PushObj expose a gymnasium surface and can run
-the batch in subprocesses. Every other env sets `sync_only` in its config and
-runs the batch in one process. The rope env batches its worlds inside a single
-Isaac Lab simulator context instead. Its config sets `vector_cls` to the native
-`RopeVectorAgentEnv`; the planning runner uses that class rather than creating
-several scalar contexts. Native batches currently require `agent.per_sample=false`
-because the per-sample adaptation protocol needs independent scalar `sub_env`
-instances.
+of envs in lockstep. PushT and PushObj can run the batch in subprocesses.
+Every other env sets `sync_only` in its config and runs the batch in one
+process. The rope env instead batches its worlds inside one Isaac Lab
+simulator, through the `vector_cls` in its config. That native batch needs
+`agent.per_sample=false`, because the per-sample protocol runs each task in its
+own env.
 
 ## Adding an env
 
@@ -198,8 +193,8 @@ A new env needs five pieces.
 
 ## Rendering backends
 
-MuJoCo envs need a GL backend. This section is the single source of truth for
-which one to set.
+MuJoCo envs need a GL backend, which you choose with `MUJOCO_GL` and
+`PYOPENGL_PLATFORM`.
 
-- CI (no GPU) uses `MUJOCO_GL=osmesa` with apt `libosmesa6-dev`.
-- GPU nodes use `MUJOCO_GL=egl`.
+- CI has no GPU, so it sets both to `osmesa` and installs apt `libosmesa6`.
+- GPU nodes set both to `egl`, as the cluster `env.sh` template does.
