@@ -22,7 +22,7 @@ check this requirement before importing simulation code. Install with:
 
 ```bash
 uv sync --python 3.12 --extra envs-isaaclab
-uv run --no-sync python scripts/render_rope_rollout.py --seed 3 --pushes 8
+uv run --no-sync python scripts/diagnostics/render_rope_rollout.py --seed 3 --pushes 8
 ```
 
 The first simulation downloads the Franka URDF and compiles Warp kernels. CUDA
@@ -160,8 +160,9 @@ Runtime integration uses Isaac Lab 3.0's native Newton backend and renderer.
 
 ## Dataset
 
-`scripts/collect_isaaclab_rope.py` drives the registered environment and writes
-LeRobot v3.0 `train/` and `val/` splits through `CollectionWriter`. The default
+`python -m jepa_agent.data.envs.isaaclab_rope.collect` drives the registered
+environment and writes LeRobot v3.0 `train/` and `val/` splits through
+`CollectionWriter`. The default
 32-episode batch uses a seeded 90/10 split: 29 train and 3 validation episodes.
 Episode seeds, runtime versions, source hashes and scene settings travel in
 the split metadata. The loader uses the default 12-segment `ROPE_SPEC` (84/4/1
@@ -169,13 +170,12 @@ state/action/proprio widths); native-cable preview files are incompatible.
 
 ```bash
 uv sync --python 3.12 --extra envs-isaaclab --extra train
-uv run python scripts/collect_isaaclab_rope.py \
+uv run python -m jepa_agent.data.envs.isaaclab_rope.collect \
   --out "$DATASET_DIR/isaaclab_rope" --episodes 32 --pushes 20 --seed 42
 bin/ja data verify "$DATASET_DIR/isaaclab_rope"
 ```
 
-The installed-wheel entry point is
-`python -m jepa_agent.data.envs.isaaclab_rope_collect`. Collection stores exact
+Collection stores exact
 224×224 RGB observations, pose states and state-conditioned outgoing pushes.
 Twenty pushes produce 21 rows, with a terminal zero action that is not executed.
 Rewards are zero; playback timestamps index pushes at 1 FPS, not simulated time.
@@ -218,8 +218,8 @@ native robot shadows; `enable_shadows=False` disables shadow rays for comparison
 Existing datasets/checkpoints using the old camera belong to a different RGB domain.
 
 ```bash
-python scripts/render_rope_rollout.py --environment-preview --seed 0 --pushes 4 --render-every 4 --out outputs/rope/scene-preview.mp4
-python scripts/collect_isaaclab_rope.py --out outputs/rope/data --episodes 1000 --pushes 20 --num-envs 64
+python scripts/diagnostics/render_rope_rollout.py --environment-preview --seed 0 --pushes 4 --render-every 4 --out outputs/rope/scene-preview.mp4
+python -m jepa_agent.data.envs.isaaclab_rope.collect --out outputs/rope/data --episodes 1000 --pushes 20 --num-envs 64
 ```
 
 The preview writes scene/observation videos, a reset-frame poster, and JSON with

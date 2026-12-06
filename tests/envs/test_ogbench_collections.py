@@ -1,7 +1,7 @@
 """OGBench envs against converted collections (data-gated).
 
 Set ``OGBENCH_COLLECTIONS`` to a directory of converted collections (one
-subdirectory per collection: ``ogbench_convert`` for the mmbench2 point mazes,
+subdirectory per collection: ``ogbench.convert`` for the mmbench2 point mazes,
 the ``ogbench-cube`` converter kind for LeWM's cube) to enable these; each
 collection is matched to its env by its split datasets' ``robot_type``, and the
 tests skip otherwise. ``OGBENCH_CUBE_H5`` (the LeWM file itself) enables the cube criterion's

@@ -1,6 +1,6 @@
 """Trajectory loader for DM Control collections in the LeRobot v3.0 layout.
 
-``scripts/collect_dmc.py`` collects episodes and converts them
+:mod:`jepa_agent.data.envs.dmc.collect` collects episodes and converts them
 (:mod:`jepa_agent.data.lerobot`, frames kind) into one dataset per split under
 the collection root, ``train/`` and ``val/``. ``observation.state`` is the
 float64 ``qpos || qvel`` replay master; the collector's manifest (task identity,

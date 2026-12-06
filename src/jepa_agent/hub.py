@@ -26,7 +26,7 @@ may build is checked the same way on both sides (:func:`check_model_config`,
 one helper for push and load alike): every ``_target_`` inside the
 ``jepa_agent.`` package, no hydra interpolation, so a ``config.json`` changed
 on the Hub cannot name code to run. The CLI is
-``python -m jepa_agent.hub`` (``scripts/fetch_data.py`` wraps it).
+``python -m jepa_agent.hub`` (``bin/ja data`` wraps it).
 This module imports no torch, so it works from a core install.
 """
 

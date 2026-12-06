@@ -4,7 +4,7 @@ import os
 import subprocess
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[2] / "scripts/collect_pointmaze_ego.sh"
+SCRIPT = Path(__file__).resolve().parents[2] / "projects/svreg/collect_pointmaze_ego.sh"
 
 
 def run(tmp_path, **env):
@@ -29,7 +29,7 @@ def run(tmp_path, **env):
 
 def test_collects_train_and_val_then_packs_each_maze(tmp_path):
     calls, _ = run(tmp_path)
-    collect = [c for c in calls if c.startswith("scripts/collect_pointmaze.py")]
+    collect = [c for c in calls if c.startswith("-m jepa_agent.data.envs.point_maze_ego.collect ")]
     packs = [c for c in calls if "point_maze_ego pack" in c]
     assert len(collect) == 4 and len(packs) == 2
     for call in collect:

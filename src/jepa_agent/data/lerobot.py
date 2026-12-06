@@ -170,7 +170,7 @@ class LeRobotV3Reader:
                 "downloads a published collection into $DATASET_DIR, `bin/ja data convert` "
                 "(python -m jepa_agent.data.lerobot convert) converts a legacy dataset, and "
                 "`python -m jepa_agent.data.envs.maniskill.convert` or "
-                "`python -m jepa_agent.data.envs.ogbench_convert` a named-split collection"
+                "`python -m jepa_agent.data.envs.ogbench.convert` a named-split collection"
             )
         self.info = json.loads(info.read_text())
         sidecar = self.root / "meta" / "jepa_agent.json"
@@ -1352,7 +1352,7 @@ def _cube_h5(src: Path) -> Any:
 
 def _cube_episode(job: tuple[Path, Path, int, int, int, str]) -> _EpisodeRows:
     """Read one episode in the worker; pixels never pass through the process queue."""
-    from jepa_agent.data.envs.ogbench_cube_convert import LOWDIM_KEYS, PROPRIO_H5_KEYS, _episodes
+    from jepa_agent.data.envs.ogbench.cube_convert import LOWDIM_KEYS, PROPRIO_H5_KEYS, _episodes
 
     src, dst, source_episode, file_index, fps, preset = job
     f = _cube_h5(src)
@@ -1481,7 +1481,7 @@ def convert_ogbench_cube(
     """
     import h5py
 
-    from jepa_agent.data.envs.ogbench_cube_convert import split_episodes
+    from jepa_agent.data.envs.ogbench.cube_convert import split_episodes
     from jepa_agent.envs.ogbench.state import CUBE_PROPRIO_KEYS
 
     if workers < 1 or (n_episodes is not None and n_episodes < 1) or fps < 1:

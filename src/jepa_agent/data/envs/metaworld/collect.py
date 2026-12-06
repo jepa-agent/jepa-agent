@@ -13,7 +13,7 @@ Actions are OUTGOING (``action[t]`` is taken from frame ``t``; a trailing zero a
 last frame). Wheel-safe (absolute imports); run inside the jepa-agent venv with ``MUJOCO_GL=egl``.
 Multi-camera / depth are intentionally not collected here (one goal camera, matching the env).
 
-  python -m jepa_agent.data.envs.metaworld_collect --task drawer-open-v3 --out_dir DIR
+  python -m jepa_agent.data.envs.metaworld.collect --task drawer-open-v3 --out_dir DIR
 """
 
 import argparse
@@ -182,7 +182,7 @@ def collect(
                 fps=round(1 / float(sim.dt)),  # one sim step (frame_skip physics steps) per frame
                 task=task,
                 robot_type=slug(task),
-                source=f"jepa_agent.data.envs.metaworld_collect: {task}, {n_episodes} scripted "
+                source=f"jepa_agent.data.envs.metaworld.collect: {task}, {n_episodes} scripted "
                 f"episodes, seed {seed}, action noise {action_noise}",
             )
             sr = n_success / n_episodes

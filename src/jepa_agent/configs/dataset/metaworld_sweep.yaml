@@ -1,4 +1,4 @@
-# Meta-World sweep-v3 collection (jepa_agent.data.envs.metaworld_collect).
+# Meta-World sweep-v3 collection (jepa_agent.data.envs.metaworld.collect).
 _target_: jepa_agent.data.envs.metaworld.load_metaworld_slice_train_val
 env_name: metaworld_sweep
 n_rollout: null

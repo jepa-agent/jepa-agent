@@ -4,7 +4,8 @@
 (:mod:`jepa_agent.data.frame_cache`); train with ``+dataset.frame_cache=true``. It runs on
 CPU, so build it where you train rather than download it::
 
-    python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
+    python -m jepa_agent.data.build_cache frames \\
+        $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
 
 ``features``: encode every frame of the dataset's splits once with the frozen backbone of
 ``model.encoder`` into ``<split>/.frozen_features/<name>/`` (:mod:`jepa_agent.data.feature_cache`),
@@ -15,7 +16,7 @@ run's backbone and frame transform. ``--split`` builds one side only (``train`` 
 ``valid``). One cache serves every encoder on the same backbone (``dino`` and
 ``dino_channel`` share DINOv2 patch tokens)::
 
-    python scripts/build_cache.py features --name dinov2_vits14_patch \\
+    python -m jepa_agent.data.build_cache features --name dinov2_vits14_patch \\
         --config-dir projects/temporal-straightening/configs --config-name train \\
         model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
 
@@ -32,6 +33,7 @@ import logging
 import subprocess
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import hydra
@@ -93,9 +95,7 @@ def build_frames(args: argparse.Namespace) -> None:
         built = write_frame_cache(
             reader,
             overwrite=args.overwrite or args.skip_existing,  # a stale cache is rebuilt
-            skip_if=(lambda root=root, check=check: _still_valid(root, check))
-            if args.skip_existing
-            else None,
+            skip_if=partial(_still_valid, root, check) if args.skip_existing else None,
         )
         if built is None:
             log.info("%s: cached already, skipped", split)
@@ -181,9 +181,7 @@ def build_features(args: argparse.Namespace) -> None:
                 num_workers=args.num_workers,
                 shard_bytes=args.shard_gb * 1e9,
                 overwrite=args.overwrite or args.skip_existing,  # a stale cache is rebuilt
-                skip_if=(lambda out=out, check=check: _still_valid(out, check))
-                if args.skip_existing
-                else None,
+                skip_if=partial(_still_valid, out, check) if args.skip_existing else None,
                 progress=log.info,
             )
             if built is None:

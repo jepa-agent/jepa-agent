@@ -99,7 +99,7 @@ lists every task's seed, distances, bends and scripted steps.
 `task_source=file` loads any file, by local path or as
 `hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@<revision>/<env>/<level>/<file>`
 (the published sets are revision `7ec6f3f763df76538455d138a2572e06c6874870`),
-and `scripts/pointmaze_leveled_tasks.py` regenerates them. The evaluation
+and `python -m jepa_agent.envs.pointmaze.leveled_tasks` regenerates them. The evaluation
 protocol and results are on the temporal-straightening reproduction page.
 
 ### The dataset-segment protocol

@@ -15,7 +15,7 @@ A cache sits beside the split it caches, at ``<split>/.frames/``, hidden so that
   and the shape of one row, the video files it decoded and the torchcodec and FFmpeg
   versions that decoded them.
 
-Build one with ``scripts/build_cache.py frames <split>``; a dataset reads it with
+Build one with ``python -m jepa_agent.data.build_cache frames <split>``; a dataset reads it with
 ``frame_cache=true`` (:meth:`~jepa_agent.data.lerobot.LeRobotV3Reader.attach_frame_cache`).
 :meth:`FrameCache.open` refuses a cache built from other episodes or other videos than the
 split holds.
@@ -72,7 +72,8 @@ class FrameCache:
         meta_path = root / META
         if not meta_path.is_file():
             raise FileNotFoundError(
-                f"no frame cache at {root}; build it with scripts/build_cache.py frames"
+                f"no frame cache at {root}; build it with "
+                "python -m jepa_agent.data.build_cache frames"
             )
         meta = read_meta(meta_path, FORMAT, ("episode_lengths", "shape"))
         if (

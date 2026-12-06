@@ -84,7 +84,7 @@ def cube(tmp_path):
     """A six-episode Cube collection: train = episodes 0-3, planning = 4-5."""
     h5py = pytest.importorskip("h5py")
     pytest.importorskip("hdf5plugin")
-    from jepa_agent.data.envs.ogbench_cube_convert import PROPRIO_H5_KEYS
+    from jepa_agent.data.envs.ogbench.cube_convert import PROPRIO_H5_KEYS
     from jepa_agent.data.lerobot import convert_ogbench_cube
 
     src = tmp_path / "cube.h5"

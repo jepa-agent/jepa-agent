@@ -3,11 +3,11 @@
 Same raw format and conversion as the ManiSkill collections
 (:mod:`jepa_agent.data.mmbench2`); only the task-name mapping and the real widths
 (:data:`jepa_agent.envs.ogbench.state.TASKS`) differ. The cube collection comes from
-LeWM's HDF5 file instead: :mod:`jepa_agent.data.envs.ogbench_cube_convert`.
+LeWM's HDF5 file instead: :mod:`jepa_agent.data.envs.ogbench.cube_convert`.
 
 Usage (``tensordict`` is needed to unpickle the raw files: ``uv sync --extra data-mmbench2``)::
 
-    python -m jepa_agent.data.envs.ogbench_convert --raw_root <dir> --task og-point-maze \\
+    python -m jepa_agent.data.envs.ogbench.convert --raw_root <dir> --task og-point-maze \\
         --regimes expert holdout mixed-a mixed-b zeros --val_root <dir>/val \\
         --out <collections_root>/<collection>
 """
