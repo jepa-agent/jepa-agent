@@ -22,7 +22,7 @@ contact figures with the goal frame left out.
 
 Usage::
 
-    python scripts/diagnostics/pusht_segment_stats.py                      # $DATASET_DIR/pusht_noise
+    python scripts/diagnostics/pusht_segment_stats.py          # $DATASET_DIR/pusht_noise
     python scripts/diagnostics/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
         --segments $DATASET_DIR/pushobj/val_T/meta/jepa_agent/plan_targets.pkl --out stats.json
 """
