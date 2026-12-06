@@ -11,8 +11,22 @@ together.
 ## Weighted sum
 
 Each training step encodes a window of frames, predicts the next latents and
-hands everything to the objective. The objective multiplies each term by its
-weight, adds them up and logs each term under its own name next to the total.
+hands everything to the objective.
+
+```python
+# Objective.forward in jepa_agent/models/objectives/base.py
+logs = {}
+total = ctx.z.new_zeros(())
+for name, term in self.terms():
+    if not term.enabled:
+        continue  # switched off by the trainer, as decoder terms are before decoder_start_epoch
+    value = term(ctx)  # the term's unweighted scalar
+    logs[name] = value
+    total = total + term.weight * value
+logs["loss"] = total
+return logs
+```
+
 A term with weight 0 is computed and logged but does not train, which is the
 usual way to watch a quantity without optimizing it.
 
@@ -96,11 +110,17 @@ config that already has the `curv` term.
 ### Inverse dynamics
 
 Inverse dynamics predicts the action between consecutive frames from their
-online visual latents. The head mean-pools each frame's tokens, concatenates
-the two frames and applies a two-layer MLP. The loss is MSE against the
-normalized dataset action, which under frameskip includes every concatenated
-action. Both frames train the encoder, whatever the prediction term's target
-mode.
+online visual latents. The loss is MSE against the normalized dataset action,
+which under frameskip includes every concatenated action. Both frames train the
+encoder, whatever the prediction term's target mode.
+
+```text
+# sketch of InverseDynamicsHead and InverseDynamicsMSE (models/heads/, models/objectives/)
+visual = ctx.z_split[VISUAL]  # online latents, not detached: (b, frames, tokens, width)
+pooled = mean of visual over tokens  # (b, frames, width)
+predicted = mlp(concat(pooled[:, :-1], pooled[:, 1:]))  # Linear(2 * width, hidden_dim), ReLU, Linear
+loss = mse(predicted, ctx.act[:, :frames - 1])  # the action taken at the first frame of each pair
+```
 
 No shipped objective includes it. Add it at weight 1.0 with one override, on
 the default objective or on LeWM.
@@ -147,10 +167,22 @@ the paper's per-task settings and a comparison on a shared recipe.
 
 ### Variance floor
 
-`variance_floor` computes `mean(relu(threshold - std(values))²)` in float32
-over every sample, frame and token in the local batch. Under DDP it uses only
+`variance_floor` works in float32 over the local batch. Under DDP it uses only
 the local rank's shard, as the research recipe does, and it does not all-reduce
 like `sigreg`.
+
+```python
+# variance_floor in jepa_agent/models/objectives/vicreg.py, without checks and slow channels
+x = z.reshape(-1, z.shape[-1])  # one row per sample, frame and token
+values = x.float()
+if config.form == "sliced":
+    directions = _unit_directions(values.shape[-1], num_slices=config.num_slices,
+                                  seed=config.slice_seed + int(optimizer_step), device=values.device)
+    values = values @ directions  # random unit projections
+std = (torch.sqrt(values.var(dim=0) + config.epsilon) if config.std == "sqrt-var"
+       else torch.std(values, dim=0))
+floor = F.relu(config.threshold - std).square().mean()
+```
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -212,6 +244,15 @@ the gradient is cut decides what the term trains. Two settings control it.
 ### Prediction targets
 
 `target` on `pred_mse` decides whether the target side carries a gradient.
+
+```python
+# PredMSE.forward in jepa_agent/models/objectives/prediction.py, on the fused latent
+z_pred, z_tgt = ctx.z_pred, ctx.z_tgt  # z_tgt is z[:, num_pred:], the encoder's latents
+if self.target is TargetMode.SG:
+    z_tgt = z_tgt.detach()  # stop-grad: no gradient through the target side
+return prediction_mse(z_pred, z_tgt)  # F.mse_loss
+```
+
 With `stop-grad` the targets are frozen copies of the encoder's latents, while
 the predictor still trains and the encoder trains through the history frames.
 With `online` both sides train, which can collapse the latents to a constant
@@ -224,9 +265,20 @@ The shipped `jepa` and `latent` objectives use `stop-grad`, and `lewm` uses
 ### Head inputs
 
 `detach` on a term that reads a head decides whether its loss reaches the
-representation. With `detach: true` only the head learns. With `false` the loss
-also trains the encoder, and the predictor too when the term decodes
-predictions.
+representation.
+
+```python
+# ReconMSE.forward in jepa_agent/models/objectives/reconstruction.py
+z = ctx.z_pred_split if self.source is LatentSource.Z_PRED else ctx.z_split
+if self.detach:
+    z = {m: v.detach() for m, v in z.items()}  # the gradient stops at the head's input
+recon = ctx.heads[self.head](z)
+tgt = ctx.obs[self.modality][:, -recon.shape[1] :]
+return F.mse_loss(recon, tgt)
+```
+
+With `detach: true` only the head learns. With `false` the loss also trains
+the encoder, and the predictor too when the term decodes predictions.
 
 This is separate from `trainable` on the head, which says only whether the
 head's own weights train. A frozen head with an attached term trains the

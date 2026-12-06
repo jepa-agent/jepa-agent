@@ -219,8 +219,15 @@ bin/ja bench run benchmarks/v0.1/pointmaze-cem.yaml
 bin/ja bench table <bench_dir>/pointmaze-cem/<stamp>/manifest.json
 ```
 
-A baseline's thresholds give each metric a tolerance, for example
-`{"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}`.
+A baseline's thresholds give each metric a tolerance:
+
+```bash
+bin/ja bench table <bench_dir>/pointmaze-cem/<old_stamp>/manifest.json --format json > baseline.json
+# in baseline.json, fill the empty "thresholds" entry, for example
+#   "thresholds": {"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}
+bin/ja bench table <bench_dir>/pointmaze-cem/<stamp>/manifest.json --baseline baseline.json
+# a metric is flagged when its mean is worse than the baseline's by more than its threshold
+```
 
 ## Setup checks
 

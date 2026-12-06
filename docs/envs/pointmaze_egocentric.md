@@ -80,21 +80,43 @@ be within the tolerance. `metrics` always reports `heading_error`,
 
 ## Goals
 
-A random start is a uniformly chosen walkable cell, then a uniform point in it
-at least 0.10 from the walls, at rest with a uniform heading. A random goal is
-redrawn until it lies outside the success radius, for up to 10,000 draws.
+Random starts and goals (`task_source=random_state`) are poses at rest with a
+uniform heading.
+
+```text
+# sketch of PointMazeAgentEnv.sample_random_start_state and sample_random_goal_state
+def ego_state(rs):
+    cell = a walkable cell, uniformly
+    xy = a uniform point in cell, redrawn until it clears the walls by 0.10 beyond agent_radius
+    heading = rs.uniform(−π, π)
+    return [xy, 0, 0, heading, cos(heading), sin(heading)]   # world mode: 0, 0 last
+
+rs = RandomState(seed)
+start = ego_state(rs)
+goal = ego_state(rs), redrawn up to 10,000 times until ‖goal[:2] − start[:2]‖ > success_radius
+```
 
 Planning uses recorded goals (`task_source=pointmaze_recorded`). Each task takes
 a recorded start pose and the pose `goal_H` raw env steps later on the same
-trajectory, and renders the goal with its heading. `min_goal_distance` keeps
-pairs at least that far apart in a straight line, in world units, so one cell
-is 2 units in the ego configs. The first-person protocol uses 4 on the U-maze
-(2 cells), 6 on Medium (3 cells) and 0 for 25-step goals.
+trajectory, and renders the goal with its heading.
 
-The sampler allows 10,000 draws per accepted pair. It logs the acceptance rate
-and raises if too few pairs pass. Pairs are deduplicated only when
-`min_goal_distance > 0`. Save the sampled `task_spec.npz` to reuse the same
-tasks across planners.
+```text
+# sketch of recorded_pairs in jepa_agent/planning/pointmaze_sampling.py
+steps = goal_H // frameskip                   # stored frames from start to goal
+for each of the n_evals tasks, up to 10,000 draws:
+    episode = a trajectory longer than steps, uniformly
+    start = rng.randint(0, length(episode) − steps − 1)
+    goal = states[episode, start + steps]
+    if min_goal_distance > 0:                 # otherwise the first draw is kept
+        redraw if ‖goal[:2] − states[episode, start][:2]‖ < min_goal_distance
+        redraw if (episode, start) is already a task
+raise if fewer than n_evals tasks were found
+```
+
+`min_goal_distance` is in world units, so one cell is 2 units in the ego
+configs. The first-person protocol uses 4 on the U-maze (2 cells), 6 on Medium
+(3 cells) and 0 for 25-step goals. The sampler logs its acceptance rate. Save
+the sampled `task_spec.npz` to reuse the same tasks across planners.
 
 ## Dataset
 
@@ -146,13 +168,10 @@ python -m jepa_agent.data.envs.point_maze_ego pack \
 every parameter.
 
 - `drive`, the default for unicycle collection, ignores the scene. It starts
-  at `(0.6, 0)` and runs a reflected AR(1) process at every raw env step.
-  Thrust follows `mean + 0.95 * (previous - mean) + (0.12 / sqrt(3)) *
-  StudentT(2)` with mean ±0.6, and turn follows `0.85**(1/5) * previous +
-  0.0876 * StudentT(2)`. The target direction switches from forward to reverse
-  with probability 0.01 per step and back with 0.04, so it is forward 80% of
-  the time. `--forward-only` disables reversals, and `--drive-config` takes
-  JSON overrides.
+  at `(0.6, 0)` and runs a reflected AR(1) process at every raw env step,
+  shown below. It drives forward 80% of the time. `--forward-only` disables
+  reversals, and `--drive-config` takes JSON overrides of the `DriveConfig`
+  fields.
 - `reflex_drive` casts nine rays from −90° to +90° with range 4.0 before each
   raw step and holds a random open direction for 10-30 steps. It slows for
   sharp turns and close walls, and at a dead end it turns in place until the
@@ -164,6 +183,21 @@ every parameter.
   raw steps. Each segment is `drive` with probability `drive_share`, 0.5 by
   default (`--mixture-config '{"drive_share": 0.7}'`).
 - `iid` samples each action uniformly from the env's action box.
+
+```python
+# Drive.action in jepa_agent/envs/pointmaze/driving.py; c is the DriveConfig, defaults on the right
+if not c.forward_only and self.rng.uniform() < c.reversal_rate * (1 if self.direction == 1 else 4):
+    self.direction *= -1                                # 0.01 to reverse, 0.04 to come back
+mean = np.array([self.direction * c.thrust_mean, 0.0])  # thrust_mean 0.6
+self.previous = reflect(                                # reflected into the action box
+    mean
+    + np.array([c.thrust_ar, c.turn_ar]) * (self.previous - mean)   # 0.95, 0.85 ** (1 / 5)
+    + np.array([c.thrust_noise / np.sqrt(3), c.turn_noise])         # 0.12, 0.0876
+    * self.rng.standard_t(c.innovation_df, 2),                      # df 2
+    np.array([0.0 if c.forward_only else -1.0, -1.0]),
+    np.ones(2),
+)
+```
 
 `--escape`, off by default, adds stall recovery to `drive` and `mixture`.
 After ten consecutive steps below speed 0.1, it reverses at thrust −0.5 for

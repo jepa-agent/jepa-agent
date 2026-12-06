@@ -61,9 +61,20 @@ goals from the segment files, plans with the staged objective (`alpha=1`,
 Its default agent, `agent=adajepa`, is the AdaJEPA arm. It plans each sample
 separately and replans every 5 env steps, warm-starting from the previous plan.
 At each replan it takes one Adam step on the 5 most recent executed segments.
-The step updates the predictor's last transformer block at lr 5e-4 and the
-encoder's GeM projection head at lr 1e-5. The frozen arm adds `agent=planner`,
-keeps every other setting and runs batched.
+
+```text
+# sketch of AdaJEPAAdaptation.on_feedback in jepa_agent/agents/adajepa.py, under agent=adajepa
+buffer.append(executed segment)     # its frames at the frameskip stride and the actions run
+buffer = buffer[-5:]                # replay_buffer: recent5
+obs, act = the buffer joined along time
+z = wm.encode(obs)                  # with gradient, because finetune_encoder is true
+z_tgt = z[:, 1:].detach()           # stop-grad targets, as in training
+loss = mean over t of mse(wm.predict(z[:, t:t+3], act[:, t:t+3]), z_tgt[:, t:t+3])
+adam.step(loss)                     # steps: 1; the predictor's last transformer block and final
+                                    # norm at lr 5e-4, the encoder's GeM projection head at 1e-5
+```
+
+The frozen arm adds `agent=planner`, keeps every other setting and runs batched.
 
 The sub-planner is `planner=gd|cem`.
 

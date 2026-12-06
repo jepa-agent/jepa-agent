@@ -34,7 +34,18 @@ cadence of the mmbench2 collections, whose 26 frames span the task's 50-step
 budget. Keep it at 2: at repeat 1, dataset actions drift from the recorded arm
 pose by about 0.1 rad.
 
-Restoring a state sets the arm pose and velocity and the object and goal poses.
+A restore resets the scene with the episode's seed, then writes the state into
+it.
+
+```python
+# ManiSkillAgentEnv.reset and ManiSkillTask.restore, in jepa_agent/envs/maniskill/,
+# without the tensor conversions
+self._reset_sim(seed)                            # the task's own episode init for seed
+base.agent.reset(state[lay["qpos"]])             # arm pose; also resets the controller
+base.agent.robot.set_qvel(state[lay["qvel"]])    # arm velocity
+self._restore_actors(base, state)                # object and goal poses, velocities zeroed
+```
+
 Object velocities are not in the state, so a mid-episode state replays with the
 objects momentarily at rest.
 
@@ -111,6 +122,21 @@ checkpoint pinned to one Hub commit. The `transformed` collector adds
 per-episode structured action noise and transforms the action on 30% of steps.
 Each split records the settings it was collected with.
 
+```text
+# sketch of the transformed collector in _collect, jepa_agent/data/envs/maniskill/collect.py,
+# with the CollectionConfig defaults
+noise = noise_modes[seed % 4]              # none, gaussian, ou or mixture, for the whole episode
+alpha = uniform(0.3, 0.9)                  # per episode, for mixture
+every step:
+    a = policy.act(state)                  # sampled, or the mean with deterministic=True
+    gaussian:  a = a + 0.15 · N(0, I)
+    ou:        z = 0.8 · z + 0.15 · sqrt(1 − 0.8²) · N(0, I);  a = a + z
+    mixture:   a = alpha · a + (1 − alpha) · uniform(−1, 1)
+    a = clip(a, −1, 1)
+    with probability 0.3:                  # transform_prob
+        a = one transform of a, picked uniformly   # scale, dropout, flip, zero, repeat previous
+```
+
 ### Fetching the side views
 
 The side views are in the lab's private Hub dataset. Fetch them at the commit
@@ -149,7 +175,23 @@ six-channel frames, side then wrist.
 
 New collections come from `jepa_agent.data.envs.maniskill.collect.collect`,
 with a `CollectionConfig` naming the task, the collector (`policy` or
-`transformed`), the splits and their scene seeds, and `hide_goal`.
+`transformed`), the splits and their scene seeds, and `hide_goal`. This one
+writes a train and a val split of PushCube on a GPU node.
+
+```python
+from pathlib import Path
+
+from jepa_agent.data.envs.maniskill.collect import CollectionConfig, Collector, Split, collect
+
+collect(CollectionConfig(
+    output=Path("/data/maniskill/pushcube/mine"),
+    task="maniskill_pushcube",
+    collector=Collector.TRANSFORMED,
+    # Split(name, first scene seed, episodes); None continues after the previous split
+    splits=(Split("train", 0, 672), Split("val", None, 60)),
+    hide_goal=True,
+))
+```
 
 ## Provenance
 

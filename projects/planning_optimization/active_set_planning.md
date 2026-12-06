@@ -11,11 +11,21 @@ have already succeeded.
 Active-set planning is always on and has no flag. The design is in
 [Agent design](../../docs/design/agents.md#batched-episodes).
 
-At each replan the loop gives the agent a view of the live episodes only. The
-agent plans for those rows, and the loop scatters their actions back into the
-full batch. The env still steps every row in lockstep, and finished rows take a
-no-op. Test-time adaptation learns only from live rows, so it never trains on
-those no-op steps. Each replan's log entry records `t_act_s`, the time spent
+At each replan the loop gives the agent a view of the live episodes only.
+
+```text
+# sketch of one replan: run_episode and BatchEpisode.step in jepa_agent/agents/episode.py
+view = episode.active                   # rows with done == False
+actions = agent.act(view)               # plans len(view.episode_idx) rows, not B
+full = fs_noop repeated to (B, n, action_dim)
+full[view.episode_idx] = actions        # finished rows keep the no-op
+env.step(to_env(full))                  # every row steps, in lockstep
+feedback = the live rows' transitions
+agent.adapt(feedback)
+```
+
+Test-time adaptation learns only from live rows, so it never trains on the
+no-op steps. Each replan's log entry records `t_act_s`, the time spent
 planning, and `n_active`, the number of live episodes.
 
 ## Parity

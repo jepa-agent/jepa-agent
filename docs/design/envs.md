@@ -90,6 +90,8 @@ jepa_agent` does not import gymnasium, so it does not register them. Import the
 registration module first.
 
 ```python
+import gymnasium
+
 import jepa_agent.envs.registration  # registers the jepa_agent/* ids
 
 env = gymnasium.make("jepa_agent/PushT-v1")
@@ -177,6 +179,17 @@ process. The rope env instead batches its worlds inside one Isaac Lab
 simulator, through the `vector_cls` in its config. That native batch needs
 `agent.per_sample=false`, because the per-sample protocol runs each task in its
 own env.
+
+```text
+# sketch of build_vector_env and its caller in jepa_agent/planning/runner.py
+if env.vector_cls:  # the rope env: one simulator holds the whole batch
+    require agent.per_sample == false
+    env = vector_cls(num_envs=n_evals, corruption=corruption, **env.kwargs)
+elif env.sync_only or agent.per_sample:
+    env = SyncVectorAgentEnv(n_evals envs from make_env)  # one process
+else:
+    env = AsyncVectorAgentEnv(n_evals envs from make_env)  # a subprocess per env: PushT, PushObj
+```
 
 ## Adding an env
 

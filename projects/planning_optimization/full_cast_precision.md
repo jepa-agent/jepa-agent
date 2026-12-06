@@ -20,6 +20,21 @@ shared model in fp32. The copy is refreshed from the shared model at every
 plan, so adaptation reaches it. Keeping the fp32 original costs about one
 model's size, 0.22 GB for this checkpoint.
 
+```python
+# BasePlanner in jepa_agent/planning/planners/base.py, trimmed
+# _init_acceleration, from the planner's constructor
+self._full_bf16 = precision == "bf16-full" and on_cuda
+if self._full_bf16:
+    self._source_wm = self.wm                                    # the shared fp32 model
+    self.wm = copy.deepcopy(self._source_wm).to(torch.bfloat16)  # the private bf16 copy
+
+# _refresh_full_cast, the first call in every plan()
+if getattr(self, "_full_bf16", False):
+    with torch.no_grad():
+        self.wm.load_state_dict(self._source_wm.state_dict(), strict=True)
+# encode and rollout inputs then pass through _cast_in, which casts floating-point tensors to bf16
+```
+
 | | |
 |---|---|
 | **Turn it on when** | planning memory is the binding constraint, or throughput is and the search planner is in use. It is the only setting here that reduces the footprint |

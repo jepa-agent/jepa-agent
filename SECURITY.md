@@ -25,6 +25,12 @@ environment variables `WANDB_API_KEY` and `HF_TOKEN`. Don't run `wandb login`
 or `hf auth login`, because they write `~/.netrc` and a token file under
 `HF_HOME`, which defaults to the home directory.
 
+```bash
+# in env.sh, after chmod 600 env.sh
+export WANDB_API_KEY=<wandb-api-key>
+export HF_TOKEN=<hf-token>
+```
+
 ## Large-file exemption
 
 `uv.lock` is exempt from the 500 KB limit. It is text, it makes every install

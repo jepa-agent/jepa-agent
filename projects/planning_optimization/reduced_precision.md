@@ -12,6 +12,18 @@ default is `fp32`, and training is untouched. The setting works on CUDA only,
 and on another device the planner logs a warning and runs in fp32. The other
 reduced-precision mode is [Reduced precision (full cast)](full_cast_precision.md).
 
+```python
+# CEMPlanner.plan in jepa_agent/planning/planners/cem.py, scoring one episode's candidates
+with torch.no_grad(), self._amp():  # bf16 autocast when precision="bf16" on CUDA, else a no-op
+    i_z_obses = self.wm.encoder.split(
+        self.wm.rollout_from_z(z=cur_z_obs_0, act=self._cast_in(action), predictor=self.predictor)
+    )
+# outside autocast: the objective and the ranking run on latents cast back to fp32
+loss = self.objective_fn(self._fp32(i_z_obses), cur_z_obs_g, step=step)
+topk_idx = torch.argsort(loss)[: self.topk]
+# GDPlanner.plan wraps its rollout in self._amp() the same way
+```
+
 | | |
 |---|---|
 | **Turn it on when** | planning throughput is the bottleneck: sweeps, large evaluation batteries, many candidates per plan, anything where halving planning time changes what is feasible |

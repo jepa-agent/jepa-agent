@@ -53,11 +53,13 @@ with a CHANGELOG entry.
 `measure(state, goal)` reports two distances in maze units, for task filters
 and diagnostics.
 
-- `goal_distance` is the geodesic, the shortest path around the walls. Where
-  two wall cells touch only at a corner, the path goes around the corner.
-- `straight_distance` is the straight-line distance.
+```
+goal_distance      = geodesic(cur[:2], goal[:2])   (the shortest path around the walls)
+straight_distance  = ‖goal[:2] − cur[:2]‖
+```
 
-Success uses the straight line, so near a wall corner a success can sit
+Where two wall cells touch only at a corner, the geodesic goes around the
+corner. Success uses the straight line, so near a wall corner a success can sit
 slightly more than 0.5 from its goal along the maze. With `task_source=dset`,
 `min_start_measures: {goal_distance: d}` keeps only segments whose start lies
 at least `d` from the goal along the maze.
@@ -102,10 +104,23 @@ protocol and results are on the
 ### Levels
 
 A level is a band of geodesic distance in maze cells, over the env's own random
-start and goal distribution (`random_state`). Positions are uniform over the
-free space at least 0.1 maze units from the walls, and start and goal are at
-rest. Both mazes use the same band edges, because a planner's reach depends on
-cells and corners rather than on the size of the maze.
+start and goal distribution (`random_state`). Both mazes use the same band
+edges, because a planner's reach depends on cells and corners rather than on
+the size of the maze. `scripts/pointmaze_leveled_tasks.py sample` fills each
+level with 500 tasks.
+
+```text
+# sketch of sample() in scripts/pointmaze_leveled_tasks.py, for one level [lo, hi)
+seed = the level's seed base
+while len(tasks) < 500:
+    # both uniform over the free space, 0.1 from the walls, at rest
+    start = env.sample_random_start_state(seed)
+    goal = env.sample_random_goal_state(seed, start)
+    near = start or goal within 0.02 of a training-data state   # position and velocity
+    if lo <= env.measure(start, goal)["goal_distance"] < hi and not near:
+        tasks.append((start, goal))                    # with its bends and scripted steps
+    seed += 1
+```
 
 Medium has three levels: easy, medium and hard. The U-maze has two, because the
 longest task in its hard set is 4.6 cells, short of the 5-cell edge. Its hard
@@ -125,9 +140,8 @@ along that path and braking into the goal. "Controller reached" is the share of
 tasks it reached within 400 steps, and the median is over those. A U-maze hard
 task runs tip to tip, with both ends in the outer halves of the two arms.
 
-Each level holds 500 tasks. The generator rejects a start or goal within 0.02
-maze units, in position and velocity, of a training-data state. In the
-published sets the nearest such state is 0.020 away.
+In the published sets, the nearest training-data state to any start or goal is
+0.020 away.
 
 ### Examples
 

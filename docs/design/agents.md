@@ -16,6 +16,16 @@ This page is for anyone who runs or changes a planning evaluation.
 An episode alternates three steps until every goal is reached or the budget
 runs out.
 
+```python
+# run_episode in jepa_agent/agents/episode.py, without logging and timing
+agent.reset(goal)
+while episode.replans_left and episode.any_active and not agent.should_stop():
+    view = episode.active               # the episodes still running
+    actions = agent.act(view)           # choose the next block of actions
+    feedback = episode.step(actions, episode_idx=view.episode_idx)
+    agent.adapt(feedback)               # learn from that block, if the agent adapts
+```
+
 1. The agent looks at what it has observed and chooses the next block of
    actions.
 2. The episode executes that block in the env, scores the resulting states
@@ -101,6 +111,17 @@ Set `success_check: every_env_step` to count the first env step that reaches
 the goal instead. Either way, success is sticky, so an episode that has
 succeeded stays done.
 
+```python
+# BatchEpisode._record in jepa_agent/agents/episode.py, the success bookkeeping of one block
+success = np.asarray(verdicts["success"], dtype=bool)  # (B, num_env): the verdict at every env step
+any_step = success.any(axis=1) & ~self.success_any_env_step
+self.success_any_env_step |= any_step  # final_eval/success_rate_any_env_step
+if self.success_check is SuccessCheck.BLOCK_END:
+    success = success & (np.arange(num_env) == num_env - 1)  # only the block's last state counts
+reached = success.any(axis=1)
+self.done |= reached  # sticky; final_eval/success_rate
+```
+
 A run reports both readings. `final_eval/success_rate` follows
 `success_check`, and `final_eval/success_rate_any_env_step` counts an episode
 whose state met the goal at any executed env step. Under `block_end` the second
@@ -129,6 +150,13 @@ of episodes still running.
 [active_set_planning.md](../../projects/planning_optimization/active_set_planning.md)
 measures the saving.
 
+```python
+# BatchEpisode.step in jepa_agent/agents/episode.py, without checks and dtype or device moves
+full = self.action_spec.fs_noop.expand(self.batch_size, num_taken, -1).clone()  # no-op rows
+full[torch.as_tensor(idx)] = actions  # the episodes still running get their planned actions
+obses, states = self.env.step(self.action_spec.to_env(full))  # the batch steps in lockstep
+```
+
 A shrinking batch gives equivalent results, but not always bit for bit. GPU
 kernels choose algorithms by tensor shape, so a row planned among 50 rows and
 among 6 can differ at float-noise level. Over 100 gradient steps that
@@ -156,10 +184,20 @@ normalized frameskip actions and the env in raw env actions, and
 ## Planner agent
 
 `agent=planner` and `agent=adajepa` run the same agent class, `PlannerAgent`.
-At each replan it plans toward the goal and returns the first actions of the
-plan. By default the planner conditions on the current frame alone. With
+By default the planner conditions on the current frame alone. With
 `reuse_actions: true`, the default, each replan starts from the unexecuted tail
 of the previous plan.
+
+```text
+# sketch of PlannerAgent.act in jepa_agent/agents/planning_agent.py
+warm_start = memo[view.episode_idx] if an earlier replan left a memo else None
+context = Context.from_view(view, n_context_fs_actions)  # 0 history actions: the current frame only
+plan = planner.plan(context, goal, warm_start=warm_start, step=replan_idx)  # horizon_fs_actions long
+if reuse_actions:
+    memo[view.episode_idx] = plan[:, n_taken_fs_actions:]  # the unexecuted tail
+replan_idx += 1
+return plan[:, :n_taken_fs_actions]  # the block the episode executes
+```
 
 A frozen MPC baseline and AdaJEPA differ only in the adaptation passed to the
 agent, so the experiment arm is a config choice, not a different code path.
@@ -185,8 +223,23 @@ episodes still running. Finished episodes produce no transitions, so nothing
 trains on their no-op steps.
 
 AdaJEPA fine-tunes the world model on a small replay buffer of recent
-transitions. You set it under `agent.adapt`, for example the learning rate,
-the buffer and how often to adapt.
+transitions.
+
+```text
+# sketch of AdaJEPAAdaptation.on_feedback in jepa_agent/agents/adajepa.py
+buffer.append((feedback.obs at the frameskip stride, feedback.executed))
+trim the buffer per replay_buffer: the last N segments (recent<N>) or the N hardest (hard<N>)
+if replans_so_far % finetune_every != 0:
+    return
+repeat steps times:  # one optimizer step each, on the parameters adaptation may change
+    z = wm.encode(frames)  # the buffered segments as one sequence (kept apart under hard<N>)
+    loss = mean over windows t of prediction_mse(wm.predict(z[:, t:t+H], a[:, t:t+H]), z[:, t+1:t+1+H])
+    loss.backward(); optimizer.step()  # H = min(wm.num_hist, segment length)
+return {"adajepa/pred_loss": the last step's loss}
+```
+
+Its settings live under `agent.adapt`, for example the learning rate, the
+buffer and how often to adapt.
 
 ```yaml
 adapt:

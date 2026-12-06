@@ -35,3 +35,11 @@ with a CHANGELOG entry.
 
 `sample_random_goal_state` places the goal in the other room from the start,
 so a success means the dot passed through the door.
+
+```text
+# sketch of TwoRoomAgentEnv.sample_random_start_state and sample_random_goal_state
+# both from DotWallEnv.generate_random_state(seed, the episode's wall)
+left, right = a uniform point in each room, 2 · dot_std from the walls
+start = left or right, with probability 1/2 each
+goal = whichever of left and right lies across the wall from the start
+```

@@ -12,8 +12,21 @@ two-thirds less memory in every cell, with success unchanged.
 
 Fused attention is always on in evaluation and planning and has no flag.
 Training keeps the hand-written steps, because the fused kernel under bf16
-collapses stop-gradient training (#135). In the measured setup, PyTorch picks
-the memory-efficient SDPA backend for the predictor at both fp32 and bf16.
+collapses stop-gradient training (#135).
+
+```python
+# Attention.forward in jepa_agent/models/predictors/vit.py; mask is bool, True = may attend
+if self.training:  # explicit attention, in four steps
+    dots = torch.matmul(q, k.transpose(-1, -2)) * self.scale  # scores
+    dots = dots.masked_fill(~mask, float("-inf"))              # mask
+    attn = self.dropout(self.attend(dots))                     # normalise (softmax)
+    out = torch.matmul(attn, v)                                # weight the values
+else:  # evaluation and planning
+    out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=self.scale)
+```
+
+In the measured setup, PyTorch picks the memory-efficient SDPA backend for the
+predictor at both fp32 and bf16.
 
 ## Parity
 

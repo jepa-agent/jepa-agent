@@ -38,6 +38,20 @@ curvature per token, the paper's `cos` mode. Patch encoders take it on an MLP
 pooling head, the paper's `aggcos` mode, which you add with
 `+model/loss=curv_pooled`.
 
+```python
+# cos_curvature and Curv.forward in jepa_agent/models/objectives/curvature.py,
+# without the mask that skips near-stationary steps
+def cos_curvature(features):                       # (b, T, ..., d) latents of a window
+    v1 = features[:, 1:-1] - features[:, :-2]      # the step into each middle frame
+    v2 = features[:, 2:] - features[:, 1:-1]       # the step out of it
+    return (1.0 - F.cosine_similarity(v1, v2, dim=-1)).mean()
+
+def forward(self, ctx):
+    if self.head is None:                          # per token (cos)
+        return cos_curvature(ctx.z_split[Modality.VISUAL])
+    return cos_curvature(ctx.heads[self.head](ctx.z_split))   # pooling head (aggcos)
+```
+
 ```bash
 # global-feature encoders: per-token curvature (cos)
 ... --config-name=straighten model/encoder=dino_global

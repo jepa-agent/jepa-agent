@@ -7,9 +7,21 @@ process plans many times, and it makes a single plan much slower.
 ## Usage
 
 Set `planner.compile=true` to turn it on for the CEM or GD planner. The default
-is `false`. The planner wraps the predictor for its own rollouts and leaves the
-shared world model unchanged. A compilation failure raises an error instead of
-falling back to uncompiled execution.
+is `false`.
+
+```python
+# BasePlanner._init_compile in jepa_agent/planning/planners/base.py, from the planner's constructor
+predictor = getattr(self.wm, "predictor", None)
+if not compile or predictor is None:
+    return
+self.predictor = torch.compile(predictor, dynamic=True)  # compiled at its first call
+# the planner keeps the wrapper and hands it to each rollout (GDPlanner.plan shown);
+# the shared world model's own predictor stays uncompiled
+self.wm.rollout_from_z(z=z_obs_0, act=self._cast_in(actions), predictor=self.predictor)
+```
+
+A compilation failure raises an error instead of falling back to uncompiled
+execution.
 
 | | |
 |---|---|

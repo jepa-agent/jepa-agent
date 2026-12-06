@@ -63,6 +63,14 @@ checkpoint and run `bin/ja bench run <spec>`. The committed
 checkpoint. For GD and CEM, point copies of the `<env>-gd.yaml` and
 `<env>-cem.yaml` specs at the same checkpoint.
 
+```bash
+cp benchmarks/v0.1/pusht-gd.yaml benchmarks/v0.1/pusht-gd-lewm.yaml
+sha256sum <run>/checkpoints/model_latest.pt
+# in the copy, set suite to pusht-gd-lewm, checkpoint.path to the checkpoint
+# and checkpoint.sha256 to its digest, in quotes
+bin/ja bench run benchmarks/v0.1/pusht-gd-lewm.yaml
+```
+
 ## Results
 
 With MPC, LeWM beats DINO-WM on PointMaze UMaze and PushT and trails it on
@@ -100,8 +108,12 @@ train-split goals, make a directory whose `train` and `val` both link to
 `pusht_noise/train`, and pass it as the data path.
 
 ```bash
+d=/path/to/pusht-train-goals     # a new directory outside the checkout
+mkdir -p "$d"
+ln -s "$DATASET_DIR/pusht_noise/train" "$d/train"
+ln -s "$DATASET_DIR/pusht_noise/train" "$d/val"
 python projects/lewm/plan.py --config-name=plan_lewm_cem ckpt_path=<run>/checkpoints/model_latest.pt \
-    dataset.data_path=<dir with train, val -> pusht_noise/train> task_source=dset seed=100
+    dataset.data_path="$d" task_source=dset seed=100
 ```
 
 The paper's TwoRoom is stable-worldmodel's env, not the DINO-WM wall used here.

@@ -40,6 +40,22 @@ variation's randomization vector (`rand_vec`), which places scene bodies such
 as the drawer base. The tail widths vary by task, and each collection's
 manifest records them.
 
+A restore rebuilds the scene from the tail in this order.
+
+```python
+# MetaworldTask.restore in jepa_agent/envs/metaworld/state.py, without the array
+# conversions and the mocap quaternion
+u._freeze_rand_vec = True
+u._last_rand_vec = rand_vec          # the recorded task variation
+u.reset()                            # reset_model places the scene bodies and the goal from it
+u.set_env_state((qpos, qvel))        # the recorded arm and object pose
+d.mocap_pos[mid] = mocap             # the arm's control target; actions are increments to it
+u._target_pos = state[GOAL]          # obs[36:39]
+mujoco.mj_forward(m, d)
+for name, pos in u._target_site_config:
+    d.site(name).xpos = pos[:3]      # the goal marker, placed after the forward
+```
+
 ## Success criterion
 
 The verdict is Meta-World's own `info["success"]` flag for all 50 tasks.

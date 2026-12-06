@@ -39,8 +39,13 @@ doesn't count, even if you are a code owner.
 Add an entry to `CHANGELOG.md` under `[Unreleased]` for each user-visible
 change. When entries from other PRs land first, GitHub shows a conflict.
 `CHANGELOG.md` is `merge=union` in `.gitattributes`, so merge `origin/main`
-locally and push. Then check the result for a duplicated `###` heading or a
-missing blank line.
+locally and push:
+
+```bash
+git fetch origin && git merge origin/main   # union merge keeps both sides' entries
+git diff ORIG_HEAD -- CHANGELOG.md          # look for a duplicated ### heading or a missing blank line
+git push
+```
 
 ### The PR message
 
@@ -75,6 +80,7 @@ Draft the body in a file and check it before you open or update the PR:
 
 ```bash
 uv run python scripts/check_pr_message.py --title "describe the change" --body-file body.md
+gh pr create --title "describe the change" --body-file body.md   # or: gh pr edit N --body-file body.md
 ```
 
 To get the Results warning, also pass the changed files with `--files`, last on

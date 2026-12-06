@@ -19,6 +19,19 @@ the agent's position. A world model turns it into a prediction with four parts.
 4. The **objective** compares predictions with targets and sums the weighted
    loss terms.
 
+```python
+# JEPAWorldModel.forward in jepa_agent/models/jepa_wm.py, one training step
+z = self.encode(obs)  # 1. latents of every frame in the window
+z_pred = self.predict(z[:, : self.num_hist], act[:, : self.num_hist])  # 2. one step ahead
+ctx = LossContext(
+    optimizer_step=optimizer_step, obs=obs, act=act, z=z, z_pred=z_pred,
+    z_tgt=z[:, self.num_pred :],  # the frames the predictions target
+    heads=dict(self.heads.items()),  # 3. heads, which the loss terms read through
+    split=self.encoder.split,
+)
+logs = self.objective(ctx)  # 4. the weighted total as logs["loss"], and every term
+```
+
 Each part is a config group under `model/`. You pick an option per group on the
 command line, as in this temporal-straightening run with a pooled DINOv2
 encoder.
@@ -80,6 +93,14 @@ chooses how both are done, so the latent layout matches between the two.
 - `broadcast` copies the vector onto every image token, which makes each token
   wider. This is the default.
 - `token` adds the vector as one extra token per frame.
+
+```text
+# per-frame shapes for p image tokens of width d (ConcatEncoder, ViTPredictor.fuse)
+model.fusion   encoder latent z      predictor input (z with the action)
+broadcast      (p, d + d_proprio)    (p, d + d_proprio + d_action)
+token          (p + 1, d)            (p + 2, d)
+# the predictor returns the shape of z: it drops the action's part of its output
+```
 
 The latent never contains the action. To train without proprio, set
 `model/proprio_encoder=none`. Another kind of fusion, such as cross-attention,
@@ -150,6 +171,20 @@ frames = wm.decode(z)  # pixels, if the model has a decoder head
 `load_model` takes a checkpoint file, an export directory or a published model
 `hf://<org>/<name>@<rev>`. It returns the model and the checkpoint record.
 
+```python
+# load_model and rebuild_model in jepa_agent/models/checkpoint.py, trimmed
+local = resolve_model_path(path)  # an hf:// reference becomes its downloaded snapshot
+if is_export_dir(local):
+    verify_model_export(local, str(path), require_digests=is_hub_path(path))
+    ckpt = load_export(local)
+else:
+    ckpt = load_checkpoint(local)  # upgrades an older checkpoint format first
+model = MODEL_KINDS[ckpt.kind].build(ckpt.config, ckpt.action_dim, ckpt.proprio_dim)
+for name, state_dict in ckpt.state_dicts.items():
+    load_component_state(getattr(model, name), state_dict)  # strict, one component at a time
+return model.to(device), ckpt
+```
+
 ## Exported weights
 
 An export is the shareable form of a finished run. It holds the weights as
@@ -201,6 +236,19 @@ any model family that can encode, predict and roll out. MPPI also needs a
 reward estimate, a value estimate, a policy prior and the action bound, which
 only TD-MPC2 models provide.
 
+```text
+# sketch of GDPlanner.plan and CEMPlanner.plan in jepa_agent/planning/planners/
+z_goal = wm.encoder.split(wm.encode(goal_obs))  # once per replan
+z_0 = wm.encode(current_obs)                    # once per replan
+repeat opt_steps times:
+    candidates = the plan itself (GD) | num_samples draws from N(mu, sigma) per episode (CEM)
+    z = wm.encoder.split(wm.rollout_from_z(z=z_0, act=candidates))
+    cost = objective_fn(z, z_goal, step=replan_idx)  # objective=last|all|staged, one per candidate
+    GD: one optimizer step on the plan, through the frozen model
+    CEM: mu, sigma = mean and std of the topk cheapest candidates
+return the plan (GD) | mu (CEM)
+```
+
 Test-time adaptation picks the parameters it updates in the agent config, so
 the model needs no adaptation logic of its own. [agents.md](agents.md)
 describes acting and adaptation.
@@ -225,9 +273,35 @@ updates `model_latest.pt`. A step budget can end training partway through an
 epoch. The trainer then still validates, logs the epoch and saves
 `model_latest.pt`, even with export off.
 
-The optional warmup-cosine schedule, `training.lr_schedule`, runs over the
-smaller of `max_steps` and epochs × batches per epoch, and its warmup is a
-fraction of that horizon.
+```text
+# sketch of Trainer.run and Trainer.train_epoch in jepa_agent/training/train_jepa_wm.py
+for epoch in range(start_epoch, epochs + 1):  # a resumed run continues its partial epoch
+    if max_steps is not None and global_step >= max_steps: break
+    for batch in the epoch's remaining batches:
+        one optimizer step; global_step += 1
+        if max_steps is not None and global_step >= max_steps: break  # mid-epoch stop
+    validate every validate_every_x_epoch epochs; log the epoch
+    if epoch % save_every_x_epoch == 0: save model_<epoch>.pt and model_latest.pt
+if max_steps is not None and steps ran since the last save: save both again
+export to export/ if training.export_weights
+```
+
+The optional warmup-cosine schedule, `training.lr_schedule`, scales every
+optimizer group's learning rate at each step.
+
+```text
+# sketch of _init_lr_schedule and warmup_cosine_factor in jepa_agent/training/train_jepa_wm.py
+horizon = epochs * batches_per_epoch
+if max_steps is not None:
+    horizon = min(horizon, max_steps)
+warmup = max(1, int(warmup_fraction * horizon))
+# at each optimizer step: lr = base_lr * factor, with counter the step across epochs
+if counter < warmup:
+    factor = counter / warmup
+else:
+    cosine = 0.5 * (1 + cos(pi * (counter - warmup) / max(horizon - warmup, 1)))
+    factor = final_fraction + (1 - final_fraction) * cosine
+```
 
 ### Data order
 

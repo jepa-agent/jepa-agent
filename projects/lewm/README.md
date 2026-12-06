@@ -23,6 +23,16 @@ Each part of LeWM maps to a component or config in jepa-agent.
 | MSE to the next latent (target not detached) + 0.09 · SIGReg per frame | `pred_mse` (`target: online`) + `sigreg` (`per_frame: true`, 1024 slices) |
 | AdamW 5e-5, wd 1e-3, warmup-cosine, grad clip 1, batch 128, bf16, 10 epochs | `training=lewm` |
 
+```text
+# sketch of JEPAWorldModel.forward under model/objective/lewm.yaml, on one 4-frame window
+z = encode(frames)                         # one CLS latent per frame
+z_pred = predict(z[:, :3], act[:, :3])     # the next latent of each history frame
+loss = mse(z_pred, z[:, 1:])               # pred_mse, target: online, so z[:, 1:] is not detached
+     + 0.09 * mean over frames t of sigreg(z[:, t])
+# sigreg(x): project x onto 1024 random unit directions, redrawn every training step, and
+# score how far each projection's distribution is from N(0, 1) (the Epps-Pulley statistic)
+```
+
 ## Setup
 
 ```bash

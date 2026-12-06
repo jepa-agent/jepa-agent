@@ -66,21 +66,44 @@ a push and keeps creeping after it settles.
 
 ### Push primitive and reset
 
-Each action runs one primitive: approach above the start point, descend, sweep
-to the endpoint, retract, return home and settle for 60 frames. The wrist yaws
-along the push, and the tool moves at 0.25 m/s by default (`eef_speed`,
-`travel_speed`). A faster travel speed can outrun the arm's controller and
-cause a hard impact.
+Each action runs one push primitive.
+
+```text
+# sketch of IsaacLabScene.push in jepa_agent/envs/isaaclab/scene.py, for one world
+hover, low = 0.12, 0.005                   # hover_height, push_height above the table
+path = [tip,
+        (x_start, y_start, hover),         # approach above the start point
+        (x_start, y_start, low),           # descend
+        (x_end, y_end, low),               # sweep to the endpoint
+        (x_end, y_end, hover),             # retract
+        home]                              # return home
+targets = one point per frame (60 fps) along path, moving at eef_speed
+          within 0.06 m of the rope (contact_gate) and at travel_speed elsewhere
+the wrist yaws along the push, and turns back to its home yaw on the return
+step through targets, then settle for settle_frames (60) with the arm at home
+```
+
+Both speeds are 0.25 m/s by default. A faster travel speed can outrun the arm's
+controller and cause a hard impact.
 
 The arm returns home before each observation, so a leftover arm pose never
 encodes the previous push. This is why `proprio` is a placeholder.
 
-Reset writes the rope poses exactly, clears velocities and clears the solver's
-cached previous step. A sampled start settles for `start_settle_frames`, but a
-restored state is not settled by default, to keep its recorded poses. Set
-`settle_frames_on_reset` for a hand-built state that has not been simulated.
-GPU contact results are not bitwise repeatable, so compare trajectories with
-measured tolerances. Non-finite results raise rather than entering a dataset.
+Reset writes a stored state back exactly.
+
+```python
+# RopeAgentEnv.reset in jepa_agent/envs/isaaclab/rope/wrapper.py; scene.reset homes the
+# arm, writes the rope poses exactly, zeroes velocities and clears the solver's cached step
+self.scene.reset(np.asarray(state, dtype=np.float32)[None])
+self.scene.settle(self.settle_frames_on_reset)   # 0 by default
+return self._obs(), self.scene.rope_state()[0]
+```
+
+A sampled start settles for `start_settle_frames`, but a restored state is not
+settled by default, to keep its recorded poses. Set `settle_frames_on_reset` for
+a hand-built state that has not been simulated. GPU contact results are not
+bitwise repeatable, so compare trajectories with measured tolerances.
+Non-finite results raise rather than entering a dataset.
 
 ### Batched worlds
 
@@ -136,12 +159,37 @@ a CHANGELOG entry.
 ## Goals
 
 A random start is a straight rope at a random yaw and position, settled on the
-table. A goal rigidly rotates and shifts the start rope, keeping it inside the
-placement workspace with a 0.05 m margin. Goals are separate state and image
-targets and are never drawn into the observation.
+table. A goal rigidly rotates and shifts the start rope.
 
-The action sampler picks a start point clear of the rope, aims at a random rope
-segment and ends the sweep 0.13 m past it, so every push goes through the rope.
+```text
+# sketch of RopeAgentEnv.sample_random_start_state and sample_random_goal_state
+box = the push workspace less a 0.05 m margin   # ROPE_PLACEMENT_MARGIN
+start = the straight build-pose rope, yawed by uniform(0, π) about its centroid
+        and moved to a uniform centre that keeps the whole rope inside box
+start = the rope after settling for start_settle_frames (60)
+goal = transform_state(start, yaw=uniform(0, π/2), delta=uniform(−0.13, 0.13, size=2))
+goal = goal slid back inside box, if it left it   # never simulated
+```
+
+Goals are separate state and image targets and are never drawn into the
+observation.
+
+The action sampler aims every push through the rope.
+
+```python
+# sample_push_action in jepa_agent/envs/isaaclab/rope/state.py, without the
+# degenerate-case check and the fallback for a rope that fills the workspace
+for _ in range(int(max_tries)):                                   # 1,000
+    start = rng.uniform(low, high)                                # anywhere in the workspace
+    if np.linalg.norm(cloud - start, axis=1).min() <= clearance:  # 0.035 m
+        continue
+    aim = cloud[rng.integers(len(cloud))]                         # a random rope segment
+    direction = aim - start
+    norm = float(np.linalg.norm(direction))
+    end = aim + (direction / norm) * overshoot                    # 0.13 m past it
+    if np.all(end >= low) and np.all(end <= high):
+        return np.concatenate([start, end]).astype(np.float32)
+```
 
 ## Dataset
 

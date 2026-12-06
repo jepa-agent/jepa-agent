@@ -48,17 +48,18 @@ the test, with a CHANGELOG entry.
 `measure(state, goal)` reports these measures in pixels and radians, for task
 filters and diagnostics.
 
-- `goal_distance` is the agent-plus-block position gap that success thresholds
-  at 20 px. Success also needs the block's rotation, so this is not the
-  success test.
-- `block_distance` is the block's translation to the goal pose, and
-  `block_rotation` its shorter-arc rotation.
-- `contact` is 1.0 when the agent disc touches the block, to within 1 px.
+```
+goal_distance   = ‖goal[:4] − cur[:4]‖          (the position term of success)
+block_distance  = ‖goal[2:4] − cur[2:4]‖
+block_rotation  = wrapped |goal[4] − cur[4]|
+contact         = 1.0 if the agent disc touches the block, to within 1 px, else 0.0
+```
 
-With `task_source=dset`, `min_mean_measures: {contact: 0.2}` keeps only
-segments in which the agent touches the block in at least a fifth of the
-frames. `min_start_measures: {block_distance: 20}` keeps only segments whose
-block has to move.
+`goal_distance` is not the success test, because success also needs the
+block's rotation. With `task_source=dset`, `min_mean_measures: {contact: 0.2}`
+keeps only segments in which the agent touches the block in at least a fifth of
+the frames. `min_start_measures: {block_distance: 20}` keeps only segments
+whose block has to move.
 
 ## Goals
 

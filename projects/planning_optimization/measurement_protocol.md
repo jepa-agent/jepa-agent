@@ -61,9 +61,21 @@ episodes retire.
 ## Timing metric
 
 `s / episode-replan` is `t_act_s` summed over replans, divided by `n_active`
-summed over the same replans. Each replan writes both fields to the run's
-`per_iter_logs.json`. `t_act_s` is the time spent in `agent.act`, and
-`n_active` is the number of episodes it planned for.
+summed over the same replans.
+
+```python
+# run_episode in jepa_agent/agents/episode.py; each logged entry becomes one line of per_iter_logs.json
+t0 = time.perf_counter()
+actions = agent.act(view)  # view: the live episodes
+t_act = time.perf_counter() - t0
+feedback = episode.step(actions, episode_idx=view.episode_idx)
+n_active = len(view.episode_idx)
+episode.log({"t_act_s": t_act, "n_active": n_active, **(agent.adapt(feedback) or {})})
+
+# s / episode-replan for one run
+rows = [json.loads(line) for line in open("per_iter_logs.json")]
+s_per_episode_replan = sum(r["t_act_s"] for r in rows) / sum(r["n_active"] for r in rows)
+```
 
 ### Per-unit cost
 
@@ -134,6 +146,11 @@ The reference values come from an **unpaired** two-proportion formula, 1.96 SE
 at n = 150, using the baseline rate. The formula was fixed before the results.
 The values are 0.061 for closed loop with CEM, 0.100 for closed loop with GD,
 0.104 for open loop with CEM and 0.113 for open loop with GD.
+
+```python
+# reference value for one cell; p is the baseline success rate, n = 150 episodes
+ref = 1.96 * math.sqrt(2 * p * (1 - p) / n)  # p = 0.920 gives 0.061
+```
 
 The comparison is structurally paired, because a seed gives both arms the same
 episodes. The within-pair covariance is unknown, so these values do not

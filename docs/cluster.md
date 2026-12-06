@@ -94,6 +94,25 @@ checkpoints can be compared on exactly the same tasks. A suite spec, such as
 `benchmarks/v0.1/pointmaze-cem.yaml`, pins the planning entry point and config,
 the dataset revision, the task file, the checkpoint and the eval seeds.
 
+```yaml
+# benchmarks/v0.1/pointmaze-cem.yaml, without its comments
+suite: pointmaze-cem
+entry: projects/temporal-straightening/plan.py
+config: plan_cem
+overrides: [env=point_maze, dataset=point_maze, +dataset.stats_from=train_val, n_evals=50]
+dataset:
+  data_path: hf://agentic-learning-ai-lab/jepa-agent-point_maze
+  revision: e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29
+tasks:
+  file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz
+  sha256: "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
+checkpoint:
+  path: hf://agentic-learning-ai-lab/jepa-agent-pointmaze-umaze-dino_channel-base@ac1e314fbd472f7fc4848a71a45949c35992d530
+  sha256: "ecd3c61f64d86c6d642a23531d983108c2768c61208a831968aca7e9cc907762"
+eval_seeds: [100, 101, 102]
+sbatch: [--gres=gpu:1, "-t", "4:00:00"]
+```
+
 ### Suite specs
 
 The task file and the checkpoint are checked against the sha256 digests in the
@@ -116,7 +135,20 @@ bin/ja bench run benchmarks/v0.1/pointmaze-cem.yaml
 
 The command submits one Slurm array with a task per seed. Each run lands under
 `${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`, with a `manifest.json`
-that lists the pinned inputs and the job ids. Each task writes a `record.json`
+that lists the pinned inputs and the job ids.
+
+```text
+# sketch of one task's command, as task_command in jepa_agent/bench.py builds it
+# <run_dir> is <suite>/<stamp>/seed<seed> under the bench root
+python -m jepa_agent.bench begin --run <run_dir> &&     # re-check the digests, stamp provenance
+python <entry> --config-name=<config> <overrides> ckpt_path=<checkpoint.path> \
+    task_source=file task_spec_path=<tasks.file> dataset.data_path=<data_path> \
+    seed=<seed> hydra.run.dir=<run_dir> &&
+python -m jepa_agent.bench end --run <run_dir> &&       # stamp the end time and dataset commit
+python -m jepa_agent.bench record --run <run_dir>       # write <run_dir>/record.json
+```
+
+Each task writes a `record.json`
 with its `final_eval/*` metrics, its resolved config and its provenance: the
 input digests, `uv.lock`, the container image, the commit, and the start and
 end times. A field that cannot be determined is recorded as unavailable, never
@@ -152,6 +184,19 @@ Before your job runs, `submit` makes sure the venv and the image are current:
    succeed.
 3. Your job checks the stamp again and runs your command in the image, with
    `--nv` when it has GPUs and with the storage paths from `env.sh` bound in.
+
+```text
+# sketch of scripts/slurm/submit, prep.sbatch and run.sbatch
+stamp = sha256(uv.lock, pyproject.toml, .python-version, JEPA_SYNC_ARGS)
+sif = $SIF or $SIF_DIR/<image>@sha256-<digest>.sif       # the image containers/IMAGE pins
+if sif is missing or .venv/.jepa-sync-stamp != stamp:
+    prep = sbatch $JEPA_PREP_SBATCH_ARGS prep.sbatch       # CPU job, 30 minutes
+    add --dependency=afterok:<prep> to your sbatch options
+sbatch <your options> run.sbatch <command>                 # run_array.sbatch for an array
+# prep.sbatch: pull the image if missing; under an exclusive venv lock, if the venv's stamp
+#   differs, uv sync --frozen $JEPA_SYNC_ARGS in the image and write the stamp
+# run.sbatch: under a shared venv lock, check the stamp, then apptainer exec [--nv] sif <command>
+```
 
 Running jobs hold a shared lock on the venv, so a prep job for the same
 checkout waits until they finish. If you need to change dependencies while

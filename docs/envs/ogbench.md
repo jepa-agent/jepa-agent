@@ -33,10 +33,20 @@ maze env. The ids register with mmbench2's 400-step budget, and the env's
 
 Restoring a state works differently for each family.
 
-- The point maze places the agent and the goal marker from the state vector,
-  with zero velocity, so mid-episode states replay from rest.
-- The cube writes the joint positions and velocities back exactly. Recorded
-  episodes replay with a qpos error of about 1e-5 over 30 steps.
+```python
+# OGBenchAgentEnv.reset in jepa_agent/envs/ogbench/wrapper.py, then the task's restore
+self.env.reset(seed=int(seed))
+# point mazes (PointMazeTask.restore): the state is stored divided by OBS_SCALE = 20
+raw = state * OBS_SCALE
+base.set_goal(goal_xy=self._xy(raw, "goal"))                   # the goal marker
+base.set_state(self._xy(raw, "xy"), np.zeros(base.model.nv))   # the agent, at rest
+# cube (CubeTask.restore)
+base.set_state(state[lay["qpos"]], state[lay["qvel"]])
+```
+
+The point maze drops the velocity, so mid-episode states replay from rest. The
+cube's restore is exact, and recorded episodes replay with a qpos error of
+about 1e-5 over 30 steps.
 
 ## Success criterion
 
@@ -85,12 +95,14 @@ flag on 99.95% of rows.
 `measure(state, goal)` reports the quantity that each criterion thresholds, for
 task filters and diagnostics.
 
-- Point mazes: `goal_distance` is the agent's straight-line distance to the
-  goal state's agent position, in raw units.
-- Cube: `goal_distance` is the block's distance to the goal block position, in
-  metres. `arm_distance` is the distance of the arm and gripper joints to the
-  goal's, so a segment in which only the arm moves shows arm motion without
-  block motion.
+```
+point mazes:  goal_distance = ‖xy(cur) − xy(goal)‖                 raw maze units
+cube:         goal_distance = ‖block(cur) − block(goal)‖           metres, qpos[14:17]
+              arm_distance  = ‖qpos(cur)[:14] − qpos(goal)[:14]‖   arm and gripper joints
+```
+
+`arm_distance` shows a segment in which only the arm moves as arm motion
+without block motion.
 
 With `task_source=dset`, `min_start_measures: {goal_distance: 0.04}` keeps only
 cube segments whose block has to move by the success tolerance. The LeWM preset

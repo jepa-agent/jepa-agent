@@ -12,6 +12,24 @@ seed. Peak memory rises by 16 MB, and closed-loop output is not bit-exact.
 
 Encode-once is always on in the CEM and GD planners and has no flag.
 
+```text
+# sketch of CEMPlanner.plan in jepa_agent/planning/planners/cem.py
+# main: every candidate batch re-encodes the same start frame
+for i in range(opt_steps):
+    for traj in range(n_evals):
+        cur_trans_obs_0 = repeat(trans_obs_0[traj], num_samples)   # pixels
+        i_z_obses = wm.rollout(obs_0=cur_trans_obs_0, act=action)  # encodes every copy
+
+# this change: one encode per plan, and the latent is repeated
+z_obs_0 = wm.encode(trans_obs_0)
+for i in range(opt_steps):
+    for traj in range(n_evals):
+        cur_z_obs_0 = repeat(z_obs_0[traj], num_samples)           # latents
+        i_z_obses = wm.rollout_from_z(z=cur_z_obs_0, act=action)
+
+# GDPlanner.plan likewise encodes once before its opt_steps descent steps, not once per step
+```
+
 ## Parity
 
 Success is identical, not merely close. All four patch-encoder cells have the

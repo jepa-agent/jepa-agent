@@ -101,12 +101,28 @@ past the window, and per-step rewards are computed against that goal.
 The update is the TD-MPC2 objective, weighted over time by `rho^t`. It combines
 latent consistency between predicted and encoded next latents, with the targets
 detached, and soft cross-entropy losses for the reward and the TD value. The
-value targets bootstrap through the EMA target ensemble, as
-`r + γ · min of two target Qs at π(z')`. The target ensemble stays in eval mode,
-so TD targets never see Q dropout. A separate policy step maximizes
-scale-normalized Q with an entropy bonus.
+target ensemble stays in eval mode, so TD targets never see Q dropout. A
+separate policy step maximizes scale-normalized Q with an entropy bonus.
 
-The discount γ follows the original's episode-length heuristic
+```text
+# sketch of TDMPC2Trainer._losses and update in jepa_agent/training/train_tdmpc2.py
+z, z_goal = encode(obs[0]), encode(goal_obs)
+next_z = encode(obs[1:]).detach()                    # consistency targets
+for t in range(H):                                   # H = training.horizon
+    td = r[t] + discount * min(two EMA target Qs at (next_z[t], pi(next_z[t], z_goal)))
+    value_loss += rho**t * soft_ce(every Q head at (z, a[t], z_goal), td)
+    reward_loss += rho**t * soft_ce(reward head at (z, a[t], z_goal), r[t])
+    z = next(z, a[t])
+    consistency += rho**t * mse(z, next_z[t])
+loss = (consistency_coef * consistency + reward_coef * reward_loss + value_coef * value_loss) / H
+model step on loss
+# the policy step, on the detached rollout z_0..z_H with the Q heads frozen
+q_t = mean of two Qs at (z_t, pi(z_t, z_goal), z_goal)
+policy step on -mean over t of rho**t * (q_t / q_scale + entropy_coef * entropy_t)
+soft_update_target()                                 # EMA of the Q ensemble at rate tau
+```
+
+The discount follows the original's episode-length heuristic
 (`training.discount: auto`). It is 0.95 for the 100-step evaluation budget, and
 the checkpoint records it. Windows never cross episode ends. There are no
 terminal flags, so TD targets always bootstrap.
@@ -115,10 +131,25 @@ terminal flags, so TD targets always bootstrap.
 
 The planner is MPPI (`planner=mppi`). It samples action sequences around a
 running mean, adds `num_pi_trajs` rollouts from the policy prior, and scores
-each by its discounted predicted rewards plus a terminal Q. For `iterations`
-rounds it refits the mean and standard deviation to the softmax-weighted
-elites. It returns the elite-weighted mean, which also warm-starts the next
-replan. It discounts with the checkpoint's training discount unless you set
+each by its discounted predicted rewards plus a terminal Q.
+
+```text
+# sketch of MPPIPlanner.plan in jepa_agent/planning/planners/mppi.py
+z0, zg = encode(current frame), encode(goal frame)
+mean, std = the previous plan's unexecuted tail (else zeros), max_std
+pi_seqs = num_pi_trajs action sequences rolled out from z0 under pi(z, zg)
+for i in range(iterations):
+    samples = concat(clamp(mean + std * noise), pi_seqs)     # num_samples sequences in all
+    value = sum over t of discount**t * reward(z_t, a_t, zg)
+            + discount**H * mean of two Qs at (z_H, pi(z_H, zg), zg)
+    elites = the num_elites samples with the highest value
+    w = softmax(temperature * (elite values - their max))
+    mean = sum(w * elites)
+    std = sqrt(sum(w * (elites - mean)**2)).clamp(min_std, max_std)
+return mean                                                   # also warm-starts the next replan
+```
+
+It discounts with the checkpoint's training discount unless you set
 `planner.discount`. Unlike GD and CEM, it needs no goal-image objective, because
 the reward and value heads carry the goal.
 
