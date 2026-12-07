@@ -1,4 +1,4 @@
-"""Collect Meta-World scripted-expert demos into a LeRobot v3.0 collection.
+r"""Collect Meta-World scripted-expert demos into a LeRobot v3.0 collection.
 
 Any MT50 task; the scripted oracle is looked up from ``metaworld.policies.ENV_POLICY_MAP``.
 Drives the raw sim behind :class:`~jepa_agent.envs.metaworld.wrapper.MetaworldAgentEnv` (so the
@@ -13,7 +13,8 @@ Actions are OUTGOING (``action[t]`` is taken from frame ``t``; a trailing zero a
 last frame). Wheel-safe (absolute imports); run inside the jepa-agent venv with ``MUJOCO_GL=egl``.
 Multi-camera / depth are intentionally not collected here (one goal camera, matching the env).
 
-  python -m jepa_agent.data.envs.metaworld.collect --task drawer-open-v3 --out_dir DIR
+  MUJOCO_GL=egl uv run --extra envs-metaworld --extra train \
+    python -m jepa_agent.data.envs.metaworld.collect --task drawer-open-v3 --out_dir DIR
 """
 
 import argparse

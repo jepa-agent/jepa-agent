@@ -109,11 +109,12 @@ def test_examples_only_use_main_training_keys_and_resolvable_targets():
         module, function = cfg.dataset._target_.rsplit(".", 1)
         path = module.removeprefix("jepa_agent.").replace(".", "/")
         if not package.joinpath(path + ".py").is_file():
-            # A package: follow its __init__'s re-export to the defining module.
+            # A package: follow its __init__'s re-export, eager or under
+            # TYPE_CHECKING for a lazy one, to the defining module.
             exports = ast.parse(package.joinpath(path, "__init__.py").read_text())
             module = next(
                 node.module
-                for node in exports.body
+                for node in ast.walk(exports)
                 if isinstance(node, ast.ImportFrom)
                 and node.module is not None
                 and any(alias.name == function for alias in node.names)
