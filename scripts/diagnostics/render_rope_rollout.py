@@ -12,7 +12,7 @@ shown a goal: `planning.tasks.from_random_state` calls
 never drawn into the observation itself — it is a separate image, and the
 privileged ``state_g`` behind it is what ``env.evaluate`` scores against.
 
-    uv run --extra envs-isaaclab python scripts/render_rope_rollout.py --pushes 8
+    uv run --extra envs-isaaclab python scripts/diagnostics/render_rope_rollout.py --pushes 8
 
 Actions come from the env's own sampler: uniformly random sweeps across the table
 would almost never touch the rope, so each push is aimed *through* a randomly

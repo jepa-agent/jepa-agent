@@ -4,7 +4,7 @@ A collection is a LeRobot v3.0 root (``jepa_agent.data.lerobot``) with a
 ``train/`` and a ``val/`` dataset, each holding one independently collected
 driving trajectory. Each stored frame is five env steps apart and its action is
 the five raw 2-D actions of that step, packed into one 10-D row. The collector
-(``scripts/collect_pointmaze.py``) writes each trajectory in the raw tensor
+(:mod:`jepa_agent.data.envs.point_maze_ego.collect`) writes each trajectory in the raw tensor
 layout with a ``manifest.json``; :func:`pack` converts a train/val pair into the
 LeRobot root and keeps both manifests in the split sidecars::
 

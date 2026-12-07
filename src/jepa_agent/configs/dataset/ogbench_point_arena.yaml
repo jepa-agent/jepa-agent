@@ -2,7 +2,7 @@ _target_: jepa_agent.data.envs.ogbench.load_ogbench_slice_train_val
 env_name: ogbench_point_arena
 n_rollout: null
 normalize_action: true
-# A collection converted by jepa_agent.data.envs.ogbench_convert (five training
+# A collection converted by jepa_agent.data.envs.ogbench.convert (five training
 # regimes plus their val-<regime> held-out episodes); pass its path explicitly.
 data_path: ???
 # Train on every regime (TrajSlicerDataset interleaves their windows); validate on

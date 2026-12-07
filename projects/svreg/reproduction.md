@@ -186,7 +186,7 @@ The configs in `configs/paper/ego_umaze/` and `configs/paper/ego_medium/` train 
 and Slow SVReg for the paper's first-person maze table, and
 `configs/paper/plan_ego_{umaze,medium}_{easy,hard}.yaml` plan with them.
 
-**Data.** `scripts/collect_pointmaze_ego.sh` collects each maze as one training
+**Data.** `projects/svreg/collect_pointmaze_ego.sh` collects each maze as one training
 trajectory of smooth random driving (seed 0; 5k frames on U-maze, 20k on Medium) and
 one 5k-frame validation trajectory (seed 42), and packs the pair into
 `$DATASET_DIR/point_maze_ego_{umaze,medium}_unique`. The agent drives a unicycle
@@ -228,7 +228,7 @@ six training seeds.
 | Medium | Slow SVReg | hard | 5e-4 | 92.9 ± 3.2 |
 
 ```bash
-MAZES="umaze medium" bash scripts/collect_pointmaze_ego.sh
+MAZES="umaze medium" bash projects/svreg/collect_pointmaze_ego.sh
 for s in 0 1 2 3 4 5; do
   python projects/svreg/train.py --config-name=paper/ego_medium/slow_svreg_hard training.seed=$s
 done

@@ -79,7 +79,7 @@ at every step, so contact is frequent but not guaranteed.
 
 ### Segment statistics
 
-`scripts/pusht_segment_stats.py` measures whether a segment asks for
+`scripts/diagnostics/pusht_segment_stats.py` measures whether a segment asks for
 manipulation at all. Over every 25-step segment, one per start frame, it
 reports the share of the 26 frames in which the agent touches the block, and
 how far the block moves from the start frame to the goal frame.
@@ -139,10 +139,10 @@ recorded frames, because the sampler checks all 10 physics substeps.
 These commands produce the tables above.
 
 ```bash
-python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pusht_noise
-python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
+python scripts/diagnostics/pusht_segment_stats.py --data-path $DATASET_DIR/pusht_noise
+python scripts/diagnostics/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
     --segments $DATASET_DIR/pushobj/val_{T,L,Z,+,I,small_tee,square}/meta/jepa_agent/plan_targets.pkl
-python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushtonly
+python scripts/diagnostics/pusht_segment_stats.py --data-path $DATASET_DIR/pushtonly
 ```
 
 The script reads LeRobot v3.0 splits, so `pushtonly` needs a converted copy.

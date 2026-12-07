@@ -1,7 +1,6 @@
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -268,7 +267,8 @@ def test_collector_keeps_float64_replay_master(tmp_path) -> None:
     subprocess.run(
         [
             sys.executable,
-            str(Path(__file__).parents[2] / "scripts/collect_dmc.py"),
+            "-m",
+            "jepa_agent.data.envs.dmc.collect",
             "--env",
             "dmc_reacher_hard",
             "--output",

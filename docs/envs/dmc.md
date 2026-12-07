@@ -62,8 +62,8 @@ segments are reachable by construction.
 
 ## Dataset
 
-`scripts/collect_dmc.py` writes a LeRobot v3.0 collection with `train/` and
-`val/` datasets from a seeded 0.9 split, with lossless frames. The output
+`python -m jepa_agent.data.envs.dmc.collect` writes a LeRobot v3.0 collection
+with `train/` and `val/` datasets from a seeded 0.9 split, with lossless frames. The output
 directory must not exist yet.
 
 Row `t` holds frame and state `t` and the outgoing action that produces state
@@ -75,7 +75,7 @@ This loop collects all three tasks. On a CPU host, set `MUJOCO_GL=osmesa`.
 ```bash
 for env in dmc_reacher_hard dmc_cartpole_swingup dmc_ball_in_cup_catch; do
   MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
-    python scripts/collect_dmc.py --env "$env" --output "$DATASET_DIR/$env" \
+    python -m jepa_agent.data.envs.dmc.collect --env "$env" --output "$DATASET_DIR/$env" \
     --episodes 3000 --steps 100 --workers 8
 done
 ```

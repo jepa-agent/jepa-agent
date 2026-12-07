@@ -89,11 +89,11 @@ The evaluation protocol and results are on the
 
 A level is a band of geodesic distance in maze cells, over the env's own random
 start and goal distribution (`random_state`). Both mazes use the same band
-edges. `scripts/pointmaze_leveled_tasks.py sample` fills each level with 500
-tasks.
+edges. `python -m jepa_agent.envs.pointmaze.leveled_tasks sample` fills each
+level with 500 tasks.
 
 ```text
-# sketch of sample() in scripts/pointmaze_leveled_tasks.py, for one level [lo, hi)
+# sketch of sample() in jepa_agent/envs/pointmaze/leveled_tasks.py, for one level [lo, hi)
 seed = the level's seed base
 while len(tasks) < 500:
     # both uniform over the free space, 0.1 from the walls, at rest

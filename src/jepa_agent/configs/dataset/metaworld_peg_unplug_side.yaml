@@ -1,4 +1,4 @@
-# Meta-World peg-unplug-side-v3 collection (jepa_agent.data.envs.metaworld_collect).
+# Meta-World peg-unplug-side-v3 collection (jepa_agent.data.envs.metaworld.collect).
 _target_: jepa_agent.data.envs.metaworld.load_metaworld_slice_train_val
 env_name: metaworld_peg_unplug_side
 n_rollout: null

@@ -33,8 +33,8 @@ Package skeleton, CI gates, pre-commit, branch protection, governance docs.
 - [x] Port Meta-World MT50 (all 50 v3 tasks) as evaluation envs on the `AgentEnv`
       contract; one `MetaworldTask` over the uniform obs, success = the task's own
       native `info["success"]` flag carried in the state; `[envs-metaworld]` extra;
-      docs/envs/metaworld.md. Data collector (`data/envs/metaworld_collect.py`,
-      sim-backed scripted-oracle) and sim-free loader (`data/envs/metaworld.py`) are
+      docs/envs/metaworld.md. Data collector (`data/envs/metaworld/collect.py`,
+      sim-backed scripted-oracle) and sim-free loader (`data/envs/metaworld/loader.py`) are
       included, split like ManiSkill; migrating them onto the shared collection layout
       (`data/collection.py`, #35) is the follow-up.
 - [x] OGBench evaluation envs: the five mmbench2 point mazes (arena, medium,
@@ -175,8 +175,8 @@ unported.]
 - [ ] Hub-hosted datasets with `snapshot_download` loaders; retire manual
       Drive links
       [loaders resolve `hf://<org>/<name>@<rev>` paths, and
-      `scripts/fetch_data.py` fetches or publishes a collection with a checksum
-      file (`jepa_agent/hub.py`); the LeRobot v3.0 collections the configs
+      `ja data` (`python -m jepa_agent.hub`) fetches or publishes a collection
+      with a checksum file (`jepa_agent/hub.py`); the LeRobot v3.0 collections the configs
       read are uploaded privately and the v0.1 suites pin them; public
       release is #66]
 - [x] Trained models on the Hub (#84): `model.safetensors` + `config.json`

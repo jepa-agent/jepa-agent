@@ -116,7 +116,7 @@ planners.
 
 ### Paper collections
 
-`scripts/collect_pointmaze_ego.sh` collects the paper's first-person maze
+`projects/svreg/collect_pointmaze_ego.sh` collects the paper's first-person maze
 datasets. For each maze it collects one training trajectory (seed 0; 5,000
 stored frames on the U-maze, 20,000 on Medium) and one 5,000-frame validation
 trajectory (seed 42). It uses unique walls, `drive`
@@ -126,20 +126,21 @@ exploration with rougher noise (`thrust_ar` 0.6, `turn_ar` 0.5, `thrust_noise`
 
 ```bash
 source env.sh
-bin/ja submit -- bash scripts/collect_pointmaze_ego.sh
+bin/ja submit -- bash projects/svreg/collect_pointmaze_ego.sh
 ```
 
 `MAZES` selects the mazes, and `KEEP_RAW=1` keeps the raw collections.
 
 ### Single collections
 
-`scripts/collect_pointmaze.py` writes one trajectory in the raw tensor layout,
+`python -m jepa_agent.data.envs.point_maze_ego.collect` writes one trajectory
+in the raw tensor layout,
 with a `manifest.json`. Each stored action is a block of five raw
 `(thrust, turn)` pairs, the outgoing actions of that frame. This collection
 takes 20,000 raw steps and stores 4,000 frames:
 
 ```bash
-python scripts/collect_pointmaze.py --output "$DATASET_DIR/pointmaze_audit" \
+python -m jepa_agent.data.envs.point_maze_ego.collect --output "$DATASET_DIR/pointmaze_audit" \
   --maze u_maze --view egocentric --maze-scale 2 \
   --wall-style sparse --exploration drive \
   --seed 0 --frames 4000 --frameskip 5
@@ -234,12 +235,12 @@ a straight line and over `--wall-min-geodesic` cells by path (defaults 1 and
 
 ### Rollout videos
 
-`scripts/render_pointmaze_rollout.py` renders raw steps at 20 fps, the ego view
+`scripts/diagnostics/render_pointmaze_rollout.py` renders raw steps at 20 fps, the ego view
 beside a top-down map with heading, velocity and action overlays. It needs the
 `eval` extra and a MuJoCo rendering backend.
 
 ```bash
-MUJOCO_GL=egl python scripts/render_pointmaze_rollout.py \
+MUJOCO_GL=egl python scripts/diagnostics/render_pointmaze_rollout.py \
   "$DATASET_DIR/pointmaze_audit" --output rollout.mp4 --max-steps 1800
 ```
 

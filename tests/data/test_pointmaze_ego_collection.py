@@ -1,9 +1,7 @@
 """Tiny on-cluster round trip through the production collector and reader."""
 
-import importlib.util
 import json
 import os
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,19 +10,19 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("einops")
 pytest.importorskip("mujoco")
 
-from jepa_agent.data.envs.point_maze_ego import load_point_maze_ego_planning, pack  # noqa: E402
+from jepa_agent.data.envs.point_maze_ego.loader import (  # noqa: E402
+    load_point_maze_ego_planning,
+    pack,
+)
 from jepa_agent.envs.pointmaze.wrapper import PointMazeAgentEnv  # noqa: E402
 
 pytestmark = pytest.mark.env
 
 
 def collector():
-    path = Path(__file__).resolve().parents[2] / "scripts/collect_pointmaze.py"
-    spec = importlib.util.spec_from_file_location("collect_pointmaze", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.collect
+    from jepa_agent.data.envs.point_maze_ego.collect import collect
+
+    return collect
 
 
 @pytest.mark.parametrize(

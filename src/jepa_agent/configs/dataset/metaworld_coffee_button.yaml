@@ -1,4 +1,4 @@
-# Meta-World coffee-button-v3 collection (jepa_agent.data.envs.metaworld_collect).
+# Meta-World coffee-button-v3 collection (jepa_agent.data.envs.metaworld.collect).
 _target_: jepa_agent.data.envs.metaworld.load_metaworld_slice_train_val
 env_name: metaworld_coffee_button
 n_rollout: null

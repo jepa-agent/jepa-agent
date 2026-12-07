@@ -875,15 +875,9 @@ def test_a_cache_rebuilt_while_in_use_is_not_read_further(collection, tmp_path):
 
 
 def load_build_cache() -> Any:
-    """``scripts/build_cache.py`` as a module (scripts are not a package)."""
-    import importlib.util
+    """:mod:`jepa_agent.data.build_cache`, imported where a test needs it."""
+    from jepa_agent.data import build_cache
 
-    spec = importlib.util.spec_from_file_location(
-        "build_cache", Path(__file__).parents[2] / "scripts" / "build_cache.py"
-    )
-    assert spec is not None and spec.loader is not None
-    build_cache = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(build_cache)
     return build_cache
 
 
@@ -1230,7 +1224,7 @@ def test_a_process_keeps_a_bounded_number_of_row_files_open(collection, monkeypa
     assert all(s._fd is None for s in clone._shards)
 
 
-# -- build_cache.py ----------------------------------------------------------------------
+# -- build_cache -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="module")
@@ -1244,7 +1238,7 @@ def point_maze(tmp_path_factory) -> Collection:
 
 
 def test_build_cache_composes_a_run_config_and_builds_features(point_maze, tmp_path, monkeypatch):
-    """``build_cache.py features`` end to end: the training config composed from the
+    """``build_cache features`` end to end: the training config composed from the
     overrides, one side built (``--split valid``), the data path left out of the record,
     ``--skip-existing`` keeping a valid cache and rebuilding one of another precision, and a
     build over frames read from a frame cache (``+dataset.frame_cache=true``) giving the same
@@ -1555,14 +1549,8 @@ def test_a_split_n_rollout_leaves_out_needs_no_cache(tmp_path):
 
 
 def test_skip_existing_rebuilds_a_cache_whose_record_lacks_a_field(collection, tmp_path):
-    import importlib.util
+    from jepa_agent.data import build_cache
 
-    spec = importlib.util.spec_from_file_location(
-        "build_cache", Path(__file__).parents[2] / "scripts" / "build_cache.py"
-    )
-    assert spec is not None and spec.loader is not None
-    build_cache = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(build_cache)
     copy = tmp_path / "copy"
     shutil.copytree(collection.root, copy)
     meta_path = frame_cache_dir(copy / "train") / "meta.json"

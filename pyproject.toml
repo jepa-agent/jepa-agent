@@ -12,7 +12,7 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 authors = [{ name = "Agentic Learning AI Lab, New York University" }]
 dependencies = [
-    # hf:// data paths and scripts/fetch_data.py (jepa_agent/hub.py)
+    # hf:// data paths and `ja data fetch` (jepa_agent/hub.py)
     "huggingface-hub>=0.30",
     "hydra-core>=1.3",
     "numpy>=2",
@@ -187,7 +187,7 @@ exclude = ['tests/.+/conftest\.py$', 'tests/parity/']
 [[tool.mypy.overrides]]
 module = [
     "jepa_agent.envs.isaaclab.*",
-    "jepa_agent.data.envs.metaworld_collect",
+    "jepa_agent.data.envs.metaworld.collect",
     "tests.envs.test_metaworld",
     "test_metaworld",
 ]

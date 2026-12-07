@@ -1,5 +1,5 @@
 # Egocentric driving collection: a LeRobot v3.0 root whose train/ and val/ each hold
-# one driving trajectory (scripts/collect_pointmaze_ego.sh). Actions stay raw.
+# one driving trajectory (projects/svreg/collect_pointmaze_ego.sh). Actions stay raw.
 defaults:
   - point_maze_medium
   - _self_

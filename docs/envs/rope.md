@@ -26,7 +26,7 @@ The first simulation downloads the Franka URDF and compiles Warp kernels.
 
 ```bash
 uv sync --python 3.12 --extra envs-isaaclab
-uv run --no-sync python scripts/render_rope_rollout.py --seed 3 --pushes 8
+uv run --no-sync python scripts/diagnostics/render_rope_rollout.py --seed 3 --pushes 8
 ```
 
 ## Simulation
@@ -169,20 +169,18 @@ for _ in range(int(max_tries)):  # 1,000
 
 ## Dataset
 
-`scripts/collect_isaaclab_rope.py` writes LeRobot v3.0 `train/` and `val/`
-splits with a seeded 90/10 split. The default 32 episodes give 29 train and 3
+`python -m jepa_agent.data.envs.isaaclab_rope.collect` writes LeRobot v3.0
+`train/` and `val/` splits with a seeded 90/10 split. The default 32 episodes give 29 train and 3
 validation episodes.
 
 ```bash
 uv sync --python 3.12 --extra envs-isaaclab --extra train
-uv run python scripts/collect_isaaclab_rope.py \
+uv run python -m jepa_agent.data.envs.isaaclab_rope.collect \
   --out "$DATASET_DIR/isaaclab_rope" --episodes 32 --pushes 20 --seed 42
 bin/ja data verify "$DATASET_DIR/isaaclab_rope"
 ```
 
-From an installed wheel, the entry point is
-`python -m jepa_agent.data.envs.isaaclab_rope_collect`. `--num-envs N` batches
-N worlds in one Newton model, for example `--episodes 1000 --num-envs 64`.
+`--num-envs N` batches N worlds in one Newton model, for example `--episodes 1000 --num-envs 64`.
 
 Each row holds a 224×224 RGB frame, the rope state and the outgoing push. Twenty
 pushes give 21 rows, the last with a zero action that is not executed. Rewards
@@ -214,7 +212,7 @@ needs 26 rows.
 ### Scene preview
 
 ```bash
-python scripts/render_rope_rollout.py --environment-preview --seed 0 --pushes 4 \
+python scripts/diagnostics/render_rope_rollout.py --environment-preview --seed 0 --pushes 4 \
   --render-every 4 --out outputs/rope/scene-preview.mp4
 ```
 

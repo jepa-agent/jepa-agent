@@ -50,12 +50,12 @@ troubleshooting.
 
 | Path | Purpose |
 | --- | --- |
-| `src/jepa_agent/` | The installable library: envs, models, planning, training ([roadmap](docs/roadmap.md)) |
+| `src/jepa_agent/` | The installable library: envs, data collectors and converters, models, planning, training ([roadmap](docs/roadmap.md)) |
 | `src/jepa_agent/configs/` | Hydra configs, packaged with the library |
 | `projects/` | One directory per paper: entry points and configs built on the library ([conventions](projects/README.md)) |
 | `tests/` | Unit tests, plus the `env`, `slow` and `gpu` tiers |
 | `bin/` | `ja`, the command line: `submit`, `data`, `model`, `bench`, `doctor` ([reference](docs/cli.md)) |
-| `scripts/` | Operational scripts and cluster launchers |
+| `scripts/` | Repo tooling (CI, docs build, Slurm launchers, PR checks), and analysis and rendering scripts in `scripts/diagnostics/` |
 | `docs/` | The documentation site |
 
 ## Release status

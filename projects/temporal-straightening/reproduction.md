@@ -150,7 +150,7 @@ Drop the three horizon overrides for the easy level or for MPC
 below were run on.
 
 The checkpoints are the upstream Table 1 runs, converted with
-`scripts/convert_upstream_checkpoint.py`:
+`convert_upstream_checkpoint.py` in this directory:
 
 - `dino_channel`: DINOv2 patch tokens, channel projector, 14×14×8.
 - `dino_global`: global projector, 1×384.
@@ -327,7 +327,7 @@ export RUN_DIR=/path/to/dmc-reacher-run
 Collect 3,000 random-action episodes. The output path must not exist yet.
 
 ```bash
-uv run python scripts/collect_dmc.py \
+uv run python -m jepa_agent.data.envs.dmc.collect \
   --env dmc_reacher_hard \
   --output "$DATASET_DIR/dmc_reacher_hard" \
   --episodes 3000 --steps 100 --image-size 84 \

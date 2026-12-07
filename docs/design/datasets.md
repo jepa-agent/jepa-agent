@@ -88,7 +88,7 @@ suits any encoder, including ones trained from scratch. It is large, about
 machine you train on.
 
 ```bash
-python scripts/build_cache.py frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
+python -m jepa_agent.data.build_cache frames $DATASET_DIR/point_maze/train $DATASET_DIR/point_maze/val
 python projects/temporal-straightening/train.py ... +dataset.frame_cache=true
 ```
 
@@ -113,7 +113,7 @@ writes the features as they come, in files of about 4 GB of consecutive frames
 where you train.
 
 ```bash
-python scripts/build_cache.py features --name dinov2_vits14_patch \
+python -m jepa_agent.data.build_cache features --name dinov2_vits14_patch \
     --config-dir projects/temporal-straightening/configs --config-name train \
     model/encoder=dino dataset.data_path=$DATASET_DIR/point_maze
 python projects/temporal-straightening/train.py model/encoder=dino_channel \
@@ -134,7 +134,7 @@ that view's own collection, so build a frame cache for the split of every view
 it names. The collection's own split needs one only when `views` names its
 camera.
 A feature cache holds one camera's frozen features, so a dataset refuses one when
-its views name another camera, and `scripts/build_cache.py features` refuses to
+its views name another camera, and `python -m jepa_agent.data.build_cache features` refuses to
 build one with such views.
 
 ### Checks
@@ -226,7 +226,7 @@ A `frames` source with no split of its own is split 90/10 with seed 42
 (`--split-ratio`, `--split-seed`). The converter needs the FFmpeg shared
 libraries (versions 4-7). Install them with your system's ffmpeg package or
 `conda install ffmpeg`, or run inside the project container. The collectors,
-such as `scripts/collect_dmc.py`, write LeRobot datasets directly.
+such as `python -m jepa_agent.data.envs.dmc.collect`, write LeRobot datasets directly.
 
 To publish a collection, run this command.
 

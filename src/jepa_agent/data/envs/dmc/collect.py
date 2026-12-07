@@ -9,7 +9,7 @@ a LeRobot v3.0 collection with ``train/`` and ``val/`` datasets, which
 Example::
 
     MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
-      python scripts/collect_dmc.py --env dmc_reacher_hard \
+      python -m jepa_agent.data.envs.dmc.collect --env dmc_reacher_hard \
       --output "$DATASET_DIR/dmc_reacher_hard" \
       --episodes 3000 --steps 100 --workers 8
 
@@ -33,7 +33,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from jepa_agent.data.envs.dmc import FORMAT
+from jepa_agent.data.envs.dmc.loader import FORMAT
 from jepa_agent.data.lerobot import collection_out, convert_staged, recover_replaced, staging_path
 from jepa_agent.envs.dmc.spec import TASK_SPECS, get_task_spec
 from jepa_agent.hub import lock_beside
@@ -235,8 +235,8 @@ def collect(
             fps=fps,
             task=f"{spec.domain}/{spec.task}",
             robot_type=spec.env_name,
-            source=f"scripts/collect_dmc.py: {spec.env_name}, {episodes} uniform-random episodes, "
-            f"seed {seed}",
+            source=f"jepa_agent.data.envs.dmc.collect: {spec.env_name}, "
+            f"{episodes} uniform-random episodes, seed {seed}",
         )
         print(f"finished {episodes} episodes at {final}")
     finally:

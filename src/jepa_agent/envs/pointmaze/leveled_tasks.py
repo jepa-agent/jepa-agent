@@ -14,11 +14,11 @@ level with the geodesic drawn on the env's own frame, ``maps`` draws the test
 draws' starts and goals on each maze, and ``stats`` prints the table in
 ``docs/envs/pointmaze.md``.
 
-    python scripts/pointmaze_leveled_tasks.py sample point_maze_medium \\
+    python -m jepa_agent.envs.pointmaze.leveled_tasks sample point_maze_medium \\
         --out tasks --dsets $DATASET_DIR easy=2:3.5:3000000 medium=3.5:5:4000000 hard=5:inf:2000000
-    python scripts/pointmaze_leveled_tasks.py examples tasks docs/assets/pointmaze
-    python scripts/pointmaze_leveled_tasks.py maps tasks docs/assets/pointmaze
-    python scripts/pointmaze_leveled_tasks.py stats tasks
+    python -m jepa_agent.envs.pointmaze.leveled_tasks examples tasks docs/assets/pointmaze
+    python -m jepa_agent.envs.pointmaze.leveled_tasks maps tasks docs/assets/pointmaze
+    python -m jepa_agent.envs.pointmaze.leveled_tasks stats tasks
 
 ``--dsets`` is the datasets root (``$DATASET_DIR``, one folder per env as
 ``ja data fetch`` lays them out); the overlap check reads every table under
@@ -34,7 +34,6 @@ import argparse
 import hashlib
 import heapq
 import json
-import sys
 import time
 from pathlib import Path
 
@@ -164,7 +163,8 @@ def sample(args: argparse.Namespace) -> None:
         lo, hi, seed = float(lo_s), float(hi_s), int(seed_s)
         seed_base = seed
         t0 = time.time()
-        rows, starts, goals, draws, rejected = [], [], [], 0, 0
+        rows: list[dict] = []
+        starts, goals, draws, rejected = [], [], 0, 0
         while len(rows) < args.n:
             if draws >= args.max_draws:
                 raise ValueError(
@@ -290,9 +290,9 @@ def _pixel_map(env, maze: str):
         ys, xs = np.nonzero(mask)
         pts.append(q)
         pix.append((xs.mean(), ys.mean()))
-    pts, pix = np.array(pts), np.array(pix)
-    ax, bx = np.polyfit(pts[:, 0], pix[:, 0], 1)
-    ay, by = np.polyfit(pts[:, 1], pix[:, 1], 1)
+    q_xy, px_xy = np.array(pts), np.array(pix)
+    ax, bx = np.polyfit(q_xy[:, 0], px_xy[:, 0], 1)
+    ay, by = np.polyfit(q_xy[:, 1], px_xy[:, 1], 1)
     return lambda q: (ax * q[0] + bx, ay * q[1] + by)
 
 
@@ -311,6 +311,7 @@ def examples(args: argparse.Namespace) -> None:
             level = d.name
             meta = json.loads((d / "tasks.json").read_text())
             spec = TaskSpec.load(d / "task_spec.npz", env_name)
+            assert spec.state_g is not None, f"{d}: task_spec.npz has no state_g"
             order = np.argsort([t["geodesic"] for t in meta["tasks"]])
             picks = [
                 order[int(q * (len(order) - 1))] for q in np.linspace(0.1, 0.9, args.per_level)
@@ -351,6 +352,7 @@ def maps(args: argparse.Namespace) -> None:
         for d in level_dirs(args.tasks / env_name):
             level = d.name
             spec = TaskSpec.load(d / "task_spec.npz", env_name)
+            assert spec.state_g is not None, f"{d}: task_spec.npz has no state_g"
             im = Image.new("RGB", (arr.shape[0] * sc, arr.shape[1] * sc), (43, 52, 68))
             draw = ImageDraw.Draw(im)
             for i in range(arr.shape[0]):
@@ -447,4 +449,4 @@ def main(argv=None) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

@@ -10,7 +10,7 @@ torch = pytest.importorskip("torch")
 pytest.importorskip("pyarrow")
 pytest.importorskip("einops")
 
-from jepa_agent.data.envs import isaaclab_rope_collect as collector  # noqa: E402
+from jepa_agent.data.envs.isaaclab_rope import collect as collector  # noqa: E402
 from jepa_agent.envs.isaaclab.rope.state import ROPE_SPEC  # noqa: E402
 from jepa_agent.envs.isaaclab.rope.wrapper import RopeAgentEnv  # noqa: E402
 
@@ -161,7 +161,7 @@ def test_real_lerobot_conversion_and_training_loader(fake, tmp_path, mask, mode,
     assert set(train["episode_seeds"]).isdisjoint(val["episode_seeds"])
     assert set(train["episode_seeds"] + val["episode_seeds"]) == set(range(42, 74))
     assert train["scene_config"] == val["scene_config"]
-    assert {"rope/state.py", "rope/vector.py", "envs/isaaclab_rope_collect.py"} <= set(
+    assert {"rope/state.py", "rope/vector.py", "isaaclab_rope/collect.py"} <= set(
         train["source_sha256"]
     )
     assert train["versions"]["isaaclab"] == "test-runtime"

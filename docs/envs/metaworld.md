@@ -19,7 +19,7 @@ the goal you passed in.
 | observation | `visual` (H, W, 3) uint8 `corner` render at `image_size` (default 224), upright; `proprio` (4,) hand position and gripper |
 | constructor knobs | `task`, `image_size`, `camera` (default `corner`), `max_episode_steps` (default 200), `seed` |
 | per-episode `reset` params | none |
-| dataset | LeRobot v3.0 collection of scripted-expert demos from `python -m jepa_agent.data.envs.metaworld_collect`; set `dataset.data_path` |
+| dataset | LeRobot v3.0 collection of scripted-expert demos from `python -m jepa_agent.data.envs.metaworld.collect`; set `dataset.data_path` |
 | vectorization | `SyncVectorAgentEnv` only, because MuJoCo with EGL in a subprocess is fragile |
 
 ## Simulation
