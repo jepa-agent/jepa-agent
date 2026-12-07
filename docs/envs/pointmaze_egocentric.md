@@ -174,13 +174,13 @@ python -m jepa_agent.data.envs.point_maze_ego pack \
 ```python
 # Drive.action in jepa_agent/envs/pointmaze/driving.py; c is the DriveConfig, defaults on the right
 if not c.forward_only and self.rng.uniform() < c.reversal_rate * (1 if self.direction == 1 else 4):
-    self.direction *= -1                                # 0.01 to reverse, 0.04 to come back
+    self.direction *= -1  # 0.01 to reverse, 0.04 to come back
 mean = np.array([self.direction * c.thrust_mean, 0.0])  # thrust_mean 0.6
-self.previous = reflect(                                # reflected into the action box
+self.previous = reflect(  # reflected into the action box
     mean
-    + np.array([c.thrust_ar, c.turn_ar]) * (self.previous - mean)   # 0.95, 0.85 ** (1 / 5)
-    + np.array([c.thrust_noise / np.sqrt(3), c.turn_noise])         # 0.12, 0.0876
-    * self.rng.standard_t(c.innovation_df, 2),                      # df 2
+    + np.array([c.thrust_ar, c.turn_ar]) * (self.previous - mean)  # 0.95, 0.85 ** (1 / 5)
+    + np.array([c.thrust_noise / np.sqrt(3), c.turn_noise])  # 0.12, 0.0876
+    * self.rng.standard_t(c.innovation_df, 2),  # df 2
     np.array([0.0 if c.forward_only else -1.0, -1.0]),
     np.ones(2),
 )

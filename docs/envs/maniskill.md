@@ -38,10 +38,10 @@ it.
 ```python
 # ManiSkillAgentEnv.reset and ManiSkillTask.restore, in jepa_agent/envs/maniskill/,
 # without the tensor conversions
-self._reset_sim(seed)                            # the task's own episode init for seed
-base.agent.reset(state[lay["qpos"]])             # arm pose; also resets the controller
-base.agent.robot.set_qvel(state[lay["qvel"]])    # arm velocity
-self._restore_actors(base, state)                # object and goal poses, velocities zeroed
+self._reset_sim(seed)  # the task's own episode init for seed
+base.agent.reset(state[lay["qpos"]])  # arm pose; also resets the controller
+base.agent.robot.set_qvel(state[lay["qvel"]])  # arm velocity
+self._restore_actors(base, state)  # object and goal poses, velocities zeroed
 ```
 
 Object velocities are not in the state, so restored objects start at rest.
@@ -166,14 +166,16 @@ from pathlib import Path
 
 from jepa_agent.data.envs.maniskill.collect import CollectionConfig, Collector, Split, collect
 
-collect(CollectionConfig(
-    output=Path("/data/maniskill/pushcube/mine"),
-    task="maniskill_pushcube",
-    collector=Collector.TRANSFORMED,
-    # Split(name, first scene seed, episodes); None continues after the previous split
-    splits=(Split("train", 0, 672), Split("val", None, 60)),
-    hide_goal=True,
-))
+collect(
+    CollectionConfig(
+        output=Path("/data/maniskill/pushcube/mine"),
+        task="maniskill_pushcube",
+        collector=Collector.TRANSFORMED,
+        # Split(name, first scene seed, episodes); None continues after the previous split
+        splits=(Split("train", 0, 672), Split("val", None, 60)),
+        hide_goal=True,
+    )
+)
 ```
 
 ## Provenance

@@ -85,7 +85,7 @@ Reset writes a stored state back exactly.
 # RopeAgentEnv.reset in jepa_agent/envs/isaaclab/rope/wrapper.py; scene.reset homes the
 # arm, writes the rope poses exactly, zeroes velocities and clears the solver's cached step
 self.scene.reset(np.asarray(state, dtype=np.float32)[None])
-self.scene.settle(self.settle_frames_on_reset)   # 0 by default
+self.scene.settle(self.settle_frames_on_reset)  # 0 by default
 return self._obs(), self.scene.rope_state()[0]
 ```
 
@@ -155,14 +155,14 @@ The action sampler aims every push through the rope.
 ```python
 # sample_push_action in jepa_agent/envs/isaaclab/rope/state.py, without the
 # degenerate-case check and the fallback for a rope that fills the workspace
-for _ in range(int(max_tries)):                                   # 1,000
-    start = rng.uniform(low, high)                                # anywhere in the workspace
+for _ in range(int(max_tries)):  # 1,000
+    start = rng.uniform(low, high)  # anywhere in the workspace
     if np.linalg.norm(cloud - start, axis=1).min() <= clearance:  # 0.035 m
         continue
-    aim = cloud[rng.integers(len(cloud))]                         # a random rope segment
+    aim = cloud[rng.integers(len(cloud))]  # a random rope segment
     direction = aim - start
     norm = float(np.linalg.norm(direction))
-    end = aim + (direction / norm) * overshoot                    # 0.13 m past it
+    end = aim + (direction / norm) * overshoot  # 0.13 m past it
     if np.all(end >= low) and np.all(end <= high):
         return np.concatenate([start, end]).astype(np.float32)
 ```

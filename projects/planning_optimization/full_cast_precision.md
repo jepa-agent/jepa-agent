@@ -22,7 +22,7 @@ plan, so adaptation reaches the copy.
 # _init_acceleration, from the planner's constructor
 self._full_bf16 = precision == "bf16-full" and on_cuda
 if self._full_bf16:
-    self._source_wm = self.wm                                    # the shared fp32 model
+    self._source_wm = self.wm  # the shared fp32 model
     self.wm = copy.deepcopy(self._source_wm).to(torch.bfloat16)  # the private bf16 copy
 
 # _refresh_full_cast, the first call in every plan()

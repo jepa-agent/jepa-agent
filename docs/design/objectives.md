@@ -160,11 +160,18 @@ scores only its own shard.
 x = z.reshape(-1, z.shape[-1])  # one row per sample, frame and token
 values = x.float()
 if config.form == "sliced":
-    directions = _unit_directions(values.shape[-1], num_slices=config.num_slices,
-                                  seed=config.slice_seed + int(optimizer_step), device=values.device)
+    directions = _unit_directions(
+        values.shape[-1],
+        num_slices=config.num_slices,
+        seed=config.slice_seed + int(optimizer_step),
+        device=values.device,
+    )
     values = values @ directions  # random unit projections
-std = (torch.sqrt(values.var(dim=0) + config.epsilon) if config.std == "sqrt-var"
-       else torch.std(values, dim=0))
+std = (
+    torch.sqrt(values.var(dim=0) + config.epsilon)
+    if config.std == "sqrt-var"
+    else torch.std(values, dim=0)
+)
 floor = F.relu(config.threshold - std).square().mean()
 ```
 

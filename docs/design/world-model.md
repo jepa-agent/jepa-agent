@@ -22,7 +22,11 @@ world model turns it into a prediction with four parts.
 z = self.encode(obs)  # 1. latents of every frame in the window
 z_pred = self.predict(z[:, : self.num_hist], act[:, : self.num_hist])  # 2. one step ahead
 ctx = LossContext(
-    optimizer_step=optimizer_step, obs=obs, act=act, z=z, z_pred=z_pred,
+    optimizer_step=optimizer_step,
+    obs=obs,
+    act=act,
+    z=z,
+    z_pred=z_pred,
     z_tgt=z[:, self.num_pred :],  # the frames the predictions target
     heads=dict(self.heads.items()),  # 3. heads, which the loss terms read through
     split=self.encoder.split,

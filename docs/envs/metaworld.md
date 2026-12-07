@@ -43,14 +43,14 @@ A restore rebuilds the scene from the tail in this order.
 # MetaworldTask.restore in jepa_agent/envs/metaworld/state.py, without the array
 # conversions and the mocap quaternion
 u._freeze_rand_vec = True
-u._last_rand_vec = rand_vec          # the recorded task variation
-u.reset()                            # reset_model places the scene bodies and the goal from it
-u.set_env_state((qpos, qvel))        # the recorded arm and object pose
-d.mocap_pos[mid] = mocap             # the arm's control target; actions are increments to it
-u._target_pos = state[GOAL]          # obs[36:39]
+u._last_rand_vec = rand_vec  # the recorded task variation
+u.reset()  # reset_model places the scene bodies and the goal from it
+u.set_env_state((qpos, qvel))  # the recorded arm and object pose
+d.mocap_pos[mid] = mocap  # the arm's control target; actions are increments to it
+u._target_pos = state[GOAL]  # obs[36:39]
 mujoco.mj_forward(m, d)
 for name, pos in u._target_site_config:
-    d.site(name).xpos = pos[:3]      # the goal marker, placed after the forward
+    d.site(name).xpos = pos[:3]  # the goal marker, placed after the forward
 ```
 
 ## Success criterion

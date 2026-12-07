@@ -34,8 +34,8 @@ The env's `max_episode_steps` overrides mmbench2's 400-step budget.
 self.env.reset(seed=int(seed))
 # point mazes (PointMazeTask.restore): the state is stored divided by OBS_SCALE = 20
 raw = state * OBS_SCALE
-base.set_goal(goal_xy=self._xy(raw, "goal"))                   # the goal marker
-base.set_state(self._xy(raw, "xy"), np.zeros(base.model.nv))   # the agent, at rest
+base.set_goal(goal_xy=self._xy(raw, "goal"))  # the goal marker
+base.set_state(self._xy(raw, "xy"), np.zeros(base.model.nv))  # the agent, at rest
 # cube (CubeTask.restore)
 base.set_state(state[lay["qpos"]], state[lay["qvel"]])
 ```

@@ -18,10 +18,10 @@ runs out.
 # run_episode in jepa_agent/agents/episode.py, without logging and timing
 agent.reset(goal)
 while episode.replans_left and episode.any_active and not agent.should_stop():
-    view = episode.active               # the episodes still running
-    actions = agent.act(view)           # choose the next block of actions
+    view = episode.active  # the episodes still running
+    actions = agent.act(view)  # choose the next block of actions
     feedback = episode.step(actions, episode_idx=view.episode_idx)
-    agent.adapt(feedback)               # learn from that block, if the agent adapts
+    agent.adapt(feedback)  # learn from that block, if the agent adapts
 ```
 
 1. The agent chooses the next block of actions from what it has observed.
