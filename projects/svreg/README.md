@@ -3,8 +3,8 @@
 SVReg trains a JEPA world model end-to-end with online prediction and a sliced
 variance floor, which keeps the latents from collapsing without a stop-gradient.
 Slow SVReg adds a slow block of latent channels and a gated residual predictor.
-This project trains these objectives on PushT, PointMaze and DM Control Reacher and
-plans with them. The objectives live in the `jepa_agent` package
+This project trains these objectives on PushT, PointMaze, OGBench Cube and DM Control
+Reacher and plans with them. The objectives live in the `jepa_agent` package
 ([docs/design/objectives.md](../../docs/design/objectives.md)), and this directory
 only composes configs and calls into it. Settings and results are in
 [reproduction.md](reproduction.md).
@@ -17,7 +17,9 @@ project page at
 
 ## Configs
 
-The configs come in three sets.
+The configs come in three sets. The paper's settings are under `configs/paper/`,
+opt-in schedule variants under `configs/cosine/`, and a shared-setting comparison
+under `configs/shared_recipe/`.
 
 - `configs/paper/` holds the paper's Table 1 settings for SVReg, Slow SVReg and
   VICReg on PushT, U-maze and Medium, one file per task, method and maze goal set,
@@ -81,8 +83,9 @@ A run writes `checkpoints/model_latest.pt` to
 ## Planning
 
 ```bash
+# ckpt_path must be absolute: the planner changes into hydra.run.dir
 python projects/svreg/plan.py --config-name=paper/plan_pusht seed=100 \
-    ckpt_path=outputs/svreg/paper/pusht/slow_svreg/seed0/checkpoints/model_latest.pt
+    ckpt_path=$PWD/outputs/svreg/paper/pusht/slow_svreg/seed0/checkpoints/model_latest.pt
 python projects/svreg/plan.py --config-name=paper/plan_umaze seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_medium seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_umaze_easy seed=100 ckpt_path=...
