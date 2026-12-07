@@ -18,8 +18,7 @@ This README shows lab members how to set it up and contribute.
 ## Quickstart
 
 On a laptop or workstation, install [uv](https://docs.astral.sh/uv/), which
-provides Python 3.12. Then clone the repo, sync the environment and run the
-unit tests:
+provides Python 3.12, then run:
 
 ```bash
 git clone git@github.com:agentic-learning-ai-lab/jepa-agent.git
@@ -31,8 +30,7 @@ uv run pytest                # unit tests (slow/gpu tiers excluded by default)
 
 ## Cluster jobs
 
-On a Slurm cluster, clone the repo under `/scratch/$USER`, create `env.sh`
-once, and submit jobs with `bin/ja submit`:
+On a Slurm cluster, clone the repo under `/scratch/$USER`, then run:
 
 ```bash
 cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # once

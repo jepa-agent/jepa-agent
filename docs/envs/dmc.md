@@ -26,27 +26,22 @@ observation rather than the suite reward.
 
 ## Simulation
 
-The goal is a recorded future observation, so no task shows a target of its
-own. Reacher hides its randomly sampled red target and leaves out the
-target-relative observation. Cartpole has no target. Ball-in-cup's target sits
-inside the moving cup, so it is part of the scene.
+No task shows a target of its own. Reacher hides its randomly sampled red
+target and leaves out the target-relative observation, and Cartpole has none.
+Ball-in-cup's target sits inside the moving cup, so it stays in the scene.
 
 ### Reacher floor
 
-Reacher's floor renders differently across MuJoCo versions. MuJoCo 3.12 and
-later anchor a finite plane's texture at its corner, so Reacher's 0.6 m floor
-shows one dark checker cell. Older versions show a 2x2 checker.
-
-`floor_texture_anchor` selects the floor. `native` (default) draws it as the
-installed MuJoCo does, and `corner` draws the corner-anchored floor on any
-version. Data collected under MuJoCo 3.12 or later, such as the paper Reacher
-collection, needs `env.kwargs.floor_texture_anchor=corner` to plan under an
-older MuJoCo, so that live renders match the training frames.
+MuJoCo 3.12 and later anchor a finite plane's texture at its corner, so
+Reacher's floor shows one dark checker cell, where older versions show a 2x2
+checker. `floor_texture_anchor=corner` draws the corner-anchored floor on any
+version, and `native` (default) follows the installed MuJoCo. To plan under an
+older MuJoCo on data collected under 3.12 or later, such as the paper Reacher
+collection, set `env.kwargs.floor_texture_anchor=corner`.
 
 ## Success criterion
 
-Each criterion compares positions only. Velocities are reported but do not
-affect success.
+Each criterion compares positions only, never velocities.
 
 - Reacher: wrapped two-joint distance below 0.2 rad and fingertip distance
   below 0.05 m.
@@ -55,31 +50,27 @@ affect success.
 - Ball-in-cup: cup-position and ball-position errors both below 0.05 m.
 
 The thresholds are science constants, defined in `jepa_agent.envs.dmc.spec`
-and pinned by `tests/envs/test_dmc.py`. Change the two together, with a
-CHANGELOG entry.
+and pinned by `tests/envs/test_dmc.py`.
 
 ## Goals
 
-An `ObsGoal` holds a rendered goal frame and the normal observation channels.
-The temporal-straightening configs also feed the full `qpos ‖ qvel` state as
-proprioception for both the current and the goal observation.
-`model/proprio_encoder=none` gives a pixels-only model.
-
-Goals from dataset segments are reachable, because the recorded actions
-connect each initial frame to its goal frame.
+A goal is a rendered frame plus the normal observation channels. The
+temporal-straightening configs feed the full `qpos ‖ qvel` state as
+proprioception for both the current and the goal observation, and
+`model/proprio_encoder=none` gives a pixels-only model. Goals from dataset
+segments are reachable by construction.
 
 ## Dataset
 
 `scripts/collect_dmc.py` writes a LeRobot v3.0 collection with `train/` and
-`val/` datasets from a seeded 0.9 split, with lossless frames. It refuses an
-output directory that already exists.
+`val/` datasets from a seeded 0.9 split, with lossless frames. The output
+directory must not exist yet.
 
 Row `t` holds frame and state `t` and the outgoing action that produces state
 `t + 1`. States are stored as float64, so a row from the middle of a trajectory
 replays the rest of the episode exactly.
 
-This loop collects all three tasks with eight workers each. On a CPU host with
-OSMesa, set `MUJOCO_GL=osmesa`.
+This loop collects all three tasks. On a CPU host, set `MUJOCO_GL=osmesa`.
 
 ```bash
 for env in dmc_reacher_hard dmc_cartpole_swingup dmc_ball_in_cup_catch; do
@@ -88,9 +79,6 @@ for env in dmc_reacher_hard dmc_cartpole_swingup dmc_ball_in_cup_catch; do
     --episodes 3000 --steps 100 --workers 8
 done
 ```
-
-The collector stages episodes in a folder beside the output, logs progress
-there to `collection_progress.jsonl`, and removes the folder after conversion.
 
 ## Usage
 
@@ -107,7 +95,6 @@ python projects/temporal-straightening/train.py --config-name=dmc_cartpole
 python projects/temporal-straightening/train.py --config-name=dmc_ball_in_cup
 ```
 
-Cartpole and Ball-in-cup have smoke tests for collection, loading, training and
-planning, and no benchmark result is claimed for them. The
+Cartpole and Ball-in-cup are smoke-tested only, with no benchmark result. The
 [reproduction guide](../../projects/temporal-straightening/reproduction.md#dm-control-reacher-baseline)
-has the full Reacher run and its results.
+has the Reacher run and its results.

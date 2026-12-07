@@ -1,8 +1,7 @@
 # Running on a cluster
 
-This page shows how to run jepa-agent jobs on a Slurm cluster: setup, job
-submission, benchmarks, storage and troubleshooting. Each job runs the
-checkout's `.venv` inside the lab's container image, and `bin/ja submit`
+This page shows how to run jepa-agent jobs on a Slurm cluster. Each job runs
+the checkout's `.venv` inside the lab's container image, and `bin/ja submit`
 builds the venv and pulls the image in a short CPU job when either is missing
 or out of date.
 
@@ -13,8 +12,6 @@ uv. The login node needs Bash, `realpath` and `sha256sum`, and the compute
 nodes need `flock`.
 
 ## One-time setup
-
-Clone the repository on scratch and create your `env.sh` from the template:
 
 ```bash
 cd /scratch/$USER
@@ -30,12 +27,12 @@ In `env.sh`, set at least these variables:
 - `SBATCH_PARTITION`: your GPU partition.
 - `JEPA_PREP_SBATCH_ARGS`: the CPU partition for prep jobs, for example
   `--partition=cpu_short`.
-- `SIF_DIR`: the directory that holds container images, which a lab can share.
-  On the NYU cluster, ask in the lab channel for the lab's directory.
-- `DATASET_DIR`: the dataset root, with one LeRobot v3.0 collection per
-  dataset name. On the NYU cluster, point it at the lab's converted copy and
-  ask in the lab channel for its path. Elsewhere, download collections into it
-  with `bin/ja data fetch <name>` after the first `submit` has built the venv.
+- `SIF_DIR`: the directory of container images. On the NYU cluster, ask in
+  the lab channel for the lab's shared one.
+- `DATASET_DIR`: the dataset root, one LeRobot v3.0 collection per dataset
+  name. On the NYU cluster, ask in the lab channel for the path of the lab's
+  converted copy. Elsewhere, download collections into it with `bin/ja data fetch <name>`
+  after the first `submit` has built the venv.
 
 If you run benchmarks, also set `JEPA_ARTIFACTS` to the lab's shared artifacts
 directory. The template's other storage paths already point at
@@ -43,10 +40,9 @@ directory. The template's other storage paths already point at
 
 ## Job submission
 
-Run `source env.sh` in each new shell, then submit with `bin/ja submit`, with
-Slurm options before `--` and the command after it.
-[Command line](cli.md#job-submission) lists the options of `submit` itself and
-shows how to call it as `ja`.
+Run `source env.sh` in each new shell. `bin/ja submit` takes Slurm options
+before `--` and the command after it, and
+[Command line](cli.md#job-submission) lists the options of `submit` itself.
 
 ```bash
 # one job
@@ -64,35 +60,29 @@ bin/ja submit --commands commands.txt --gres=gpu:1
 bin/ja submit --dry-run -- python projects/adajepa/train.py
 ```
 
-`python`, `pytest` and other console scripts come from the checkout's `.venv`,
-and relative paths resolve from the checkout, not from the directory where you
-ran `bin/ja`. Logs go to `outputs/slurm/%x-%j.out`, or
-`outputs/slurm/%x-%A_%a.out` for an array, unless you pass `--output`. Prep jobs
-always log to `outputs/slurm/prep-%j.out`.
-
-### Sweeps and command files
+`python` and other console scripts come from the checkout's `.venv`, and
+relative paths resolve from the checkout. Logs go to `outputs/slurm/%x-%j.out`, or `%x-%A_%a.out` for an
+array, unless you pass `--output`. Prep jobs log to
+`outputs/slurm/prep-%j.out`.
 
 A sweep or a command file runs as one Slurm array, so use one instead of
-calling `sbatch` in a loop. Arrays have no concurrency cap by default, because
-Slurm's per-user QOS already limits how many of your jobs run at once. Pass
+calling `sbatch` in a loop. Arrays have no concurrency cap, so pass
 `--max-parallel N` only when an array would crowd a shared quota. In a sweep,
-`key=[a,b]` and quoted values such as `'b="x,y"'` are single values, not lists
-to expand.
+`key=[a,b]` and quoted values such as `'b="x,y"'` are single values.
 
 ## Setup checks, data and models
 
 Run `bin/ja doctor` before your first submission to check `env.sh`, the image,
-the venv and `$HOME` paths. Other `ja` subcommands fetch, convert and publish
-datasets and models, and [Command line](cli.md) documents each one. Dataset
-conversion and model export are compute, so on a login node they refuse and
-print the `bin/ja submit` command that runs them as a job.
+the venv and `$HOME` paths. [Command line](cli.md) documents the `ja`
+subcommands for datasets and models. On a login node, dataset conversion and
+model export refuse and print the `bin/ja submit` command that runs them as a
+job.
 
 ## Benchmarks
 
 A benchmark suite runs one planning evaluation over several seeds, so that two
-checkpoints can be compared on exactly the same tasks. A suite spec, such as
-`benchmarks/v0.1/pointmaze-cem.yaml`, pins the planning entry point and config,
-the dataset revision, the task file, the checkpoint and the eval seeds.
+checkpoints can be compared on exactly the same tasks. A suite spec pins every
+input.
 
 ```yaml
 # benchmarks/v0.1/pointmaze-cem.yaml, without its comments
@@ -115,27 +105,25 @@ sbatch: [--gres=gpu:1, "-t", "4:00:00"]
 
 ### Suite specs
 
-The task file and the checkpoint are checked against the sha256 digests in the
-spec before anything is submitted, and again when each task starts. An `hf://`
-dataset revision is resolved to its commit at submit time, so every seed reads
-the same data. A local data path is used as it is, without verification.
+The task file and the checkpoint are checked against their sha256 digests at
+submit time and again when each task starts. An `hf://` dataset revision is
+resolved to its commit at submit time, so every seed reads the same data. A
+local data path is not verified.
 
 Paths in a spec may name environment variables as `${NAME}`, which keeps
-personal directories out of committed specs. `env.sh` sets these variables,
-and `JEPA_ARTIFACTS` points at the lab's shared, read-only benchmark artifacts.
-The spec must live in the checkout or under the bench root.
+personal directories out of committed specs. The spec must live in the
+checkout or under the bench root.
 
 ### Suite runs
 
-To run a suite, pass its spec to `ja bench run`:
+`ja bench run` submits one Slurm array with a task per seed:
 
 ```bash
 bin/ja bench run benchmarks/v0.1/pointmaze-cem.yaml
 ```
 
-The command submits one Slurm array with a task per seed. Each run lands under
-`${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`, with a `manifest.json`
-that lists the pinned inputs and the job ids.
+Each run lands under `${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`,
+with a `manifest.json` that lists the pinned inputs and the job ids.
 
 ```text
 # sketch of one task's command, as task_command in jepa_agent/bench.py builds it
@@ -148,25 +136,23 @@ python -m jepa_agent.bench end --run <run_dir> &&       # stamp the end time and
 python -m jepa_agent.bench record --run <run_dir>       # write <run_dir>/record.json
 ```
 
-Each task writes a `record.json`
-with its `final_eval/*` metrics, its resolved config and its provenance: the
-input digests, `uv.lock`, the container image, the commit, and the start and
-end times. A field that cannot be determined is recorded as unavailable, never
-guessed.
+Each task writes a `record.json` with its `final_eval/*` metrics, resolved
+config and provenance: input digests, `uv.lock`, container image, commit, and
+start and end times. A field that cannot be determined is recorded as
+unavailable.
 
 ### Result tables
 
 `ja bench table <manifest>` prints the mean ± sample SD of each metric over the
 seeds that recorded it. Missing and duplicate runs, non-finite values and seeds
 that lack a metric are listed, not averaged. To compare with an earlier result,
-pass `--baseline` with per-metric thresholds ([format](cli.md#benchmarks)), and
-the table adds deltas and regression flags.
+pass `--baseline` ([format](cli.md#benchmarks)) to add deltas and regression
+flags.
 
 ### Spread over seeds
 
-A suite evaluates one pinned task set, and its eval seeds don't resample
-tasks. The spread over seeds therefore measures the planner, and two
-checkpoints on the same suite differ by the model, not by the tasks drawn.
+Eval seeds don't resample tasks, so the spread over seeds measures the
+planner, not the task draw.
 
 - GD and MPC start from zeros with no action noise, so their spread comes only
   from GPU nondeterminism and is often exactly 0.
@@ -175,15 +161,6 @@ checkpoints on the same suite differ by the model, not by the tasks drawn.
 ## Job preparation
 
 Before your job runs, `submit` makes sure the venv and the image are current:
-
-1. On the login node, it hashes `uv.lock`, `pyproject.toml`, `.python-version`
-   and `JEPA_SYNC_ARGS` and compares the hash with the stamp in `.venv/`. It
-   also looks for the image pinned in `containers/IMAGE` under `SIF_DIR`.
-2. If either is stale, a CPU prep job pulls the image and runs
-   `uv sync --frozen` inside it, and your job waits for the prep job to
-   succeed.
-3. Your job checks the stamp again and runs your command in the image, with
-   `--nv` when it has GPUs and with the storage paths from `env.sh` bound in.
 
 ```text
 # sketch of scripts/slurm/submit, prep.sbatch and run.sbatch
@@ -199,8 +176,8 @@ sbatch <your options> run.sbatch <command>                 # run_array.sbatch fo
 ```
 
 Running jobs hold a shared lock on the venv, so a prep job for the same
-checkout waits until they finish. If you need to change dependencies while
-jobs run, use a second checkout.
+checkout waits until they finish. To change dependencies while jobs run, use a
+second checkout.
 
 `JEPA_SYNC_ARGS` defaults to `--all-extras --no-extra envs-isaaclab`, because
 the `envs-metaworld` and `envs-isaaclab` extras pin different MuJoCo versions
@@ -210,10 +187,9 @@ and a checkout can install only one of them.
 
 Jobs run in `ghcr.io/agentic-learning-ai-lab/jepa-agent-base`, which holds only
 the OS layer: CUDA and cuDNN, FFmpeg 7, the EGL and GL front ends, OSMesa,
-jemalloc and uv. Python dependencies live in `.venv`, not in the image.
-`containers/IMAGE` pins the image digest, so an image update is a PR that
-changes that line, and the next `submit` pulls the new image. To use a specific
-image file instead, set `SIF` in `env.sh`.
+jemalloc and uv. `containers/IMAGE` pins its digest, and the next `submit`
+after a change to that line pulls the new image. To use a specific image file
+instead, set `SIF` in `env.sh`.
 
 | Variant | Use when |
 | --- | --- |
@@ -227,9 +203,8 @@ Docker.
 ## Storage outside $HOME
 
 Cluster home directories are small, 50 GB and 30k files at NYU, and a full home
-breaks logins. Keep the checkout, venv, images, logs, caches and the
-container's home on scratch, where `env.sh` points one storage variable per
-tool:
+breaks logins. Keep the checkout on scratch, where `env.sh` also points each
+tool's storage:
 
 | Variable | Holds |
 | --- | --- |
@@ -251,9 +226,8 @@ Keep credentials in `env.sh` as `WANDB_API_KEY` and `HF_TOKEN`, and don't run
 `APPTAINER_TMPDIR` unset and keep `TMPDIR` off scratch, because unpacking an
 image on NFSv4 scratch fails.
 
-On the NYU cluster, scratch deletes files that have not been used for 60 days.
-Caches refill on their own, but anything that must last belongs in the project
-space or on the Hub.
+On the NYU cluster, scratch deletes files unused for 60 days, so keep anything
+that must last in the project space or on the Hub.
 
 ## Troubleshooting
 
@@ -271,6 +245,5 @@ space or on the Hub.
 ## Runs without a container
 
 On a cluster without Apptainer, `scripts/slurm/host_run.sbatch` and
-`host_run_array.sbatch` run a host `.venv` directly. You then provide Python,
-FFmpeg and GL yourself, as the scripts' headers describe, and `submit` does not
-use these scripts.
+`host_run_array.sbatch` run a host `.venv` directly, without `submit`. You
+provide Python, FFmpeg and GL yourself, as the scripts' headers describe.

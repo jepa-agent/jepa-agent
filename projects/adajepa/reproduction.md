@@ -7,8 +7,8 @@ sweep. You then plan on those four shapes and on three held-out shapes
 under the GD and the CEM sub-planners. On the test seeds, adaptation raises mean
 success from 0.52 to 0.69 with GD and from 0.55 to 0.70 with CEM.
 
-All runs on this page set `max_replans=30`. The config default and the paper
-setting are both 20, so these numbers use a larger replan budget than the paper.
+All runs on this page set `max_replans=30`, a larger replan budget than the
+config default and the paper's 20.
 
 ## Prerequisites
 
@@ -20,11 +20,9 @@ and prefix each command with `bin/ja submit --`, as described in
 
 ## Training
 
-Two configs hold the original runs' settings.
 [`pushobj_gem`](configs/pushobj_gem.yaml) trains without straightening (λ = 0).
 [`pushobj_gem_straighten`](configs/pushobj_gem_straighten.yaml) adds the `curv`
-term on the global token, and you set λ on the command line. Train one model
-per λ.
+term on the global token, and you train one model per λ set on the command line.
 
 ```bash
 # λ = 0
@@ -54,13 +52,13 @@ prints it, for example `0.01`.
 
 ## Evaluation protocol
 
-The evaluation config is [`pushobj_eval`](configs/pushobj_eval.yaml). It takes
-goals from the segment files, plans with the staged objective (`alpha=1`,
-`base=2`) and runs 50 episodes, with decoded frames in the planning videos.
+The evaluation config, [`pushobj_eval`](configs/pushobj_eval.yaml), takes goals
+from the segment files, plans with the staged objective (`alpha=1`, `base=2`)
+and runs 50 episodes.
 
 Its default agent, `agent=adajepa`, is the AdaJEPA arm. It plans each sample
-separately and replans every 5 env steps, warm-starting from the previous plan.
-At each replan it takes one Adam step on the 5 most recent executed segments.
+separately, replans every 5 env steps from the previous plan and adapts the
+model at each replan.
 
 ```text
 # sketch of AdaJEPAAdaptation.on_feedback in jepa_agent/agents/adajepa.py, under agent=adajepa
@@ -91,15 +89,15 @@ python projects/adajepa/plan.py --config-name=pushobj_eval \
     agent=planner   # frozen arm only
 ```
 
-Validation selects λ on frozen models with seeds 42 and 43. The test runs
-frozen and AdaJEPA models at the selected λ with seeds 100, 101 and 102. Each
-success rate below is `final_eval/success_rate` from the run's `logs.json`,
-averaged over the split's seeds.
+Validation selects λ on frozen models with seeds 42 and 43, and the test runs
+both arms at the selected λ with seeds 100, 101 and 102. Each success rate below
+is `final_eval/success_rate` from the run's `logs.json`, averaged over the
+split's seeds.
 
 ## Validation results
 
-λ = 1e-2 gives the best mean for both planners and goes on to the test set. The
-table gives frozen models at seeds 42 and 43, with 100 episodes per cell.
+λ = 1e-2 gives the best mean for both planners and goes on to the test set.
+Each cell covers 100 episodes of a frozen model.
 
 | planner | λ | T | L | Z | + | small_tee | I | square | mean |
 |---|---|---|---|---|---|---|---|---|---|
@@ -112,14 +110,13 @@ table gives frozen models at seeds 42 and 43, with 100 episodes per cell.
 | CEM | **1e-2** | 0.75 | 0.57 | 0.63 | 0.59 | 0.58 | 0.34 | 0.30 | **0.54** |
 | CEM | 1e-1 | 0.49 | 0.50 | 0.41 | 0.48 | 0.62 | 0.25 | 0.31 | 0.44 |
 
-λ = 1e-3 is indistinguishable from no straightening. λ = 1e-1 has the best
-open-loop rollout error during training but hurts planning, because
-over-straightened latents lose detail the planner needs.
+λ = 1e-1 has the best open-loop rollout error during training but hurts
+planning.
 
 ## Test results
 
-Test-time adaptation raises success in every cell. The table compares frozen and
-AdaJEPA models at λ = 1e-2, with 50 episodes per seed and 150 per cell.
+Test-time adaptation raises success in every cell. Both arms use λ = 1e-2, with
+150 episodes per cell.
 
 | arm | T | L | Z | + | small_tee | I | square | mean |
 |---|---|---|---|---|---|---|---|---|
@@ -128,7 +125,5 @@ AdaJEPA models at λ = 1e-2, with 50 episodes per seed and 150 per cell.
 | CEM frozen | 0.71 | 0.59 | 0.55 | 0.65 | 0.57 | 0.38 | 0.40 | 0.55 |
 | CEM AdaJEPA | 0.85 | 0.85 | 0.78 | 0.78 | 0.69 | 0.43 | 0.51 | **0.70** |
 
-Adapted models score 0.78–0.85 on the training shapes, and I and square are
-the two hardest shapes in every arm. Per-seed means differ by at most 2 points,
-for example 0.697, 0.680 and 0.697 for GD AdaJEPA, which is within binomial
-noise for 50 episodes.
+Per-seed means differ by at most 2 points, within binomial noise for 50
+episodes.

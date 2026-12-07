@@ -1,9 +1,8 @@
 # Encode the start once
 
 Each replan encodes the episode's starting observation once and reuses the
-latent for every candidate. `main` copies the pixels for each candidate and
-encodes every copy, although the candidates are identical at that point. The
-plots and tables call this arm the latent-entry rollout.
+latent for every candidate. The plots and tables call this arm the
+latent-entry rollout.
 
 Planning is faster in every cell, and success is identical to `main` at every
 seed. Peak memory rises by 16 MB, and closed-loop output is not bit-exact.
@@ -32,20 +31,15 @@ for i in range(opt_steps):
 
 ## Parity
 
-Success is identical, not merely close. All four patch-encoder cells have the
-same rate at every seed and the same per-replan `n_active` sequence.
+All four patch-encoder cells have the same success rate at every seed and the
+same per-replan `n_active` sequence.
 
 Output is exact in open loop with CEM but not in closed loop. At seed 100 and
 full precision, mean final `state_dist` is 86.3157 against 87.3060, a relative
-difference of 1.1e-02. The cause is batch shape, because the encoder's output
-depends on how many images are encoded together. Batches of 7 to 50 match a
-batch of 200 exactly, but **a batch of 4 does not**. Padding a batch of 4 up to
-200 and slicing it back reproduces the old result exactly.
-
-Only the 4 episodes that never succeed are affected, over the last ten replans,
-where the active set has shrunk to 4. No batch-statistics normalisation layer
-is active, the model is in eval mode, and an awkward memory layout leaves the
-rollout unchanged. Numerical agreement with GD was not analysed.
+difference of 1.1e-02. The encoder's output depends on how many images are
+encoded together, and batches of 7 to 50 match a batch of 200 exactly, but **a
+batch of 4 does not**. Only the 4 episodes that never succeed are affected,
+over the last ten replans, where the active set has shrunk to 4.
 
 In one seed of the pooled-encoder instrumented pass, the recorded objective was
 bitwise equal in two of four cells.
@@ -58,8 +52,7 @@ bitwise equal in two of four cells.
 | open loop, CEM | 0.39905 | 0.40043 | differs ~0.3% |
 
 Equal objectives in 2 cells at 1 seed do not establish equivalent trajectories
-or outcomes. The CEM mismatch is material, not rounding, and unexplained, and
-the order of random draws is a possible cause that was not tested.
+or outcomes. The CEM mismatch is material, not rounding, and unexplained.
 
 ## Patch-encoder results
 
@@ -74,13 +67,12 @@ These cells use the PushT workload and the `main` baseline of the
 | open loop, GD | 0.533 → 0.533 (+0.000) | 0.58/0.48/0.54, identical | 2.85 → 2.77 (−2.6%) | +16 MB |
 
 CEM gains more than GD because it scores 200 candidates per replan, so the
-repeated encoding is a bigger share of its work. A GD replan is about 8x
-cheaper to begin with.
+repeated encoding is a bigger share of its work.
 
 ![latent-entry rollout, patch encoder](assets/patch_encode_once.png)
 
 *Seconds per episode-replan (log scale) and mean success rate, with seeds as
-dots. Memory is not plotted, because it changes by only +16 MB.*
+dots. Memory is not plotted.*
 
 The totals are workload-matched, because both arms plan the same number of
 episode-replans in every cell.
@@ -103,15 +95,12 @@ Values are three-seed means, and lower `state_dist` is better.
 | open loop, CEM | 42.71 → 42.71 | 116.5 → 110.7 | 0.170 → 0.170 | 13.79 → 13.71 GB |
 | open loop, GD | 47.10 → 47.10 | 1.423 → 1.386 | 13.053 → 13.053 | 46.57 → 46.57 GB |
 
-Final planning loss matches to three decimals everywhere. `state_dist` matches
-to two decimals except in closed loop with CEM, where the drift comes from the
-already-failed episodes traced under [Parity](#parity).
+The `state_dist` drift in closed loop with CEM comes from the already-failed
+episodes traced under [Parity](#parity).
 
-Peak memory and peak reserved measure different things. Peak memory is
-`torch.cuda.max_memory_allocated()`, the most memory held by live tensors.
-Peak reserved is `torch.cuda.max_memory_reserved()`, which includes freed
-memory the allocator keeps cached. Peak reserved can fall while peak memory
-rises, as in the CEM cells here.
+Peak memory is `torch.cuda.max_memory_allocated()`, and peak reserved is
+`torch.cuda.max_memory_reserved()`, which also counts freed memory the
+allocator keeps cached, so it can fall while peak memory rises.
 
 ### Timing spread across seeds
 
@@ -123,10 +112,9 @@ rises, as in the CEM cells here.
 | open loop, GD | 2.835/2.853/2.849 | 2.788/2.763/2.764 | 0.3% / 0.5% | −2.6% |
 
 The smallest gain, 2.3% for closed loop with GD, is about 26x the largest
-re-run difference of 0.089%. That figure is a selected maximum from CEM cells,
-and GD's own re-run agreement is unmeasured
-([Repeatability](measurement_protocol.md#repeatability)). Treat the GD gains of
-about 2% as clear in direction but not tightly bounded.
+re-run difference of 0.089%. GD's own re-run agreement is unmeasured
+([Repeatability](measurement_protocol.md#repeatability)), so treat the GD gains
+as clear in direction but not tightly bounded.
 
 ## Pooled-encoder results
 
@@ -145,10 +133,6 @@ baseline against the latent-entry rollout, with seeds as dots.*
 | closed loop, GD | 0.1664 → 0.1405 | 1.18x | 0.509 → 0.508 | 0.567 → 0.567 |
 | open loop, GD | 0.1282 → 0.1252 | inside floor | 0.509 → 0.500 | 0.207 → 0.207 |
 
-The CEM cells gain the most, and their peak memory falls from 1.070 to 0.500
-GB. Open loop with GD speeds up by 1.02x, inside that cell's 9.95% floor, so it
-is not a result.
-
 The single-seed
 [instrumented pass](measurement_protocol.md#timed-grid-and-instrumented-pass)
 agrees in direction.
@@ -162,13 +146,10 @@ agrees in direction.
 
 ## Caveats
 
-- Peak memory rises by 16 MB. The cached latent, held for the length of a
-  plan, is the likely cause, but this was not measured.
-- Closed-loop output is not bit-exact, because encoder output depends on batch
-  size ([Parity](#parity)).
+- Peak memory rises by 16 MB. The cached latent is the likely cause, but this
+  was not measured.
 - Pooled open loop with CEM met the 64-CPU host on 2 of 3 runs, against 0 for
-  the baseline. That imbalance may confound the cell, and its direction and
-  size were not established.
+  the baseline, an imbalance that may confound the cell.
 
 ## Reproduction
 

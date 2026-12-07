@@ -1,18 +1,16 @@
 # Command line
 
-`bin/ja` is the command-line entry point to jepa-agent. It submits Slurm jobs,
-moves datasets and models to and from the Hugging Face Hub, runs planning
-benchmarks and checks your setup. It works from any directory. To call it as
-`ja`, link it into a directory on your PATH:
+`bin/ja` is the command-line entry point to jepa-agent, and it works from any
+directory. To call it as `ja`, link it into a directory on your PATH:
 
 ```bash
 mkdir -p ~/.local/bin && ln -s "$(pwd)/bin/ja" ~/.local/bin/ja
 ```
 
-`ja help` lists the subcommands. All of them except `submit` and `doctor` run
-Python from the checkout's `.venv`. On a cluster the first `ja submit` builds
-that venv. On your own machine, run `uv sync`, and add `--extra train` for
-model export and dataset conversion.
+All subcommands except `submit` and `doctor` run Python from the checkout's
+`.venv`, which the first `ja submit` builds on a cluster. On your own machine,
+run `uv sync`, and add `--extra train` for model export and dataset
+conversion.
 
 | Command | What it does | Typical use |
 |---|---|---|
@@ -30,8 +28,7 @@ model export and dataset conversion.
 
 ## Job submission
 
-`ja submit` runs a command as a Slurm job. Run it on the cluster login node
-after `source env.sh`.
+Run `ja submit` on the cluster login node after `source env.sh`.
 
 ```text
 ja submit [submit options] [sbatch options] -- command [args...]
@@ -39,8 +36,7 @@ ja submit --commands FILE [submit options] [sbatch options]
 ```
 
 Options that `submit` does not know go to `sbatch` unchanged, such as
-`--gres=gpu:1` or `-t 4:00:00`. The command runs in the container image with
-the checkout's `.venv`, and relative paths resolve from the checkout.
+`--gres=gpu:1` or `-t 4:00:00`, and relative paths resolve from the checkout.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -50,21 +46,17 @@ the checkout's `.venv`, and relative paths resolve from the checkout.
 | `--dry-run` | Print the `sbatch` calls without submitting. | off |
 | `--output PATH` | Slurm log path. Put `%`-patterns in the file name only. | `outputs/slurm/%x-%j.out`, or `%x-%A_%a.out` for an array |
 
-When the venv or the image is missing or out of date, `submit` first submits a
-short CPU prep job and makes your job wait for it
-([Job preparation](cluster.md#job-preparation)).
+When the venv or the image is missing or out of date, your job waits for a
+short CPU prep job ([Job preparation](cluster.md#job-preparation)).
 
 ```bash
 bin/ja submit --sweep --gres=gpu:1 -t 2:00:00 -- \
     python projects/adajepa/train.py seed=0,1,2 training.batch_size=32,64
 ```
 
-This submits one array of six tasks.
-
 ## Hub datasets
 
-`ja data` fetches, checks and publishes dataset collections on the Hugging Face
-Hub. Collection `<name>` is the dataset repo
+Collection `<name>` is the Hub dataset repo
 `agentic-learning-ai-lab/jepa-agent-<name>`, which holds a `checksums.sha256`
 file.
 
@@ -77,8 +69,8 @@ ja data push <dir> --name NAME --license ID [--public] [--repo ID] [--message MS
 
 - `fetch` downloads each collection into `<dest>/<name>` and checks it against
   its checksums before it replaces an older copy.
-- `verify` prints each problem it finds, then `ok` or a problem count. It exits
-  non-zero if it finds a problem.
+- `verify` prints each problem it finds, then `ok` or a problem count, and
+  exits non-zero on a problem.
 - `checksum` writes `checksums.sha256` for a local collection.
 - `push` writes the checksums, adds a short dataset card if the directory has
   none, and uploads the directory. Files in the Hub repo that are not in the
@@ -99,22 +91,17 @@ ja data push <dir> --name NAME --license ID [--public] [--repo ID] [--message MS
 bin/ja data fetch point_maze
 ```
 
-This downloads `agentic-learning-ai-lab/jepa-agent-point_maze` into
-`$DATASET_DIR/point_maze`.
-
 ## Dataset conversion
 
-`ja data convert` converts a dataset in an older layout to the LeRobot v3.0
-layout that the loaders read. It needs the `train` extra, plus `data-lewm` for
-the cube source. Conversion re-encodes frames, so on a login node it refuses
-and prints the `ja submit` command that runs it as a job.
+`ja data convert` converts a dataset in an older layout to LeRobot v3.0. It
+needs the `train` extra, plus `data-lewm` for the cube source. On a login node
+it refuses and prints the `ja submit` command that runs it as a job.
 
 ```text
 ja data convert {mp4,frames,ogbench-cube} --src SRC --out OUT [options]
 ```
 
-The kind names the source layout. Every kind checks each decoded frame against
-its source.
+Every kind checks each decoded frame against its source.
 
 - `mp4` takes PushT-style episode videos and copies them without re-encoding.
 - `frames` takes raw `.pth` frame tensors, as in point maze and two-room, and
@@ -145,15 +132,14 @@ bin/ja data convert ogbench-cube \
   --src /data/cube_single_expert.h5 --out /data/cube-v3 --workers 8
 ```
 
-This writes `train/` and `val/` datasets under `/data/cube-v3` and logs a JSON
-summary. [Collection conversion and publishing](design/datasets.md) covers the
-FFmpeg libraries the converter needs.
+This writes `train/` and `val/` datasets under `/data/cube-v3`.
+[Collection conversion and publishing](design/datasets.md) covers the FFmpeg
+libraries the converter needs.
 
 ## Hub models
 
-`ja model` exports a trained world model and publishes or fetches it as a Hub
-model repo. [Exported weights](design/world-model.md#exported-weights)
-describes the export format.
+[Exported weights](design/world-model.md#exported-weights) describes the
+export format.
 
 ```text
 ja model export <checkpoint> <out_dir>
@@ -164,8 +150,8 @@ ja model fetch <name>[@<revision>]
 
 `export` reads a JEPA world-model training checkpoint, such as
 `checkpoints/model_latest.pt`, and writes `model.safetensors` and `config.json`
-into `<out_dir>`. Export rebuilds the model, so on a login node it refuses and
-prints the command that runs it as a job:
+into `<out_dir>`. On a login node it refuses and prints the command that runs
+it as a job:
 
 ```bash
 bin/ja submit -- python -m jepa_agent.models.export <checkpoint> <out_dir>
@@ -175,11 +161,10 @@ A new training run can instead export at the end, with
 `training.export_weights=true`.
 
 `push` uploads an export with a generated model card to
-`agentic-learning-ai-lab/jepa-agent-<name>` and prints the Hub commit. The repo
-holds only the weights, the config and the card. `fetch` takes a name with an
-optional revision, or an `hf://` model path. It downloads the repo into the
-Hugging Face cache, checks the files against the hashes in `config.json` and
-prints the local directory.
+`agentic-learning-ai-lab/jepa-agent-<name>` and prints the Hub commit. `fetch`
+also takes an `hf://` model path. It downloads the repo into the Hugging Face
+cache, checks the files against the hashes in `config.json` and prints the
+local directory.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
@@ -192,7 +177,6 @@ prints the local directory.
 
 ## Benchmarks
 
-`ja bench` runs a planning benchmark suite and turns its records into a table.
 [Benchmarks](cluster.md#benchmarks) explains suite specs and what each run
 records.
 
@@ -231,13 +215,10 @@ bin/ja bench table <bench_dir>/pointmaze-cem/<stamp>/manifest.json --baseline ba
 
 ## Setup checks
 
-`ja doctor` checks the checkout, the venv, the pinned image and the cluster
-setup before you submit. It takes no options.
-
-Each output line starts with `ok`, `note`, `warn` or `fail`, and the command
-exits non-zero if any check fails. On a cluster it also checks that `env.sh` is
-sourced, that the image file and the venv stamp are current, and that no path
-is under `$HOME`. Off the cluster it skips those checks:
+`ja doctor` takes no options and checks the checkout, the venv, the pinned
+image and the cluster setup before you submit. Each output line starts with
+`ok`, `note`, `warn` or `fail`, and the command exits non-zero if any check
+fails. Off the cluster it skips the cluster checks:
 
 ```text
 note    no sbatch — off-cluster; skipping env.sh, tools, artifacts, image SIF, venv stamp and $HOME checks

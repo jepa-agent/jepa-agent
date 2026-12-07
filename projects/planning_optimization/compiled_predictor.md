@@ -20,9 +20,6 @@ self.predictor = torch.compile(predictor, dynamic=True)  # compiled at its first
 self.wm.rollout_from_z(z=z_obs_0, act=self._cast_in(actions), predictor=self.predictor)
 ```
 
-A compilation failure raises an error instead of falling back to uncompiled
-execution.
-
 | | |
 |---|---|
 | **Turn it on when** | closed loop with many replans, long evaluation sweeps, anything where one process plans many times. The more planning calls, the better it looks |
@@ -33,12 +30,10 @@ execution.
 
 ## Parity
 
-No clear degradation in success was observed. Success moves by +0.007 in closed
-loop with GD, by −0.007 in open loop with GD and by 0.000 elsewhere. Both
-nonzero moves are under their
+No clear degradation in success was observed. The two nonzero moves, both
+with GD, are under their
 [reference values](measurement_protocol.md#success-differences), which do not
-establish equivalence. Treat the option as a throughput decision, not as proof
-that quality is untouched. On the pooled encoder, success is identical to the
+establish equivalence. On the pooled encoder, success is identical to the
 baseline in all four cells.
 
 Running the compiled-predictor commit with `planner.compile=false` reproduces
@@ -55,8 +50,6 @@ code. The open-loop rows rest on the comparison with `main` alone.
 
 These cells use the PushT workload and the `main` baseline of the
 [measurement protocol](measurement_protocol.md#patch-encoder-setup).
-Compilation took effect in every cell, with no fallbacks and no recompilation
-part-way through a run.
 
 | Cell | Success off → on | Per seed (off / on) | s / episode-replan | Peak memory |
 |---|---|---|---|---|
@@ -72,8 +65,8 @@ part-way through a run.
 
 ### First-call and settled cost
 
-The table gives three-seed means in s / active episode-replan, the unit of the
-results table, not the latency of a whole call.
+Values are three-seed means in s / active episode-replan, not the latency of
+a whole call.
 
 | Cell | First replan | Later replans | Ratio |
 |---|---|---|---|
@@ -82,9 +75,8 @@ results table, not the latency of a whole call.
 | open loop, GD | 4.61 s | — (one replan) | — |
 | open loop, CEM | 22.25 s | — (one replan) | — |
 
-The ratio mixes compilation with batch size. The first replan plans all 50
-episodes, and later replans plan fewer as episodes retire. So 1.93x is the
-observed ratio of the cold call to later calls, not a clean measure of
+The ratio mixes compilation with batch size, because the first replan plans
+all 50 episodes and later replans plan fewer, so it is not a clean measure of
 compilation overhead.
 
 ### Other logged metrics
@@ -98,10 +90,7 @@ Values are three-seed means, and lower `state_dist` is better.
 | open loop, CEM | 42.71 → 42.71 | 116.5 → 111.2 | 0.170 → 0.170 | 13.79 → 10.41 GB |
 | open loop, GD | 47.10 → 47.58 | 1.423 → 2.304 | 13.053 → 13.192 | 46.57 → 42.84 GB |
 
-CEM matches on every quality metric at the precision shown. GD moves slightly
-in both directions, within the spread between seeds. Reserved memory falls with
-allocated memory, so the memory saving is real. Time per optimisation round
-rises in open loop with GD and falls in every other cell.
+GD moves slightly in both directions, within the spread between seeds.
 
 ### Timing spread across seeds
 
@@ -113,9 +102,7 @@ rises in open loop with GD and falls in every other cell.
 | open loop, GD | 2.835/2.853/2.849 | 4.659/4.670/4.495 | 0.3% / 2.1% | **+61.9%** |
 
 The 61.9% regression and the 10.0% gain sit far above any measured dispersion.
-The gains of 4.5% and 6.1% are clear in direction but less tightly bounded,
-because the 0.089% re-run figure is a selected maximum over CEM pairs and GD
-re-run agreement is unmeasured
+The gains of 4.5% and 6.1% are clear in direction but less tightly bounded
 ([Repeatability](measurement_protocol.md#repeatability)).
 
 ## Pooled-encoder results
@@ -137,14 +124,11 @@ baseline against the compiled predictor, with seeds as dots.*
 | open loop, GD | 0.1282 → **1.9952** | **0.06x** | one replan | — | — |
 
 Peak memory and success are unchanged in every cell, with peak memory at 1.070
-GB for CEM and 0.509 GB for GD. The patch encoder, by contrast, used about a
-third less memory in the CEM cells.
+GB for CEM and 0.509 GB for GD.
 
-The two speed columns answer different questions. The end-to-end column is
-what a fresh process pays, and it decides whether to adopt the option. The
-column without the first replan shows settled behaviour, where closed loop with
-GD runs at 1.61x. Open loop has nothing to amortise, since it plans once,
-which fits the 0.06x.
+The end-to-end column is what a fresh process pays, and it decides whether to
+adopt the option. The column without the first replan shows settled
+behaviour.
 
 The single-seed
 [instrumented pass](measurement_protocol.md#timed-grid-and-instrumented-pass)
@@ -162,10 +146,8 @@ agrees in direction.
 **Open loop with GD is 61.9% slower than on `main`.** Both sides of that
 comparison are a single replan over the same 50 episodes. The likely reason is
 that closed loop has up to nineteen further replans to amortise the start-up
-cost and open loop has none. That account is not demonstrated, because the
-cold-call comparison is confounded by batch size, but the regression does not
-depend on it. Planning once and stopping is a real way to use the planner, so
-the open-loop rows stay in the results.
+cost and open loop has none. Planning once and stopping is a real way to use
+the planner.
 
 ## Reproduction
 
@@ -175,4 +157,3 @@ The patch-encoder tables compare `main` against
 [re-run commands](measurement_protocol.md#re-run-commands) at both commits, and
 add `planner.compile=true` for the compiled arm. To separate the first call
 from the settled cost, use the per-replan timings in `per_iter_logs.json`.
-Differencing whole-process totals across runs does not measure it.

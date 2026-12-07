@@ -13,8 +13,6 @@ End-to-End Joint-Embedding Predictive Architecture from Pixels*
 
 ## Components
 
-Each part of LeWM maps to a component or config in jepa-agent.
-
 | LeWM | jepa-agent |
 |---|---|
 | ViT-tiny (patch 14, 224 px) from scratch, CLS token, BatchNorm projector | `ViTEncoder` (`model/encoder=vit_tiny`) |

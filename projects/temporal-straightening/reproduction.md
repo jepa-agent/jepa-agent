@@ -11,25 +11,22 @@ The results have these limits:
 
 - Paper numbers are quoted from the arXiv Table 1.
 - The ResNet row's four-environment results are not reported here. Only its
-  PushT checks appear.
+  [PushT checks](#pusht-checks-across-code-bases) appear.
 - Both arms of the DINOv2 global row sit well above the paper's global rows,
-  because this port's predictor cannot see future frames
-  ([details](#dinov2-global-encoder-dino_global)).
+  because this port's predictor cannot see future frames.
 - The leveled point-maze tasks and the Reacher baseline are not in the paper.
 
 ## Prerequisites
 
 Run everything from the repo root. `$DATASET_DIR` must hold the DINO-WM datasets
 `wall_single/`, `point_maze/`, `point_maze_medium/` and `pusht_noise/`. Medium
-must be the 4,000-trajectory release with uint8 frames. An older
-2,000-trajectory float64 copy is not the paper's training set.
+must be the 4,000-trajectory release with uint8 frames.
 
 ## Training
 
 Train one run per environment, encoder and arm on one GPU. The config defaults
 are the paper's Table 3 settings: batch 32, seed 0, bf16, `num_hist` 3,
-frameskip 5 and 20 epochs. For PushT you pass `training.epochs=2`, as in the
-original run configs.
+frameskip 5 and 20 epochs. For PushT, pass `training.epochs=2`.
 
 ```bash
 # spatial rows: DINOv2(patch)+proj = dino_channel, ResNet(scratch) = resnet_spatial
@@ -47,8 +44,8 @@ python projects/temporal-straightening/train.py --config-name=straighten \
     model.objective.losses.curv.weight=1e-2 training.encoder_lr=1e-6
 ```
 
-Each run writes `<run_dir>/checkpoints/model_latest.pt` after its final epoch.
-The evaluation uses that checkpoint, as upstream's `model_epoch: latest` does.
+Each run writes `<run_dir>/checkpoints/model_latest.pt` after its final epoch,
+and the evaluation uses it.
 
 ## Evaluation protocol
 
@@ -66,15 +63,13 @@ python projects/temporal-straightening/plan.py --config-name=plan_mpc \
 
 You must give `<run>` as an absolute path, because the planner runs in its own
 output directory. Each success rate is the `final_eval/success_rate` in a run's
-`logs.json`, reported as mean ± std over the eval seeds {100, 101, 102}. The
-dino_global row first selects λ per env on validation seeds {42, 43}, then
-tests the baseline and the selected λ on the eval seeds.
+`logs.json`, reported as mean ± std over the eval seeds {100, 101, 102}.
 
 ## DINOv2 patch encoder (`dino_channel`)
 
 This row, DINOv2 (patch) + proj at 14×14×8, reproduces. Every cell lands within
-or above the paper's seed noise. The table gives success rate (%), mean ± std
-over seeds {100, 101, 102}, with the paper's value in parentheses.
+or above the paper's seed noise. Cells give success rate (%), with the paper's
+value in parentheses.
 
 | env | arm | GD open | MPC |
 |---|---|---|---|
@@ -87,31 +82,18 @@ over seeds {100, 101, 102}, with the paper's value in parentheses.
 | pusht | ✗ | 70.0 ± 4.9 (70.0 ± 1.6) | 80.7 ± 1.9 (78.7 ± 0.9) |
 | pusht | ✓ λ=1e-1 | 77.3 ± 2.5 (77.3 ± 6.2) | 88.7 ± 4.7 (85.3 ± 5.0) |
 
-The straightening effect reproduces in full on wall, umaze and pusht. It adds 54
-points on umaze open-loop GD, and MPC is exactly 100% on wall and umaze.
-
-Medium is near saturation for both arms, with MPC at 98.7 and 99.3. The
-baseline's open-loop GD reaches 87.3, above the paper's 72.0, so the paper's
-medium GD gain does not show here. The straightened arm matches the paper, at
-85.3 against 82.7.
-
-## ResNet encoder (`resnet_spatial`)
-
-This row's four-environment results, ResNet (scratch) at 14×14×8, are held for
-review. The runs use the paper's encoder config (`dim=8` with an MLP
-aggregation head) and are complete on all four envs. The
-[PushT checks](#pusht-checks-across-code-bases) include this encoder.
+The straightening effect reproduces in full on wall, umaze and pusht. Medium is
+near saturation for both arms. Its baseline open-loop GD reaches 87.3, above the
+paper's 72.0, so the paper's medium GD gain does not show here.
 
 ## DINOv2 global encoder (`dino_global`)
 
 In this row, DINOv2 (patch) + proj at 1×384, straightening improves MPC success
 in every env, as the paper concludes. The row sweeps λ over
-{0, 1e-1, 1e-2, 1e-3} per env, at projector lr 1e-6 with per-token curvature
-(`cos`). Validation on seeds {42, 43} picks λ per env by the mean of GD and MPC
-success.
+{0, 1e-1, 1e-2, 1e-3} per env. Validation on seeds {42, 43} picks λ per env by
+the mean of GD and MPC success.
 
-The validation table gives success (%) as the mean over seeds 42 and 43, as
-GD / MPC. The selected λ is in bold.
+Validation cells give GD / MPC success (%), with the selected λ in bold.
 
 | env | base | λ=1e-1 | λ=1e-2 | λ=1e-3 |
 |---|---|---|---|---|
@@ -120,10 +102,9 @@ GD / MPC. The selected λ is in bold.
 | medium | 64 / 86 | 79 / 97 | **81 / 98** | 65 / 90 |
 | pusht | 29 / 71 | 33 / 57 | 33 / 56 | **38 / 60** |
 
-The test table uses seeds {100, 101, 102}, with the paper's value in
-parentheses. By its λ markers, the paper's global rows use λ=1e-3 on wall,
-λ=1e-2 on medium and λ=1e-1 on umaze and pusht. Only medium's selection matches
-the paper's.
+Test cells use seeds {100, 101, 102}, with the paper's value in parentheses. The
+paper's global rows use λ=1e-3 on wall, λ=1e-2 on medium and λ=1e-1 on umaze and
+pusht, so only medium's selection matches.
 
 | env | arm | GD open | MPC |
 |---|---|---|---|
@@ -136,31 +117,25 @@ the paper's.
 | pusht | ✗ | 18.0 ± 7.1 (2.0 ± 1.6) | 38.0 ± 6.5 (11.3 ± 3.4) |
 | pusht | ✓ λ=1e-3 | 26.7 ± 5.0 (2.0 ± 1.6) | 42.0 ± 5.9 (8.7 ± 1.9) |
 
-Both arms sit above the paper's global rows because this port sizes the
-predictor's causal mask for the encoder's one token per frame, so the predictor
-cannot see future targets.
-
 ## Leveled point-maze tasks
 
 The dataset-segment tasks saturate on the point mazes, so this section scores
 the Table 1 checkpoints on the leveled tasks instead. A level is a band of
-geodesic start-to-goal distance over the env's random start and goal
-distribution. Easy is 2 to 3.5 cells on both mazes. The U-maze adds hard, 3.5
-cells and up, which means tip to tip. Medium adds medium, 3.5 to 5 cells, and
+geodesic start-to-goal distance. Easy is 2 to 3.5 cells on both mazes. The
+U-maze adds hard, 3.5 cells and up. Medium adds medium, 3.5 to 5 cells, and
 hard, 5 cells and up. The [PointMaze page](../../docs/envs/pointmaze.md)
-describes the levels, their statistics and the task files.
+describes the levels and the task files.
 
 ### Protocol
 
 A result is the mean over three test draws of 50 tasks, the files
 `seeds/task_spec_s<seed>.npz` for seeds 100, 101 and 102, with the standard
-deviation over the draws. The planner sees the env's frame at the goal state,
-and success is the env's rule, the point within half a cell of the goal.
+deviation over the draws. Success is the env's rule, the point within half a
+cell of the goal.
 
-The planners are this project's `plan_gd` and `plan_mpc`. MPC keeps its 20
-replans of 5 steps on every level. Open-loop GD keeps its 25-step horizon on the
-easy level and plans and executes 50 steps on the harder levels, where a
-scripted controller already needs 21 to 29 steps.
+MPC keeps its 20 replans of 5 steps on every level. Open-loop GD keeps its
+25-step horizon on the easy level and plans and executes 50 steps on the harder
+levels.
 
 ```bash
 python projects/temporal-straightening/plan.py --config-name=plan_gd \
@@ -183,8 +158,7 @@ The checkpoints are the upstream Table 1 runs, converted with
 - The scratch global ResNet, 1×384.
 
 Under the dataset-segment protocol each converted checkpoint lands within a task
-or two of the upstream README's number, for example 56% against 56.0 for the
-U-maze `dino_channel` baseline.
+or two of the upstream README's number.
 
 ### Straightening weight
 
@@ -202,13 +176,11 @@ medium on Medium.
 | ResNet global | Medium | 11.3 | 21.0 | 27.5 | 0.001 |
 
 The upstream selection on the dataset-segment tasks chose 0.01 for DINO global
-on the U-maze and 0.01 for ResNet global on Medium. Those choices are a near tie
-on the U-maze and 6.5 points apart on Medium.
+on the U-maze and 0.01 for ResNet global on Medium.
 
 ### Results
 
-Success rate (%), mean ± std over the three test draws, baseline and
-straightened.
+Success rate (%), mean ± std over the three test draws.
 
 **U-maze**
 
@@ -242,40 +214,29 @@ straightened.
 
 The leveled tasks separate the arms where the dataset-segment tasks do not.
 U-maze MPC, baseline against straightened, is 93 against 100 for DINO channel
-and 76 against 98 for DINO global on the dataset-segment tasks, as the upstream
-README reports for these checkpoints. On the hard level it is 15 against 79 and
-8 against 98.
+and 76 against 98 for DINO global on the dataset-segment tasks. On the hard
+level it is 15 against 79 and 8 against 98.
 
 Straightening is a large MPC gain for every spatial encoder and for DINO global.
 For ResNet global it is a small gain, and its U-maze hard MPC score falls. The
 straightened spatial ResNet is the strongest Medium model and the only arm above
-10% on the Medium hard level, where every other arm is near zero.
-
-Open-loop planning on Medium stays below 55% on the easy level and below 10% on
-the harder levels for every arm. The standard deviation over the three draws
-runs from 0 to 11 points. Both arms are scored on the same tasks, so compare
+10% on the Medium hard level. Both arms are scored on the same tasks, so compare
 them draw by draw rather than by the pooled spread.
 
 ## PushT checks across code bases
 
 The PushT results hold across three code bases: the upstream code, jepa-agent
 `main` before the world-model refactor, and the refactor branch
-(`refactor/world-model`), which introduced the current model code and checkpoint
-format. Every run is PushT with 2 epochs, batch 32, frameskip 5 and seed 0.
-Planning follows the protocol above, with `objective.alpha=1` open-loop and
-`objective=staged` for MPC. Success (%) is over seeds {100, 101, 102}.
+(`refactor/world-model`).
 
 Six earlier checkpoints, planned under the refactored code, reproduce their
 recorded per-seed open-loop GD success in 18 of 18 comparisons. MPC matches
-exactly in 7 of 18, and the rest are within one or two episodes of 50. The
-checkpoints are dino_channel and resnet_spatial, base and straightened, and
-dino_global base and λ=1e-3, the last two checked with their recorded
-`alpha=0` and `objective=all`.
+exactly in 7 of 18, and the rest are within one or two episodes of 50.
 
 ### Retrained arms
 
-This table gives the retrained arms' PushT success, with the earlier recorded
-run in brackets and the paper in parentheses.
+Cells give success (%), with the earlier recorded run in brackets and the paper
+in parentheses.
 
 | arm | GD open | MPC |
 |---|---|---|
@@ -298,8 +259,7 @@ for the base, 34 / 58 for λ=1e-1, 31 / 59 for λ=1e-2 and 28 / 53 for λ=1e-3.
 
 ### Comparison with the upstream code
 
-The upstream code base re-ran the same PushT cells with the same protocol, as
-recorded in its
+The upstream code base re-ran the same PushT cells, as recorded in its
 [UPDATES.md](https://github.com/agentic-learning-ai-lab/temporal-straightening/blob/main/UPDATES.md).
 Both select the dino_global λ by MPC validation on seeds 42 and 43. Every
 spatial cell of the three code bases lies within one seed-std of the others, and
@@ -315,24 +275,21 @@ GD open / MPC.
 | DINOv2+proj 1×384 | ✗ | 24.7 ± 6.8 / 52.7 ± 3.4 | 34.7 / 65.3 † | 35.3 ± 2.5 / 58.0 ± 7.5 | 2.0 / 11.3 |
 | DINOv2+proj 1×384 | ✓ λ=1e-2 | 25.3 ± 3.8 / 58.7 ± 1.9 | — | 42.7 ± 3.8 / 66.7 ± 2.5 | 2.0 / 8.7 |
 
-† The recorded `main` checkpoint, re-evaluated under this protocol. Its recorded
-test rows used `alpha=0`, as described above.
+† The recorded `main` checkpoint, re-evaluated under this protocol.
 
 The one systematic offset is the global-projector row. There both jepa-agent
-code bases sit about 10 points above the upstream re-run on open-loop GD, 35
-against 25, with MPC within noise. The two repos differ in the DINO input resize
-and the projector path, and this check did not isolate either.
+code bases sit about 10 points above the upstream re-run on open-loop GD, with
+MPC within noise. The two repos differ in the DINO input resize and the
+projector path, and this check did not isolate either.
 
 ### Training losses and decoder collapse
 
 The retrained arms' training losses match the earlier runs' logged epoch losses
 within a few percent for 7 of 8 configs. The exception is the dino_channel
 baseline, whose earlier run's decoder had collapsed to a constant output. Its
-prediction loss is about equal, 0.0035 against 0.0038.
-
-The dino_channel decoder collapses in three of the four dino_channel runs across
-both code bases, so the fragility lies in that decoder path, not in either code
-base. The decoder never enters planning.
+prediction loss is about equal, 0.0035 against 0.0038. The dino_channel decoder
+collapses in three of the four dino_channel runs across both code bases, but the
+decoder never enters planning.
 
 ## DM Control Reacher baseline
 
@@ -351,13 +308,10 @@ rerun for this result.
 The environment hides DM Control's red target. A goal is the state reached by
 replaying a held-out dataset segment 25 or 50 env steps long. The model sees the
 current and goal images plus the 4-D joint proprioception, and never the suite's
-`to_target` observation. The float64 simulator state restores the episode
-exactly and scores success. One env step repeats an action for two DM Control
-steps.
+`to_target` observation.
 
-The 84 x 84 source resolution is part of the experiment. The preprocessor
-upsamples frames to DINOv2's 224 x 224 input, and numbers from frames rendered
-at 224 would not be comparable with these.
+Frames are upsampled from 84 x 84 to DINOv2's 224 x 224 input. Numbers from
+frames rendered at 224 would not be comparable with these.
 
 ### Steps
 
@@ -370,8 +324,7 @@ export DATASET_DIR=/path/to/data
 export RUN_DIR=/path/to/dmc-reacher-run
 ```
 
-Collect a dataset with the same recipe: 3,000 random-action episodes of 100
-frames at 84 x 84, seed 42. The output path must not exist yet.
+Collect 3,000 random-action episodes. The output path must not exist yet.
 
 ```bash
 uv run python scripts/collect_dmc.py \
@@ -392,8 +345,7 @@ uv run accelerate launch --multi_gpu --num_processes 8 --mixed_precision bf16 \
 export CKPT="$RUN_DIR/checkpoints/model_20.pt"
 ```
 
-Run both planners for 25-step and 50-step goals, 50 held-out goals per run. GD
-executes one open-loop plan, and MPC replans after every five steps.
+Run both planners on 25-step and 50-step goals.
 
 ```bash
 for horizon in 25 50; do
@@ -431,9 +383,6 @@ MPC beats open-loop GD at both goal distances.
 | 25 steps | MPC | 98% | 100% | 100% | 99.3% |
 | 50 steps | GD | 82% | 78% | 80% | 80.0% |
 | 50 steps | MPC | 82% | 96% | 92% | 90.0% |
-
-Doubling the goal distance lowers GD success by 16 points and MPC success by 9.3
-points. Each mean covers three seeds and 150 goals.
 
 The Cartpole and Ball-in-Cup configs (`dmc_cartpole`, `dmc_ball_in_cup` and
 their `_straighten` companions) use the same model and data path and have no

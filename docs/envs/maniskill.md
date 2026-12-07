@@ -8,11 +8,10 @@ ninth registry entry, `maniskill_pickcube_pose`, is PickCube under the 7-D
 controller of push, pull and poke, so one action space covers the four cube
 tasks.
 
-The simulator is built on first use, so you can score stored states on a node
-without Vulkan, for example in dataloader workers. Stepping and rendering need
-a GPU node with Vulkan. Rendering fails with `vk::DeviceLostError` on some H200
-nodes, so run planning and collection on L40S or RTX 6000 nodes. Training uses
-CUDA only.
+The simulator is built on first use, so scoring stored states needs no Vulkan.
+Stepping and rendering need a GPU node with Vulkan, and fail with
+`vk::DeviceLostError` on some H200 nodes, so run planning and collection on
+L40S or RTX 6000 nodes. Training needs only CUDA.
 
 ## Interface
 
@@ -29,10 +28,9 @@ CUDA only.
 
 ## Simulation
 
-Each env step applies its action for `action_repeat=2` control steps, the
-cadence of the mmbench2 collections, whose 26 frames span the task's 50-step
-budget. Keep it at 2: at repeat 1, dataset actions drift from the recorded arm
-pose by about 0.1 rad.
+Each env step applies its action for `action_repeat=2` control steps. Keep it
+at 2: at repeat 1, dataset actions drift from the recorded arm pose by about
+0.1 rad.
 
 A restore resets the scene with the episode's seed, then writes the state into
 it.
@@ -46,32 +44,28 @@ base.agent.robot.set_qvel(state[lay["qvel"]])    # arm velocity
 self._restore_actors(base, state)                # object and goal poses, velocities zeroed
 ```
 
-Object velocities are not in the state, so a mid-episode state replays with the
-objects momentarily at rest.
+Object velocities are not in the state, so restored objects start at rest.
 
 ### Cameras and the goal marker
 
 `views` names the cameras whose RGB each frame stacks, in order.
 
-- `side` is the task's human render camera, the view of the mmbench2
-  collections.
-- `wrist` is a camera on the gripper, at the pose of the RealSense on
-  ManiSkill's `panda_wristcam`, looking along the fingers with a 90° field of
-  view. Only the sensor is added, so the robot is the plain Panda.
+- `side` is the task's human render camera.
+- `wrist` is a gripper camera at the pose of the RealSense on ManiSkill's
+  `panda_wristcam`, with a 90° field of view. The robot stays the plain Panda.
 
 `views=["side", "wrist"]` gives six-channel frames, and `render_view(name)`
 returns one camera's image of the current state.
 
-`hide_goal=true` stops rendering the task's goal markers in every view: the
-goal site of pick-cube, pick-banana and reach, and the goal region of push,
-pull and poke. The markers have no collision shapes, so only the pixels change.
-Pull-tool and stack have no marker and refuse the option.
+`hide_goal=true` hides the goal markers of pick-cube, pick-banana, reach, push,
+pull and poke in every view. The markers have no collision shapes, so only the
+pixels change. Pull-tool and stack have no marker and refuse the option.
 
 ## Success criterion
 
 Each criterion is transcribed from the task's `evaluate()` in ManiSkill 3.0.1
-and is computed from the state vector alone. The arm counts as static when its
-7 joint velocities are at most 0.2, leaving out the 2 gripper fingers.
+and is computed from the state vector alone. The arm-static test leaves out
+the 2 gripper fingers.
 
 ```
 pick:        ‖obj_to_goal_pos‖ ≤ 0.025 m            AND  max|qvel[:7]| ≤ 0.2
@@ -84,23 +78,19 @@ reach:       ‖tcp_to_goal_pos‖ ≤ 0.025 m            (mmbench2 Reach-v1)
 stack:       ‖(A−B)_xy‖ ≤ ‖(0.02, 0.02)‖ + 0.005    AND  |(A−B)_z − 0.04| ≤ 0.005  AND  max|qvel[:7]| ≤ 0.2
 ```
 
-`metrics["state_dist"]` is the distance between the movable object's position
-in the current state and in the goal state.
-
-The thresholds are science constants, pinned by the `TestSuccessCriterion`
-classes in `tests/envs/test_maniskill.py`. Change them together with the tests,
-with a CHANGELOG entry.
+`metrics["state_dist"]` is the movable object's distance from its position in
+the goal state. The thresholds are science constants, pinned by the
+`TestSuccessCriterion` classes in `tests/envs/test_maniskill.py`.
 
 ### Differences from ManiSkill
 
-Three criteria differ from ManiSkill's own `evaluate()`, because the state
-vector lacks a quantity that upstream reads. Only the StackCube change can
-alter the verdict.
+Three criteria differ from upstream, because the state lacks a quantity that
+upstream reads. Only the StackCube change can alter the verdict.
 
 - **PokeCube** reads the center of the goal region through the cube-to-goal
-  offset in the state. The result is identical to upstream.
-- **PullCubeTool** measures from the robot base, which is not in the state, so
-  the env uses the table scene's fixed base position (−0.615, 0).
+  offset in the state.
+- **PullCubeTool** measures from the table scene's fixed robot base position
+  (−0.615, 0), because the base is not in the state.
 - **StackCube** upstream also requires cube A to be static and released. The
   state has neither the cube velocity nor the grasp, so the arm-static test
   stands in for both.
@@ -118,9 +108,8 @@ There are two families of collections.
   marker hidden.
 
 The `officialtf` policy is ManiSkill3's PPO baseline for the task, its
-checkpoint pinned to one Hub commit. The `transformed` collector adds
-per-episode structured action noise and transforms the action on 30% of steps.
-Each split records the settings it was collected with.
+checkpoint pinned to one Hub commit, run through the `transformed` collector
+below. Each split records its collection settings.
 
 ```text
 # sketch of the transformed collector in _collect, jepa_agent/data/envs/maniskill/collect.py,
@@ -146,15 +135,14 @@ the models trained on:
 uv run python -m jepa_agent.hub fetch maniskill --revision 1c0893e8
 ```
 
-A fetch replaces the old copy but keeps files added to it locally, such as
-rendered views, and warns if they come from another revision. An old copy
-without a checksum list is moved aside to `.<name>.local-<time>`.
+A fetch keeps locally added files, such as rendered wrist views, and warns if
+they come from another revision.
 
 ### Rendering the wrist views
 
-The wrist views are not on the Hub, because their lossless video takes 43 GB for
-the four tasks, about five times the side views. Render each shard from its
-fetched collection on a GPU node, in about 6 minutes:
+The wrist views are not on the Hub, because their lossless video takes 43 GB
+for the four tasks. Render each shard from its fetched collection on a GPU
+node, in about 6 minutes:
 
 ```bash
 uv run python -m jepa_agent.data.envs.maniskill.render \
@@ -162,21 +150,16 @@ uv run python -m jepa_agent.data.envs.maniskill.render \
 ```
 
 This writes the sibling `officialtf-0-wrist` by restoring every recorded state.
-The task, image size and goal-marker setting come from the recording. Pass
-`--task`, `--image-size` and `--hide-goal` only for a collection that does not
-record them. Before writing, the renderer re-renders the recorded view at each
-episode's first and last frame. It stops if the result differs from the stored
-pixels by more than `--max-check-mae` (0.5 of 255).
-
-A dataset config reads both views with `views: [side, wrist]`, which gives
-six-channel frames, side then wrist.
+Pass `--task`, `--image-size` and `--hide-goal` only for a collection that does
+not record them. The renderer stops if a check render of the recorded view
+differs from the stored pixels by more than `--max-check-mae` (0.5 of 255). A
+dataset config reads both views with `views: [side, wrist]`.
 
 ### New collections
 
-New collections come from `jepa_agent.data.envs.maniskill.collect.collect`,
-with a `CollectionConfig` naming the task, the collector (`policy` or
-`transformed`), the splits and their scene seeds, and `hide_goal`. This one
-writes a train and a val split of PushCube on a GPU node.
+New collections come from `collect` with a `CollectionConfig`, whose collector
+is `policy` or `transformed`. This one writes a train and a val split of
+PushCube on a GPU node.
 
 ```python
 from pathlib import Path

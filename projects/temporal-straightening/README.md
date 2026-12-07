@@ -3,9 +3,8 @@
 This project trains and evaluates the world models of the temporal-straightening
 paper. The method adds a curvature loss on latent trajectories, which makes
 Euclidean distance a better proxy for geodesic distance and stabilizes
-gradient-based planning. The loss and models live in the `jepa_agent` package,
-and this directory holds only the entry points and configs. The reproduction of
-the paper's Table 1 and further results are in [reproduction.md](reproduction.md).
+gradient-based planning. The reproduction of the paper's Table 1 and further
+results are in [reproduction.md](reproduction.md).
 
 ## Setup
 

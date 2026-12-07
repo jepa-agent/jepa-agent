@@ -1,13 +1,11 @@
 # Measurement protocol
 
 This page defines the setup, timing metric, noise estimates and re-run commands
-that the planning-optimization write-ups share. Each write-up states only its
-own commits and flag, and links here for the rest.
+that the planning-optimization write-ups share.
 
 Two world models are measured. The **patch encoder** keeps 196 tokens per frame
-and the **pooled encoder** keeps 1. They are different models, not settings, so
-a pooled number compares only with the pooled baseline and the other pooled
-arms, never with a patch number.
+and the **pooled encoder** keeps 1. They are different models, so a pooled
+number compares only with other pooled numbers, never with a patch number.
 
 ## Patch-encoder setup
 
@@ -33,8 +31,6 @@ commit.
 
 ## Patch-encoder baseline
 
-The unchanged baseline costs the following in each cell.
-
 | Cell | replans | seconds per replan | episode-replans | total planning |
 | --- | --- | --- | --- | --- |
 | closed loop, CEM | 20 | 1164 s (50 live) → 93 s (4 live) | 386 | 149.9 min |
@@ -44,19 +40,12 @@ The unchanged baseline costs the following in each cell.
 
 Episode-replans are the per-seed mean of three seeds. Total planning is the
 3-seed mean of `t_act_s` summed over replans, so `total = s / episode-replan ×
-episode-replans` holds by construction. Every total in the write-ups is this
-computed aggregate, not a separate stopwatch reading.
+episode-replans` holds by construction.
 
-A replan is not a fixed cost. Active-set planning stops planning for an episode
-once it finishes, so one closed-loop CEM replan takes 1164 s with 50 live
-episodes and 93 s with 4. Open loop's single replan costs the same as closed
-loop's first, because both plan 50 episodes. Episode-replans add up the live
-episodes at each replan, so closed loop with CEM gives 386, not 20 × 50 = 1000.
-
-In total planning time, closed loop costs 7.7x open loop with CEM and 9.8x with
-GD, although the per-unit cost is similar. GD runs 492 episode-replans against
-CEM's 386, because it succeeds at 0.733 against 0.920 and fewer of its
-episodes retire.
+A replan is not a fixed cost, because active-set planning stops planning for an
+episode once it finishes. Episode-replans add up the live episodes at each
+replan, so closed loop with CEM gives 386, not 20 × 50 = 1000. GD runs more
+episode-replans than CEM because fewer of its episodes succeed and retire.
 
 ## Timing metric
 
@@ -79,16 +68,13 @@ s_per_episode_replan = sum(r["t_act_s"] for r in rows) / sum(r["n_active"] for r
 
 ### Per-unit cost
 
-With CEM, the per-unit cost holds as the batch shrinks. Per-replan time falls
-from 1164 s at 50 live episodes to 93 s at 4, while the cost per live episode
-stays at 23.25–23.28 s. That is a 0.13% spread over a 12.5x change in batch
-size.
+With CEM, the cost per live episode stays at 23.25–23.28 s as the batch
+shrinks from 50 live episodes to 4.
 
-With GD, the cost per live episode drifts about 7% as the active set shrinks,
-from 2.82 s at 50 episodes to 3.02 s at 11. When two arms retire episodes
-differently, a GD per-unit difference under about 7% cannot be attributed to
-the change. When their active sets match replan by replan, the drift is the
-same on both sides. The drift limits the per-unit column, not the totals.
+With GD, it drifts about 7% as the active set shrinks, from 2.82 s at 50
+episodes to 3.02 s at 11. When two arms retire episodes differently, a GD
+per-unit difference under about 7% cannot be attributed to the change. The
+drift limits the per-unit column, not the totals.
 
 ### Comparable workloads
 
@@ -96,33 +82,26 @@ A total is comparable only when the workload is. A change that moves success
 changes how many episode-replans an arm plans, so each write-up says whether
 its totals are workload-matched.
 
-Dividing by `n_active` normalises exposure, so an arm whose episodes retire
-sooner gets no credit for planning it never did. It still does not make arms
-strictly speed-comparable. Retirement changes the distribution of batch sizes,
-and batch size affects GPU efficiency, how well fixed overhead is amortised and
-even kernel output, as [Encode the start once](encode_start_once.md#parity)
-shows. Exact attribution would need matching `n_active` trajectories, or
-timings conditioned on batch size.
+Dividing by `n_active` gives an arm whose episodes retire sooner no credit for
+planning it never did. It still does not make arms strictly speed-comparable,
+because batch size affects GPU efficiency and even kernel output, as
+[Encode the start once](encode_start_once.md#parity) shows.
 
 ### Timer coverage
 
-The timer covers `agent.act` only and stops before `episode.step`, so
-**environment stepping is excluded** and a run's wall clock is longer. Planning
-is still 98–99.8% of wall time in every closed-loop cell and 85–94% in open
-loop.
+The timer covers `agent.act` only, so **environment stepping is excluded**.
+Planning is still 98–99.8% of wall time in every closed-loop cell and 85–94% in
+open loop.
 
-The timer does not synchronise the GPU, so CUDA work launched inside
-`agent.act` can finish outside the timed region. A synchronised wall clock
-agreed with these figures to within 1.5 percentage points, and its direction
-was not shown to be systematic. Treat it as a possible measurement error of
-that size, which matters most for the smallest gains.
+The timer does not synchronise the GPU, but a synchronised wall clock agreed
+with these figures to within 1.5 percentage points. Treat that as a possible
+measurement error, which matters most for the smallest gains.
 
 ### Repeatability
 
-The patch grid has no unbiased repeatability control. Six re-run pairs exist,
-each the same arm, loop, planner, precision and seed run again as a separate
-job on a different node. The pooled grid ran an unselected control, described
-under [Noise floor](#noise-floor).
+The patch grid has no unbiased repeatability control, only six re-run pairs,
+each the same cell run again as a separate job on a different node. The pooled
+grid ran an unselected control, described under [Noise floor](#noise-floor).
 
 | | |
 |---|---|
@@ -131,21 +110,18 @@ under [Noise floor](#noise-floor).
 | Why that matters | that second filter is a **selection**, so this figure is optimistic: any pair that diverged for any reason was dropped. It is the largest difference among six surviving CEM pairs, not a bound; further re-runs could exceed it |
 | Coverage | all six are CEM cells. GD re-run agreement is **not measured at all**, and GD's cross-seed spread is wider, so it may well be worse |
 
-Each write-up also gives a cross-seed table. The three seeds are different
-workloads, so their spread mixes workload variation with timing noise and does
-not measure repeatability.
+The cross-seed tables in the write-ups mix workload variation with timing
+noise, so they do not measure repeatability.
 
 ## Success differences
 
 Success rates are reported as measured. At 150 episodes per cell, a difference
 of a few episodes cannot be separated from run-to-run variation, and the
-per-episode outcomes a paired comparison needs are not logged. The success
-panel in each figure is descriptive for the same reason.
+per-episode outcomes a paired comparison needs are not logged.
 
-The reference values come from an **unpaired** two-proportion formula, 1.96 SE
-at n = 150, using the baseline rate. The formula was fixed before the results.
-The values are 0.061 for closed loop with CEM, 0.100 for closed loop with GD,
-0.104 for open loop with CEM and 0.113 for open loop with GD.
+The reference values come from an **unpaired** two-proportion formula, fixed
+before the results. They are 0.061 for closed loop with CEM, 0.100 for closed
+loop with GD, 0.104 for open loop with CEM and 0.113 for open loop with GD.
 
 ```python
 # reference value for one cell; p is the baseline success rate, n = 150 episodes
@@ -153,9 +129,8 @@ ref = 1.96 * math.sqrt(2 * p * (1 - p) / n)  # p = 0.920 gives 0.061
 ```
 
 The comparison is structurally paired, because a seed gives both arms the same
-episodes. The within-pair covariance is unknown, so these values do not
-describe the design's sensitivity. They are an arithmetic yardstick, not a test
-and not a claim of equivalence.
+episodes, but the within-pair covariance is unknown. The reference values are
+an arithmetic yardstick, not a test and not a claim of equivalence.
 
 ## Re-run commands
 
@@ -177,10 +152,8 @@ uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
 ```
 
 At every commit these write-ups compare, CEM needs the three `~planner.*`
-deletions. There `plan_mpc` carries a GD-shaped planner block, and its
-`action_noise`, `sample_type` and `lr` keys survive the `planner=cem` swap and
-reach the CEM planner, which rejects them. Code that includes commit 96a140d
-does not have these keys, so leave the deletions out there.
+deletions, because `plan_mpc` carries GD-only keys that the CEM planner
+rejects. Leave the deletions out on code that includes commit 96a140d.
 
 For open loop, use `--config-name=plan_cem` with `max_replans=1
 agent.n_taken_env_steps=25 objective=last`.
@@ -196,9 +169,8 @@ against 0.468 GB on one cell.
 
 ## Pooled encoder
 
-The pooled grid measures each change on the pooled encoder. Its numbers compare
-only with each other, and they cannot be reproduced from this repository. Use
-them as reported figures, not as a target to re-measure.
+The pooled numbers cannot be reproduced from this repository. Use them as
+reported figures, not as a target to re-measure.
 
 ### Terms and commits
 
@@ -209,9 +181,6 @@ them as reported figures, not as a target to re-measure.
 | `main` | the unchanged library, the reference for every **patch-encoder** comparison | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) |
 | baseline (pooled) | the unchanged **pooled** configuration, run as an arm of this grid alongside the changed ones, not `main` | [`c08b6110`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c08b6110) |
 | arm | one configuration in the grid: the baseline, or the baseline plus exactly one change | same commit as the baseline |
-
-Every pooled arm runs at one commit, so a comparison isolates the change rather
-than the difference between two branches.
 
 ### Pooled grid
 
@@ -241,10 +210,9 @@ With CEM, add the three deletions from [Re-run commands](#re-run-commands). For
 open loop, use `--config-name=plan_cem` or `plan_gd` with `max_replans=1
 agent.n_taken_env_steps=25 objective=last`.
 
-Each arm is the baseline plus one change, with that change's flag where it has
-one. Reduced precision adds `planner.precision=bf16`, and the compiled
-predictor adds `planner.compile=true`. Encode-once and fused attention have no
-flag, so each of those arms also needs the change's code.
+Reduced precision adds `planner.precision=bf16`, and the compiled predictor
+adds `planner.compile=true`. Encode-once and fused attention have no flag, so
+each of those arms also needs the change's code.
 
 ### Noise floor
 
@@ -279,14 +247,12 @@ A bar denotes the mean over the three seeds, and subscript *s* a single seed.
 
 The rule did not fix the orientation of the ratio in advance, and the two
 orientations, |baseline/arm − 1| and |arm/baseline − 1|, differ. A borderline
-case takes the conservative verdict, and its write-up records it. A symmetric
-measure such as |log(arm / baseline)| would change every floor and threshold,
-and the borderline cell could land on either side.
+case takes the conservative verdict, and its write-up records it.
 
 ### Machine variation
 
-The open-loop GD floor is 54x that of the tightest cell, 4.83% against 0.09%.
-Two hosts ran slow, while every host sampled more than once stayed within 3%.
+The open-loop GD floor is 54x that of the tightest cell. Two hosts ran slow,
+while every host sampled more than once stayed within 3%.
 
 | host | CPUs | host RAM | CPU committed elsewhere | deviation |
 | --- | --- | --- | --- | --- |
@@ -306,8 +272,7 @@ Two hosts ran slow, while every host sampled more than once stayed within 3%.
 ### Timed grid and instrumented pass
 
 Speed and memory come from the timed grid. The objective and per-round cost
-come from a separate, untimed instrumented pass, because timing each round adds
-work inside the region a speed comparison measures.
+come from a separate, untimed instrumented pass.
 
 | | speed and memory | objective and per-round cost |
 | --- | --- | --- |
@@ -315,15 +280,12 @@ work inside the region a speed comparison measures.
 | control | yes | none |
 | status | the measurement | descriptive diagnostic |
 
-The instrumented pass cannot be reproduced from the published repository. It
-corroborates the timed grid and cannot revise it, so no timing figure and no
-comparison between changes comes from it.
+The instrumented pass corroborates the timed grid and cannot revise it, so no
+timing figure and no comparison between changes comes from it.
 
 ### Limits of the pooled numbers
 
 The pooled numbers are not an equivalence claim. Success rates are reported as
 observed, with no prespecified margin and no paired test. The runs were not
-co-located. Both control arms ran in one submission, but the scheduler chose
-their placement, and the floor includes whatever placement contributed. The
-objective and per-round columns come from a single seed, and 50 episodes are
-not seed replication.
+co-located, and the floor includes whatever placement contributed. The
+objective and per-round columns come from a single seed.

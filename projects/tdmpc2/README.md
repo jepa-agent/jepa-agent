@@ -2,14 +2,12 @@
 
 TD-MPC2 is the second world-model family in jepa-agent, a port of the
 architecture, training objective and planner of Hansen et al., "TD-MPC2:
-Scalable, Robust World Models for Continuous Control" (ICLR 2024). It trains
-offline and goal-conditioned on the same trajectory datasets as the JEPA world
-models and is evaluated under the same goal protocol. Unlike the JEPA latent,
-which self-supervised prediction alone shapes, the TD-MPC2 latent is also
-shaped by reward and value gradients.
-
-As with the [JEPA models](../../docs/design/world-model.md), you select each
-component by config, and a new variant is one component plus one YAML file.
+Scalable, Robust World Models for Continuous Control" (ICLR 2024). It
+trains offline and goal-conditioned on the same trajectory datasets as
+the JEPA world models and is evaluated under the same
+[goal protocol](../../docs/design/agents.md). Unlike the JEPA latent, which
+self-supervised prediction alone shapes, the TD-MPC2 latent is also shaped by
+reward and value gradients.
 
 ## Entry points
 
@@ -25,15 +23,12 @@ python projects/tdmpc2/plan.py ckpt_path=<run>/checkpoints/model_latest.pt
 ```
 
 TD-MPC2 checkpoints use the JEPA checkpoint format, so `load_model` and the
-shared evaluation code work on both families, under the same
-[goal protocol](../../docs/design/agents.md).
+shared evaluation code work on both families.
 
 ## Model
 
-The model encodes each frame to a latent and predicts the next latent from the
-current one and an action. Three heads read the latent. A reward head and an
-ensemble of Q functions score a transition toward a goal, and a policy prior
-proposes actions.
+A reward head and an ensemble of Q functions score a transition toward a goal,
+and a policy prior proposes actions.
 
 ```text
 obs {visual} ──► encoder (trunk -> SimNorm latent) ──► z          [swappable trunk]
@@ -43,11 +38,9 @@ z, a, z_g ──► Q ensemble  ──► Q̂        (symlog two-hot bins; EMA t
 z,    z_g ──► policy prior ──► π(a)    (squashed Gaussian, ±action_bound)
 ```
 
-The latent is simplicial-normalized (SimNorm), a softmax over groups of units,
-and the heads are LayerNorm and Mish MLPs. Reward and Q are learned as
-classification over symlog-spaced bins, as in the original. The reward, Q and
-policy heads take a goal latent `z_g` from the same encoder, while the dynamics
-are goal-free. One latent step is one frameskip action.
+The latent is simplicial-normalized (SimNorm), a softmax over groups of units.
+The goal latent `z_g` comes from the same encoder, and one latent step is one
+frameskip action.
 
 The model works in the original's [-1, 1] action range. It divides the
 dataset's normalized actions by `model.action_scale` (3), and the policy and
@@ -56,9 +49,7 @@ and ignores the datasets' proprioception.
 
 ### Encoder trunks
 
-The encoder runs each frame through a visual trunk, then maps the trunk's
-features to one SimNorm latent. Select the trunk with
-`tdmpc2/encoder@model.encoder=<name>`.
+Select the encoder's visual trunk with `tdmpc2/encoder@model.encoder=<name>`.
 
 | trunk | description |
 |---|---|
@@ -66,9 +57,8 @@ features to one SimNorm latent. Select the trunk with
 | `conv` | The original's four-conv stack at 224 px (18432 features), projected to the latent by two normalized linear layers. Offline, this projection can collapse to a constant latent. |
 | `dino` | The JEPA arms' `dino_channel` stack, a frozen DINOv2-S/14 with a trainable channel projector on the 196 px grid, so both families see the same visual features. |
 
-The conv trunks apply random-shift augmentation at all times, in training and
-when acting, as the original does. The `dino` trunk has none, because a pixel
-shift under a frozen backbone changes the tokens nonlinearly.
+The conv trunks apply random-shift augmentation in training and when acting,
+as the original does. The `dino` trunk has none.
 
 ```bash
 python projects/tdmpc2/train.py tdmpc2/encoder@model.encoder=dino # frozen DINO
@@ -76,17 +66,16 @@ python projects/tdmpc2/train.py tdmpc2/encoder@model.encoder=dino # frozen DINO
 
 To add a trunk, write `configs/tdmpc2/encoder/<name>.yaml` that wraps your
 encoder in `TDMPC2Encoder`, with `image_size: ${model.image_size}` on the trunk
-node. Nothing else changes, because training, planning and checkpointing see
-only the latent.
+node.
 
 ### Predictor
 
 The dynamics is the shared MLP predictor (`mlp`), which predicts one step from
-one frame and ends in SimNorm, like the original's LayerNorm and Mish MLP. It
-takes actions in the dataset's normalized units, so the GD and CEM planners can
-also drive it. To add a predictor, write `configs/tdmpc2/predictor/<name>.yaml`
-and select it with `tdmpc2/predictor@model.predictor=<name>`. The trainer feeds
-one frame per step, so it does not support a history-conditioned predictor.
+one frame and ends in SimNorm. It takes actions in the dataset's normalized
+units, so the GD and CEM planners can also drive it. To add a predictor, write
+`configs/tdmpc2/predictor/<name>.yaml` and select it with
+`tdmpc2/predictor@model.predictor=<name>`. The trainer does not support a
+history-conditioned predictor.
 
 ## Training
 
@@ -94,15 +83,11 @@ Each training sample is a window of H+1 frames at the frameskip stride, with
 H actions. It gets a goal from its own future, up to `goal_future_env_steps`
 past the window, and per-step rewards are computed against that goal.
 
-- `reward: sparse` uses the env's own success criterion, the same one
-  evaluation uses.
+- `reward: sparse` uses the env's own success criterion.
 - `reward: shaped` uses the negative z-scored state distance.
 
-The update is the TD-MPC2 objective, weighted over time by `rho^t`. It combines
-latent consistency between predicted and encoded next latents, with the targets
-detached, and soft cross-entropy losses for the reward and the TD value. The
-target ensemble stays in eval mode, so TD targets never see Q dropout. A
-separate policy step maximizes scale-normalized Q with an entropy bonus.
+The update is the TD-MPC2 objective, weighted over time by `rho^t`. The target
+ensemble stays in eval mode, so TD targets never see Q dropout.
 
 ```text
 # sketch of TDMPC2Trainer._losses and update in jepa_agent/training/train_tdmpc2.py
@@ -124,14 +109,12 @@ soft_update_target()                                 # EMA of the Q ensemble at 
 
 The discount follows the original's episode-length heuristic
 (`training.discount: auto`). It is 0.95 for the 100-step evaluation budget, and
-the checkpoint records it. Windows never cross episode ends. There are no
-terminal flags, so TD targets always bootstrap.
+the checkpoint records it. There are no terminal flags, so TD targets always
+bootstrap.
 
 ## Planning
 
-The planner is MPPI (`planner=mppi`). It samples action sequences around a
-running mean, adds `num_pi_trajs` rollouts from the policy prior, and scores
-each by its discounted predicted rewards plus a terminal Q.
+The planner is MPPI (`planner=mppi`).
 
 ```text
 # sketch of MPPIPlanner.plan in jepa_agent/planning/planners/mppi.py
@@ -155,12 +138,10 @@ the reward and value heads carry the goal.
 
 ## Decoder probe
 
-TD-MPC2 trains no decoder. To see what the model imagines, `train_decoder.py`
-fits a single-token pixel decoder (`transposed_conv`) on a trained checkpoint's
-detached latents, from shifted frames as the planner sees them. The probe cannot
-change the representation, so its checkpoint plans exactly like the one it was
-fitted on. With `decode_for_viz=true`, `plan.py` adds the decoder pane to the
-rollout videos.
+TD-MPC2 trains no decoder. `train_decoder.py` fits a pixel decoder
+(`transposed_conv`) on a trained checkpoint's detached latents, so its checkpoint
+plans exactly like the one it was fitted on. With `decode_for_viz=true`,
+`plan.py` adds the decoder pane to the rollout videos.
 
 ```bash
 python projects/tdmpc2/train_decoder.py ckpt_path=<run>/checkpoints/model_latest.pt \
@@ -176,8 +157,8 @@ decoder trained on predictions hides prediction error.
 
 The results compare the defaults with the first TD-MPC2 port (merge commit
 a620d500a). The defaults differ from it in the `[-1, 1]` action range, the
-discount heuristic and the `conv512` encoder. They also keep the target
-ensemble in eval mode, called the target-ensemble fix below.
+discount heuristic, the `conv512` encoder and the target-ensemble fix, which
+keeps the target ensemble in eval mode.
 
 ### OGBench point mazes
 
@@ -196,8 +177,8 @@ chosen on these mazes.
   Success is the maze criterion at any env step of an executed block
   (`success_check=every_env_step`).
 
-Each number is a mean over the 10 (maze, seed) cells. Every row includes the
-target-ensemble fix, and its overrides reproduce it from the defaults.
+Each number is a mean over the 10 (maze, seed) cells, and a row's overrides
+reproduce it from the defaults.
 
 | configuration | overrides | final | epochs 30-50 | epoch 10 |
 |---|---|---|---|---|
@@ -210,12 +191,8 @@ target-ensemble fix, and its overrides reproduce it from the defaults.
 At the original's planning cadence (`planner.horizon_env_steps=3
 agent.n_taken_env_steps=1 max_replans=100`), the final checkpoints give 0.52 /
 0.75 / 0.70 / 0.87 / 0.93 for the same rows. A 3-frame stack on the last row
-scores 0.83, because without a normalization before SimNorm the stacked input
-saturates it.
-
-The default success check, `block_end`, judges only the state each block ends
-in. Under either check, the maze seed-0 final checkpoint of the last row scores
-0.75, as recorded.
+scores 0.83. The default success check, `block_end`, judges only the state each
+block ends in.
 
 This command trains and evaluates one (maze, seed) cell.
 
@@ -242,7 +219,7 @@ at 0.3 to 0.45 success. PushT is the config's default task, on the DINO-WM
   seed 100. Success counts at any env step (`success_check=every_env_step`) and
   was not re-measured under `block_end`.
 
-The table gives each epoch checkpoint's success, averaged over the two seeds.
+Success per epoch checkpoint, averaged over the two seeds.
 
 | configuration | ep 1 | ep 2 | ep 3 | ep 4 | ep 5 |
 |---|---|---|---|---|---|
@@ -250,9 +227,8 @@ The table gives each epoch checkpoint's success, averaged over the two seeds.
 | Original port's configuration with the target-ensemble fix | 0.05 | 0.11 | 0.13 | 0.21 | 0.29 |
 | **the defaults** | **0.27** | **0.36** | **0.40** | **0.36** | **0.32** |
 
-The defaults are also stable across seeds. They reach 0.30 or more from epoch 2
-in both seeds, while each original-port row has one seed near zero through
-epoch 2 or 3. The target-ensemble fix alone changes nothing measurable. With 50
+The defaults are also stable across seeds, at 0.30 or more from epoch 2 in
+both, while each original-port row has one seed near zero through epoch 2 or 3. The target-ensemble fix alone changes nothing measurable. With 50
 goals, a cell is noisy to about ±0.07.
 
 A dense reward does not lift the cap. With `training.reward=shaped` on the
@@ -271,9 +247,7 @@ a620d500a unchanged.
 The parity suite in `tests/parity` checks the port numerically against
 [nicklashansen/tdmpc2](https://github.com/nicklashansen/tdmpc2) at `e9f5932`.
 It covers the layers and their init, the encoders, the policy and value heads,
-the MPPI update, one full training step and the shared hyperparameters. The
-tests copy reference weights into the port and replace torch's samplers with
-deterministic stand-ins.
+the MPPI update, one full training step and the shared hyperparameters.
 
 The suite runs only when `TDMPC2_REF` is set, from an interpreter with the
 reference's pinned versions.

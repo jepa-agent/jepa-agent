@@ -34,26 +34,20 @@ topk_idx = torch.argsort(loss)[: self.topk]
 
 ## Parity
 
-Success moves down in three of four patch-encoder cells, with three-seed
-deltas of −0.007, −0.033, +0.000 and −0.020. Each is under its cell's
+Each patch-encoder success delta is under its cell's
 [reference value](measurement_protocol.md#success-differences), but **three of
-four are negative and none is positive**. This is the only one of the four
-changes with that pattern. A single-seed screen at seed 100 was worse still,
-at 0.00, −0.08, −0.02 and −0.08.
+four are negative and none is positive**, the only one of the four changes with
+that pattern. A single-seed screen at seed 100 was worse still, at 0.00,
+−0.08, −0.02 and −0.08.
 
-The quality cost depends on the planner. In closed loop with CEM, mean final
-`state_dist` improves from 78.68 to 75.54 while success dips by 0.007. GD is
-the worse case on every signal, with the largest success drop, a worse
-distance and a worse final planning loss. The drop is the direction reduced
-precision is expected to produce, and
-[Planner sensitivity to the cast](full_cast_precision.md#planner-sensitivity-to-the-cast)
+The quality cost depends on the planner. GD is the worse case on every signal,
+and [Planner sensitivity to the cast](full_cast_precision.md#planner-sensitivity-to-the-cast)
 explains why the gradient planner pays and the search planner does not.
 
 Numerical agreement degrades sharply. The tensor-level attention comparison
-gives about 1.2e-07 at full precision and **about 3.4e-03 under bf16**, roughly
-28,000x larger. The planner casts latents back to fp32 for the objective, so
-the reduction and the ranking are not computed in bf16. The latents arrive
-already rounded, though, and the cast cannot recover what they lost.
+gives about 1.2e-07 at full precision and **about 3.4e-03 under bf16**. The
+objective and the ranking run in fp32, but on latents already rounded in
+bf16.
 
 Running this change's commit at `planner.precision=fp32` reproduces `main` in
 closed loop, so the deltas come from the flag and not from other code.
@@ -76,9 +70,8 @@ These cells use the PushT workload and the `main` baseline of the
 | open loop, CEM | 0.700 → 0.700 (+0.000) | 0.68/0.64/0.78 → 0.66/0.68/0.76 | 23.30 → 10.79 (**−53.7%**) | 13.2 → 13.7 GB (+4.0%) |
 | open loop, GD | 0.533 → 0.513 (−0.020) | 0.58/0.48/0.54 → 0.50/0.52/0.52 | 2.85 → 1.28 (**−55.0%**) | 44.1 → 48.4 GB (+9.8%) |
 
-Closed loop with CEM has the largest absolute saving of any cell, 12.5 s off
-each episode-replan. For scale, the baseline's own spread across seeds is
-0.88–0.96 in that cell, wider than any delta in the table.
+For scale, the baseline's own success spread across seeds in closed loop with
+CEM is 0.88–0.96, wider than any delta in the table.
 
 ![reduced precision, patch encoder](assets/patch_bf16.png)
 
@@ -96,11 +89,6 @@ Values are three-seed means, and lower `state_dist` is better.
 | open loop, CEM | 42.71 → 42.69 | 116.5 → 54.0 | 0.170 → 0.171 | 13.79 → 14.04 GB |
 | open loop, GD | 47.10 → 50.02 | 1.423 → 0.640 | 13.053 → 13.935 | 46.57 → 50.62 GB |
 
-Closed loop with CEM improves on both distance and final loss. Open loop with
-CEM splits, slightly better on distance and slightly worse on loss. Both GD
-cells worsen on both. Reserved memory rises too, so the memory increase is not
-only allocator fragmentation.
-
 ### Timing spread across seeds
 
 | Cell | off, per seed | on, per seed | CoV | delta |
@@ -110,10 +98,10 @@ only allocator fragmentation.
 | open loop, CEM | 23.313/23.295/23.292 | 10.794/10.787/10.796 | 0.0% / 0.0% | −53.7% |
 | open loop, GD | 2.835/2.853/2.849 | 1.275/1.294/1.269 | 0.3% / 1.0% | −55.0% |
 
-The time saving is not in doubt. It is about 54%, against a largest re-run
-difference of 0.089% ([Repeatability](measurement_protocol.md#repeatability))
-and a cross-seed spread of at most 1.0%. The uncertainty in this change is all
-on the success side.
+The time saving of about 54% is far above the largest re-run difference of
+0.089% ([Repeatability](measurement_protocol.md#repeatability)) and the
+cross-seed spread of at most 1.0%. The uncertainty in this change is all on
+the success side.
 
 ## Pooled-encoder results
 
@@ -133,16 +121,13 @@ baseline against reduced precision, with seeds as dots.*
 | closed loop, GD | 0.1664 → 0.1820 | **0.91x** | 0.509 → **0.570** | 0.567 → 0.540 | **+19.4** |
 | open loop, GD | 0.1282 → 0.1500 | 0.85x, marginal | 0.509 → **0.570** | 0.207 → 0.187 | +2.4 |
 
-The result splits by planner. CEM gains 3–4x. GD is slower and its memory
-rises, the same direction the patch measurements saw. On the pooled encoder,
-then, the guidance for GD points the other way from the patch results.
+The result splits by planner. CEM gains 3–4x, but GD is slower, so on the
+pooled encoder the guidance for GD points the other way from the patch
+results.
 
-This change has the largest quality movement in the pooled grid. Goal distance
-rises by 19.4 in closed loop with GD, and success is lower in 3 of 4 cells. In
-the instrumented pass, it is also the only change whose objective differs from
-the baseline in every cell. It is the only change that alters numeric
-precision by construction, which fits that observation, though one seed cannot
-tie the two together.
+This change has the largest quality movement in the pooled grid. In the
+instrumented pass it is also the only change whose objective differs from the
+baseline in every cell.
 
 The single-seed
 [instrumented pass](measurement_protocol.md#timed-grid-and-instrumented-pass)
@@ -158,13 +143,11 @@ agrees in direction.
 ## Caveats
 
 - **Peak memory rises**, by 4.0% with CEM (+0.5 GB) and 9.8% with GD
-  (+4.3 GB). The cause is not traced. bf16 copies held alongside their fp32
-  sources are one plausible explanation, but the two increases differ by more
-  than a common cast cache would suggest. This setting gives no memory saving.
+  (+4.3 GB), for a cause not traced. This setting gives no memory saving.
 - Host placement may confound two pooled cells. Open loop with CEM met the
-  64-CPU host on 3 of 3 runs, against 0 for the baseline, and the direction and
-  size of that effect were not established. Open loop with GD carries the
-  reverse asymmetry, 2 runs against 1, so do not quote its magnitude.
+  64-CPU host on 3 of 3 runs, against 0 for the baseline. Open loop with GD
+  carries the reverse asymmetry, 2 runs against 1, so do not quote its
+  magnitude.
 - The result comes from one checkpoint, one env and one card, and is untested
   at other scales.
 
@@ -172,7 +155,6 @@ agrees in direction.
 
 The patch-encoder tables compare `main` against
 [`dd029b8`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/dd029b8015868fa3451581310efbda1a34d33d7c),
-*Planner acceleration PR1/4: bf16 autocast, isolated*. Later code adds the
-`bf16-full` mode. Run the
+*Planner acceleration PR1/4: bf16 autocast, isolated*. Run the
 [re-run commands](measurement_protocol.md#re-run-commands) at both commits, and
 add `planner.precision=bf16` for the reduced-precision arm.

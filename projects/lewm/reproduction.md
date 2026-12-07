@@ -12,9 +12,8 @@ result and its command.
 ## Faithfulness to the reference code
 
 A one-off check outside the repo loaded the released `quentinll/lewm-pusht`
-weights into the reference modules (`lucas-maes/le-wm` at `8edfeb3`, with HF
-`ViTModel`) and into the port, then ran both on the same random frames and
-actions.
+weights into the reference code (`lucas-maes/le-wm` at `8edfeb3`) and into the
+port, then ran both on the same random inputs.
 
 | output | max abs difference |
 |---|---|
@@ -45,8 +44,6 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
 
 ## Planning protocols
 
-Both protocol sets run on the same checkpoints.
-
 - **GD, CEM and MPC** are the v0.1 benchmark suites in `benchmarks/v0.1/`, with
   the LeWM checkpoint in place of the DINO-WM one. They keep the task file (50
   episodes, goal 25 env steps ahead) and the planner configs. MPC uses
@@ -57,10 +54,8 @@ Both protocol sets run on the same checkpoints.
   steps in all. The cost is the last predicted latent's distance to the goal,
   and success counts at any env step.
 
-To run a v0.1 suite, set the spec's `checkpoint.path` and `sha256` to the LeWM
-checkpoint and run `bin/ja bench run <spec>`. The committed
-`benchmarks/v0.1/<env>-mpc-lewm.yaml` specs already hold the seed-0 LeWM
-checkpoint. For GD and CEM, point copies of the `<env>-gd.yaml` and
+The committed `benchmarks/v0.1/<env>-mpc-lewm.yaml` specs already hold the
+seed-0 LeWM checkpoint. For GD and CEM, point copies of the `<env>-gd.yaml` and
 `<env>-cem.yaml` specs at the same checkpoint.
 
 ```bash
@@ -75,8 +70,8 @@ bin/ja bench run benchmarks/v0.1/pusht-gd-lewm.yaml
 
 With MPC, LeWM beats DINO-WM on PointMaze UMaze and PushT and trails it on
 PointMaze Medium and TwoRoom. The table gives planning success (%) on the v0.1
-task sets, which use held-out goals. Each model is its seed-0 checkpoint, and
-each value is the mean over eval seeds 100, 101 and 102.
+task sets. Each model is its seed-0 checkpoint, and each value is the mean over
+eval seeds 100, 101 and 102.
 
 | env | model | GD | CEM | MPC | their CEM |
 |---|---|---|---|---|---|
@@ -92,20 +87,16 @@ each value is the mean over eval seeds 100, 101 and 102.
 Across the three LeWM training seeds, MPC at eval seed 100 gives (mean ± sd)
 UMaze 97.3 ± 1.2, Medium 86.7 ± 5.8, TwoRoom 66.7 ± 3.1 and PushT 90.7 ± 1.2.
 
-GD and MPC are deterministic up to GPU nondeterminism, so reruns on the same
-checkpoint and tasks can differ by a few episodes (UMaze GD gave 32 and 24).
+GPU nondeterminism makes reruns on the same checkpoint and tasks differ by a few
+episodes (UMaze GD gave 32 and 24).
 
 ## Comparison with the paper
 
 On train-split PushT goals, as in the paper, their CEM gives 92.7 ± 1.2 over
-the three training seeds, against the paper's 96.0 ± 2.8 (Tab. 5). LeWM's PushT
-evaluation samples goals from the file it trains on, `pusht_expert_train`, and
-its `train_split: 0.9` holds out data only for the validation loss. On the
-held-out goals of the results table, the same planner gives 92.0 and MPC 90.0.
+the three training seeds, against the paper's 96.0 ± 2.8 (Tab. 5).
 
-The planner samples tasks from the dataset's `val` directory. To plan on
-train-split goals, make a directory whose `train` and `val` both link to
-`pusht_noise/train`, and pass it as the data path.
+The planner samples tasks from the dataset's `val` directory, so link both
+splits of a new data directory to `pusht_noise/train`.
 
 ```bash
 d=/path/to/pusht-train-goals     # a new directory outside the checkout
@@ -117,6 +108,5 @@ python projects/lewm/plan.py --config-name=plan_lewm_cem ckpt_path=<run>/checkpo
 ```
 
 The paper's TwoRoom is stable-worldmodel's env, not the DINO-WM wall used here.
-On it LeWM is also below DINO-WM, at about 87 against 100 (Fig. 6), and the
-paper attributes the gap to SIGReg in a low-dimensional environment. The paper
+On it LeWM is also below DINO-WM, at about 87 against 100 (Fig. 6). The paper
 has no point-maze results.

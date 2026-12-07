@@ -11,14 +11,11 @@ gradient planner, 0.733 → 0.673.
 Set `planner.precision=bf16-full` to turn it on for the CEM or GD planner. The
 default is `fp32`, and training is untouched. The setting works on CUDA only,
 and on another device the planner logs a warning and runs in fp32. Autocast is
-skipped under the full cast, because the weights are already bf16, so the two
-modes are alternatives rather than additions.
+skipped under the full cast, so the two modes are alternatives.
 
-The world model is shared with reporting and test-time adaptation, which feed
-it fp32. The planner therefore plans with a private bf16 copy and leaves the
-shared model in fp32. The copy is refreshed from the shared model at every
-plan, so adaptation reaches it. Keeping the fp32 original costs about one
-model's size, 0.22 GB for this checkpoint.
+The shared world model stays in fp32, because reporting and test-time
+adaptation feed it fp32. The planner's bf16 copy is refreshed from it at every
+plan, so adaptation reaches the copy.
 
 ```python
 # BasePlanner in jepa_agent/planning/planners/base.py, trimmed
@@ -46,21 +43,17 @@ if getattr(self, "_full_bf16", False):
 
 ## Parity
 
-GD loses 0.060 in success and CEM gains 0.007. The GD drop is the expected
-direction for reduced precision, and it is larger than autocast's 0.033. The
-section below explains why the gradient planner pays and the search planner
-does not. Success differences are reported as measured
+GD loses 0.060 in success, more than autocast's 0.033, and CEM gains 0.007.
+Success differences are reported as measured
 ([Success differences](measurement_protocol.md#success-differences)).
 
 ### Planner sensitivity to the cast
 
-Both bf16 settings cost success with GD, and neither does with CEM. The
-difference follows from how each planner uses the numbers.
+Both bf16 settings cost success with GD, and neither does with CEM.
 
 CEM only needs an ordering. It scores 200 candidates and keeps the best 30, so
 a rounded score changes the outcome only when the error exceeds the gap at the
-elite cut. Swapping two nearly identical candidates there barely moves the next
-sampling distribution.
+elite cut.
 
 GD consumes the gradient itself. Reduced precision changes the activations
 that the gradient is formed through, so it shifts the *descent direction*
@@ -68,25 +61,15 @@ rather than a comparison, at each of 100 sequential updates. The direction
 matters more than the scale. Adam normalises by its own moment estimates, so a
 uniformly rescaled gradient costs little, but a slightly rotated one does not.
 
-bf16 keeps fp32's exponent range, and its relative precision is roughly
-constant, so small gradient components are not preferentially lost. The damage
-comes from three sources. Gradients are formed through activations and weights
-that are already rounded. Cancellation occurs where two close values are
-differenced. Small updates are added to much larger values.
-
 The full cast costs more than autocast because casting the parameters rounds
-more of the path the gradient flows through. The optimiser is not the cause.
-The action tensor stays an fp32 leaf, so Adam's moments and the update run in
-fp32, and only a bf16 copy enters the rollout. Drops of this size are what a
-25-step nonlinear rollout, optimised for 100 steps at this learning rate, would
-be expected to show.
+more of the path the gradient flows through. The optimiser is not the cause,
+since the action tensor and Adam's update stay in fp32.
 
 ## Results
 
 This page uses the PushT closed-loop workload of the
 [measurement protocol](measurement_protocol.md#patch-encoder-setup), but its
-baseline is the same checkout at `planner.precision=fp32`, not `main`. The
-numbers therefore isolate the cast itself.
+baseline is the same checkout at `planner.precision=fp32`, not `main`.
 
 | Cell | Success off → on | Per seed (off / on) | s / episode-replan | Peak memory |
 |---|---|---|---|---|
@@ -94,8 +77,6 @@ numbers therefore isolate the cast itself.
 | MPC, GD | 0.733 → 0.673 (**−0.060**) | 0.70/0.72/0.78 → 0.66/0.68/0.68 | 2.87 → 0.97 (**−66.1%**) | 44.1 → 22.1 GB (**−49.9%**) |
 
 ### Comparison with autocast
-
-Each column is measured against its own fp32 baseline.
 
 | | autocast (`bf16`) | full cast (`bf16-full`) |
 |---|---|---|
@@ -108,27 +89,20 @@ Each column is measured against its own fp32 baseline.
 | peak memory, GD | 44.1 → 48.4 GB (**+9.8%**) | 44.1 → **22.1** GB (−49.9%) |
 | extra model in memory | no | the fp32 original, ~0.22 GB |
 
-The full cast is ahead on time and memory in every cell, and behind on
-gradient-planner success.
-
 On the real checkpoint at batch 8, peak memory is **fp32 0.372 GB, autocast
-0.386 GB, full cast 0.252 GB**. Autocast raises the footprint, and casting the
-parameters reverses that. A likely reason, not confirmed, is that autocast
-converts a chosen set of operations and leaves the rest in fp32, so converted
-values can be held alongside their fp32 sources. Confirming it would need
-allocation profiling.
+0.386 GB, full cast 0.252 GB**. A likely reason, not confirmed, is that
+autocast converts a chosen set of operations and leaves the rest in fp32, so
+converted values can be held alongside their fp32 sources.
 
 ## Caveats
 
-- The memory figures were measured with the cast applied to the shared model,
-  before the private copy existed. With the copy, peak memory is higher by
-  about 0.22 GB.
+- The memory figures were measured before the private copy existed. With the
+  copy, peak memory is higher by about 0.22 GB.
 - With GD the full cast did more work, not less. It left more episodes active,
-  540 episode-replans against the control's 492, which fits its lower success,
-  so it is not credited for planning it skipped.
-- Peak memory is a maximum, not a mean.
-- Only closed loop was run, with no open-loop cells. The setting is untested at
-  other scales, with one checkpoint, one environment and one card.
+  540 episode-replans against the control's 492, so its time saving is not
+  credit for planning it skipped.
+- Only closed loop was run, with one checkpoint, one environment and one
+  card.
 
 ## Reproduction
 

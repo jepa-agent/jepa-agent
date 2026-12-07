@@ -25,11 +25,8 @@ success  iff  ‖goal[:2] − cur[:2]‖ < 4.5 px   (on the raw 65 px grid)
 ```
 
 The state is the dot position, so `metrics["state_dist"]` is the same distance
-that success thresholds.
-
-The threshold is a science constant, pinned by
-`tests/envs/test_tworoom.py::TestSuccessCriterion`. Change the two together,
-with a CHANGELOG entry.
+that success thresholds. The threshold is a science constant, pinned by
+`tests/envs/test_tworoom.py::TestSuccessCriterion`.
 
 ## Goals
 

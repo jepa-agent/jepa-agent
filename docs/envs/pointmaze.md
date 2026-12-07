@@ -2,9 +2,9 @@
 
 The point maze is D4RL's maze2d task, a point mass that moves through a walled
 maze under 2-D motor torques. This page covers the top-down view, and
-[Egocentric PointMaze](pointmaze_egocentric.md) covers the first-person camera
-and driving controls. The env class is
-`jepa_agent.envs.pointmaze.PointMazeAgentEnv`, and it runs on `mujoco>=3.2`.
+[Egocentric PointMaze](pointmaze_egocentric.md) the first-person one. The env
+class is `jepa_agent.envs.pointmaze.PointMazeAgentEnv`, and it runs on
+`mujoco>=3.2`.
 
 ## Interface
 
@@ -21,18 +21,13 @@ and driving controls. The env class is
 
 ## Simulation
 
-The physics constants match the environment the lab's datasets were collected
-in: a timestep of 0.01, a `frame_skip` of 5, a motor gear of 100 and
-velocities clipped to ±5.
-
-`qpos` is relative to the particle body at world (1.2, 1.2), so maze cell
+The physics matches the lab's dataset collections: a timestep of 0.01, a
+`frame_skip` of 5, a motor gear of 100 and velocities clipped to ±5. Maze cell
 `(w, h)` has its center at qpos `(w − 0.2, h − 0.2)`.
 
-The camera looks straight down at the median static-geom position from
-distance `stat.extent`, and its images keep mujoco_py's bottom-up orientation.
-Env renders then match the dataset frames that the encoder was trained on, up
-to edge antialiasing. Keep this camera: MuJoCo's default free camera costs
-point-maze planning 40 or more success points.
+The camera looks straight down and keeps mujoco_py's bottom-up orientation, so
+env renders match the dataset frames up to edge antialiasing. Keep it: MuJoCo's
+default free camera costs point-maze planning 40 or more success points.
 
 ## Success criterion
 
@@ -40,13 +35,10 @@ point-maze planning 40 or more success points.
 success  iff  ‖goal[:2] − cur[:2]‖ < 0.5 maze units   (half a cell)
 ```
 
-Velocities do not count toward success, but they do count in
-`metrics["state_dist"]`. Random goal states carry random velocities, so
-`state_dist` at success is often far above 0.5.
-
-The threshold is a science constant, pinned by
-`tests/envs/test_pointmaze.py::TestSuccessCriterion`. Change the two together,
-with a CHANGELOG entry.
+Velocities count in `metrics["state_dist"]` but not toward success. Random
+goal states carry random velocities, so `state_dist` at success is often far
+above 0.5. The threshold is a science constant, pinned by
+`tests/envs/test_pointmaze.py::TestSuccessCriterion`.
 
 ## Measures
 
@@ -58,27 +50,22 @@ goal_distance      = geodesic(cur[:2], goal[:2])   (the shortest path around the
 straight_distance  = ‖goal[:2] − cur[:2]‖
 ```
 
-Where two wall cells touch only at a corner, the geodesic goes around the
-corner. Success uses the straight line, so near a wall corner a success can sit
-slightly more than 0.5 from its goal along the maze. With `task_source=dset`,
-`min_start_measures: {goal_distance: d}` keeps only segments whose start lies
-at least `d` from the goal along the maze.
+With `task_source=dset`, `min_start_measures: {goal_distance: d}` keeps only
+segments whose start lies at least `d` from the goal along the maze.
 
 ## Goals
 
-The leveled task sets are the headline point-maze evaluation. DINO-WM's
-dataset-segment tasks are still available, but they ask too little of a
-planner.
+The leveled task sets are the headline point-maze evaluation, because
+DINO-WM's dataset-segment tasks ask too little of a planner.
 
 ### Dataset-segment tasks
 
 DINO-WM's protocol (`task_source=dset`, `goal_H=25`) takes a start and a goal
 25 env steps apart on one dataset trajectory. The data is random-action
-exploration, so the point rarely moves far in 25 steps. The median
-start-to-goal distance is 1.3 cells on Medium and 1.7 on U-maze, and 16% of
-the Medium tasks start inside the success radius. Medium scores higher than
-U-maze under this protocol because its tasks are shorter, and a planner that
-reaches goals one cell away is never tested on corners.
+exploration, so the median start-to-goal distance is only 1.3 cells on Medium
+and 1.7 on U-maze, and 16% of the Medium tasks start inside the success radius.
+Medium scores higher than U-maze under this protocol because its tasks are
+shorter.
 
 ### Leveled tasks
 
@@ -86,28 +73,24 @@ The leveled tasks are fixed start and goal sets for the U-maze and Medium,
 grouped by how far the goal is along the maze. They are on the Hub as
 `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, revision
 `1d975e7febd96e15aaf46beb71f331c1688d4f05`, with one folder per env and level.
-Each folder holds these files.
 
 - `seeds/task_spec_s<seed>.npz` holds 50 tasks. Seeds 100, 101 and 102 are the
   test draws, and 42 and 43 are validation draws for choosing hyperparameters.
 - `task_spec.npz` holds all 500 sampled tasks, the five draws first. It is the
-  pool the draws come from, not an evaluation set, because a run over it also
-  scores the validation rows.
+  pool, not an evaluation set, because it includes the validation rows.
 - `tasks.json` lists each task's seed, distances, bends and scripted steps.
 
 Load a file with `task_source=file` and `task_spec_path`, as a local path or as
 `hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@<revision>/<env>/<level>/<file>`.
-`scripts/pointmaze_leveled_tasks.py` regenerates the sets. The evaluation
-protocol and results are on the
+The evaluation protocol and results are on the
 [temporal-straightening reproduction page](../../projects/temporal-straightening/reproduction.md).
 
 ### Levels
 
 A level is a band of geodesic distance in maze cells, over the env's own random
 start and goal distribution (`random_state`). Both mazes use the same band
-edges, because a planner's reach depends on cells and corners rather than on
-the size of the maze. `scripts/pointmaze_leveled_tasks.py sample` fills each
-level with 500 tasks.
+edges. `scripts/pointmaze_leveled_tasks.py sample` fills each level with 500
+tasks.
 
 ```text
 # sketch of sample() in scripts/pointmaze_leveled_tasks.py, for one level [lo, hi)
@@ -123,8 +106,7 @@ while len(tasks) < 500:
 ```
 
 Medium has three levels: easy, medium and hard. The U-maze has two, because the
-longest task in its hard set is 4.6 cells, short of the 5-cell edge. Its hard
-level is everything from 3.5 cells up, the band Medium calls medium.
+longest task in its hard set is 4.6 cells, short of the 5-cell edge.
 
 | maze | level | geodesic (cells) | share of random pairs | median geodesic | mean bends | controller reached | scripted steps (median) |
 |---|---|---|---|---|---|---|---|
@@ -135,18 +117,14 @@ level is everything from 3.5 cells up, the band Medium calls medium.
 | Medium | hard | 5 and up | 21% | 5.7 | 2.3 | 96% | 29 |
 
 Bends count the corners of the shortest path. Scripted steps are the env steps
-a heuristic controller needs to reach the goal, driving at the velocity cap
-along that path and braking into the goal. "Controller reached" is the share of
-tasks it reached within 400 steps, and the median is over those. A U-maze hard
-task runs tip to tip, with both ends in the outer halves of the two arms.
-
-In the published sets, the nearest training-data state to any start or goal is
-0.020 away.
+a heuristic controller needs, driving at the velocity cap along that path and
+braking into the goal. "Controller reached" is the share of tasks it reached
+within 400 steps, and the median is over those.
 
 ### Examples
 
-The frames below are the env's own 224 px observations. Green is the start,
-red the goal and yellow the geodesic. The planner's goal frame has no marker.
+The frames are the env's own 224 px observations, with the start in green, the
+goal in red and the geodesic in yellow. The planner's goal frame has no marker.
 Each row shows the 10th, 50th and 90th percentile of the level by distance.
 
 **U-maze easy**
@@ -181,9 +159,9 @@ Each row shows the 10th, 50th and 90th percentile of the level by distance.
 
 **Test draws on the maze**
 
-These maps show the starts (green) and goals (red) of the three test draws,
-150 tasks per level, in the frames' orientation. The U-maze hard level runs tip
-to tip, and the Medium hard level leaves the central cells almost empty.
+These maps show the starts and goals of the three test draws, 150 tasks per
+level. The U-maze hard level runs tip to tip, and the Medium hard level leaves
+the central cells almost empty.
 
 | U-maze easy | U-maze hard |
 |---|---|

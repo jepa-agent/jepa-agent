@@ -6,9 +6,8 @@ single-cube tabletop task (`manipspace`). The env class is
 `jepa_agent.envs.ogbench.OGBenchAgentEnv`. The mazes match the mmbench2
 collections, and the cube matches LeWM's `cube_single_expert` collection.
 
-The simulator is built on first use, so you can build the env and score stored
-states without a GL backend. Stepping and rendering need one, as
-[the envs design page](../design/envs.md) describes.
+The simulator is built on first use, so only stepping and rendering need a GL
+backend, as [the envs design page](../design/envs.md) describes.
 
 ## Interface
 
@@ -27,11 +26,8 @@ states without a GL backend. Stepping and rendering need one, as
 ## Simulation
 
 `arena` and `medium` are OGBench's own maps. `bottleneck`, `circle` and
-`spiral` come from mmbench2 (Nicklas Hansen, MIT) and are built on OGBench's
-maze env. The ids register with mmbench2's 400-step budget, and the env's
-`max_episode_steps` overrides it for evaluation.
-
-Restoring a state works differently for each family.
+`spiral` come from mmbench2 (Nicklas Hansen, MIT), built on OGBench's maze env.
+The env's `max_episode_steps` overrides mmbench2's 400-step budget.
 
 ```python
 # OGBenchAgentEnv.reset in jepa_agent/envs/ogbench/wrapper.py, then the task's restore
@@ -60,9 +56,6 @@ for the cube, in metres.
 
 The thresholds are science constants, pinned by
 `tests/envs/test_ogbench.py::TestSuccessCriterion`.
-`tests/envs/test_ogbench_collections.py` also checks them against the data when
-`OGBENCH_COLLECTIONS` and `OGBENCH_CUBE_H5` point at it. Change a threshold and
-its tests together, with a CHANGELOG entry.
 
 ### Maze verdict
 
@@ -73,22 +66,15 @@ episode's last frame.
 
 OGBench's own criterion is the distance to the maze's goal marker. The two
 agree when the goal state sits on the marker, as in the evaluations run here,
-expert `dset_final` and `random_state`. Under `dset`, or `dset_final` on
-non-expert splits, they can disagree, and the goal state decides. The marker in
-the rendered goal frame stays where the episode placed it. On all five
-collections, expert episodes graded against the marker reach 0.99-1.00 success
-at the final state and 0.00 at the initial state.
+expert `dset_final` and `random_state`. Elsewhere the goal state decides, and
+the marker in the rendered goal frame stays where the episode placed it.
 
 ### Cube verdict
 
 The cube verdict compares against the goal state's block position, so the goal
-must come from data. `task_source: dset_final` uses the episode's own end
-state, and the LeWM preset under [Usage](#usage) uses `dset` with a goal 25
-steps ahead. There is no random task distribution, and
-`sample_random_goal_state` raises.
-
-The tolerance is LeWM's own, and the criterion reproduces the file's `success`
-flag on 99.95% of rows.
+must come from data, and `sample_random_goal_state` raises. The LeWM preset
+under [Usage](#usage) uses `dset` with a goal 25 steps ahead. The criterion
+reproduces the LeWM file's `success` flag on 99.95% of rows.
 
 ## Measures
 
@@ -101,22 +87,17 @@ cube:         goal_distance = ‖block(cur) − block(goal)‖           metres,
               arm_distance  = ‖qpos(cur)[:14] − qpos(goal)[:14]‖   arm and gripper joints
 ```
 
-`arm_distance` shows a segment in which only the arm moves as arm motion
-without block motion.
-
-With `task_source=dset`, `min_start_measures: {goal_distance: 0.04}` keeps only
-cube segments whose block has to move by the success tolerance. The LeWM preset
+`arm_distance` flags segments in which only the arm moves. With
+`task_source=dset`, `min_start_measures: {goal_distance: 0.04}` keeps only cube
+segments whose block has to move by the success tolerance. The LeWM preset
 leaves the filters empty.
 
 ## Dataset
 
 The point-maze datasets are converted from the mmbench2 regimes. The cube
 dataset comes from LeWM's `cube_single_expert.h5` on Hugging Face
-(`quentinll/lewm-cube`, 10k episodes × 201 frames).
-
-To convert the cube file, install the `train` and `data-lewm` extras and
-convert straight from the HDF5 file. This skips the raw collection, which would
-take about 300 GB.
+(`quentinll/lewm-cube`, 10k episodes × 201 frames). The converter reads the
+HDF5 file directly, which skips a raw collection of about 300 GB.
 
 ```bash
 uv sync --extra train --extra data-lewm
@@ -129,10 +110,9 @@ bin/ja data convert ogbench-cube \
   episodes go to each split.
 - `--chunk-cap-mb` sets the size of the packed video files, 195 MiB by default.
 
-Video is encoded losslessly, and the converter checks every frame. `train/` and
-`val/` are separate complete datasets that keep the source episode IDs. The
-last action of each episode is NaN in the source and zero in the converted
-data.
+Video is lossless, and the converter checks every frame. `train/` and `val/`
+keep the source episode IDs. The last action of each episode, NaN in the
+source, is zero in the converted data.
 
 ## Usage
 
@@ -141,7 +121,7 @@ data.
 Compose `train` with `env=ogbench_cube_single`, `dataset=ogbench_cube_single`
 and `dataset.data_path=/data/cube-v3`, which replaces the default
 `$DATASET_DIR/cube_single_expert`. Pass the parent directory, not `train/` or
-`val/`. The loader normalizes both splits with the train split's statistics.
+`val/`.
 
 ### Planning on cube
 
@@ -155,11 +135,10 @@ python projects/temporal-straightening/plan.py \
 ```
 
 The config takes 50 tasks from the held-out `val/` trajectories with
-`task_source=dset`, goals 25 env steps ahead and stationary pairs included. No
-two tasks share a segment. It plans at frameskip 5 with two plans of 25
-executed steps each, and checks success at every env step. CEM uses 300
-samples, top 30, 30 iterations and a horizon of 25 env steps, with seed 42.
+`task_source=dset`, goals 25 env steps ahead and stationary pairs included. It
+plans at frameskip 5 with two plans of 25 executed steps each, and checks
+success at every env step. CEM uses 300 samples, top 30, 30 iterations and a
+horizon of 25 env steps, with seed 42.
 
 LeWM draws its evaluation pairs from its whole training file, of which it
-trains on 90%, so most of its goals come from training trajectories. This
-config uses held-out trajectories only.
+trains on 90%, so most of its goals come from training trajectories.
