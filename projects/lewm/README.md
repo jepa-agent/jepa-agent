@@ -57,6 +57,7 @@ its v0.1 settings. If you plan on another env, add `env=<env> dataset=<env>`,
 and also `objective=all` for `plan_mpc`.
 
 ```bash
+# ckpt_path must be absolute: the job runs in its own output directory
 python projects/lewm/plan.py --config-name=plan_gd  ckpt_path=<run>/checkpoints/model_latest.pt
 python projects/lewm/plan.py --config-name=plan_cem ckpt_path=...
 python projects/lewm/plan.py --config-name=plan_mpc ckpt_path=...

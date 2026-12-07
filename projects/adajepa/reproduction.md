@@ -82,6 +82,7 @@ The sub-planner is `planner=gd|cem`.
   steps.
 
 ```bash
+# ckpt_path must be absolute: the job runs in its own output directory
 python projects/adajepa/plan.py --config-name=pushobj_eval \
     max_replans=30 seed=42 \
     ckpt_path=<run_dir>/checkpoints/model_latest.pt \

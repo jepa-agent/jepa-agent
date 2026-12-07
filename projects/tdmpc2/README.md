@@ -19,6 +19,7 @@ reward and value gradients.
 
 ```bash
 python projects/tdmpc2/train.py                   # PushT, conv512 trunk
+# ckpt_path must be absolute: the job runs in its own output directory
 python projects/tdmpc2/plan.py ckpt_path=<run>/checkpoints/model_latest.pt
 ```
 
@@ -144,6 +145,7 @@ plans exactly like the one it was fitted on. With `decode_for_viz=true`,
 `plan.py` adds the decoder pane to the rollout videos.
 
 ```bash
+# ckpt_path must be absolute: the job runs in its own output directory
 python projects/tdmpc2/train_decoder.py ckpt_path=<run>/checkpoints/model_latest.pt \
     env=<name> dataset=<name>
 python projects/tdmpc2/plan.py ckpt_path=<probe_run>/checkpoints/model_latest.pt decode_for_viz=true
@@ -200,6 +202,7 @@ This command trains and evaluates one (maze, seed) cell.
 python projects/tdmpc2/train.py env=ogbench_point_<maze> dataset=ogbench_point_<maze> \
     dataset.data_path=<collection> frameskip=1 training.seed=<0|1> training.epochs=50 \
     training.save_every_x_epoch=10 <row overrides>
+# ckpt_path must be absolute: the job runs in its own output directory
 python projects/tdmpc2/plan.py env=ogbench_point_<maze> dataset=ogbench_point_<maze> \
     dataset.data_path=<collection> 'dataset.val_splits=[val-expert]' \
     ckpt_path=<run>/checkpoints/model_latest.pt task_source=dset_final n_evals=60 seed=100 \

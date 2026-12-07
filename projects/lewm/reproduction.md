@@ -103,6 +103,7 @@ d=/path/to/pusht-train-goals     # a new directory outside the checkout
 mkdir -p "$d"
 ln -s "$DATASET_DIR/pusht_noise/train" "$d/train"
 ln -s "$DATASET_DIR/pusht_noise/train" "$d/val"
+# ckpt_path must be absolute: the job runs in its own output directory
 python projects/lewm/plan.py --config-name=plan_lewm_cem ckpt_path=<run>/checkpoints/model_latest.pt \
     dataset.data_path="$d" task_source=dset seed=100
 ```

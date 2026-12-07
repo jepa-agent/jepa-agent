@@ -70,6 +70,7 @@ the new one is any later commit.
 
 ```bash
 # one run per (checkout, checkpoint, seed); hydra.run.dir names the arm
+# ckpt_path must be absolute: the job runs in its own output directory
 python projects/temporal-straightening/plan.py --config-name=plan_mpc \
     env=tworoom dataset=tworoom seed=100 \
     ckpt_path=<wall_proj_base>/checkpoints/model_latest.pt \

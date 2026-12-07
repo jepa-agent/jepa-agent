@@ -126,6 +126,7 @@ trains a decoder head on the encoder's latents. The temporal-straightening and
 TD-MPC2 projects each have an entry point.
 
 ```bash
+# ckpt_path must be absolute: the job runs in its own output directory
 uv run python projects/temporal-straightening/train_decoder.py \
     ckpt_path=<run>/checkpoints/model_latest.pt env=<name> dataset=<name>
 ```
@@ -243,8 +244,9 @@ comes first.
 | `training.lr_schedule.final_fraction` | 0 | factor the warmup-cosine schedule ends at, in [0, 1] |
 
 Epoch-end saves go to `checkpoints/model_<epoch>.pt`, and every save also
-updates `model_latest.pt`. A step budget can stop training mid-epoch, and the
-trainer then still validates, logs the epoch and saves `model_latest.pt`.
+updates `model_latest.pt`. A step budget can stop training mid-epoch. The trainer
+then still logs the epoch and saves `model_latest.pt`, and it validates if
+`validate_every_x_epoch` selects that epoch.
 
 ```text
 # sketch of Trainer.run and Trainer.train_epoch in jepa_agent/training/train_jepa_wm.py
