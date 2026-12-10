@@ -333,7 +333,29 @@ def test_floor_texture_roll_follows_plane_axes() -> None:
 
 def test_invalid_floor_texture_anchor() -> None:
     with pytest.raises(ValueError, match="floor_texture_anchor"):
-        DMCReacherAgentEnv(floor_texture_anchor="center")
+        DMCReacherAgentEnv(floor_texture_anchor="middle")
+
+
+@pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
+def test_center_floor_anchor_puts_the_checker_corner_in_the_middle() -> None:
+    """The four floor quadrants alternate, where the corner anchor paints them alike."""
+    state = np.array([0.3, 1.0, 0.0, 0.0])
+    patches = [(slice(r - 2, r + 3), slice(c - 2, c + 3)) for r in (20, 108) for c in (20, 108)]
+
+    def quadrants(anchor: str) -> np.ndarray:
+        env = DMCReacherAgentEnv(render_size=128, action_repeat=1, floor_texture_anchor=anchor)
+        try:
+            obs, _ = env.reset(seed=0, state=state)
+            return np.array([obs["visual"][patch].mean() for patch in patches])
+        finally:
+            env.close()
+
+    top_left, top_right, bottom_left, bottom_right = quadrants("center")
+    gap = abs(top_left - top_right)
+    assert gap > 5  # neighbouring quadrants are different checker cells
+    assert abs(top_left - bottom_right) < gap / 2  # diagonal quadrants match
+    assert abs(top_right - bottom_left) < gap / 2
+    assert np.ptp(quadrants("corner")) < gap / 2
 
 
 @pytest.mark.skipif(not _gl_available(), reason="no GL backend (use MUJOCO_GL=osmesa/egl)")
