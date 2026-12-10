@@ -73,6 +73,42 @@ Test seeds and the `cem` planner take no part in selection. The rule was fixed
 after a first round of test results had been seen, when a tie on PushT turned
 out to matter for `cem`.
 
+## Validation tasks
+
+Select your own models on validation tasks, never on seeds 100 to 102. The
+validation tasks are not on the Hub. Make them as follows, then plan with
+`planner=gd` on seeds 42 and 43.
+
+PushT and Cube draw their tasks from the validation episodes, so a seed is all
+they need:
+
+```bash
+# PushT; the filter rejects starts that are already at the goal
+python projects/benchmark/plan.py --config-name=plan_mpc planner=gd seed=42 \
+    env=pusht dataset=pusht objective=staged task_source=dset goal_H=25 \
+    +min_start_measures.goal_distance=0 ckpt_path=<checkpoint>
+# Cube; the cube must move at least 4 cm
+python projects/benchmark/plan.py --config-name=plan_mpc planner=gd seed=42 \
+    env=ogbench_cube_single dataset=ogbench_cube_single objective=all task_source=dset \
+    goal_H=25 +min_start_measures.goal_distance=0.04 ckpt_path=<checkpoint>
+```
+
+The top-down mazes use the leveled task generator. It draws 500 tasks per level
+and writes one 50-task file per seed, with seeds 42 and 43 beside the test seeds:
+
+```bash
+python -m jepa_agent.envs.pointmaze.leveled_tasks sample point_maze \
+    hard=3.5:inf:2000000 --out <tasks> --dsets "$DATASET_DIR"
+python -m jepa_agent.envs.pointmaze.leveled_tasks sample point_maze_medium \
+    long=5:inf:2000000 --out <tasks> --dsets "$DATASET_DIR"
+# then: task_source=file task_spec_path=<tasks>/point_maze/hard/seeds/task_spec_s42.npz
+```
+
+The benchmark's `medmaze` `hard` tasks are the generator's `long` level. With
+the seed base above, both commands reproduce the test files as well.
+
+Reacher and the first-person mazes have no task generator in the repository yet.
+
 ## Running it
 
 `ja bench expand` writes one suite spec per environment, method and planner, 130
