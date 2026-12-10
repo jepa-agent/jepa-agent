@@ -77,11 +77,11 @@ envs:
         path: hf://jepa-agent/v0.5-medmaze-sigreg@56f0c914e64f94f0b3b0dbb635f224ad9fa6d79e
         sha256: 1bf284f18b7731e8ffca5b62a3aff9b0dfdd6fceeba75ef57de280346790c295
       svreg:
-        path: hf://jepa-agent/v0.5-medmaze-svreg@171802c5be0c04f614cf8775031ac192e90cbab6
-        sha256: c6498ff759f5679e947e5fcf33e6f2307c12dff9b8db85657483c2b4af1290ab
+        path: hf://jepa-agent/v0.5-medmaze-svreg@66b6f7f1f81762de456b0b73b49802e187b2a259
+        sha256: ed6f7eb5ab7316eb0cb97f9eace1bc8885c10fceb18cd41a7e76faf49b6eace2
       slow_svreg:
-        path: hf://jepa-agent/v0.5-medmaze-slow_svreg@2a9e4a3de7b006052bada1ed38bfaacb69b035c1
-        sha256: 41db72dd8b47fe3b8c920ab92c3f51d7478f0b2c124f10dd8f288a223a52216b
+        path: hf://jepa-agent/v0.5-medmaze-slow_svreg@7e7931500397c6da64d159d8939035ff658e33df
+        sha256: 29764fe88b0286f77bf4fbb31de7fcc288cdb368abf98fcb8d574f5b162c195e
   pusht:
     overrides:
     - env=pusht
@@ -112,8 +112,8 @@ envs:
         path: hf://jepa-agent/v0.5-pusht-svreg@74f6bbdc8c261f3df39578f1b6edd64fc91a579d
         sha256: cc808e481984f21e4d0b00b51327d2dc5e30eb7a0876e377a444a6950836a48b
       slow_svreg:
-        path: hf://jepa-agent/v0.5-pusht-slow_svreg@44858b7ea127257fb2b703529a858e030465f625
-        sha256: d4fb5100b5c782cfb052a5e4fa38cca5ab63b6a443d2844493e3a0f81700eb74
+        path: hf://jepa-agent/v0.5-pusht-slow_svreg@30459c1e485dcf91d08e6e4fda64894b257f5aa4
+        sha256: 93891b8ceae8e98e67c24a88bfb68f8d3eb2b518d9a3fa91b368a1d68dc7dc1d
   cube:
     overrides:
     - env=ogbench_cube_single
@@ -131,20 +131,20 @@ envs:
           102: bc1a536f1b06e08a3e5b4c669482e8b78a392cf2bf43048ff39991bc60db209f
     models:
       sg:
-        path: hf://jepa-agent/v0.5-cube-sg@b1ce0bb0fc86b9be5e5777759399954cdadf5048
-        sha256: e766a81400286ef6ef10f37f04e724dac8a7524c0aeab11217c9e6e12aa5faa3
+        path: hf://jepa-agent/v0.5-cube-sg@820c54aa38a35501ec2f19f240f562e2b041f0bc
+        sha256: 17a4e0ba46d99a32b5dd2ed4c3a56ae452374ceb4175db69e295d0e2e2aedf4c
       sg_str:
         path: hf://jepa-agent/v0.5-cube-sg_str@d34c7ea47846ade0ae3ebc2cc9676f9fc942a437
         sha256: 3f8fb82ab05f40609438e0ac6f2be9fc4ede758fbe7a94e8d3883c8d743f197d
       sigreg:
-        path: hf://jepa-agent/v0.5-cube-sigreg@416241b8be49b2263dea3543ea588f92d3c613e6
-        sha256: bb681dd6fecc4d47ed86ef886b46d4c8f996d4845e9fc856c8e838918356d492
+        path: hf://jepa-agent/v0.5-cube-sigreg@dbaa34caccd92a506b3a715a1d0616e227102190
+        sha256: 449e7f8bd8fc92a1912be884de19ea067ffbc7833a87192ac4ebc6c0707e2a25
       svreg:
-        path: hf://jepa-agent/v0.5-cube-svreg@d2e548fb9148b598ec8e8f6ccf315e0ccb4d5892
-        sha256: 0a9e0439b54536828e712f9ef7e5ad611b9262705094ba8b21abd4d85b9636b4
+        path: hf://jepa-agent/v0.5-cube-svreg@35c5e2e42228c3a4dc36d5c3aca3673d953b2783
+        sha256: 7199c6da7fd2601250cb7b377856dcd4774ff879152a2554b74ca4b93d084f1b
       slow_svreg:
-        path: hf://jepa-agent/v0.5-cube-slow_svreg@072b48abd972265328e342a268c3c48ee35878dd
-        sha256: d07be365504d5cca3aaf782baa3090dab0c506bfe38a464461bee2415b40c9fa
+        path: hf://jepa-agent/v0.5-cube-slow_svreg@d1c57f4a107b276a9d8c3c9c1b84a046187554e4
+        sha256: a6a00c4a36f766f55e472933da913f659fac7320b5cb7867e03d53b1459736d1
   reacher:
     overrides:
     - env=dmc_reacher_hard
@@ -178,8 +178,8 @@ envs:
         path: hf://jepa-agent/v0.5-reacher-svreg@78689b977e1ecfab37d95ffb9744ff8a6a25a17a
         sha256: 261137488c960a279978d72e7b62a17c636f62cbcfadfb8d2deacaebe1fc6d4d
       slow_svreg:
-        path: hf://jepa-agent/v0.5-reacher-slow_svreg@4738644b928ac2a13150cda146bad787c1f4b0fe
-        sha256: 50cca582ada84496ae3a52ed755afb4f67465e97775c49fb86f2f2039eba3629
+        path: hf://jepa-agent/v0.5-reacher-slow_svreg@ef7b2890228c7e024544bdba55efa06c7fda7eea
+        sha256: f410f64670893fd8eca7f4c502f582756fe333ffefccc1487dd110b481dac901
   egoumaze-1traj:
     overrides:
     - env=point_maze_ego
@@ -239,8 +239,8 @@ envs:
         path: hf://jepa-agent/v0.5-egoumaze-4traj-sg@1cdbced4354395a89a358653c9b16d5b71905e34
         sha256: cf6cf02798fd4729ca953254688d6a21e8f64097991066fdaefe449b1c3cbb18
       sg_str:
-        path: hf://jepa-agent/v0.5-egoumaze-4traj-sg_str@2810a95d62d81d33cb79631fe9234aabe8bab849
-        sha256: 9561efb0c7bfde9707fa517b565497cdad0cb832ca74316a937a71f4354bcfe4
+        path: hf://jepa-agent/v0.5-egoumaze-4traj-sg_str@ad90405d5821adb80b5b01407871626e34f50a66
+        sha256: 8a91de13d5962a79a68b6d87f3625eecacdf60f3376925fc171fba12dd5aca58
       sigreg:
         path: hf://jepa-agent/v0.5-egoumaze-4traj-sigreg@f82a9deb956c904495d401c227a0af4d92605b0c
         sha256: 71197a4d34e6d3fe953f615c21f49fb6cadb1cea1d28969d84a378f1e10f3ae4
@@ -277,8 +277,8 @@ envs:
         path: hf://jepa-agent/v0.5-egoumaze-8traj-sg_str@7e81865c1cb3482af7c2600edf5797ce87f22627
         sha256: a99dcd329df25233913b524335474e5520fd019e04e5e9dc47526b45048bbfb2
       sigreg:
-        path: hf://jepa-agent/v0.5-egoumaze-8traj-sigreg@2879e3a0f313b9cb04dc7628d046f528c4599128
-        sha256: a8384515e976a439ef93192d38b35efd34b6897fc62b3f52be6ea0548613aa1e
+        path: hf://jepa-agent/v0.5-egoumaze-8traj-sigreg@5afd8923cab0ecd995d39d6ee0d26986099057bd
+        sha256: 82fc90bbe1fe62fa683e92416f529ca66d868366485b98eb0d4389a1dd2f0a42
       svreg:
         path: hf://jepa-agent/v0.5-egoumaze-8traj-svreg@804dcf51175c42132a309586129f22dda4e731c6
         sha256: ee967dc07229bc165fc61af6cdfa73706097a301001c968d9faadda52c0c55c9
@@ -347,8 +347,8 @@ envs:
         path: hf://jepa-agent/v0.5-egomedmaze-1traj-sg_str@7de616433fb21edb1422d30f6c7a1a6302408d6d
         sha256: f5638e12eebaf3d100c8ef81c14d4e1c28a51a0b182b37947651925f950f1eab
       sigreg:
-        path: hf://jepa-agent/v0.5-egomedmaze-1traj-sigreg@050d37cd18f46e3a269a2eed048d9a14795813dd
-        sha256: 28abd468616d0e2a686c2ba93834332a66e9aaf6f0581a301b6e5687793b291c
+        path: hf://jepa-agent/v0.5-egomedmaze-1traj-sigreg@4e633c474b85b06714e6faa8eec3e6ea8c996d40
+        sha256: 86b363b45ca8bc51634ee7dc6978fa51507ddf91fe1303ccf0fadf736e1208a2
       svreg:
         path: hf://jepa-agent/v0.5-egomedmaze-1traj-svreg@d00c5f69340930e8fa20c214b8977cfb601b7a96
         sha256: 5714293f0dcab4a3f08ef203a63f5b6be4293c8d4b7d17994bda9b67a8bce2f7
@@ -388,8 +388,8 @@ envs:
         path: hf://jepa-agent/v0.5-egomedmaze-4traj-svreg@d00db2a7f6ff99af76a5771305d60dd97684ffbf
         sha256: 325c6cd18224fe51ba62109629cd726c7b192a97e926eaee90f09b088c6a0c91
       slow_svreg:
-        path: hf://jepa-agent/v0.5-egomedmaze-4traj-slow_svreg@1cf992a84e6f5a5567a673752b4f255889f300c7
-        sha256: b59878367b3f28c5608114bf31b7932cc9791b45c8dabc5c3cccfa2566474853
+        path: hf://jepa-agent/v0.5-egomedmaze-4traj-slow_svreg@a36be029248b1390a99d41457e8f826942f6ea22
+        sha256: 4fecf43a96feef0bcef5be9e7398d4c04d52002ea0b0968d4d78d5a41780c90c
   egomedmaze-8traj:
     overrides:
     - env=point_maze_medium_ego
@@ -414,8 +414,8 @@ envs:
         path: hf://jepa-agent/v0.5-egomedmaze-8traj-sg@3a1f7d0451c7109c0a4c7a4c4e6a828c3ed4308f
         sha256: 5b98c95e25e3b00cc5a60a58ce2d4897fb506882ab3ccb81f982f361bc05ef45
       sg_str:
-        path: hf://jepa-agent/v0.5-egomedmaze-8traj-sg_str@12677bdd760f5f85fd7d5977a17fd2c1d64d5200
-        sha256: 80ca2272f54615c333668a4b49e883fec58be70df181d19bad344acbf87e1788
+        path: hf://jepa-agent/v0.5-egomedmaze-8traj-sg_str@7a4af31a22d4fcd6ecc4a40ad99a804dacdc3faf
+        sha256: 6ea612130bd1cb5e9e045655c58d4256b56d4e2324af3c0a9bdffde0eb746fb4
       sigreg:
         path: hf://jepa-agent/v0.5-egomedmaze-8traj-sigreg@6de5dee9e77eac8490451a80488f15fe89635839
         sha256: 9076d22e6732164a16549a4d5ff430bf4b3064ffc0a39b544d0ba026588d7957
@@ -423,8 +423,8 @@ envs:
         path: hf://jepa-agent/v0.5-egomedmaze-8traj-svreg@608633ddd9db250890dd4b180ebdd993770a15e8
         sha256: b029c753bb264be67ac7c64e71ad13e90c8bab28357b3227f4361d51a190b3fe
       slow_svreg:
-        path: hf://jepa-agent/v0.5-egomedmaze-8traj-slow_svreg@43029ef4a4e79c2ea42cce3128480736dfc7be03
-        sha256: f57c767fb357d18ec1c8e65a7d239d29ebac80e641bae71e59844e1bc8e50cca
+        path: hf://jepa-agent/v0.5-egomedmaze-8traj-slow_svreg@9847b205db841aad162b311074d6ce2b7cef5e5c
+        sha256: db42698c2eab5be91cf9b6a6889c42fe2dee4fba85616d4b2550e36e16c2c4c1
   egomedmaze-16traj:
     overrides:
     - env=point_maze_medium_ego
@@ -452,8 +452,8 @@ envs:
         path: hf://jepa-agent/v0.5-egomedmaze-16traj-sg_str@1f748e77915e07b05fc0c60336c42c5ffd91e434
         sha256: 9369e8000e59c97c859d3ab6dcd72f161b68df04c9446f0b09c8e6be50cd65b1
       sigreg:
-        path: hf://jepa-agent/v0.5-egomedmaze-16traj-sigreg@33fc595acfcf9ab030dd59288b7aceb8c18c7540
-        sha256: 613044b9848ac08daea1870dd11639e18cd712092d4f6774675c76022f89960c
+        path: hf://jepa-agent/v0.5-egomedmaze-16traj-sigreg@3648980f10ae503e8d69279941fe32debcb8aeae
+        sha256: e92add3df86abf966bac78cbb44b6e96e04a9e1df23048c5e8982752f78ed4d6
       svreg:
         path: hf://jepa-agent/v0.5-egomedmaze-16traj-svreg@79c72d855861186f5950c46d34cce0df1e0ced01
         sha256: 78e31e52e1864a117ba296a649ce7444ed8e41c3bfcf9ef2b2787a63417640a7
