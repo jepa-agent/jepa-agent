@@ -163,7 +163,7 @@ unported.]
       record lacks the metric — listed, never averaged; baselines give deltas
       and regression flags)
       [benchmark v0.5 is one matrix, `benchmarks/v0.5.yaml`, that `ja bench expand`
-      turns into 130 pinned suites (projects/benchmark); it replaced the v0.1
+      turns into 210 pinned suites (projects/benchmark); it replaced the v0.1
       suites. Clean snapshots for runs and weekly scheduling are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR

@@ -77,6 +77,7 @@ def test_reacher_tasks_write_loadable_files(gl_available, tmp_path):
     reacher_tasks.main(["--out", str(tmp_path), "--seeds", "7", "--n", "2", "--render-size", "32"])
     spec = TaskSpec.load(tmp_path / "hard" / "seeds" / "task_spec_s7.npz", "dmc_reacher_hard")
     assert spec.state_0.shape == (2, 4)
+    assert isinstance(spec.goal, ObsGoal) and spec.state_g is not None
     assert spec.goal.obs["visual"].shape == (2, 1, 32, 32, 3)
     np.testing.assert_allclose(spec.goal.obs["proprio"][:, 0], spec.state_g, rtol=1e-6)
 
@@ -94,10 +95,16 @@ def test_ego_tasks_convert_a_top_down_file(gl_available, tmp_path):
         gt_actions=None,
     ).save(tmp_path / "top.npz")
     ego_tasks.main(
-        ["point_maze_ego", str(tmp_path / "top.npz"), str(tmp_path / "ego.npz")]
-        + ["--level", "hard", "--seed", "3"]
+        [
+            "point_maze_ego",
+            str(tmp_path / "top.npz"),
+            str(tmp_path / "ego.npz"),
+            "--level=hard",
+            "--seed=3",
+        ]
     )
     spec = TaskSpec.load(tmp_path / "ego.npz", "point_maze")
     assert spec.state_0.shape == (2, 7)
+    assert isinstance(spec.goal, ObsGoal) and spec.state_g is not None
     np.testing.assert_allclose(spec.state_g[:, :2], 2 * states[::-1, :2], atol=0.5)
     assert spec.goal.obs["visual"].shape[:2] == (2, 1)

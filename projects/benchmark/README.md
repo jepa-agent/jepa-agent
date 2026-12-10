@@ -24,7 +24,9 @@ and the task files are in the dataset `jepa-agent/ja_benchmark`.
 
 ## Environments and tasks
 
-Each environment is evaluated on its hardest task set.
+Each environment is evaluated on its hardest task set. The first-person Medium
+maze is also evaluated on its `easy` and `medium` levels, with the models
+selected on `hard`.
 
 | Name in suites | Environment | Tasks | Planner action bounds |
 | --- | --- | --- | --- |
@@ -100,19 +102,34 @@ and writes one 50-task file per seed, with seeds 42 and 43 beside the test seeds
 python -m jepa_agent.envs.pointmaze.leveled_tasks sample point_maze \
     hard=3.5:inf:2000000 --out <tasks> --dsets "$DATASET_DIR"
 python -m jepa_agent.envs.pointmaze.leveled_tasks sample point_maze_medium \
-    long=5:inf:2000000 --out <tasks> --dsets "$DATASET_DIR"
+    easy=2:3.5:3000000 medium=3.5:5:4000000 hard=5:inf:2000000 --out <tasks> --dsets "$DATASET_DIR"
 # then: task_source=file task_spec_path=<tasks>/point_maze/hard/seeds/task_spec_s42.npz
 ```
 
-The benchmark's `medmaze` `hard` tasks are the generator's `long` level. With
-the seed base above, both commands reproduce the test files as well.
+With these bands and seed bases, the commands reproduce the test files as well.
 
-Reacher and the first-person mazes have no task generator in the repository yet.
+Reacher draws random arm poses and bins them by joint distance:
+
+```bash
+python -m jepa_agent.envs.dmc.reacher_tasks --out <tasks>/reacher --seeds 42 43
+# then: task_spec_path=<tasks>/reacher/hard/seeds/task_spec_s42.npz
+```
+
+The first-person mazes convert the top-down files, one file at a time. A
+first-person level uses the top-down level of the same name:
+
+```bash
+python -m jepa_agent.envs.pointmaze.ego_tasks point_maze_medium_ego \
+    <tasks>/point_maze_medium/hard/seeds/task_spec_s42.npz \
+    <tasks>/point_maze_medium_ego/hard/seeds/task_spec_s42.npz --level hard --seed 42
+```
+
+Rendering the goal frames needs a GL backend (`MUJOCO_GL=egl` on a GPU node).
 
 ## Running it
 
-`ja bench expand` writes one suite spec per environment, method and planner, 130
-in total. Each spec is named `v0.5-<env>-<tasks>-<method>-<planner>`.
+`ja bench expand` writes one suite spec per environment, task set, method and
+planner, 210 in total. Each spec is named `v0.5-<env>-<tasks>-<method>-<planner>`.
 
 ```bash
 source env.sh

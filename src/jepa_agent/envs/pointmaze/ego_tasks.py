@@ -58,6 +58,8 @@ def ego_states(geometry, top_states: np.ndarray, rng: np.random.Generator) -> np
 
 
 def convert(env_config: str, source: Path, out: Path, level: str, seed: int) -> None:
+    from typing import Any, cast
+
     from hydra import compose, initialize_config_module
     from omegaconf import OmegaConf
 
@@ -66,10 +68,13 @@ def convert(env_config: str, source: Path, out: Path, level: str, seed: int) -> 
 
     with initialize_config_module("jepa_agent.configs", version_base=None):
         cfg = compose("base/plan", overrides=[f"env={env_config}"])
-    env = make_env(cfg.env.name, **OmegaConf.to_container(cfg.env.kwargs, resolve=True))
+    kwargs = cast(dict[str, Any], OmegaConf.to_container(cfg.env.kwargs, resolve=True))
+    env: Any = make_env(cfg.env.name, **kwargs)
     geometry = env.env.geometry
     top = TaskSpec.load(source, EGO_ENVS[env_config])
     rng = np.random.default_rng([zlib.crc32(f"{env_config}/{level}".encode()), seed])
+    if top.state_g is None:
+        raise ValueError(f"{source} has no goal states")
     starts = ego_states(geometry, top.state_0, rng)
     goals = ego_states(geometry, top.state_g, rng)
     frames = []

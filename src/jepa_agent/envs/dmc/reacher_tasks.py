@@ -66,10 +66,12 @@ def main(argv=None) -> None:
     )
     args = parser.parse_args(argv)
 
+    from typing import Any
+
     from jepa_agent.envs.registration import make_env
     from jepa_agent.planning.tasks import ObsGoal, TaskSpec
 
-    env = make_env(
+    env: Any = make_env(
         "dmc_reacher_hard",
         render_size=args.render_size,
         floor_texture_anchor=args.floor_texture_anchor,
