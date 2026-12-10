@@ -84,22 +84,22 @@ checkpoints can be compared on exactly the same tasks. A suite spec pins every
 input.
 
 ```yaml
-# benchmarks/v0.1/pointmaze-cem.yaml, without its comments
-suite: pointmaze-cem
-entry: projects/temporal-straightening/plan.py
-config: plan_cem
-overrides: [env=point_maze, dataset=point_maze, +dataset.stats_from=train_val, n_evals=50]
+# one of the specs that `ja bench expand benchmarks/v0.5.yaml` writes
+suite: v0.5-umaze-hard-svreg-cem
+entry: projects/benchmark/plan.py
+config: plan_mpc
+overrides: [env=point_maze, dataset=point_maze, objective=all, planner=cem]
 dataset:
   data_path: hf://agentic-learning-ai-lab/jepa-agent-point_maze
   revision: e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29
 tasks:
-  file: ${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz
-  sha256: "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
+  file: hf://jepa-agent/ja_benchmark@<commit>/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+  sha256: {100: "<digest>", 101: "<digest>", 102: "<digest>"}
 checkpoint:
-  path: hf://agentic-learning-ai-lab/jepa-agent-pointmaze-umaze-dino_channel-base@ac1e314fbd472f7fc4848a71a45949c35992d530
-  sha256: "ecd3c61f64d86c6d642a23531d983108c2768c61208a831968aca7e9cc907762"
+  path: hf://jepa-agent/v0.5-umaze-svreg@<commit>
+  sha256: "<digest>"
 eval_seeds: [100, 101, 102]
-sbatch: [--gres=gpu:1, "-t", "4:00:00"]
+sbatch: [--gres=gpu:1, --time=4:00:00]
 ```
 
 ### Suite specs
@@ -113,12 +113,50 @@ Paths in a spec may name environment variables as `${NAME}`, which keeps
 personal directories out of committed specs. The spec must live in the
 checkout or under the bench root.
 
+The task file is a local path or a file in a Hub dataset, written
+`hf://<org>/<name>@<commit>/<path>`. When each seed has its own tasks, the path
+names `{seed}` and `sha256` maps every evaluation seed to its file's digest.
+
+### Suite matrices
+
+A benchmark with many suites is one matrix file. `ja bench expand` writes a spec
+for every combination of environment, task set, model and planner, named
+`<name>-<env>-<tasks>-<model>-<planner>`.
+
+```yaml
+# the shape of benchmarks/v0.5.yaml
+name: v0.5
+entry: projects/benchmark/plan.py
+config: plan_mpc
+overrides: []                        # for every suite
+eval_seeds: [100, 101, 102]
+sbatch: [--gres=gpu:1, --time=4:00:00]
+planners:
+  gd: [planner=gd]                   # overrides this planner adds
+  cem: [planner=cem]
+envs:
+  umaze:
+    overrides: [env=point_maze, dataset=point_maze, objective=all]
+    dataset: {data_path: hf://..., revision: <commit>}
+    tasks:
+      hard: {file: hf://.../task_spec_s{seed}.npz, sha256: {100: ..., 101: ..., 102: ...}}
+    models:
+      svreg: {path: hf://jepa-agent/v0.5-umaze-svreg@<commit>, sha256: ...}
+```
+
+```bash
+bin/ja bench expand benchmarks/v0.5.yaml     # writes $BENCH_DIR/specs/v0.5/*.yaml, prints the paths
+```
+
+The generated specs are not committed. [Benchmark v0.5](../projects/benchmark/README.md)
+describes its environments, methods and protocol.
+
 ### Suite runs
 
 `ja bench run` submits one Slurm array with a task per seed:
 
 ```bash
-bin/ja bench run benchmarks/v0.1/pointmaze-cem.yaml
+bin/ja bench run "$BENCH_DIR/specs/v0.5/v0.5-umaze-hard-svreg-cem.yaml"
 ```
 
 Each run lands under `${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`,

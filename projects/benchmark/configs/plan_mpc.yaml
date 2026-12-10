@@ -1,0 +1,27 @@
+# Benchmark v0.5 planning: closed-loop MPC, 20 replans of 5 env steps, with the GD
+# (planner=gd: Adam, lr 0.1, 100 steps, zero init) or CEM (planner=cem: 200 samples,
+# 10 iterations, 30 elites) sub-planner. block_end success; any-env-step success is
+# logged beside it. The task source and the objective are per-environment overrides.
+defaults:
+  - base/plan
+  - override /objective: all
+  - _self_
+
+hydra:
+  searchpath:
+    - pkg://jepa_agent.configs
+  job:
+    chdir: true
+
+max_replans: 20
+n_evals: 50
+success_check: block_end
+n_plot_samples: 0
+decode_for_viz: false
+save_latents: false
+save_episodes: true
+agent:
+  n_taken_env_steps: 5
+wandb:
+  project: jepa-agent-benchmark-v0.5
+  mode: offline

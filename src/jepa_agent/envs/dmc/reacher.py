@@ -75,6 +75,21 @@ def _fingertip_xy(joint_angles: np.ndarray) -> np.ndarray:
     )
 
 
+def _unroll_floor_texture(
+    texture: np.ndarray, half_sizes: np.ndarray, texrepeat: np.ndarray
+) -> np.ndarray:
+    """Inverse of :func:`_roll_floor_texture`: corner anchor back to center."""
+    shifts = []
+    for size, half, repeat in zip(
+        texture.shape[:2], half_sizes[::-1], texrepeat[::-1], strict=True
+    ):
+        shift = size / 2 - half * size * repeat / 2
+        if abs(shift - round(shift)) > 1e-6:
+            raise RuntimeError(f"floor texture anchor offset {shift} is not a whole texel")
+        shifts.append(-round(shift))
+    return np.roll(texture, shifts, axis=(0, 1))
+
+
 class DMCReacherAgentEnv(DMCVisualGoalEnv):
     """``reacher/hard`` with the native target hidden and arm-pose goals."""
 
@@ -94,9 +109,10 @@ class DMCReacherAgentEnv(DMCVisualGoalEnv):
         MuJoCo does; ``"corner"`` draws it as MuJoCo >= 3.12 does (a uniform floor,
         the frames of the paper's Reacher data) on any version (see
         :meth:`_anchor_floor_texture`)."""
-        if floor_texture_anchor not in ("native", "corner"):
+        if floor_texture_anchor not in ("native", "corner", "center"):
             raise ValueError(
-                f"floor_texture_anchor must be 'native' or 'corner', got {floor_texture_anchor!r}"
+                "floor_texture_anchor must be 'native', 'corner' or 'center', "
+                f"got {floor_texture_anchor!r}"
             )
         self.hide_target = bool(hide_target)
         self._target_geom_id = -1
@@ -110,6 +126,8 @@ class DMCReacherAgentEnv(DMCVisualGoalEnv):
         self._wrist_joint_id = int(self.env.physics.model.name2id("wrist", "joint"))
         if floor_texture_anchor == "corner":
             self._anchor_floor_texture()
+        elif floor_texture_anchor == "center":
+            self._center_floor_texture()
 
     def _anchor_floor_texture(self) -> None:
         """Draw the floor's checker texture anchored at the plane's corner.
@@ -128,6 +146,18 @@ class DMCReacherAgentEnv(DMCVisualGoalEnv):
         model = self.env.physics.model
         texels, ground, material = _floor_texels(model)
         texels[:] = _roll_floor_texture(
+            texels, model.geom_size[ground][:2], model.mat_texrepeat[material]
+        )
+
+    def _center_floor_texture(self) -> None:
+        """Draw the floor as MuJoCo < 3.12 does (texture anchored at the plane's
+        center: the 2x2 checker of the LeWM Reacher frames) on MuJoCo >= 3.12, by
+        rolling the texture back by the anchor offset. A no-op on older versions."""
+        if not _mujoco_anchors_at_corner():
+            return
+        model = self.env.physics.model
+        texels, ground, material = _floor_texels(model)
+        texels[:] = _unroll_floor_texture(
             texels, model.geom_size[ground][:2], model.mat_texrepeat[material]
         )
 

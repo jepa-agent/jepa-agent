@@ -44,8 +44,8 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
 
 ## Planning protocols
 
-- **GD, CEM and MPC** are the v0.1 benchmark suites in `benchmarks/v0.1/`, with
-  the LeWM checkpoint in place of the DINO-WM one. They keep the task file (50
+- **GD, CEM and MPC** are the v0.1 benchmark suites, with the LeWM checkpoint in
+  place of the DINO-WM one. They keep the task file (50
   episodes, goal 25 env steps ahead) and the planner configs. MPC uses
   `objective=all`, except on PushT, where it uses `objective=staged`.
 - **Their CEM** is `plan_lewm_cem`, which follows LeWM's `config/eval`. It runs
@@ -54,16 +54,18 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
   steps in all. The cost is the last predicted latent's distance to the goal,
   and success counts at any env step.
 
-The committed `benchmarks/v0.1/<env>-mpc-lewm.yaml` specs already hold the
-seed-0 LeWM checkpoint. For GD and CEM, point copies of the `<env>-gd.yaml` and
+The v0.1 suite specs are no longer in the repository, because
+[benchmark v0.5](../benchmark/README.md) replaced them. Commit `d1d62364` is the
+last one that holds them, and its `<env>-mpc-lewm.yaml` specs pin the seed-0
+LeWM checkpoint. For GD and CEM, point copies of the `<env>-gd.yaml` and
 `<env>-cem.yaml` specs at the same checkpoint.
 
 ```bash
-cp benchmarks/v0.1/pusht-gd.yaml benchmarks/v0.1/pusht-gd-lewm.yaml
+git show d1d62364:benchmarks/v0.1/pusht-gd.yaml > "$BENCH_DIR/specs/pusht-gd-lewm.yaml"
 sha256sum <run>/checkpoints/model_latest.pt
 # in the copy, set suite to pusht-gd-lewm, checkpoint.path to the checkpoint
 # and checkpoint.sha256 to its digest, in quotes
-bin/ja bench run benchmarks/v0.1/pusht-gd-lewm.yaml
+bin/ja bench run "$BENCH_DIR/specs/pusht-gd-lewm.yaml"
 ```
 
 ## Results

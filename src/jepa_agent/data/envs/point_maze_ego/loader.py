@@ -11,8 +11,11 @@ LeRobot root and keeps both manifests in the split sidecars::
     python -m jepa_agent.data.envs.point_maze_ego pack \\
         --train <train collection> --val <val collection> --out <root>
 
-Training reads raw actions (``normalize_action=false``). Planning re-reads the
-same root at the stored cadence and exposes 2-D raw actions.
+Actions are raw by default (``normalize_action=false``). With
+``normalize_action=true`` both splits are scaled with the training trajectory's
+statistics, taken per raw action column (thrust, turn) and repeated over the
+packed block. Planning re-reads the same root at the stored cadence and exposes
+2-D actions with the matching 2-D statistics.
 """
 
 import argparse
@@ -28,6 +31,14 @@ import torch
 
 from jepa_agent.data.envs.point_maze import PointMazeDataset
 from jepa_agent.data.lerobot import convert_frames, split_root
+from jepa_agent.data.stats import (
+    NormStats,
+    by_kind,
+    check_stats_source,
+    reduce_action_stats,
+    resolve_stats,
+    stats_of,
+)
 from jepa_agent.data.traj_dataset import TrajSlicerDataset
 from jepa_agent.envs.pointmaze.manifest import (
     CONTRACT_KEYS,
@@ -89,29 +100,24 @@ def load_point_maze_ego_train_val(
     num_pred: int = 0,
     frameskip: int = 1,
     env_config: Any = None,
+    stats_from: str = "train",
     norm_stats: Mapping[str, Any] | None = None,
     frame_cache: bool = False,
     frozen_features: str | None = None,
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PointMazeEgoDataset]]:
     """Train/val slicers over the root's ``train/`` and ``val/`` trajectories.
 
-    Actions stay raw. ``env_config`` (the run's ``env.kwargs``) must agree with
-    the collector manifest on geometry, dynamics, actions, and appearance.
-    ``frame_cache`` and ``frozen_features`` read each split's caches, as for
-    ``point_maze`` (:mod:`jepa_agent.data.feature_cache`). A checkpoint's
-    ``norm_stats`` must be the identity these datasets carry.
+    Actions stay raw unless ``normalize_action`` is set; then both splits are
+    scaled with the training trajectory's statistics (``stats_from="train"``, the
+    only rule here), with one mean and std per raw action column repeated over the
+    packed block. A checkpoint's ``norm_stats`` are adopted instead
+    (:mod:`jepa_agent.data.stats`): the identity for a run that trained raw.
+    ``env_config`` (the run's ``env.kwargs``) must agree with the collector
+    manifest on geometry, dynamics, actions, and appearance. ``frame_cache`` and
+    ``frozen_features`` read each split's caches, as for ``point_maze``
+    (:mod:`jepa_agent.data.feature_cache`).
     """
-    if normalize_action:
-        raise ValueError("egocentric datasets require raw actions (normalize_action=false)")
-    if norm_stats is not None and any(
-        not torch.equal(torch.as_tensor(value), torch.zeros_like(torch.as_tensor(value)))
-        if key.endswith("_mean")
-        else not torch.equal(torch.as_tensor(value), torch.ones_like(torch.as_tensor(value)))
-        for key, value in norm_stats.items()
-    ):
-        raise ValueError(
-            "egocentric datasets are raw; the checkpoint's norm_stats are not identity"
-        )
+    check_stats_source(stats_from, ("train",))
     if frameskip <= 0:
         raise ValueError("frameskip must be positive")
     root = split_root(data_path)
@@ -142,6 +148,11 @@ def load_point_maze_ego_train_val(
                 expected = "dense" if expected == "landmarks" else expected
             if expected != value:
                 raise ValueError(f"egocentric manifest mismatch for env {key}")
+    if normalize_action or norm_stats is not None:
+        computed = _train_stats(datasets["train"]) if normalize_action else None
+        stats = by_kind(resolve_stats(computed, norm_stats, "point_maze_ego"))
+        for dataset in datasets.values():
+            dataset.set_normalization_stats(**stats)
     slicers = {
         key: TrajSlicerDataset(dataset, num_hist + num_pred, frameskip)
         for key, dataset in datasets.items()
@@ -149,26 +160,44 @@ def load_point_maze_ego_train_val(
     return slicers, datasets
 
 
+def _train_stats(dataset: PointMazeEgoDataset) -> NormStats:
+    """The training trajectory's statistics. Actions reduce over raw 2-D moves, so
+    every move of a packed block shares one mean and std and the planner can
+    recover them at the raw width (:func:`reduce_action_stats`)."""
+    lengths = dataset.seq_lengths
+    moves = torch.cat([dataset.actions[i, : int(n)] for i, n in enumerate(lengths)]).reshape(-1, 2)
+    repeats = dataset.action_dim // 2
+    stats = {
+        "action_mean": moves.mean(dim=0).repeat(repeats),
+        "action_std": moves.std(dim=0).repeat(repeats),
+    }
+    for kind, values in (("state", dataset.states), ("proprio", dataset.proprios)):
+        stats[f"{kind}_mean"], stats[f"{kind}_std"] = dataset.get_data_mean_std(values, lengths)
+    return stats
+
+
 def load_point_maze_ego_planning(
     *, frameskip: int = 5, normalize_action: bool = False, **kwargs: Any
 ) -> tuple[dict[str, TrajSlicerDataset], dict[str, PointMazeEgoDataset]]:
-    """Keep recorded states/actions at the stored cadence; expose raw 2-D actions.
+    """Keep recorded states/actions at the stored cadence; expose 2-D actions.
 
     ``pointmaze_recorded`` reads the packed actions directly. The planner's
-    ActionSpaceSpec needs the raw 2-D width and packs it ``frameskip`` times.
+    ActionSpaceSpec needs the raw 2-D width and packs it ``frameskip`` times, so
+    the action statistics are reduced to that width (zeros and ones when raw).
     """
     if frameskip <= 0:
         raise ValueError("frameskip must be positive")
-    if normalize_action:
-        raise ValueError("egocentric planning requires raw actions (normalize_action=false)")
-    slices, datasets = load_point_maze_ego_train_val(frameskip=1, **kwargs)
+    slices, datasets = load_point_maze_ego_train_val(
+        frameskip=1, normalize_action=normalize_action, **kwargs
+    )
     for dataset in datasets.values():
         if dataset.action_dim != 2 * frameskip:
             raise ValueError("stored action width disagrees with the planning frameskip")
+        reduced = reduce_action_stats(stats_of(dataset), 2)
         dataset.stored_frameskip = frameskip
         dataset.action_dim = 2
-        dataset.action_mean = torch.zeros(2)
-        dataset.action_std = torch.ones(2)
+        dataset.action_mean = reduced["action_mean"]
+        dataset.action_std = reduced["action_std"]
     return slices, datasets
 
 

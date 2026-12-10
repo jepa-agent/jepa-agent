@@ -1323,9 +1323,11 @@ def push_model(
     message: str | None = None,
     results: dict | None = None,
     training_data: str | None = None,
+    repo: str | None = None,
 ) -> str:
     """Card and upload the export directory ``export_dir`` as the model
-    ``name``; returns the commit.
+    ``name``; returns the commit. ``repo`` names the model repo when it is not
+    ``<org>/jepa-agent-<name>``.
 
     The export is copied into a staging directory only this push owns — in
     the default temp location, which the push can always write even when the
@@ -1376,7 +1378,12 @@ def push_model(
         (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
         if results is not None:
             _check_results_identity(results, config)
-        rid = repo_id(name)
+        if repo is not None:
+            if repo.count("/") != 1:
+                raise ValueError(f"expected --repo <org>/<name>, got {repo!r}")
+            for part, what in zip(repo.split("/"), ("repo org", "repo name"), strict=True):
+                _check_repo_name(part, f"the model {what}")
+        rid = repo or repo_id(name)
         (stage / CARD).write_text(model_card(name, license_id, rid, config, results, training_data))
         # the backstop over the exact bytes about to leave: every published
         # field is validated before this, so what is left to catch is a word
@@ -1467,6 +1474,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("dir", type=Path)
     p.add_argument("--name", required=True)
     p.add_argument("--license", required=True, dest="license_id", help="Hub license id, e.g. mit")
+    p.add_argument("--repo", default=None, help="repo id, when it is not <org>/jepa-agent-<name>")
     p.add_argument("--public", action="store_true", help="a public repo (default: private)")
     p.add_argument("--message", default=None)
     p.add_argument(
@@ -1523,6 +1531,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.message,
                     results,
                     args.training_data,
+                    args.repo,
                 )
             )
         else:

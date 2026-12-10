@@ -5,7 +5,11 @@ point and config, the dataset and its revision, the task file and the
 checkpoint (both sha256-verified before anything is submitted — for an
 ``hf://`` checkpoint, a Hub model repo, the sha256 names its
 ``model.safetensors``), and the
-evaluation seeds. The three path fields may name environment variables as
+evaluation seeds. The task file may be a file in a Hub dataset
+(``hf://<org>/<name>@<commit>/<path>``), and may name ``{seed}`` with one
+sha256 per evaluation seed when each seed has its own tasks. A matrix file
+holds many suites at once, and :func:`expand_matrix` writes one spec per
+environment, task set, model and planner. The three path fields may name environment variables as
 ``${NAME}`` — a committed spec names no user's directories — expanded against
 the submitting shell at ``run`` and never any other way; the manifest and the
 run root's spec snapshot record both the original text and the expanded path,
@@ -67,6 +71,7 @@ from jepa_agent.hub import (
     commit_of,
     is_hub_path,
     lfs_sha256,
+    resolve_hub_file,
     resolve_model_path,
     sha256_file,
 )
@@ -79,6 +84,8 @@ MANIFEST_NAME = "manifest.json"
 #: the immutable spec a run root holds, its ${NAME} paths already expanded;
 #: tasks and record read it, never the (mutable) spec that was submitted
 SNAPSHOT_NAME = "spec.yaml"
+#: in ``tasks.file``, the placeholder a per-seed task file names its seed with
+SEED_FIELD = "{seed}"
 #: what a task writes before its entry starts (begin) and after it returns (end)
 PROVENANCE_NAME = "provenance.json"
 #: the Slurm options a spec's `sbatch:` list replaces; planning evals need one GPU
@@ -170,8 +177,11 @@ class SuiteSpec:
     overrides: list[str]
     data_path: str
     revision: str | None
+    #: the task file; ``{seed}`` in it stands for the evaluation seed
     task_file: str
-    task_sha256: str
+    #: one digest for one file, or one per seed (keyed by the seed's text) for
+    #: a ``{seed}`` file
+    task_sha256: str | dict[str, str]
     ckpt_path: str
     ckpt_sha256: str
     eval_seeds: list[int]
@@ -385,6 +395,28 @@ def load_spec(path: Path | str, *, expand: bool = False) -> SuiteSpec:
     if len(set(seeds)) != len(seeds):
         raise bad("eval_seeds repeats a seed")
 
+    # One task file for every seed, or — with {seed} in its name — one per
+    # seed, each with its own digest.
+    pinned = tasks["sha256"]
+    task_sha256: str | dict[str, str]
+    if SEED_FIELD in task_file:
+        if not isinstance(pinned, dict):
+            raise bad(
+                f"tasks.file names {SEED_FIELD}, so tasks.sha256 must map each "
+                "evaluation seed to its file's digest"
+            )
+        by_seed = {str(seed): value for seed, value in pinned.items()}
+        expected = sorted(str(seed) for seed in seeds)
+        if sorted(by_seed) != expected:
+            raise bad(f"tasks.sha256 pins seeds {sorted(by_seed)}; eval_seeds are {expected}")
+        task_sha256 = {
+            seed: digest(f"tasks.sha256.{seed}", value) for seed, value in by_seed.items()
+        }
+    elif isinstance(pinned, dict):
+        raise bad(f"tasks.sha256 is per seed, so tasks.file must name {SEED_FIELD}")
+    else:
+        task_sha256 = digest("tasks.sha256", pinned)
+
     sbatch = raw.get("sbatch", None)
     if sbatch is None:
         sbatch = list(DEFAULT_SBATCH)
@@ -422,7 +454,7 @@ def load_spec(path: Path | str, *, expand: bool = False) -> SuiteSpec:
         data_path=data_path,
         revision=revision,
         task_file=task_file,
-        task_sha256=digest("tasks.sha256", tasks["sha256"]),
+        task_sha256=task_sha256,
         ckpt_path=ckpt_path,
         ckpt_sha256=digest("checkpoint.sha256", checkpoint["sha256"]),
         eval_seeds=list(seeds),
@@ -516,6 +548,29 @@ def _verify(what: str, path: Path, expected: str) -> None:
         raise BenchError(f"{what} {path} fails its pin: sha256 {actual}, expected {expected}")
 
 
+def _task_file(spec: SuiteSpec, checkout: Path, seed: int) -> str:
+    """The task file a seed's run reloads, as the planning entry takes it: an
+    ``hf://`` file as it stands, a local one under the checkout."""
+    name = spec.task_file.replace(SEED_FIELD, str(seed))
+    return name if is_hub_path(name) else str(checkout / name)
+
+
+def _task_sha256(spec: SuiteSpec, seed: int) -> str:
+    pinned = spec.task_sha256
+    return pinned if isinstance(pinned, str) else pinned[str(seed)]
+
+
+def _verify_tasks(spec: SuiteSpec, checkout: Path, seed: int) -> None:
+    """A seed's task file against its pin. An ``hf://`` file — one small file
+    of a dataset repo — is fetched into the Hub cache first."""
+    name = _task_file(spec, checkout, seed)
+    try:
+        local = resolve_hub_file(name)
+    except Exception as err:  # no network, no access, or no such file in the repo
+        raise BenchError(f"cannot fetch the task file {name}: {err}") from err
+    _verify("task file", local, _task_sha256(spec, seed))
+
+
 def _override(key: str, where: str, value: str) -> str:
     """One hydra override for a value bench generated: the value quoted as one
     literal hydra string (a comma must not become a sweep, a bracket a list),
@@ -549,7 +604,7 @@ def task_command(
             *[q(override) for override in spec.overrides],
             _override("ckpt_path", "checkpoint.path", ckpt_path),
             "task_source=file",
-            _override("task_spec_path", "tasks.file", str(checkout / spec.task_file)),
+            _override("task_spec_path", "tasks.file", _task_file(spec, checkout, seed)),
             _override("dataset.data_path", "dataset.data_path", data_path),
             f"seed={seed}",
             _override("hydra.run.dir", "the run directory", str(run_dir)),
@@ -703,7 +758,8 @@ def run_suite(
         raise BenchError(f"run from the checkout root: no scripts/slurm/submit under {checkout}")
     if not (checkout / spec.entry).is_file():
         raise BenchError(f"entry point does not exist: {checkout / spec.entry}")
-    _verify("task file", checkout / spec.task_file, spec.task_sha256)
+    for seed in spec.eval_seeds:
+        _verify_tasks(spec, checkout, seed)
     ckpt_path, model = _pinned_checkpoint(spec, checkout)
     data_path, dataset = _pinned_dataset(spec)
 
@@ -795,6 +851,122 @@ def run_suite(
             f"manifest is {path}"
         )
     return path
+
+
+# -- a matrix of suites ---------------------------------------------------------------
+
+_MATRIX_KEYS = (
+    "name",
+    "entry",
+    "config",
+    "overrides",
+    "eval_seeds",
+    "sbatch",
+    "planners",
+    "envs",
+)
+_MATRIX_ENV_KEYS = ("overrides", "dataset", "tasks", "models")
+#: one cell's name part: it lands in a suite name, which names a directory
+_MATRIX_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+def expand_matrix(matrix_path: Path, out_dir: Path) -> list[Path]:
+    """Write one suite spec per cell of a matrix into ``out_dir``.
+
+    A matrix names what a set of suites shares — the entry, its config, the
+    evaluation seeds, common overrides — and what varies: ``planners`` (a name
+    and its overrides), and per environment its overrides, its dataset, its
+    task sets (``tasks``: a name, and the ``file`` and ``sha256`` a spec's
+    ``tasks`` takes) and its ``models`` (a name, and the ``path`` and
+    ``sha256`` a spec's ``checkpoint`` takes). The suite of one cell is
+    ``<name>-<env>-<tasks>-<model>-<planner>``, its overrides the common ones,
+    then the environment's, then the planner's. Every spec written is loaded
+    back, so a matrix that expands is a set of valid specs; nothing on the Hub
+    or on disk is checked here — ``run`` does that, per suite. Returns the
+    spec paths, in the matrix's order."""
+    matrix_path = Path(matrix_path)
+    try:
+        raw = OmegaConf.to_container(OmegaConf.load(matrix_path))
+    except Exception as err:  # a missing file, or YAML this cannot parse
+        raise BenchError(f"cannot read the suite matrix {matrix_path}: {err}") from err
+
+    def bad(message: str) -> BenchError:
+        return BenchError(f"{matrix_path}: {message}")
+
+    def mapping(where: str, value: Any, keys: tuple[str, ...] | None = None) -> dict[str, Any]:
+        if not isinstance(value, dict) or not value:
+            raise bad(f"{where} must be a non-empty mapping")
+        if keys is not None:
+            unknown = sorted(set(value) - set(keys))
+            if unknown:
+                raise bad(f"{where} has unknown field(s) {unknown}; expected one of {list(keys)}")
+            missing = [key for key in keys if key not in value]
+            if missing:
+                raise bad(f"{where} is missing {missing}")
+        return value
+
+    def names(where: str, value: Any) -> dict[str, Any]:
+        cells = mapping(where, value)
+        for name in cells:
+            if not isinstance(name, str) or not _MATRIX_NAME.fullmatch(name):
+                raise bad(
+                    f"{where} name {name!r} must be letters, digits, '_', '.' and '-': "
+                    "it becomes part of a suite name"
+                )
+        return cells
+
+    def overrides(where: str, value: Any) -> list[str]:
+        if not isinstance(value, list) or not all(isinstance(o, str) for o in value):
+            raise bad(f"{where} must be a list of strings")
+        return list(value)
+
+    raw = mapping("the matrix", raw, _MATRIX_KEYS)
+    name = raw["name"]
+    if not isinstance(name, str) or not _MATRIX_NAME.fullmatch(name):
+        raise bad("name must be letters, digits, '_', '.' and '-'")
+    common = overrides("overrides", raw["overrides"])
+    planners = {
+        planner: overrides(f"planners.{planner}", value)
+        for planner, value in names("planners", raw["planners"]).items()
+    }
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for env, env_raw in names("envs", raw["envs"]).items():
+        cell = mapping(f"envs.{env}", env_raw, _MATRIX_ENV_KEYS)
+        env_overrides = overrides(f"envs.{env}.overrides", cell["overrides"])
+        task_sets = names(f"envs.{env}.tasks", cell["tasks"])
+        models = names(f"envs.{env}.models", cell["models"])
+        for tasks, model, planner in (
+            (tasks, model, planner)
+            for tasks in task_sets
+            for model in models
+            for planner in planners
+        ):
+            suite = f"{name}-{env}-{tasks}-{model}-{planner}"
+            spec = {
+                "suite": suite,
+                "entry": raw["entry"],
+                "config": raw["config"],
+                "overrides": [*common, *env_overrides, *planners[planner]],
+                "dataset": cell["dataset"],
+                "tasks": task_sets[tasks],
+                "checkpoint": models[model],
+                "eval_seeds": raw["eval_seeds"],
+                "sbatch": raw["sbatch"],
+            }
+            path = out_dir / f"{suite}.yaml"
+            path.write_text(
+                f"# Generated from the matrix {matrix_path.name}: edit that, not this file.\n"
+                + OmegaConf.to_yaml(OmegaConf.create(spec))
+            )
+            try:
+                load_spec(path)
+            except BenchError as err:
+                raise bad(f"the {suite} cell is not a valid suite: {err}") from err
+            written.append(path)
+    return written
 
 
 # -- the manifest a run answers to --------------------------------------------------
@@ -914,7 +1086,7 @@ def begin(run_dir: Path) -> Path:
     seed = _seed_of(manifest, run_dir, manifest_path)
     spec = _snapshot_spec(manifest, manifest_path)
     checkout = Path.cwd()
-    _verify("task file", checkout / spec.task_file, spec.task_sha256)
+    _verify_tasks(spec, checkout, seed)
     _verify_checkpoint(spec, manifest, manifest_path, checkout)
     provenance = {
         "schema": SCHEMA,
@@ -923,7 +1095,7 @@ def begin(run_dir: Path) -> Path:
         "commit": _commit(checkout),
         "uv_lock_sha256": _file_sha(checkout / "uv.lock"),
         "image": _image_from_env(),
-        "task_sha256": spec.task_sha256,
+        "task_sha256": _task_sha256(spec, seed),
         "checkpoint_sha256": spec.ckpt_sha256,
     }
     path = run_dir / PROVENANCE_NAME
@@ -1382,6 +1554,16 @@ def main(argv: list[str] | None = None) -> int:
         help="cap the array's concurrency; no cap by default",
     )
 
+    p = sub.add_parser("expand", help="write one suite spec per cell of a suite matrix")
+    p.add_argument("matrix", type=Path, help="the suite matrix YAML")
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="where the specs go; default <bench root>/specs/<matrix name>",
+    )
+    p.add_argument("--bench-dir", type=Path, default=None, help="overrides $BENCH_DIR and $SCRATCH")
+
     p = sub.add_parser("begin", help="verify a run's pins and stamp its execution provenance")
     p.add_argument("--run", type=Path, required=True, help="the run directory")
 
@@ -1410,6 +1592,10 @@ def main(argv: list[str] | None = None) -> int:
                     max_parallel=args.max_parallel,
                 )
             )
+        elif args.command == "expand":
+            out = args.out or _bench_root(args.bench_dir) / "specs" / args.matrix.stem
+            for path in expand_matrix(args.matrix, out):
+                print(path)
         elif args.command == "begin":
             print(begin(args.run))
         elif args.command == "end":

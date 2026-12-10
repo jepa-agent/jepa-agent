@@ -162,8 +162,9 @@ unported.]
       duplicate and non-finite runs and each metric's gaps — the seeds whose
       record lacks the metric — listed, never averaged; baselines give deltas
       and regression flags)
-      [the v0.1 suites (point-maze, two-room, PushT; GD, MPC and CEM) are
-      pinned; clean snapshots for runs and weekly scheduling are the follow-up]
+      [benchmark v0.5 is one matrix, `benchmarks/v0.5.yaml`, that `ja bench expand`
+      turns into 130 pinned suites (projects/benchmark); it replaced the v0.1
+      suites. Clean snapshots for runs and weekly scheduling are the follow-up]
 - [x] The cluster base image built by CI as an OCI image per CUDA variant,
       checked under Docker and Apptainer, and published on GHCR
       (`containers/Dockerfile`, `build-image.yml`; docs/cluster.md "Container image")
@@ -177,7 +178,7 @@ unported.]
       [loaders resolve `hf://<org>/<name>@<rev>` paths, and
       `ja data` (`python -m jepa_agent.hub`) fetches or publishes a collection
       with a checksum file (`jepa_agent/hub.py`); the LeRobot v3.0 collections the configs
-      read are uploaded privately and the v0.1 suites pin them; public
+      read are uploaded privately and the v0.5 suites pin them; public
       release is #66]
 - [x] Trained models on the Hub (#84): `model.safetensors` + `config.json`
       exports (`jepa_agent/models/export.py`, trainer `training.export_weights`)

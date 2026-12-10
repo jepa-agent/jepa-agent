@@ -12,6 +12,7 @@ answers the one call submit makes. No torch is needed anywhere.
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -142,73 +143,50 @@ def record_env(**extra: str) -> dict:
 # -- the suite spec ----------------------------------------------------------------
 
 
-def test_the_example_spec_loads(monkeypatch):
-    """The pinned suite, with the variables its paths name set: the digests it
-    pins are asserted here, the files themselves verified only by `run`."""
-    monkeypatch.setenv("DATASET_DIR", "/scratch/user/datasets")
-    monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
-    spec = bench.load_spec(ROOT / "benchmarks" / "v0.1" / "pointmaze-cem.yaml", expand=True)
-    assert spec.suite == "pointmaze-cem"
-    assert spec.entry == "projects/temporal-straightening/plan.py"
-    assert spec.config == "plan_cem"
-    assert spec.overrides == [
-        "env=point_maze",
-        "dataset=point_maze",
-        "+dataset.stats_from=train_val",
-        "n_evals=50",
-    ]
-    assert spec.data_path == (
-        "hf://agentic-learning-ai-lab/jepa-agent-point_maze@e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29"
-    )
-    assert spec.revision == "e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29"
-    assert spec.task_file == "/scratch/lab/artifacts/benchmarks/v0.1/pointmaze-umaze/task_spec.npz"
-    assert spec.task_sha256 == "658d47f4e74c56e0113c0d731709d620d9f1cc0394da4a17fdaa9178ee9a78cd"
-    assert spec.ckpt_path == (
-        "hf://agentic-learning-ai-lab/jepa-agent-pointmaze-umaze-dino_channel-base"
-        "@ac1e314fbd472f7fc4848a71a45949c35992d530"
-    )
-    assert spec.ckpt_sha256 == "ecd3c61f64d86c6d642a23531d983108c2768c61208a831968aca7e9cc907762"
-    assert spec.eval_seeds == [100, 101, 102]
-    assert spec.sbatch == ["--gres=gpu:1", "--time=4:00:00"]
-    assert spec.expanded_from == {
-        "tasks.file": "${JEPA_ARTIFACTS}/benchmarks/v0.1/pointmaze-umaze/task_spec.npz",
-    }
+MATRIX = ROOT / "benchmarks" / "v0.5.yaml"
 
 
-#: each committed suite's protocol: planning config, env, objective mode and its
-#: alpha. A suite cannot quietly report another protocol's numbers under its name;
-#: a `-lewm` suite (the LeWM checkpoint) has its base suite's protocol.
-SUITE_PROTOCOLS = {
-    "pointmaze-gd": ("plan_gd", "point_maze", "last", 0),
-    "pointmaze-mpc": ("plan_mpc", "point_maze", "all", 0),
-    "pointmaze-cem": ("plan_cem", "point_maze", "last", 0),
-    "tworoom-gd": ("plan_gd", "tworoom", "last", 0),
-    "tworoom-mpc": ("plan_mpc", "tworoom", "all", 0),
-    "tworoom-cem": ("plan_cem", "tworoom", "last", 0),
-    "pointmaze-medium-gd": ("plan_gd", "point_maze_medium", "last", 0),
-    "pointmaze-medium-mpc": ("plan_mpc", "point_maze_medium", "all", 0),
-    "pointmaze-medium-cem": ("plan_cem", "point_maze_medium", "last", 0),
-    # PushT uses the paper repo's settings: alpha=1 open-loop, staged for MPC
-    "pusht-gd": ("plan_gd", "pusht", "last", 1),
-    "pusht-mpc": ("plan_mpc", "pusht", "staged", 1),
-    "pusht-cem": ("plan_cem", "pusht", "last", 1),
+@pytest.fixture(scope="module")
+def v05_specs(tmp_path_factory):
+    """The suite specs the committed v0.5 matrix expands to."""
+    return bench.expand_matrix(MATRIX, tmp_path_factory.mktemp("v05"))
+
+
+def test_the_committed_matrix_expands_to_every_suite(v05_specs):
+    specs = [bench.load_spec(p) for p in v05_specs]
+    assert len(specs) == 130  # 13 environments x 5 models x 2 planners
+    assert len({s.suite for s in specs}) == 130
+    for spec in specs:
+        assert spec.entry == "projects/benchmark/plan.py"
+        assert spec.config == "plan_mpc"
+        assert spec.eval_seeds == [100, 101, 102]
+        # every model and task file is pinned on the Hub at a commit
+        assert re.fullmatch(r"hf://jepa-agent/v0\.5-[\w.-]+@[0-9a-f]{40}", spec.ckpt_path)
+        assert re.match(r"hf://jepa-agent/ja_benchmark@[0-9a-f]{40}/", spec.task_file)
+        assert sorted(spec.task_sha256) == ["100", "101", "102"]
+
+
+#: one suite per environment family: env name, objective mode, action bounds
+V05_PROTOCOLS = {
+    "v0.5-umaze-hard-svreg-cem": ("point_maze", "all", None),
+    "v0.5-medmaze-hard-sg-gd": ("point_maze_medium", "all", None),
+    "v0.5-pusht-seg25-sg_str-cem": ("pusht", "staged", None),
+    "v0.5-cube-seg25-sigreg-gd": ("ogbench_cube_single", "all", None),
+    "v0.5-reacher-hard-slow_svreg-cem": ("dmc_reacher_hard", "all", [-1, -1]),
+    "v0.5-egoumaze-16traj-hard-svreg-gd": ("point_maze", "all", [-1, -1]),
+    "v0.5-egomedmaze-1traj-hard-sg-cem": ("point_maze_medium", "all", [-1, -1]),
 }
 
 
-@pytest.mark.parametrize(
-    "path", sorted((ROOT / "benchmarks").glob("*/*.yaml")), ids=lambda p: p.stem
-)
-def test_every_committed_suite_composes(monkeypatch, tmp_path, path):
-    """Each suite's task line composes: its config with the spec's overrides and
+@pytest.mark.parametrize("suite", sorted(V05_PROTOCOLS))
+def test_a_v05_suite_composes(monkeypatch, tmp_path, v05_specs, suite):
+    """A suite's task line composes: its config with the spec's overrides and
     the ones `run` adds, exactly as the array task passes them."""
     from hydra import compose, initialize_config_dir
 
     monkeypatch.setenv("DATASET_DIR", "/scratch/user/datasets")
-    monkeypatch.setenv("JEPA_ARTIFACTS", "/scratch/lab/artifacts")
-    spec = bench.load_spec(path, expand=True)
-    assert spec.suite == path.stem
-    config, env, mode, alpha = SUITE_PROTOCOLS[spec.suite.removesuffix("-lewm")]
-    assert spec.config == config
+    spec = bench.load_spec(next(p for p in v05_specs if p.stem == suite), expand=True)
+    env, mode, low = V05_PROTOCOLS[suite]
     argv = shlex.split(
         bench.task_command(
             spec, ROOT, spec.eval_seeds[0], tmp_path / "run", spec.data_path, spec.ckpt_path
@@ -223,9 +201,11 @@ def test_every_committed_suite_composes(monkeypatch, tmp_path, path):
         cfg = compose(config_name=spec.config, overrides=overrides)
     assert cfg.task_source == "file"
     assert cfg.seed == spec.eval_seeds[0]
-    assert (cfg.env.name, cfg.objective.mode, cfg.objective.alpha) == (env, mode, alpha)
-    # the pinned exports predate recorded statistics, so each spec names their rule
-    assert cfg.dataset.stats_from == ("constants" if env == "pusht" else "train_val")
+    assert (cfg.env.name, cfg.objective.mode) == (env, mode)
+    assert (cfg.env.kwargs.get("view") == "egocentric") == ("-ego" in suite)
+    assert cfg.planner.name == suite.rsplit("-", 1)[1]
+    assert (list(cfg.raw_action_low) if cfg.raw_action_low is not None else None) == low
+    assert cfg.success_check == "block_end"
 
 
 @pytest.mark.parametrize(
@@ -2303,3 +2283,217 @@ def test_a_generated_task_line_runs_end_to_end(cluster, tmp_path):
     md = run_cli("table", str(root / "manifest.json"), cwd=checkout, env=task_env).stdout
     assert "- recorded 1 of 3 seeds: 101" in md
     assert "- missing (no record): 100, 102" in md
+
+
+# -- per-seed and hf:// task files ---------------------------------------------------
+
+
+def per_seed_tasks(checkout: Path, seeds=(100, 101, 102)) -> dict:
+    """A ``tasks`` block naming one file per seed, the files written."""
+    (checkout / "tasks").mkdir(exist_ok=True)
+    digests = {}
+    for seed in seeds:
+        path = checkout / f"tasks/task_spec_s{seed}.npz"
+        path.write_bytes(f"tasks {seed}".encode())
+        digests[seed] = sha256_file(path)
+    return {"file": "tasks/task_spec_s{seed}.npz", "sha256": digests}
+
+
+def test_a_per_seed_task_file_gives_each_run_its_own_tasks(cluster, tmp_path):
+    """``{seed}`` in ``tasks.file`` names one file per evaluation seed: each
+    command line reloads its own, and each run's provenance carries its own
+    digest."""
+    checkout, _, _ = cluster
+    spec_body(checkout)
+    tasks = per_seed_tasks(checkout)
+    checkout, root = a_submitted_suite(cluster, tmp_path, spec_changes={"tasks": tasks})
+    lines = (root / "commands.txt").read_text().splitlines()
+    for seed, line in zip((100, 101, 102), lines, strict=True):
+        path = checkout / f"tasks/task_spec_s{seed}.npz"
+        assert f"task_spec_path='{path}'" in shlex.split(line)
+        run_cli("begin", "--run", str(root / f"seed{seed}"), cwd=checkout, env=record_env())
+        provenance = json.loads((root / f"seed{seed}" / "provenance.json").read_text())
+        assert provenance["task_sha256"] == tasks["sha256"][seed]
+    snapshot = bench.load_spec(root / "spec.yaml")
+    assert snapshot.task_sha256 == {str(seed): tasks["sha256"][seed] for seed in (100, 101, 102)}
+
+
+def test_a_per_seed_task_file_is_verified_per_seed(cluster, tmp_path):
+    checkout, env, _ = cluster
+    spec_body(checkout)
+    tasks = per_seed_tasks(checkout)
+    (checkout / "tasks/task_spec_s101.npz").write_bytes(b"other tasks")
+    spec = write_spec(checkout, tasks=tasks)
+    result = run_cli(
+        "run", str(spec), "--bench-dir", str(tmp_path), cwd=checkout, env=env, ok=False
+    )
+    assert "task_spec_s101.npz" in result.stderr and "fails its pin" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("tasks", "message"),
+    [
+        ({"file": "t_s{seed}.npz", "sha256": "a" * 64}, "must map each evaluation seed"),
+        ({"file": "t_s{seed}.npz", "sha256": {100: "a" * 64}}, "pins seeds ['100']"),
+        (
+            {"file": "t.npz", "sha256": {100: "a" * 64, 101: "a" * 64, 102: "a" * 64}},
+            "tasks.file must name {seed}",
+        ),
+        (
+            {"file": "t_s{seed}.npz", "sha256": {100: "a" * 64, 101: "a" * 64, 102: "nope"}},
+            "tasks.sha256.102",
+        ),
+    ],
+)
+def test_a_per_seed_pin_must_match_the_seeds(tmp_path, tasks, message):
+    spec = write_spec(tmp_path, tasks=tasks)
+    with pytest.raises(bench.BenchError) as err:
+        bench.load_spec(spec)
+    assert message in str(err.value)
+
+
+def test_an_hf_task_file_is_fetched_verified_and_passed_as_it_stands(
+    cluster, tmp_path, monkeypatch
+):
+    """An ``hf://`` task file is one file of a dataset repo: submit fetches each
+    seed's file and checks its digest, and the command line names the Hub file,
+    which the planning entry resolves itself."""
+    checkout, _, _ = cluster
+    spec_body(checkout)
+    local = per_seed_tasks(checkout)
+    asked = []
+
+    def resolve(path):
+        if not str(path).startswith("hf://"):
+            return Path(path)
+        asked.append(str(path))
+        return checkout / "tasks" / str(path).rsplit("/", 1)[1]
+
+    monkeypatch.setattr(bench, "resolve_hub_file", resolve)
+    remote = "hf://org/tasks@v1/maze/task_spec_s{seed}.npz"
+    spec = write_spec(checkout, tasks={"file": remote, "sha256": local["sha256"]})
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert asked == [remote.replace("{seed}", str(seed)) for seed in (100, 101, 102)]
+    lines = (manifest_path.parent / "commands.txt").read_text().splitlines()
+    for seed, line in zip((100, 101, 102), lines, strict=True):
+        assert f"task_spec_path='hf://org/tasks@v1/maze/task_spec_s{seed}.npz'" in shlex.split(line)
+
+    (checkout / "tasks/task_spec_s100.npz").write_bytes(b"moved")
+    with pytest.raises(bench.BenchError, match="fails its pin"):
+        run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+
+
+def test_an_hf_task_file_that_cannot_be_fetched_refuses_the_run(cluster, tmp_path, monkeypatch):
+    checkout, _, _ = cluster
+
+    def offline(path):
+        raise OSError("offline")
+
+    monkeypatch.setattr(bench, "resolve_hub_file", offline)
+    body = spec_body(checkout)
+    body["tasks"]["file"] = "hf://org/tasks@v1/task_spec.npz"
+    with pytest.raises(bench.BenchError, match="cannot fetch the task file"):
+        run_suite_here(cluster, monkeypatch, dump_spec(checkout, body), tmp_path / "bench")
+
+
+# -- a matrix of suites ---------------------------------------------------------------
+
+
+def a_matrix(**changes) -> dict:
+    body = {
+        "name": "r9",
+        "entry": "projects/dummy/plan.py",
+        "config": "plan_mpc",
+        "overrides": ["n_evals=50"],
+        "eval_seeds": [100, 101],
+        "sbatch": ["--gres=gpu:1", "--time=2:00:00"],
+        "planners": {"gd": ["planner=gd"], "cem": ["planner=cem"]},
+        "envs": {
+            "umaze": {
+                "overrides": ["env=point_maze"],
+                "dataset": {"data_path": "hf://org/point_maze", "revision": "a" * 40},
+                "tasks": {
+                    "hard": {
+                        "file": "hf://org/tasks@v1/umaze/hard/task_spec_s{seed}.npz",
+                        "sha256": {100: "1" * 64, 101: "2" * 64},
+                    }
+                },
+                "models": {
+                    "svreg": {"path": "hf://org/r9-umaze-svreg@" + "b" * 40, "sha256": "3" * 64},
+                    "sg": {"path": "hf://org/r9-umaze-sg@" + "c" * 40, "sha256": "4" * 64},
+                },
+            },
+            "pusht": {
+                "overrides": ["env=pusht", "goal_H=25"],
+                "dataset": {"data_path": "${DATASET_DIR}/pusht"},
+                "tasks": {"seg25": {"file": "tasks/pusht.npz", "sha256": "5" * 64}},
+                "models": {"svreg": {"path": "ckpt/pusht.pt", "sha256": "6" * 64}},
+            },
+        },
+    }
+    body.update(changes)
+    return body
+
+
+def write_matrix(root: Path, body: dict) -> Path:
+    path = root / "r9.yaml"
+    path.write_text(json.dumps(body, indent=2) + "\n")
+    return path
+
+
+def test_expand_writes_one_valid_spec_per_cell(tmp_path):
+    """Environments x their task sets x their models x planners, each a spec
+    ``run`` takes: the suite named after its cell, overrides in common,
+    environment, planner order."""
+    paths = bench.expand_matrix(write_matrix(tmp_path, a_matrix()), tmp_path / "specs")
+    assert [path.stem for path in paths] == [
+        "r9-umaze-hard-svreg-gd",
+        "r9-umaze-hard-svreg-cem",
+        "r9-umaze-hard-sg-gd",
+        "r9-umaze-hard-sg-cem",
+        "r9-pusht-seg25-svreg-gd",
+        "r9-pusht-seg25-svreg-cem",
+    ]
+    spec = bench.load_spec(paths[1])
+    assert spec.suite == "r9-umaze-hard-svreg-cem"
+    assert (spec.entry, spec.config) == ("projects/dummy/plan.py", "plan_mpc")
+    assert spec.overrides == ["n_evals=50", "env=point_maze", "planner=cem"]
+    assert spec.data_path == "hf://org/point_maze@" + "a" * 40
+    assert spec.task_file == "hf://org/tasks@v1/umaze/hard/task_spec_s{seed}.npz"
+    assert spec.task_sha256 == {"100": "1" * 64, "101": "2" * 64}
+    assert (spec.ckpt_path, spec.ckpt_sha256) == ("hf://org/r9-umaze-svreg@" + "b" * 40, "3" * 64)
+    assert spec.eval_seeds == [100, 101]
+    assert spec.sbatch == ["--gres=gpu:1", "--time=2:00:00"]
+    # a ${NAME} path stays as written: it is expanded when the suite is run
+    assert bench.load_spec(paths[-1]).data_path == "${DATASET_DIR}/pusht"
+    assert paths[0].read_text().startswith("# Generated from the matrix r9.yaml")
+
+
+def test_expand_cli_prints_the_specs_under_the_bench_root(tmp_path):
+    matrix = write_matrix(tmp_path, a_matrix())
+    result = run_cli("expand", str(matrix), "--bench-dir", str(tmp_path / "bench"), cwd=ROOT)
+    lines = result.stdout.split()
+    assert len(lines) == 6
+    assert lines[0] == str(tmp_path / "bench/specs/r9/r9-umaze-hard-svreg-gd.yaml")
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"planners": {}}, "planners must be a non-empty mapping"),
+        ({"planners": {"c/em": []}}, "becomes part of a suite name"),
+        ({"extra": 1}, "unknown field(s) ['extra']"),
+        ({"eval_seeds": [100]}, "the r9-umaze-hard-svreg-gd cell is not a valid suite"),
+    ],
+)
+def test_expand_refuses_a_malformed_matrix(tmp_path, changes, message):
+    with pytest.raises(bench.BenchError) as err:
+        bench.expand_matrix(write_matrix(tmp_path, a_matrix(**changes)), tmp_path / "specs")
+    assert message in str(err.value)
+
+
+def test_expand_refuses_an_incomplete_environment(tmp_path):
+    body = a_matrix()
+    del body["envs"]["pusht"]["models"]
+    with pytest.raises(bench.BenchError, match=r"envs.pusht is missing \['models'\]"):
+        bench.expand_matrix(write_matrix(tmp_path, body), tmp_path / "specs")
