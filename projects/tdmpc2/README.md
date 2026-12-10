@@ -1,13 +1,11 @@
 # TD-MPC2
 
-TD-MPC2 is the second world-model family in jepa-agent, a port of the
-architecture, training objective and planner of Hansen et al., "TD-MPC2:
-Scalable, Robust World Models for Continuous Control" (ICLR 2024). It
-trains offline and goal-conditioned on the same trajectory datasets as
-the JEPA world models and is evaluated under the same
-[goal protocol](../../docs/design/agents.md). Unlike the JEPA latent, which
-self-supervised prediction alone shapes, the TD-MPC2 latent is also shaped by
-reward and value gradients.
+This project ports the architecture, training objective and planner of Hansen
+et al., "TD-MPC2: Scalable, Robust World Models for Continuous Control" (ICLR
+2024). It trains offline and goal-conditioned on the same trajectory datasets
+as the JEPA world models and is evaluated under the same
+[goal protocol](../../docs/design/agents.md). Unlike the JEPA latent, the
+TD-MPC2 latent is also shaped by reward and value gradients.
 
 ## Entry points
 
@@ -231,8 +229,9 @@ Success per epoch checkpoint, averaged over the two seeds.
 | **the defaults** | **0.27** | **0.36** | **0.40** | **0.36** | **0.32** |
 
 The defaults are also stable across seeds, at 0.30 or more from epoch 2 in
-both, while each original-port row has one seed near zero through epoch 2 or 3. The target-ensemble fix alone changes nothing measurable. With 50
-goals, a cell is noisy to about ±0.07.
+both, while each original-port row has one seed near zero through epoch 2 or 3.
+The target-ensemble fix alone changes nothing measurable. With 50 goals, a cell
+is noisy to about ±0.07.
 
 A dense reward does not lift the cap. With `training.reward=shaped` on the
 defaults, each checkpoint scores 0.32 to 0.44, while the agent ends much closer

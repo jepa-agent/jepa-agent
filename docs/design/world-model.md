@@ -1,9 +1,9 @@
 # World-model architecture
 
 A JEPA world model predicts what happens next in a learned latent space
-instead of in pixels. jepa-agent builds every world model from parts you choose
-in the config, so a new encoder, predictor or loss is a config change. This
-page covers how a model is built, trained, loaded, exported and published.
+instead of in pixels. Each model is built from parts chosen in the config.
+This page covers how a model is built, trained, loaded, exported and
+published.
 
 ## Model parts
 

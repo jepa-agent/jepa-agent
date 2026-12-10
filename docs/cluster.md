@@ -2,8 +2,7 @@
 
 This page shows how to run jepa-agent jobs on a Slurm cluster. Each job runs
 the checkout's `.venv` inside the lab's container image, and `bin/ja submit`
-builds the venv and pulls the image in a short CPU job when either is missing
-or out of date.
+keeps both current.
 
 ## Requirements
 

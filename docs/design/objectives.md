@@ -34,13 +34,14 @@ The last column assumes each term's default settings.
 | `pred_mse` | one-step prediction error in latent space | predictor, and encoder through the history frames |
 | `recon_mse` | a decoder's reconstruction of the observed frames | the decoder only |
 | `pred_recon_mse` | the decoded predictions against the frames they predict | nothing at its default weight 0 |
-| `var`, `covar` | VICReg's variance and covariance terms on the latents | encoder |
+| `var`, `covar` | [VICReg](https://arxiv.org/abs/2105.04906)'s variance and covariance terms on the latents | encoder |
 | `variance_floor` | a squared standard-deviation floor, optionally with slow channels | encoder |
-| `curv` | temporal straightening, `1 - cos` between successive latent steps, per token or on the `agg` head | encoder, plus the `agg` head |
-| `sigreg` | LeJEPA's sketched test that the latents look like an isotropic Gaussian | encoder |
+| `curv` | [temporal straightening](https://arxiv.org/abs/2603.12231), `1 - cos` between successive latent steps, per token or on the `agg` head | encoder, plus the `agg` head |
+| `sigreg` | [LeJEPA](https://arxiv.org/abs/2511.08544)'s sketched test that the latents look like an isotropic Gaussian | encoder |
 | `inverse_dynamics` | the action predicted from consecutive visual latents | encoder and the inverse-dynamics head |
 
-`pred_mse` is also the loss AdaJEPA's test-time adaptation minimizes. VICReg
+`pred_mse` is also the loss
+[AdaJEPA](https://arxiv.org/abs/2606.32026)'s test-time adaptation minimizes. VICReg
 needs no invariance term here, because prediction plays that role, and
 `sigreg` needs no separate variance term. With `per_frame: true`, as in LeWM,
 `sigreg` treats each time step as its own population.
@@ -53,9 +54,11 @@ holds single terms and recipes that you add to one.
 - `jepa`, the default, combines prediction with a detached reconstruction.
 - `latent` keeps `pred_mse` only. Pair it with
   `model/head@model.heads.decoder=none`, since nothing reads a decoder.
-- `lewm` is LeWM's objective, online prediction plus a per-frame `sigreg`.
+- `lewm` is [LeWM](https://arxiv.org/abs/2603.19312)'s objective, online prediction plus a per-frame `sigreg`.
 - `svreg`, `slow_svreg` and `vicreg` use online prediction and a squared
-  variance floor, as described [below](#svreg-slow-svreg-and-vicreg).
+  variance floor, as described [below](#svreg-slow-svreg-and-vicreg). SVReg
+  and Slow SVReg are from
+  [the content–geometry tradeoff paper](https://arxiv.org/abs/2611.35007).
 
 ```yaml
 # model/objective/jepa.yaml (the default): prediction + detached reconstruction

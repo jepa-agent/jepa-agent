@@ -1,18 +1,15 @@
 # Agent design
 
-An agent chooses actions toward a goal and can learn from what those actions
-did. In jepa-agent the usual agent plans with a world model by receding-horizon
-model-predictive control (MPC). It imagines action sequences in latent space,
-executes the first few actions of the best one in the simulator, and plans
-again from the new frame. With test-time adaptation it also updates its world
-model after each replan from the transitions it just saw.
+An agent chooses actions in an environment and may learn from its own
+experience. This page covers the episode loop every agent runs in, the
+planner agent, the policy agent (coming soon), and test-time adaptation.
 [envs.md](envs.md) covers the environment side, and
-[world-model.md](world-model.md) covers the model the planner uses.
+[world-model.md](world-model.md) covers the model a planner uses.
 
 ## Episode loop
 
-An episode alternates three steps until every goal is reached or the budget
-runs out.
+An episode alternates three steps, act, step and adapt, until every episode
+in the batch has succeeded or the replan budget runs out.
 
 ```python
 # run_episode in jepa_agent/agents/episode.py, without logging and timing
@@ -24,17 +21,9 @@ while episode.replans_left and episode.any_active and not agent.should_stop():
     agent.adapt(feedback)  # learn from that block, if the agent adapts
 ```
 
-1. The agent chooses the next block of actions from what it has observed.
-2. The episode executes the block in the env, scores the resulting states
-   against the goal and records everything.
-3. The agent learns from the block, if it has an adaptation method.
-
 The agent owns every decision about cadence and learning. The episode owns the
 record of what happened and is the only way to advance the env, so nothing
 runs unrecorded.
-
-Episodes run as a batch, and the loop stops early once every episode in the
-batch has succeeded.
 
 ## Planning evaluations
 
@@ -78,20 +67,16 @@ task's `goal_H`.
 
 ## Goal visibility
 
-The agent sees the goal only as an observation, usually the goal frame, never
-as the goal state, the simulator state or a metric. The episode keeps the true
-states and the task, and the env judges success against them. A world model
-that plans from pixels therefore cannot read the answer from privileged state,
-and the verdict cannot disagree with the goal the agent was shown.
+The agent sees the goal only as an observation, usually the goal frame. The
+episode keeps the true states and the task, and the env judges success against
+them, so an agent cannot read the answer from privileged state.
 
 ## Success timing
 
 By default, success is judged on the state at the end of each replan block, as
-in the DINO-WM protocol. A trajectory that crosses the goal in the middle of a
-block and leaves it again does not count.
-
-Set `success_check: every_env_step` to count the first env step that reaches
-the goal instead. Either way, an episode that has succeeded stays done.
+in the DINO-WM protocol. `success_check: every_env_step` counts the first env
+step that reaches the goal instead. Either way, an episode that has succeeded
+stays done.
 
 ```python
 # BatchEpisode._record in jepa_agent/agents/episode.py, the success bookkeeping of one block
@@ -104,23 +89,22 @@ reached = success.any(axis=1)
 self.done |= reached  # sticky; final_eval/success_rate
 ```
 
-A run reports both readings. `final_eval/success_rate` follows
+A run reports both readings: `final_eval/success_rate` follows
 `success_check`, and `final_eval/success_rate_any_env_step` counts an episode
 whose state met the goal at any executed env step. A separate `every_env_step`
-run can differ from the second number, because stopping at other steps changes
-later planning and adaptation. An env step here is a state the env wrapper
-returns, after any action repeat inside the wrapper (DMC, OGBench, ManiSkill),
-so a success between those repeats is not seen.
+run can differ from the second number, because stopping earlier changes later
+planning and adaptation. An env step is a state the env wrapper returns, so a
+success between action repeats inside the wrapper (DMC, OGBench, ManiSkill) is
+not seen.
 
-Each run also writes `episodes.npz` (`save_episodes: true` by default). It
-holds every episode's executed actions, in model units and in raw env units,
-and both success verdicts with their first-reach steps. With the start states
-in `task_spec.npz` it replays a run in the simulator, for a video or another
-success rule, without planning again.
+Each run also writes `episodes.npz` (`save_episodes: true` by default) with
+every episode's executed actions and both success verdicts. With the start
+states in `task_spec.npz` it replays a run in the simulator without planning
+again.
 
-Plots and videos stop at the step where success was counted. Reported metrics
-are read at the end of the block in which the episode succeeded, so under
-`every_env_step` they can include some drift after the first success.
+Plots and videos stop at the step where success was counted. Metrics are read
+at the end of that block, so under `every_env_step` they can include some
+drift after the first success.
 
 ## Batched episodes
 
@@ -138,9 +122,8 @@ obses, states = self.env.step(self.action_spec.to_env(full))  # the batch steps 
 ```
 
 A shrinking batch gives equivalent results, but not always bit for bit,
-because GPU kernels choose algorithms by tensor shape. Over 100 gradient steps
-that float noise can grow into a different, equally good plan. Per-sample runs
-with a batch of one are not affected.
+because GPU kernels choose algorithms by tensor shape. Runs with a batch of
+one are not affected.
 
 The AdaJEPA paper protocol, `agent=adajepa`, runs each task as its own batch
 of one, so each trajectory adapts its own copy of the original weights.
@@ -178,23 +161,26 @@ imagination.
 
 ### Action bounds
 
-The GD and CEM planners propose unbounded actions by default, which matches
-the reference implementations, and MPPI always clamps to the model's action
-bound. To bound proposals for all three, set `raw_action_low` and
-`raw_action_high` to vectors of length `env_action_dim` in raw env units, with
-low strictly below high in every dimension. The dataset's own action range is
-never applied implicitly.
+The GD and CEM planners propose unbounded actions by default, as the
+reference implementations do, and MPPI always clamps to the model's action
+bound. To bound all three, set `raw_action_low` and `raw_action_high` to
+vectors of length `env_action_dim` in raw env units. The dataset's own action
+range is never applied implicitly.
 [TBD #2](../tbd.md#2-planners-default-to-unbounded-actions-planningplannersgdpy-cempy)
 records the decision.
 
+## Policy agent
+
+A policy agent maps what it has observed directly to actions, without
+planning. Coming soon.
+
 ## Test-time adaptation
 
-An adaptation method runs after each executed block on the frames, actions and
-success flags of the episodes still running, so nothing trains on the no-op
-steps of finished episodes.
+An adaptation method runs after each executed block, on the frames and
+actions of the episodes still running.
 
-AdaJEPA fine-tunes the world model on a small replay buffer of recent
-transitions.
+[AdaJEPA](https://arxiv.org/abs/2606.32026) fine-tunes the world model on
+a small replay buffer of recent transitions.
 
 ```text
 # sketch of AdaJEPAAdaptation.on_feedback in jepa_agent/agents/adajepa.py

@@ -60,9 +60,7 @@ The thresholds are science constants, pinned by
 ### Maze verdict
 
 The maze verdict compares the agent with the agent position in the goal state,
-so it follows whatever goal the planner was shown. Under `task_source: dset`
-that is the sub-goal `goal_H` steps ahead, and under `dset_final` it is the
-episode's last frame.
+so it follows whatever goal the planner was shown.
 
 OGBench's own criterion is the distance to the maze's goal marker. The two
 agree when the goal state sits on the marker, as in the evaluations run here,

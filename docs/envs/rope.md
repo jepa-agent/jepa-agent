@@ -224,5 +224,4 @@ a JSON file with the camera settings, states and actions.
 The task, goal construction, Chamfer metric and action sampler follow DINO-WM's
 `env/deformable_env` (MIT). The FR3 gains, tool geometry, IK and contact
 parameters follow Newton's Franka cable examples (Apache-2.0, The Newton
-Developers). The runtime uses Isaac Lab 3.0's native Newton backend and
-renderer.
+Developers).

@@ -1,9 +1,9 @@
 # Environment API design
 
-Every environment in jepa-agent sits behind one small interface, so a planner,
-an evaluation run or a data script can use any of them the same way. You build
-an env by name, reset it to a state, step it with a batch of actions, and ask
-it whether a state reaches a goal.
+Every environment sits behind one small interface, so a planner, an
+evaluation run or a data script can use any of them the same way. You build an
+env by name, reset it to a state, step it with a batch of actions, and ask it
+whether a state reaches a goal.
 
 ## Using an env
 
@@ -131,9 +131,9 @@ constant, documented on its page under [docs/envs/](../envs/) and pinned by a
 
 ### One record per episode
 
-The episode records the actions, frames, metrics and success flags, and the
-reports read from that record. Nothing is re-run to make a plot or a video, so
-they show the same trajectory that produced the success flags.
+The episode records the actions, frames, metrics and success flags. Reports,
+plots and videos read from that record, so they show the trajectory that
+produced the success flags.
 
 `step` returns only frames and states, with no rewards, dones or infos,
 because the JEPA world models plan toward goals.

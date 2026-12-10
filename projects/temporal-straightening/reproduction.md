@@ -61,8 +61,8 @@ python projects/temporal-straightening/plan.py --config-name=plan_mpc \
     env=tworoom dataset=tworoom seed=100 ckpt_path=<run>/checkpoints/model_latest.pt
 ```
 
-You must give `<run>` as an absolute path, because the planner runs in its own
-output directory. Each success rate is the `final_eval/success_rate` in a run's
+`<run>` must be an absolute path, because the planner runs in its own output
+directory. Each success rate is the `final_eval/success_rate` in a run's
 `logs.json`, reported as mean ± std over the eval seeds {100, 101, 102}.
 
 ## DINOv2 patch encoder (`dino_channel`)
@@ -294,9 +294,8 @@ decoder never enters planning.
 ## DM Control Reacher baseline
 
 This is a `reacher/hard` result that neither the paper nor DINO-WM reports. The
-model is the DINO-WM-style baseline: frozen
-DINOv2-S/14 patch features, a trainable 8-channel projector and the ViT
-predictor, with no curvature loss.
+model is the DINO-WM-style baseline: frozen DINOv2-S/14 patch features, a
+trainable 8-channel projector and the ViT predictor, with no curvature loss.
 
 The reported numbers come from a frozen pipeline at commit `d34905f`. Its
 84 x 84 dataset stored float32 simulator states, so exact mid-trajectory replay

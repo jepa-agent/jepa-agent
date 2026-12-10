@@ -5,6 +5,9 @@ This project trains JEPA world models on PushT and PushObj and evaluates them
 with MPC planning, with or without test-time adaptation. The PushObj
 shape-shift experiment and its results are in [reproduction.md](reproduction.md).
 
+The paper is Wang, Bounou, LeCun, Ren, *AdaJEPA: An Adaptive Latent World
+Model* ([arXiv:2606.32026](https://arxiv.org/abs/2606.32026)).
+
 ## Setup
 
 ```bash

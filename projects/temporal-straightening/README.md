@@ -20,9 +20,8 @@ in `bin/ja submit --`, as described in [docs/cluster.md](../../docs/cluster.md).
 
 ## Training
 
-The paper's two arms differ by one config name. The default `train` config is
-the baseline, with stop-gradient targets and no straightening, and `straighten`
-adds the curvature loss at weight 0.1.
+The default `train` config is the paper's baseline, with stop-gradient targets
+and no straightening, and `straighten` adds the curvature loss at weight 0.1.
 
 ```bash
 # baseline

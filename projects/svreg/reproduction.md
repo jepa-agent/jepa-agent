@@ -15,8 +15,8 @@ Run everything from the repo root. `$DATASET_DIR` must hold `pusht_noise/`,
 `point_maze_ego_umaze_unique/` and `point_maze_ego_medium_unique/`. The top-down maze
 paper settings and Reacher read their training collections from the Hub. The top-down
 maze planning configs read the paper's planning tasks from the Hub as well and still
-load `point_maze/` and `point_maze_medium/` for the planner's dataset. On SLURM, run `source env.sh` and wrap
-any command with `bin/ja submit --`, as described in
+load `point_maze/` and `point_maze_medium/` for the planner's dataset. On SLURM, run
+`source env.sh` and wrap any command with `bin/ja submit --`, as described in
 [docs/cluster.md](../../docs/cluster.md).
 
 ## Model and training
@@ -31,11 +31,10 @@ Both sets share the task recipes in `configs/paper/<task>/common.yaml`.
   one frame from 3 history frames. Slow SVReg uses `vit_gated`, a fixed identity copy
   of the latent plus a learned per-channel gate on the residual, initialised at 0.1.
 - **Actions.** One frame is 5 env steps, and the five 2D actions of a frame are
-  concatenated and fed to a learned 10-dimensional action encoder. PushT trains on
-  actions normalized with the DINO-WM statistics (`dataset.stats_from=constants`),
-  as the paper's runs did; the repo's default is now the training split's own. The
-  mazes train on raw actions (`dataset.normalize_action=false`), as the paper's runs
-  did.
+  concatenated and fed to a learned 10-dimensional action encoder. As in the paper's
+  runs, PushT trains on actions normalized with the DINO-WM statistics
+  (`dataset.stats_from=constants`; the repo's default is now the training split's
+  own) and the mazes train on raw actions (`dataset.normalize_action=false`).
 - **Optimization.** Batch 32, fp32, Adam for the encoder, AdamW 5e-4 for the predictor
   and action encoder, no learning-rate schedule and no gradient clipping.
 - **Budget.** `training.max_steps` ends a run at 50k optimizer steps on PushT, 10k on
@@ -63,9 +62,9 @@ frameskip 1, and like the paper's runs they skip the epoch-end validation
 (`training.validate_every_x_epoch=0`). The shared recipe reads `main`'s collections.
 
 Every paper setting, top-down and first-person, also uses the paper's sampler
-(`training.reshuffle_each_epoch=true` with `training.drop_last=true`). Each epoch draws a fresh permutation of the
-training windows from the training seed plus 9999 and drops the incomplete last
-batch. The shared recipe keeps `main`'s default order, one fixed permutation with the
+(`training.reshuffle_each_epoch=true` with `training.drop_last=true`). Each epoch
+draws a fresh permutation of the training windows from the training seed plus 9999
+and drops the incomplete last batch. The shared recipe keeps `main`'s default order, one fixed permutation with the
 last batch kept.
 
 | task | method | goals | config | λ | encoder lr | paper success (%) |
@@ -345,8 +344,8 @@ with latent width 384, the ViT predictor (the gated one for Slow SVReg), and mod
 frameskip 5 with windows starting at every env step. Frames use the ImageNet mean and
 std, and actions are normalized with the training split's mean and std, which the
 checkpoint records and planning reads back (a checkpoint from before they were recorded
-plans with `+dataset.stats_from=train`). Batch 64, bf16, 50k steps, slice seed 20260909, the paper's sampler and no
-validation passes. `svreg_cube.py` holds the loader and the transform.
+plans with `+dataset.stats_from=train`). Batch 64, bf16, 50k steps, slice seed
+20260909, the paper's sampler and no validation passes. `svreg_cube.py` holds the loader and the transform.
 
 **Planning.** CEM with 300 samples, 30 elites and 10 iterations, a 25-step horizon
 scored on the final predicted latent, 2 replans of 25 env steps, 50 episodes per task
