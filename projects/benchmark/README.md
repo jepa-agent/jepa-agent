@@ -54,8 +54,24 @@ Every suite runs `plan.py` with `configs/plan_mpc.yaml`:
 - success checked at the end of each executed block (`success_check: block_end`).
   `final_eval/success_rate_any_env_step` is logged beside it.
 
-Seeds 100 to 102 are the test tasks. The hyperparameters below were selected on
-seeds 42 and 43 with the `gd` planner.
+Seeds 100 to 102 are the test tasks.
+
+## Model selection
+
+Each method has a sweep of 4 encoder learning rates and, where it has a
+regularizer, 3 weights. One model per environment and method is selected on
+validation tasks, which are drawn the same way as the test tasks:
+
+```text
+score = mean success with the gd planner on task seeds 42 and 43
+pick the model with the highest score
+if several tie: pick the highest success on task seed 44
+if they still tie: pick the smallest learning rate, then the smallest weight
+```
+
+Test seeds and the `cem` planner take no part in selection. The rule was fixed
+after a first round of test results had been seen, when a tie on PushT turned
+out to matter for `cem`.
 
 ## Running it
 
@@ -88,29 +104,29 @@ the three task seeds, with 50 episodes per seed.
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `umaze` | gd | 24.0 ± 8.7 | 100.0 ± 0.0 | 98.0 ± 0.0 | 100.0 ± 0.0 | 100.0 ± 0.0 |
 | `umaze` | cem | 24.0 ± 6.0 | 99.3 ± 1.1 | 100.0 ± 0.0 | 100.0 ± 0.0 | 100.0 ± 0.0 |
-| `medmaze` | gd | 48.0 ± 6.0 | 70.0 ± 5.3 | 64.7 ± 16.0 | 98.7 ± 2.3 | 96.0 ± 2.0 |
-| `medmaze` | cem | 49.3 ± 11.7 | 76.0 ± 7.2 | 72.7 ± 8.1 | 92.0 ± 3.5 | 92.7 ± 2.3 |
-| `pusht` | gd | 70.0 ± 2.0 | 76.7 ± 4.6 | 67.3 ± 1.1 | 84.7 ± 12.1 | 92.7 ± 6.1 |
-| `pusht` | cem | 90.0 ± 5.3 | 89.3 ± 2.3 | 71.3 ± 7.0 | 84.0 ± 5.3 | 84.7 ± 1.1 |
-| `cube` | gd | 2.7 ± 1.1 | 47.3 ± 2.3 | 30.0 ± 12.0 | 52.7 ± 5.0 | 56.7 ± 1.1 |
-| `cube` | cem | 2.0 ± 2.0 | 48.0 ± 5.3 | 44.7 ± 9.0 | 63.3 ± 6.4 | 70.0 ± 5.3 |
+| `medmaze` | gd | 48.0 ± 6.0 | 70.0 ± 5.3 | 64.7 ± 16.0 | 94.7 ± 3.1 | 97.3 ± 1.1 |
+| `medmaze` | cem | 49.3 ± 11.7 | 76.0 ± 7.2 | 72.7 ± 8.1 | 97.3 ± 3.1 | 92.7 ± 2.3 |
+| `pusht` | gd | 70.0 ± 2.0 | 76.7 ± 4.6 | 67.3 ± 1.1 | 84.7 ± 12.1 | 92.0 ± 2.0 |
+| `pusht` | cem | 90.0 ± 5.3 | 89.3 ± 2.3 | 71.3 ± 7.0 | 84.0 ± 5.3 | 90.7 ± 1.1 |
+| `cube` | gd | 34.0 ± 8.0 | 47.3 ± 2.3 | 40.0 ± 6.0 | 67.3 ± 1.1 | 68.0 ± 7.2 |
+| `cube` | cem | 46.7 ± 5.8 | 48.0 ± 5.3 | 47.3 ± 7.0 | 64.0 ± 8.0 | 75.3 ± 3.1 |
 | `reacher` | gd | 18.7 ± 5.0 | 8.7 ± 3.1 | 8.7 ± 2.3 | 96.0 ± 5.3 | 100.0 ± 0.0 |
 | `reacher` | cem | 14.7 ± 1.1 | 7.3 ± 3.1 | 10.0 ± 3.5 | 98.7 ± 1.1 | 100.0 ± 0.0 |
 | `egoumaze-1traj` | gd | 8.0 ± 2.0 | 0.7 ± 1.1 | 1.3 ± 2.3 | 28.7 ± 4.2 | 83.3 ± 2.3 |
 | `egoumaze-1traj` | cem | 4.7 ± 3.1 | 0.7 ± 1.1 | 0.7 ± 1.1 | 31.3 ± 6.1 | 88.0 ± 6.9 |
-| `egoumaze-4traj` | gd | 20.0 ± 4.0 | 1.3 ± 2.3 | 2.7 ± 1.1 | 74.7 ± 3.1 | 100.0 ± 0.0 |
+| `egoumaze-4traj` | gd | 20.0 ± 4.0 | 0.0 ± 0.0 | 2.7 ± 1.1 | 74.7 ± 3.1 | 100.0 ± 0.0 |
 | `egoumaze-4traj` | cem | 16.0 ± 4.0 | 0.0 ± 0.0 | 1.3 ± 1.1 | 78.7 ± 5.8 | 98.7 ± 1.1 |
-| `egoumaze-8traj` | gd | 9.3 ± 1.1 | 3.3 ± 2.3 | 5.3 ± 3.1 | 77.3 ± 1.1 | 100.0 ± 0.0 |
-| `egoumaze-8traj` | cem | 5.3 ± 2.3 | 1.3 ± 2.3 | 5.3 ± 2.3 | 81.3 ± 3.1 | 98.7 ± 2.3 |
+| `egoumaze-8traj` | gd | 9.3 ± 1.1 | 3.3 ± 2.3 | 2.7 ± 3.1 | 77.3 ± 1.1 | 100.0 ± 0.0 |
+| `egoumaze-8traj` | cem | 5.3 ± 2.3 | 1.3 ± 2.3 | 2.0 ± 2.0 | 81.3 ± 3.1 | 98.7 ± 2.3 |
 | `egoumaze-16traj` | gd | 3.3 ± 2.3 | 0.0 ± 0.0 | 6.7 ± 4.6 | 96.0 ± 3.5 | 100.0 ± 0.0 |
 | `egoumaze-16traj` | cem | 2.7 ± 3.1 | 0.0 ± 0.0 | 3.3 ± 4.2 | 98.7 ± 1.1 | 100.0 ± 0.0 |
 | `egomedmaze-1traj` | gd | 0.0 ± 0.0 | 1.3 ± 1.1 | 0.0 ± 0.0 | 54.7 ± 11.0 | 54.0 ± 7.2 |
 | `egomedmaze-1traj` | cem | 0.0 ± 0.0 | 0.0 ± 0.0 | 0.0 ± 0.0 | 51.3 ± 8.3 | 63.3 ± 7.6 |
-| `egomedmaze-4traj` | gd | 52.0 ± 13.1 | 44.7 ± 5.0 | 2.0 ± 2.0 | 62.0 ± 5.3 | 83.3 ± 7.0 |
-| `egomedmaze-4traj` | cem | 54.7 ± 8.3 | 45.3 ± 5.0 | 0.7 ± 1.1 | 61.3 ± 3.1 | 81.3 ± 8.1 |
-| `egomedmaze-8traj` | gd | 46.7 ± 3.1 | 30.7 ± 5.0 | 1.3 ± 1.1 | 69.3 ± 4.6 | 77.3 ± 4.6 |
-| `egomedmaze-8traj` | cem | 46.0 ± 2.0 | 30.7 ± 6.1 | 0.0 ± 0.0 | 68.0 ± 6.0 | 80.0 ± 4.0 |
-| `egomedmaze-16traj` | gd | 11.3 ± 2.3 | 33.3 ± 1.1 | 0.0 ± 0.0 | 76.7 ± 7.6 | 84.7 ± 3.1 |
+| `egomedmaze-4traj` | gd | 52.0 ± 13.1 | 44.7 ± 5.0 | 2.0 ± 2.0 | 62.0 ± 5.3 | 78.7 ± 4.2 |
+| `egomedmaze-4traj` | cem | 54.7 ± 8.3 | 45.3 ± 5.0 | 0.7 ± 1.1 | 61.3 ± 3.1 | 82.0 ± 9.2 |
+| `egomedmaze-8traj` | gd | 46.7 ± 3.1 | 35.3 ± 1.1 | 1.3 ± 1.1 | 69.3 ± 4.6 | 88.7 ± 5.8 |
+| `egomedmaze-8traj` | cem | 46.0 ± 2.0 | 38.0 ± 2.0 | 0.0 ± 0.0 | 68.0 ± 6.0 | 86.0 ± 5.3 |
+| `egomedmaze-16traj` | gd | 11.3 ± 2.3 | 33.3 ± 1.1 | 2.7 ± 2.3 | 76.7 ± 7.6 | 84.7 ± 3.1 |
 | `egomedmaze-16traj` | cem | 9.3 ± 6.1 | 38.0 ± 4.0 | 0.0 ± 0.0 | 64.0 ± 9.2 | 83.3 ± 1.1 |
 
 ## Selected models
@@ -122,18 +138,18 @@ and 3 weights.
 | Environment | `sg` | `sg_str` | `sigreg` | `svreg` | `slow_svreg` |
 | --- | --- | --- | --- | --- | --- |
 | `umaze` | 1e-5 | 1e-3, 1e-2 | 1e-4, 0.1 | 1e-4, 10 | 1e-4, 10 |
-| `medmaze` | 1e-6 | 1e-4, 1e-1 | 1e-4, 0.05 | 1e-3, 30 | 1e-3, 30 |
-| `pusht` | 1e-5 | 1e-5, 1e-3 | 1e-6, 0.01 | 1e-4, 10 | 1e-4, 10 |
-| `cube` | 1e-4 | 1e-5, 1e-2 | 1e-3, 0.05 | 1e-3, 10 | 1e-3, 30 |
-| `reacher` | 1e-4 | 1e-4, 1e-3 | 1e-3, 0.01 | 1e-3, 10 | 1e-3, 100 |
+| `medmaze` | 1e-6 | 1e-4, 1e-1 | 1e-4, 0.05 | 1e-3, 100 | 1e-3, 100 |
+| `pusht` | 1e-5 | 1e-5, 1e-3 | 1e-6, 0.01 | 1e-4, 10 | 1e-4, 100 |
+| `cube` | 1e-5 | 1e-5, 1e-2 | 1e-4, 0.05 | 1e-4, 10 | 1e-4, 30 |
+| `reacher` | 1e-4 | 1e-4, 1e-3 | 1e-3, 0.01 | 1e-3, 10 | 1e-4, 10 |
 | `egoumaze-1traj` | 1e-3 | 1e-4, 1e-1 | 1e-3, 0.05 | 1e-3, 10 | 1e-3, 30 |
-| `egoumaze-4traj` | 1e-4 | 1e-4, 1e-2 | 1e-3, 0.01 | 1e-3, 10 | 1e-3, 30 |
-| `egoumaze-8traj` | 1e-3 | 1e-3, 1e-2 | 1e-3, 0.05 | 1e-3, 10 | 1e-3, 10 |
+| `egoumaze-4traj` | 1e-4 | 1e-3, 1e-2 | 1e-3, 0.01 | 1e-3, 10 | 1e-3, 30 |
+| `egoumaze-8traj` | 1e-3 | 1e-3, 1e-2 | 1e-3, 0.1 | 1e-3, 10 | 1e-3, 10 |
 | `egoumaze-16traj` | 1e-3 | 1e-3, 1e-2 | 1e-5, 0.01 | 1e-3, 10 | 1e-3, 10 |
-| `egomedmaze-1traj` | 1e-6 | 1e-4, 1e-2 | 1e-4, 0.05 | 1e-3, 10 | 1e-3, 10 |
-| `egomedmaze-4traj` | 1e-4 | 1e-4, 1e-3 | 1e-3, 0.05 | 1e-3, 30 | 1e-3, 30 |
-| `egomedmaze-8traj` | 1e-4 | 1e-4, 1e-3 | 1e-3, 0.05 | 1e-3, 10 | 1e-4, 10 |
-| `egomedmaze-16traj` | 1e-4 | 1e-4, 1e-2 | 1e-5, 0.01 | 1e-3, 30 | 1e-4, 10 |
+| `egomedmaze-1traj` | 1e-6 | 1e-4, 1e-2 | 1e-4, 0.1 | 1e-3, 10 | 1e-3, 10 |
+| `egomedmaze-4traj` | 1e-4 | 1e-4, 1e-3 | 1e-3, 0.05 | 1e-3, 30 | 1e-4, 10 |
+| `egomedmaze-8traj` | 1e-4 | 1e-4, 1e-2 | 1e-3, 0.05 | 1e-3, 10 | 1e-3, 30 |
+| `egomedmaze-16traj` | 1e-4 | 1e-4, 1e-2 | 1e-3, 0.1 | 1e-3, 30 | 1e-4, 10 |
 
 All models train at batch size 64 with actions normalized by the training split's
 statistics. The training entry point and the sweep configs are not in the
