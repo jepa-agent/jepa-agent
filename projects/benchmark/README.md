@@ -151,7 +151,8 @@ done
 ## Results
 
 Success rate (%) at the end of an executed block, as the mean ± sample SD over
-the three task seeds, with 50 episodes per seed.
+the three task seeds, with 50 episodes per seed. Rows marked `(easy)` and
+`(medium)` are the other two levels of the first-person Medium maze.
 
 | Environment | Planner | `sg` | `sg_str` | `sigreg` | `svreg` | `slow_svreg` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -181,6 +182,22 @@ the three task seeds, with 50 episodes per seed.
 | `egomedmaze-8traj` | cem | 46.0 ± 2.0 | 38.0 ± 2.0 | 0.0 ± 0.0 | 68.0 ± 6.0 | 86.0 ± 5.3 |
 | `egomedmaze-16traj` | gd | 11.3 ± 2.3 | 33.3 ± 1.1 | 2.7 ± 2.3 | 76.7 ± 7.6 | 84.7 ± 3.1 |
 | `egomedmaze-16traj` | cem | 9.3 ± 6.1 | 38.0 ± 4.0 | 0.0 ± 0.0 | 64.0 ± 9.2 | 83.3 ± 1.1 |
+| `egomedmaze-1traj (easy)` | gd | 2.7 ± 3.1 | 14.7 ± 1.1 | 13.3 ± 4.2 | 71.3 ± 7.0 | 86.7 ± 5.0 |
+| `egomedmaze-1traj (easy)` | cem | 4.0 ± 2.0 | 17.3 ± 3.1 | 16.0 ± 6.9 | 75.3 ± 5.0 | 94.0 ± 4.0 |
+| `egomedmaze-1traj (medium)` | gd | 0.0 ± 0.0 | 6.0 ± 0.0 | 2.7 ± 1.1 | 62.0 ± 12.2 | 74.7 ± 8.1 |
+| `egomedmaze-1traj (medium)` | cem | 0.0 ± 0.0 | 7.3 ± 6.1 | 0.0 ± 0.0 | 66.0 ± 10.6 | 80.7 ± 4.2 |
+| `egomedmaze-4traj (easy)` | gd | 89.3 ± 7.6 | 88.0 ± 2.0 | 40.0 ± 8.0 | 86.7 ± 6.1 | 97.3 ± 1.1 |
+| `egomedmaze-4traj (easy)` | cem | 89.3 ± 8.1 | 91.3 ± 1.1 | 43.3 ± 10.1 | 83.3 ± 2.3 | 96.0 ± 2.0 |
+| `egomedmaze-4traj (medium)` | gd | 79.3 ± 1.1 | 69.3 ± 4.2 | 10.0 ± 6.0 | 79.3 ± 6.1 | 91.3 ± 1.1 |
+| `egomedmaze-4traj (medium)` | cem | 76.0 ± 2.0 | 76.0 ± 11.1 | 11.3 ± 4.2 | 77.3 ± 3.1 | 85.3 ± 4.2 |
+| `egomedmaze-8traj (easy)` | gd | 86.0 ± 4.0 | 95.3 ± 1.1 | 39.3 ± 9.9 | 89.3 ± 3.1 | 94.7 ± 3.1 |
+| `egomedmaze-8traj (easy)` | cem | 93.3 ± 3.1 | 96.0 ± 3.5 | 41.3 ± 8.1 | 84.7 ± 1.1 | 90.7 ± 2.3 |
+| `egomedmaze-8traj (medium)` | gd | 70.7 ± 5.0 | 71.3 ± 3.1 | 7.3 ± 4.6 | 77.3 ± 1.1 | 86.7 ± 6.1 |
+| `egomedmaze-8traj (medium)` | cem | 68.7 ± 9.0 | 70.0 ± 2.0 | 5.3 ± 4.2 | 74.7 ± 3.1 | 87.3 ± 4.6 |
+| `egomedmaze-16traj (easy)` | gd | 87.3 ± 2.3 | 84.0 ± 2.0 | 26.0 ± 6.9 | 92.0 ± 2.0 | 99.3 ± 1.1 |
+| `egomedmaze-16traj (easy)` | cem | 84.0 ± 3.5 | 88.0 ± 2.0 | 28.7 ± 8.1 | 86.0 ± 2.0 | 98.0 ± 0.0 |
+| `egomedmaze-16traj (medium)` | gd | 48.7 ± 4.2 | 66.7 ± 6.1 | 12.0 ± 2.0 | 82.7 ± 3.1 | 93.3 ± 3.1 |
+| `egomedmaze-16traj (medium)` | cem | 45.3 ± 3.1 | 70.0 ± 7.2 | 8.0 ± 2.0 | 80.7 ± 8.1 | 92.0 ± 3.5 |
 
 ## Selected models
 
