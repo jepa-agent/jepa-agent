@@ -196,6 +196,9 @@ warn_unused_ignores = false
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers -m 'not slow and not gpu'"
+# By default pytest keeps every test's tmp_path, and within one run the training
+# tests' checkpoints fill the CI runner's disk. Passing tests' dirs go at teardown.
+tmp_path_retention_policy = "failed"
 markers = [
     "env: needs a simulator/env extra installed (headless rendering in CI)",
     "slow: long rollouts or dataset passes; nightly/manual only",

@@ -34,6 +34,17 @@ def _stamp(checkout, args=DEFAULT_ARGS):
     return hashlib.sha256(data).hexdigest()
 
 
+@pytest.fixture(autouse=True)
+def _forget_cached_video_decoders():
+    """Drop the per-process video decoders a test opened. A passing test's tmp_path is
+    deleted at teardown (tmp_path_retention_policy) and pytest then hands the next test
+    the same directory name, where a decoder cached by path would read the old file."""
+    yield
+    video_io = sys.modules.get("jepa_agent.data.video_io")
+    if video_io is not None:
+        video_io._DECODERS.clear()
+
+
 # conftest.py cannot be imported by name (each suite directory has its own), so
 # the helpers reach the tests as fixtures.
 @pytest.fixture(scope="session")
