@@ -48,7 +48,8 @@ def draw_pairs(
     rng: np.random.Generator, wrist_low: float, wrist_high: float, n: int
 ) -> tuple[np.ndarray, np.ndarray]:
     """Draw ``n`` (start, goal) pose pairs, skipping the ones solved at the start."""
-    starts, goals = [], []
+    starts: list[np.ndarray] = []
+    goals: list[np.ndarray] = []
     while len(starts) < n:
         start, goal = (
             np.array([rng.uniform(-np.pi, np.pi), rng.uniform(wrist_low, wrist_high), 0, 0])
