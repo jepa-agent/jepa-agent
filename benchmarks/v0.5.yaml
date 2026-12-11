@@ -30,7 +30,7 @@ envs:
       revision: e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29
     tasks:
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: d0a33f4a01d712255e8ac34ae64cc739a73a1e32083054ffb3452d88c8da5f2e
           101: a869d1f53e93a7336a5c2f4ec82c7ca43b3b778919d9e6140cf5000194cd3e92
@@ -61,7 +61,7 @@ envs:
       revision: 1823c30868794ea9875b74df8659551b0ec405c0
     tasks:
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/medmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/medmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 9a9daea3ee83308f689fc76d00f36e7b4dc4e40edb04d02cc188762c184cc98f
           101: cef465218b7df9a3b3531194c06fd6d17383abff2b59aa857c168625cfe21fd8
@@ -93,7 +93,7 @@ envs:
       revision: cbdc21908eccfcfef17f1806654abc6aa73f4195
     tasks:
       seg25:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/pusht/seg25_eval/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/pusht/seg25_eval/seeds/task_spec_s{seed}.npz
         sha256:
           100: 5355d50e99c100fffdcb7d1f956f4a0ad172fdf9b1d987b3b9f7e6f128116ded
           101: d49139574852f77b109b3c5bed4852967ccfa94e97b80bf6b5f19cc819dc0c24
@@ -124,7 +124,7 @@ envs:
       data_path: ${DATASET_DIR}/cube_single_expert
     tasks:
       seg25:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/cube/seg25_eval/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/cube/seg25_eval/seeds/task_spec_s{seed}.npz
         sha256:
           100: ddad20f9177353d9e961b30c34957cb0ca5a9ddd05e27e14540773ce0e6ba983
           101: c148cc4f82baba26958b60f84049c2d834aa5a8084e3bda68dabb516106d085d
@@ -158,25 +158,25 @@ envs:
     dataset:
       data_path: ${DATASET_DIR}/dmc_reacher_hard_lewm
     tasks:
-      hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/reacher/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      random:
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/reacher/random_eval/seeds/task_spec_s{seed}.npz
         sha256:
-          100: 55125793e48da429540bafbd87cfaa44b46a01d2d06822ec78e5a74678aa6199
-          101: 6490871a8c143193c330d50b221bfbd5592ce9894e822b825c5926328e7191d7
-          102: badb6b607b001d1996aa0ac95ea8a21f7ca5f3d88843c28eb3eaaeb1c4e1ada5
+          100: 85387e580ee00d66c2ac019bfc3aaff8ae7d4400d8f738652a2ed34ca1dfdaac
+          101: 7349f2d1c4c2bf1b78e11a326015228d1ba829194078990b8490241a40302743
+          102: c4eb3b086e6a37cf992bcc5dadd37837781ecf2f5fd5c2806bb0b4966fa42370
     models:
       sg:
         path: hf://jepa-agent/v0.5-reacher-sg@83b22fa0968945b137fef2f558cf24fbea596962
         sha256: 775338c519eb78772353b37e2e8e6601fbaf4580e789444f674af07ffd79262a
       sg_str:
-        path: hf://jepa-agent/v0.5-reacher-sg_str@036f20daf5b03b3fdee761af463889685252d98e
-        sha256: c1dd4dafab920b519fd880b95b50acd6d1bff57d3668d9e6ccf5ebe53f4a9418
+        path: hf://jepa-agent/v0.5-reacher-sg_str@7d058146a51fb90fc0f0c19f694dca84bd3e9673
+        sha256: 5c032a1f2580dff2b7ab99a613890061309a754ae831b4ad2de1b7ae57a4a724
       sigreg:
         path: hf://jepa-agent/v0.5-reacher-sigreg@df9b1aae90ed446b10579cc829f84c956ea1cde3
         sha256: 3a95eae6b0c0743f9ff513ed2b4466fb5a08091c6663263b9d568908cca5f516
       svreg:
-        path: hf://jepa-agent/v0.5-reacher-svreg@78689b977e1ecfab37d95ffb9744ff8a6a25a17a
-        sha256: 261137488c960a279978d72e7b62a17c636f62cbcfadfb8d2deacaebe1fc6d4d
+        path: hf://jepa-agent/v0.5-reacher-svreg@ab86500a31ea7daef96c8c7112bcad4fd14f762c
+        sha256: 32590cac50ce23860fe1079d015338e6f43c8187aa1f0bd9d58788131d0b2ae5
       slow_svreg:
         path: hf://jepa-agent/v0.5-reacher-slow_svreg@ef7b2890228c7e024544bdba55efa06c7fda7eea
         sha256: f410f64670893fd8eca7f4c502f582756fe333ffefccc1487dd110b481dac901
@@ -194,7 +194,7 @@ envs:
       revision: 331e082a8c586ca137235b9283aad45b2c95ac12
     tasks:
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
           101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
@@ -229,7 +229,7 @@ envs:
       revision: 331e082a8c586ca137235b9283aad45b2c95ac12
     tasks:
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
           101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
@@ -264,7 +264,7 @@ envs:
       revision: 331e082a8c586ca137235b9283aad45b2c95ac12
     tasks:
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
           101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
@@ -299,7 +299,7 @@ envs:
       revision: 331e082a8c586ca137235b9283aad45b2c95ac12
     tasks:
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
           101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
@@ -334,19 +334,19 @@ envs:
       revision: bd27bb63707e96b3d9d3899aa4f9e53dc39f2023
     tasks:
       easy:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
         sha256:
           100: 6b56175be1c407338bde5c6ef167fd26d4eba7adfc203d9210ea488b5f2f19ad
           101: 752423645d7297a5bb88bcdb29331f4b6a0c533571159bf04d3582d447d849ce
           102: 7c0a74ffa0e4c3a47280af4e53d7abed4211f547addb58e65c7ee6dbf4afb199
       medium:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/medium/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/medium/seeds/task_spec_s{seed}.npz
         sha256:
           100: f9ac2435ed520cdaf435933a70402590901ec75f86f09d50abdf4e02ee3ee66e
           101: 6d3fdab666412b62004cfaa9c4a7613e4c7d3df72e521484520e545d9d5827af
           102: e9879a7df09bb6aab1db0ceebdff2d50519cfee9bcaecce08607e4416a784e40
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 7f32aa264961a336c361a6d2caf3e897a435ab3f696335b81ed93540d0a8e247
           101: 4cf705fdd5a9299e073707fadcf4000deceefc278a166507933ab04cad357dd6
@@ -381,19 +381,19 @@ envs:
       revision: bd27bb63707e96b3d9d3899aa4f9e53dc39f2023
     tasks:
       easy:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
         sha256:
           100: 6b56175be1c407338bde5c6ef167fd26d4eba7adfc203d9210ea488b5f2f19ad
           101: 752423645d7297a5bb88bcdb29331f4b6a0c533571159bf04d3582d447d849ce
           102: 7c0a74ffa0e4c3a47280af4e53d7abed4211f547addb58e65c7ee6dbf4afb199
       medium:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/medium/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/medium/seeds/task_spec_s{seed}.npz
         sha256:
           100: f9ac2435ed520cdaf435933a70402590901ec75f86f09d50abdf4e02ee3ee66e
           101: 6d3fdab666412b62004cfaa9c4a7613e4c7d3df72e521484520e545d9d5827af
           102: e9879a7df09bb6aab1db0ceebdff2d50519cfee9bcaecce08607e4416a784e40
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 7f32aa264961a336c361a6d2caf3e897a435ab3f696335b81ed93540d0a8e247
           101: 4cf705fdd5a9299e073707fadcf4000deceefc278a166507933ab04cad357dd6
@@ -428,19 +428,19 @@ envs:
       revision: bd27bb63707e96b3d9d3899aa4f9e53dc39f2023
     tasks:
       easy:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
         sha256:
           100: 6b56175be1c407338bde5c6ef167fd26d4eba7adfc203d9210ea488b5f2f19ad
           101: 752423645d7297a5bb88bcdb29331f4b6a0c533571159bf04d3582d447d849ce
           102: 7c0a74ffa0e4c3a47280af4e53d7abed4211f547addb58e65c7ee6dbf4afb199
       medium:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/medium/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/medium/seeds/task_spec_s{seed}.npz
         sha256:
           100: f9ac2435ed520cdaf435933a70402590901ec75f86f09d50abdf4e02ee3ee66e
           101: 6d3fdab666412b62004cfaa9c4a7613e4c7d3df72e521484520e545d9d5827af
           102: e9879a7df09bb6aab1db0ceebdff2d50519cfee9bcaecce08607e4416a784e40
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 7f32aa264961a336c361a6d2caf3e897a435ab3f696335b81ed93540d0a8e247
           101: 4cf705fdd5a9299e073707fadcf4000deceefc278a166507933ab04cad357dd6
@@ -475,19 +475,19 @@ envs:
       revision: bd27bb63707e96b3d9d3899aa4f9e53dc39f2023
     tasks:
       easy:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
         sha256:
           100: 6b56175be1c407338bde5c6ef167fd26d4eba7adfc203d9210ea488b5f2f19ad
           101: 752423645d7297a5bb88bcdb29331f4b6a0c533571159bf04d3582d447d849ce
           102: 7c0a74ffa0e4c3a47280af4e53d7abed4211f547addb58e65c7ee6dbf4afb199
       medium:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/medium/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/medium/seeds/task_spec_s{seed}.npz
         sha256:
           100: f9ac2435ed520cdaf435933a70402590901ec75f86f09d50abdf4e02ee3ee66e
           101: 6d3fdab666412b62004cfaa9c4a7613e4c7d3df72e521484520e545d9d5827af
           102: e9879a7df09bb6aab1db0ceebdff2d50519cfee9bcaecce08607e4416a784e40
       hard:
-        file: hf://jepa-agent/ja_benchmark@e53fc3c681670d905a2b433eab059f6c734176af/egomedmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+        file: hf://jepa-agent/ja_benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egomedmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
         sha256:
           100: 7f32aa264961a336c361a6d2caf3e897a435ab3f696335b81ed93540d0a8e247
           101: 4cf705fdd5a9299e073707fadcf4000deceefc278a166507933ab04cad357dd6

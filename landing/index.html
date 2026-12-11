@@ -315,20 +315,28 @@ footer.lab .links .lab-link { font-size: 0.8125rem; color: var(--muted); }
   <p class="lead">Load a built-in environment by name: <code>env = ja.make("pusht")</code></p>
   <div class="clips">
     <figure class="tile">
-      <div class="vid"><video src="media/pusht.mp4" autoplay muted loop playsinline preload="metadata" aria-label="PushT planning episode"></video><span class="goal-tag">goal</span></div>
-      <figcaption><span>PushT</span></figcaption>
-    </figure>
-    <figure class="tile">
-      <div class="vid"><video src="media/tworoom.mp4" autoplay muted loop playsinline preload="metadata" aria-label="TwoRoom planning episode"></video><span class="goal-tag">goal</span></div>
-      <figcaption><span>TwoRoom</span></figcaption>
-    </figure>
-    <figure class="tile">
       <div class="vid"><video src="media/umaze.mp4" autoplay muted loop playsinline preload="metadata" aria-label="PointMaze UMaze planning episode"></video><span class="goal-tag">goal</span></div>
       <figcaption><span>PointMaze UMaze</span></figcaption>
     </figure>
     <figure class="tile">
       <div class="vid"><video src="media/medium.mp4" autoplay muted loop playsinline preload="metadata" aria-label="PointMaze Medium planning episode"></video><span class="goal-tag">goal</span></div>
       <figcaption><span>PointMaze Medium</span></figcaption>
+    </figure>
+    <figure class="tile">
+      <div class="vid"><video src="media/ego_umaze.mp4" autoplay muted loop playsinline preload="metadata" aria-label="First-person UMaze planning episode"></video><span class="goal-tag">goal</span></div>
+      <figcaption><span>First-person UMaze</span></figcaption>
+    </figure>
+    <figure class="tile">
+      <div class="vid"><video src="media/ego_medium.mp4" autoplay muted loop playsinline preload="metadata" aria-label="First-person Medium planning episode"></video><span class="goal-tag">goal</span></div>
+      <figcaption><span>First-person Medium</span></figcaption>
+    </figure>
+    <figure class="tile">
+      <div class="vid"><video src="media/pusht.mp4" autoplay muted loop playsinline preload="metadata" aria-label="PushT planning episode"></video><span class="goal-tag">goal</span></div>
+      <figcaption><span>PushT</span></figcaption>
+    </figure>
+    <figure class="tile">
+      <div class="vid"><video src="media/tworoom.mp4" autoplay muted loop playsinline preload="metadata" aria-label="TwoRoom planning episode"></video><span class="goal-tag">goal</span></div>
+      <figcaption><span>TwoRoom</span></figcaption>
     </figure>
     <figure class="tile">
       <div class="vid"><video src="media/reacher.mp4" autoplay muted loop playsinline preload="metadata" aria-label="DMC Reacher planning episode"></video><span class="goal-tag">goal</span></div>
@@ -341,14 +349,6 @@ footer.lab .links .lab-link { font-size: 0.8125rem; color: var(--muted); }
     <figure class="tile">
       <div class="vid"><video src="media/cube.mp4" autoplay muted loop playsinline preload="metadata" aria-label="OGBench Cube planning episode"></video><span class="goal-tag">goal</span></div>
       <figcaption><span>OGBench Cube</span></figcaption>
-    </figure>
-    <figure class="tile">
-      <div class="vid"><video src="media/ego_umaze.mp4" autoplay muted loop playsinline preload="metadata" aria-label="First-person UMaze planning episode"></video><span class="goal-tag">goal</span></div>
-      <figcaption><span>First-person UMaze</span></figcaption>
-    </figure>
-    <figure class="tile">
-      <div class="vid"><video src="media/ego_medium.mp4" autoplay muted loop playsinline preload="metadata" aria-label="First-person Medium planning episode"></video><span class="goal-tag">goal</span></div>
-      <figcaption><span>First-person Medium</span></figcaption>
     </figure>
     <figure class="tile">
       <div class="vid"><video src="media/maniskill.mp4" autoplay muted loop playsinline preload="metadata" aria-label="ManiSkill recorded episode"></video><span class="goal-tag">goal</span></div>
@@ -414,7 +414,7 @@ agent = MyAgent()</pre>
     <div class="legend" id="bench-legend"></div>
   </div>
   <div class="charts five" id="bench-bars"></div>
-  <p class="note">Success rate (%) in closed loop, mean over 3 task seeds × 50 episodes; the thin line is ±1 sd. Every method trains a ResNet encoder from scratch, and each environment uses its hardest goals.</p>
+  <p class="note">Success rate (%) in closed loop, mean over 3 task seeds × 50 episodes; the thin line is ±1 sd. Every method trains a ResNet encoder from scratch, and each maze uses its hardest goals.</p>
   <h3 class="subsec">first-person Medium maze: more training trajectories</h3>
   <div class="charts three" id="bench-lines"></div>
   <p class="note">Success rate (%) against the number of training trajectories, on the easy, medium and hard goals. Each model is selected on the hard goals.</p>
@@ -481,7 +481,7 @@ agent = MyAgent()</pre>
   (function () {
     var DATA = JSON.parse(document.getElementById("bench-data").textContent);
     var METHODS = [["sg", "Stop-grad"], ["sg_str", "Stop-grad + straightening"], ["sigreg", "SIGReg"], ["svreg", "SVReg"], ["slow_svreg", "Slow SVReg"]];
-    var ENVS = [["umaze", "PointMaze UMaze", "hard goals"], ["medmaze", "PointMaze Medium", "hard goals"], ["pusht", "PushT", "25-step goals"], ["cube", "OGBench Cube", "25-step goals"], ["reacher", "DMC Reacher", "hard goals"]];
+    var ENVS = [["umaze", "PointMaze UMaze", "hard goals"], ["medmaze", "PointMaze Medium", "hard goals"], ["pusht", "PushT", "25-step goals"], ["cube", "OGBench Cube", "25-step goals (trivial successes filtered out)"], ["reacher", "DMC Reacher", "random goals"]];
     var EGO = [["egomedmaze-easy", "Easy goals"], ["egomedmaze-medium", "Medium goals"], ["egomedmaze", "Hard goals"]];
     var COUNTS = [1, 4, 8, 16];
     var NS = "http://www.w3.org/2000/svg";

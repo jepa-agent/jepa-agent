@@ -172,7 +172,7 @@ V05_PROTOCOLS = {
     "v0.5-medmaze-hard-sg-gd": ("point_maze_medium", "all", None),
     "v0.5-pusht-seg25-sg_str-cem": ("pusht", "staged", None),
     "v0.5-cube-seg25-sigreg-gd": ("ogbench_cube_single", "all", None),
-    "v0.5-reacher-hard-slow_svreg-cem": ("dmc_reacher_hard", "all", [-1, -1]),
+    "v0.5-reacher-random-slow_svreg-cem": ("dmc_reacher_hard", "all", [-1, -1]),
     "v0.5-egoumaze-16traj-hard-svreg-gd": ("point_maze", "all", [-1, -1]),
     "v0.5-egomedmaze-1traj-hard-sg-cem": ("point_maze_medium", "all", [-1, -1]),
 }

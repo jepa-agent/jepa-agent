@@ -35,7 +35,7 @@ results.
   Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
   first-person mazes, with the models and task files on the Hub
   (`projects/benchmark`).
-- `python -m jepa_agent.envs.dmc.reacher_tasks` samples leveled Reacher tasks, and
+- `python -m jepa_agent.envs.dmc.reacher_tasks` samples random Reacher tasks, and
   `python -m jepa_agent.envs.pointmaze.ego_tasks` converts top-down maze task
   files into first-person ones.
 - `ja bench expand <matrix>` writes one suite spec per environment, task set,

@@ -24,7 +24,7 @@ and the task files are in the dataset `jepa-agent/ja_benchmark`.
 
 ## Environments and tasks
 
-Each environment is evaluated on its hardest task set. The first-person Medium
+Each maze is evaluated on its hardest level. The first-person Medium
 maze is also evaluated on its `easy` and `medium` levels, with the models
 selected on `hard`.
 
@@ -33,8 +33,8 @@ selected on `hard`.
 | `umaze` | PointMaze UMaze | `hard` leveled goals | none |
 | `medmaze` | PointMaze Medium | `hard` leveled goals | none |
 | `pusht` | PushT | `seg25`: goals 25 steps ahead in validation episodes | none |
-| `cube` | OGBench Cube | `seg25`: goals 25 steps ahead, cube moves at least 4 cm | none |
-| `reacher` | DM Control Reacher | `hard` leveled goals | ±1 |
+| `cube` | OGBench Cube | `seg25`: goals 25 steps ahead, cube moves at least 4 cm (filters out trivial successes) | none |
+| `reacher` | DM Control Reacher | `random`: random start and goal arm poses | ±1 |
 | `egoumaze-<n>traj` | First-person UMaze | `hard` leveled goals | ±1 |
 | `egomedmaze-<n>traj` | First-person Medium | `hard` leveled goals | ±1 |
 
@@ -108,11 +108,11 @@ python -m jepa_agent.envs.pointmaze.leveled_tasks sample point_maze_medium \
 
 With these bands and seed bases, the commands reproduce the test files as well.
 
-Reacher draws random arm poses and bins them by joint distance:
+Reacher draws random start and goal arm poses:
 
 ```bash
 python -m jepa_agent.envs.dmc.reacher_tasks --out <tasks>/reacher --seeds 42 43
-# then: task_spec_path=<tasks>/reacher/hard/seeds/task_spec_s42.npz
+# then: task_source=file task_spec_path=<tasks>/reacher/task_spec_s42.npz
 ```
 
 The first-person mazes convert the top-down files, one file at a time. A

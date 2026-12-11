@@ -21,28 +21,28 @@ def gl_available():
         pytest.skip("opt-in cluster rendering: POINTMAZE_RENDER_SMOKE=1 MUJOCO_GL=egl")
 
 
-def test_reacher_levels_fill_their_bands():
-    levels = reacher_tasks.draw_levels(np.random.default_rng(1042), -2.8, 2.8, n=20)
-    assert sorted(levels) == sorted(reacher_tasks.LEVELS)
-    for level, (starts, goals) in levels.items():
-        lo, hi = reacher_tasks.LEVELS[level]
-        assert starts.shape == goals.shape == (20, 4)
-        assert not starts[:, 2:].any() and not goals[:, 2:].any()  # at rest
-        for start, goal in zip(starts, goals, strict=True):
-            assert lo <= reacher_tasks.joint_distance(start, goal) < hi
+def test_reacher_pairs_are_at_rest_and_unsolved():
+    starts, goals = reacher_tasks.draw_pairs(np.random.default_rng(2042), -2.8, 2.8, n=40)
+    assert starts.shape == goals.shape == (40, 4)
+    assert not starts[:, 2:].any() and not goals[:, 2:].any()  # at rest
+    assert (np.abs(starts[:, 1]) <= 2.8).all() and (np.abs(goals[:, 1]) <= 2.8).all()
+    for start, goal in zip(starts, goals, strict=True):
+        assert not reacher_tasks.solved_at_start(start, goal)
 
 
-def test_reacher_levels_repeat_for_a_seed():
-    a = reacher_tasks.draw_levels(np.random.default_rng(1042), -2.8, 2.8, n=5)
-    b = reacher_tasks.draw_levels(np.random.default_rng(1042), -2.8, 2.8, n=5)
-    for level in a:
-        np.testing.assert_array_equal(a[level][0], b[level][0])
-        np.testing.assert_array_equal(a[level][1], b[level][1])
+def test_reacher_pairs_repeat_for_a_seed():
+    a = reacher_tasks.draw_pairs(np.random.default_rng(2042), -2.8, 2.8, n=5)
+    b = reacher_tasks.draw_pairs(np.random.default_rng(2042), -2.8, 2.8, n=5)
+    np.testing.assert_array_equal(a[0], b[0])
+    np.testing.assert_array_equal(a[1], b[1])
 
 
-def test_reacher_joint_distance_takes_the_shoulder_the_short_way():
-    start, goal = np.array([3.0, 0.0, 0, 0]), np.array([-3.0, 0.0, 0, 0])
-    assert reacher_tasks.joint_distance(start, goal) == pytest.approx(2 * np.pi - 6.0)
+def test_reacher_start_at_the_goal_counts_as_solved():
+    pose = np.array([3.1, 0.4, 0, 0])
+    assert reacher_tasks.solved_at_start(pose, pose)
+    across_the_wrap = np.array([-3.1, 0.4, 0, 0])  # 0.08 rad away the short way round
+    assert reacher_tasks.solved_at_start(pose, across_the_wrap)
+    assert not reacher_tasks.solved_at_start(pose, np.array([0.0, 0.4, 0, 0]))
 
 
 def a_geometry() -> MazeGeometry:
@@ -75,7 +75,7 @@ def test_ego_states_double_the_position_and_rest():
 
 def test_reacher_tasks_write_loadable_files(gl_available, tmp_path):
     reacher_tasks.main(["--out", str(tmp_path), "--seeds", "7", "--n", "2", "--render-size", "32"])
-    spec = TaskSpec.load(tmp_path / "hard" / "seeds" / "task_spec_s7.npz", "dmc_reacher_hard")
+    spec = TaskSpec.load(tmp_path / "task_spec_s7.npz", "dmc_reacher_hard")
     assert spec.state_0.shape == (2, 4)
     assert isinstance(spec.goal, ObsGoal) and spec.state_g is not None
     assert spec.goal.obs["visual"].shape == (2, 1, 32, 32, 3)
