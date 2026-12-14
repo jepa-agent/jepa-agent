@@ -3,21 +3,21 @@
 SVReg trains a JEPA world model end-to-end with online prediction and a sliced
 variance floor, which keeps the latents from collapsing without a stop-gradient.
 Slow SVReg adds a slow block of latent channels and a gated residual predictor.
-This project trains these objectives on PushT, PointMaze and DM Control Reacher and
-plans with them. The objectives live in the `jepa_agent` package
+This project trains these objectives on PushT, PointMaze, OGBench Cube and DM Control
+Reacher and plans with them. The objectives live in the `jepa_agent` package
 ([docs/design/objectives.md](../../docs/design/objectives.md)), and this directory
 only composes configs and calls into it. Settings and results are in
 [reproduction.md](reproduction.md).
 
 The paper is Ren, Wang, Hoang, Kuang, LeCun, *The Content–Geometry Tradeoff in World
-Models: When JEPA Learns Latent Maps*, technical report AGL-TR-2026-04, 2026,
-[doi:10.5281/zenodo.24356797](https://doi.org/10.5281/zenodo.24356797), with a
-project page at
+Models: When JEPA Learns Latent Maps*
+([arXiv:2611.35007](https://arxiv.org/abs/2611.35007)), with a project page at
 [agenticlearning.ai/content-geometry-tradeoff](https://agenticlearning.ai/content-geometry-tradeoff/).
 
 ## Configs
 
-The configs come in three sets.
+The configs come in three sets: the paper's settings, opt-in schedule variants and
+a shared-setting comparison.
 
 - `configs/paper/` holds the paper's Table 1 settings for SVReg, Slow SVReg and
   VICReg on PushT, U-maze and Medium, one file per task, method and maze goal set,
@@ -31,9 +31,9 @@ The configs come in three sets.
   ([reproduction.md](reproduction.md#first-person-mazes)).
 - `configs/cosine/ego_umaze/` and `configs/cosine/ego_medium/` hold opt-in
   warmup-cosine variants of the first-person Slow SVReg settings for hard goals
-  (`slow_svreg_hard.yaml`): each matches the `paper/ego_*` setting except
-  for the learning rate, which warms up linearly over the first 5% of the steps
-  and then decays by cosine to 10% of the peak
+  (`slow_svreg_hard.yaml`), which change only the learning-rate schedule of the
+  `paper/ego_*` settings: a linear warmup over the first 5% of the steps, then a
+  cosine decay to 10% of the peak
   ([reproduction.md](reproduction.md#first-person-mazes-with-a-warmup-cosine-schedule)).
 - `configs/paper/cube/` holds the paper's OGBench Cube settings for SVReg and Slow
   SVReg, trained on the paper's own Cube data from the Hub, with the planning config
@@ -81,8 +81,9 @@ A run writes `checkpoints/model_latest.pt` to
 ## Planning
 
 ```bash
+# ckpt_path must be absolute: the planner changes into hydra.run.dir
 python projects/svreg/plan.py --config-name=paper/plan_pusht seed=100 \
-    ckpt_path=outputs/svreg/paper/pusht/slow_svreg/seed0/checkpoints/model_latest.pt
+    ckpt_path=$PWD/outputs/svreg/paper/pusht/slow_svreg/seed0/checkpoints/model_latest.pt
 python projects/svreg/plan.py --config-name=paper/plan_umaze seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_medium seed=100 ckpt_path=...
 python projects/svreg/plan.py --config-name=paper/plan_umaze_easy seed=100 ckpt_path=...

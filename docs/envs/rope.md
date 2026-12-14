@@ -1,143 +1,118 @@
 # Rope manipulation (Isaac Lab 3.0, Newton)
 
-A Franka FR3 pushes a planar rope on a table. Isaac Lab owns the kit-less
-simulation context, Newton MuJoCo-Warp solver, collision pipeline, CUDA graphs,
-and lightweight Newton Warp renderer. The scene uses Isaac Lab's native
-`NewtonBuilderCfg` resource to emit the calibrated arm, welded stick tool, and
-rope geometry. No Isaac Sim or OVRTX runtime is required.
+A Franka FR3 pushes a planar rope across a table, one push per action. The
+simulation runs in Isaac Lab 3.0 with the Newton MuJoCo-Warp solver and Newton's
+Warp renderer, and needs neither Isaac Sim nor OVRTX. The env classes live in
+`jepa_agent.envs.isaaclab.rope`. Simulator imports are lazy, so construction,
+sampling from stored states and evaluation need only NumPy.
 
-The package is `jepa_agent.envs.isaaclab`; reusable scene, arm, and configuration
-code lives there, with rope-specific geometry, state utilities and wrappers in
-`rope/`. Simulator imports are lazy: construction, goal/action sampling from
-stored states, and evaluation need only NumPy.
+## Interface
 
-## Install and interface
+| | |
+|---|---|
+| registry name | `isaaclab_rope` (config `env=isaaclab_rope`) |
+| requires | `jepa-agent[envs-isaaclab]` on Python 3.12, and CUDA. Cannot be installed alongside `envs-metaworld`, because their MuJoCo pins conflict |
+| state | float32 `(rope_segments * 7,)`, the segment poses `(px, py, pz, qx, qy, qz, qw)`; 84 values by default |
+| action | one push, as metric XY endpoints `[x_start, y_start, x_end, y_end]` |
+| observation | `visual` uint8 HWC RGB, 224×224 by default; `proprio` = `zeros(1)` |
+| constructor knobs | `image_size`, `device`, `settle_frames_on_reset` (default 0), `start_settle_frames` (default 60), and any `RopeSceneConfig` field |
+| per-episode `reset` params | none |
+| dataset | LeRobot v3.0 `train/` and `val/` splits; see [Dataset](#dataset) |
+| vectorization | the native batch `RopeVectorAgentEnv(num_envs=N)`; see [Batched worlds](#batched-worlds) |
 
-Simulation requires Python 3.12: Isaac Lab 3.0 does not support Python 3.13 or
-newer. The base package and pure rope state/evaluation utilities still support
-Python >=3.12 without the simulator. The dependency's Python 3.12 marker keeps
-the base package universally lockable; requesting `envs-isaaclab` on newer Python
-skips Isaac Lab rather than installing a compatible runtime. Both rope wrappers
-check this requirement before importing simulation code. Install with:
+`RopeAgentEnv` is the scalar env. On Python 3.13 or newer, `envs-isaaclab`
+installs without Isaac Lab, and only the state and evaluation utilities work.
+The first simulation downloads the Franka URDF and compiles Warp kernels.
 
 ```bash
 uv sync --python 3.12 --extra envs-isaaclab
 uv run --no-sync python scripts/diagnostics/render_rope_rollout.py --seed 3 --pushes 8
 ```
 
-The first simulation downloads the Franka URDF and compiles Warp kernels. CUDA
-is required for this environment's supported runtime. `envs-metaworld` and
-`envs-isaaclab` cannot coexist because their upstream MuJoCo pins conflict.
+## Simulation
 
-| Interface | Contract |
-|---|---|
-| Registry/config | `isaaclab_rope` / `env=isaaclab_rope` |
-| Scalar wrapper | `jepa_agent.envs.isaaclab.rope.wrapper.RopeAgentEnv` |
-| Native batch | `jepa_agent.envs.isaaclab.rope.vector.RopeVectorAgentEnv(num_envs=N)` |
-| State | float32 `(rope_segments * 7,)`, segment poses `(px, py, pz, qx, qy, qz, qw)`; 84 values by default |
-| Action | metric XY endpoints `[x_start, y_start, x_end, y_end]` |
-| Observation | `visual`: uint8 HWC RGB, 224×224 by default; `proprio`: `zeros(1)` |
-| Knobs | `image_size`, `device`, `settle_frames_on_reset`, `start_settle_frames`, and `RopeSceneConfig` fields |
-| Episode parameters | None |
+Units are metres, and the frame is z-up.
 
-The previous `envs-rope` extra, `envs.newton` imports and `newton_rope` registry/config
-name are replaced. The `rope_model` option and XPBD/VBD variants are removed.
-Replay compatibility applies to the retained planar-chain state convention;
-old cable datasets are unsupported.
+### Scene and camera
 
-## Observation camera
+The 0.50 × 0.78 m table is centered at `(0.52, 0)`, with its top at z = 0.
+`table_center`, `table_size` and `table_edge_margin` set the geometry, the
+action bounds and the start and goal placement. The default 5 cm inset gives
+the reachable push workspace x ∈ [0.32, 0.72], y ∈ [−0.34, 0.34], and push
+endpoints are clipped to it. The table edges are not walls, so a push can move
+the rope out of the workspace, and falling off the table is not modeled.
 
-Collection, planning and evaluation use the same fixed scene view from
-`RopeSceneConfig`: eye `(0.95, -0.50, 0.85)` m, target `(0.52, -0.04, -0.25)` m,
-vertical FOV 56°. This locally validated framing keeps the complete table and
-its legs in view, with the push tool and robot shadows. Collection stores
-224×224 RGB from this pose; the 448×448 preview uses the identical framing.
+Collection, planning and evaluation share one fixed camera from
+`RopeSceneConfig`: eye `(0.95, -0.50, 0.85)`, target `(0.52, -0.04, -0.25)`,
+vertical FOV 56°. `enable_shadows=False` turns shadows off. The 448×448 scene
+preview uses the same framing unless you set the `scene_camera_*` fields. Data
+and checkpoints made with another camera, table or rope model are a different
+RGB domain, so regenerate the data and retrain.
 
-These defaults replace the earlier workspace camera and infinite tabletop.
-Earlier images and checkpoints belong to a different RGB domain. Restoring only
-the three camera settings does not restore that domain: table geometry and
-lighting have also changed. Regenerate training data and retrain, or use the
-complete historical environment revision recorded with the checkpoint. External
-collections and checkpoints must be checked against their recorded provenance.
+### Rope model
 
-## One planar rope model
+The rope is 12 capsule links over 0.26 m. Its root is constrained to x, y and
+yaw, and 11 vertical hinges join the links, 14 degrees of freedom in all. It
+cannot lift or twist out of the table plane. The hinges have bend stiffness
+0.003, damping 0.001 and a 0.7 rad limit. Their springs pull the rope toward
+straight, so it relaxes slowly after a push and keeps creeping after it
+settles.
 
-The rope is the former default `mujoco_chain`: 12 capsule links over 0.26 m,
-with a root constrained to x/y/yaw and 11 vertical hinges (14 DOF total).
-It shares the arm's MuJoCo-Warp solver; no second solver or ADMM coupling runs.
-It cannot lift or twist out of the table plane. `chain_bend_stiffness=0.003`
-provides resistance toward straight, with damping 0.001 and a 0.7 rad hinge limit.
-Planar-root friction substitutes for table friction because the constrained
-height removes normal loading. Hinge springs give the rope shape memory, so it
-can relax after a push; this is a modeling limitation.
-
-Units are metres and the frame is z-up. Push endpoints are clipped to
-x ∈ [0.32, 0.72], y ∈ [−0.34, 0.34], the FR3's calibrated reachable workspace.
-Sampled starts/goals reserve a 0.05 m placement margin for approach room.
-
-## Push, goals, and reset
-
-Each action executes approach above the start, descend, sweep to the endpoint,
-retract, return home, and settle for 60 frames. The wrist yaws along the push.
-The default tool speed is 0.25 m/s. `travel_speed` equals `eef_speed` by default:
-a faster target can outrun the arm's controller and cause a hard impact.
-The contact gate must clear one full fast step plus the two contact radii.
-
-The arm returns home before observations so the previous push direction is
-not encoded by a leftover arm pose. Sampled starts settle for 60 frames.
-Restoring a stored state uses zero settle frames by default to preserve the
-authored poses; set `settle_frames_on_reset` for states that need settling.
-Reset clears velocities and invalidates Isaac Lab's solver history.
-
-The action sampler aims through the rope from a clear starting point with a
-0.13 m overshoot. Goals rigidly rotate/translate the start rope and stay inside
-the placement workspace. Goals are separate state/image targets and never drawn
-into the observation. Success remains:
+### Push primitive and reset
 
 ```text
-chamfer_distance(goal_positions, state_positions) < 0.02 m
+# sketch of IsaacLabScene.push in jepa_agent/envs/isaaclab/scene.py, for one world
+hover, low = 0.12, 0.005                   # hover_height, push_height above the table
+path = [tip,
+        (x_start, y_start, hover),         # approach above the start point
+        (x_start, y_start, low),           # descend
+        (x_end, y_end, low),               # sweep to the endpoint
+        (x_end, y_end, hover),             # retract
+        home]                              # return home
+targets = one point per frame (60 fps) along path, moving at eef_speed
+          within 0.06 m of the rope (contact_gate) and at travel_speed elsewhere
+the wrist yaws along the push, and turns back to its home yaw on the return
+step through targets, then settle for settle_frames (60) with the arm at home
 ```
 
-Chamfer is the sum of the mean nearest-neighbour distances in both directions.
-`SUCCESS_CHAMFER_M` is fixed in the state utility and tested on CPU.
+Both speeds are 0.25 m/s by default. A faster travel speed can outrun the arm's
+controller and cause a hard impact. The arm is home in every observation, so
+`proprio` is a placeholder.
 
-## Throughput and batching
+Reset writes a stored state back exactly.
+
+```python
+# RopeAgentEnv.reset in jepa_agent/envs/isaaclab/rope/wrapper.py; scene.reset homes the
+# arm, writes the rope poses exactly, zeroes velocities and clears the solver's cached step
+self.scene.reset(np.asarray(state, dtype=np.float32)[None])
+self.scene.settle(self.settle_frames_on_reset)  # 0 by default
+return self._obs(), self.scene.rope_state()[0]
+```
+
+A restored state is not settled by default, to keep its recorded poses. Set
+`settle_frames_on_reset` for a hand-built state that has not been simulated.
+GPU contact results are not bitwise repeatable, so compare trajectories with
+measured tolerances.
+
+### Batched worlds
 
 `RopeVectorAgentEnv` simulates N collision-isolated Newton worlds in one Isaac
-Lab context. Worlds use the same local coordinates, without spatial offsets;
-the tiled renderer separates them. `step` accepts `(N, T, 4)` and returns
-observations/states with leading `(N, T)` axes. `render_obs=False` avoids camera
-construction entirely and returns `(N, 0, 0, 3)` visual arrays on reset.
-The diagnostic `scene` camera is created only when requested.
+Lab context. `step` takes actions of shape `(N, T, 4)` and returns observations
+and states with leading `(N, T)` axes. `render_obs=False` skips camera
+construction and returns `(N, 0, 0, 3)` visual arrays.
 
-Isaac Lab permits one live simulation context per process. Use a native batch
-for concurrent worlds, or separate processes for independent scenes. Call
-`close()` before constructing another live scene; pure wrappers can coexist.
-The packaged planning configuration selects `RopeVectorAgentEnv` automatically.
-The per-sample adaptation protocol (`agent.per_sample=true`) requires independent
-scalar scenes and is rejected; use `agent.per_sample=false` for this native batch.
+Isaac Lab allows one live simulation context per process. Use a native batch
+for concurrent worlds, or separate processes for independent scenes, and call
+`close()` before building another live scene. The packaged planning config
+selects `RopeVectorAgentEnv`, which needs `agent.per_sample=false`. A batch
+waits for its longest push, without changing any world's transition.
 
-Physics and camera CUDA graphs are managed by Isaac Lab. Measure throughput
-after compilation/warmup, recording batch size, device and whether rendering
-is enabled. A batch waits for its longest push primitive, but each world's full
-body,
-joint, IK and control state is captured on device at the end of its own push
-plus settle interval. States are restored and solver history is cleared at the
-batch boundary, so extra waiting time does not alter the returned transition
-or the next push. Intermediate `on_frame` callbacks show the live simulation;
-only the batch-boundary observations use the captured completion states.
-Historical timings
-from the standalone Newton implementation do not establish migration speed.
-GPU contact results need not be bitwise repeatable; compare trajectories with
-measured tolerances. Non-finite results raise rather than entering a dataset.
+### Throughput
 
-### Migration throughput smoke
-
-On one RTX 5090, Python 3.12 / Isaac Lab 3.0.0, default physics and 224×224
-observations, one warmup push followed by three timed repeats of the same push
-from each world's restored start gave these median rates. Timing includes the
-whole primitive and its observation, excluding reset and compilation. Seeds are
-`range(num_envs)`; larger batches can wait for a longer path.
+These are median rates on one RTX 5090 with Python 3.12, Isaac Lab 3.0.0,
+default physics and 224×224 observations, over three timed pushes per world
+after one warmup push. Timing covers the push and its observation, but not
+reset or compilation.
 
 | Worlds | Images enabled (env-pushes/s) | Images disabled (env-pushes/s) |
 |---|---|---|
@@ -145,28 +120,58 @@ whole primitive and its observation, excluding reset and compilation. Seeds are
 | 4 | 2.62 | 2.65 |
 | 16 | 7.49 | 7.59 |
 
-Warmed observation renders took roughly 0.4 / 1.0 / 3.2 ms per batch at
-1 / 4 / 16 worlds. Three repeats are a smoke, not a statistical benchmark;
-the small rendering-on/off reversals at four worlds reflect timing variation.
-These numbers compare batch sizes within the new runtime, not against the
-standalone Newton implementation.
+Warmed observation renders took about 0.4, 1.0 and 3.2 ms per batch at 1, 4
+and 16 worlds. Three repeats are a smoke test, not a benchmark.
 
-## Provenance
+## Success criterion
 
-The task, goal construction, Chamfer metric and action sampler follow DINO-WM
-`env/deformable_env` (MIT). FR3 gains, tool geometry, IK and contact parameters
-follow Newton's Franka cable examples (Apache-2.0, The Newton Developers).
-Runtime integration uses Isaac Lab 3.0's native Newton backend and renderer.
+```text
+chamfer_distance(goal_positions, state_positions) < 0.02 m
+```
+
+Chamfer distance is the sum of the mean nearest-neighbour distances in both
+directions, over the segment positions. The threshold, `SUCCESS_CHAMFER_M` in
+`jepa_agent.envs.isaaclab.rope.state`, is a science constant pinned by
+`tests/envs/test_rope.py::TestSuccessCriterion`.
+
+## Goals
+
+A random goal rigidly rotates and shifts the settled start rope.
+
+```text
+# sketch of RopeAgentEnv.sample_random_start_state and sample_random_goal_state
+box = the push workspace less a 0.05 m margin   # ROPE_PLACEMENT_MARGIN
+start = the straight build-pose rope, yawed by uniform(0, π) about its centroid
+        and moved to a uniform centre that keeps the whole rope inside box
+start = the rope after settling for start_settle_frames (60)
+goal = transform_state(start, yaw=uniform(0, π/2), delta=uniform(−0.13, 0.13, size=2))
+goal = goal slid back inside box, if it left it   # never simulated
+```
+
+Goals are never drawn into the observation.
+
+The action sampler aims every push through the rope.
+
+```python
+# sample_push_action in jepa_agent/envs/isaaclab/rope/state.py, without the
+# degenerate-case check and the fallback for a rope that fills the workspace
+for _ in range(int(max_tries)):  # 1,000
+    start = rng.uniform(low, high)  # anywhere in the workspace
+    if np.linalg.norm(cloud - start, axis=1).min() <= clearance:  # 0.035 m
+        continue
+    aim = cloud[rng.integers(len(cloud))]  # a random rope segment
+    direction = aim - start
+    norm = float(np.linalg.norm(direction))
+    end = aim + (direction / norm) * overshoot  # 0.13 m past it
+    if np.all(end >= low) and np.all(end <= high):
+        return np.concatenate([start, end]).astype(np.float32)
+```
 
 ## Dataset
 
-`python -m jepa_agent.data.envs.isaaclab_rope.collect` drives the registered
-environment and writes LeRobot v3.0 `train/` and `val/` splits through
-`CollectionWriter`. The default
-32-episode batch uses a seeded 90/10 split: 29 train and 3 validation episodes.
-Episode seeds, runtime versions, source hashes and scene settings travel in
-the split metadata. The loader uses the default 12-segment `ROPE_SPEC` (84/4/1
-state/action/proprio widths); native-cable preview files are incompatible.
+`python -m jepa_agent.data.envs.isaaclab_rope.collect` writes LeRobot v3.0
+`train/` and `val/` splits with a seeded 90/10 split. The default 32 episodes give 29 train and 3
+validation episodes.
 
 ```bash
 uv sync --python 3.12 --extra envs-isaaclab --extra train
@@ -175,59 +180,48 @@ uv run python -m jepa_agent.data.envs.isaaclab_rope.collect \
 bin/ja data verify "$DATASET_DIR/isaaclab_rope"
 ```
 
-Collection stores exact
-224×224 RGB observations, pose states and state-conditioned outgoing pushes.
-Twenty pushes produce 21 rows, with a terminal zero action that is not executed.
-Rewards are zero; playback timestamps index pushes at 1 FPS, not simulated time.
+`--num-envs N` batches N worlds in one Newton model, for example `--episodes 1000 --num-envs 64`.
 
-Use a fresh destination and staging siblings (`.<name>.raw`,
-`.<name>.converting`, `.<name>.collecting`). Interrupted artifacts are preserved;
-choose a fresh output or inspect them before retrying. The claim error explains
-safe removal after confirming no collector is active. Conversion publishes a
-complete dataset before checksums are written; if interrupted in that gap, run
-`bin/ja data checksum "$DATASET_DIR/isaaclab_rope"` and verify it again.
+Each row holds a 224×224 RGB frame, the rope state and the outgoing push. Twenty
+pushes give 21 rows, the last with a zero action that is not executed. Rewards
+are zero, and timestamps count pushes at 1 FPS, not simulated time. The loader
+expects the default 12-segment rope: state 84, action 4, proprio 1.
 
-Train with one push per model step, overriding the base's `frameskip=5`:
+An interrupted run leaves staging siblings (`.<name>.raw`, `.<name>.converting`,
+`.<name>.collecting`) that block a rerun to the same output, so choose a fresh
+output or remove them once no collector is running. If a run stops after
+conversion but before the checksums, run
+`bin/ja data checksum "$DATASET_DIR/isaaclab_rope"` and verify again.
+
+## Usage
+
+### Training
+
+Train with one push per model step, overriding the base config's
+`frameskip=5`:
 
 ```bash
 uv run python projects/adajepa/train.py \
   dataset=isaaclab_rope env=isaaclab_rope frameskip=1
 ```
 
-Set `DATASET_DIR` or override `dataset.data_path`. With 21 rows, `frameskip=1`
-meets the default open-loop validation requirement; `frameskip=5` needs 26 rows.
+Set `DATASET_DIR` or override `dataset.data_path`. Episodes of 21 rows meet the
+default open-loop validation requirement at `frameskip=1`, while `frameskip=5`
+needs 26 rows.
 
-
-## Finite table and scene observations
-
-The 0.50 x 0.78 m table is centered at `(0.52, 0)`, with its top at z=0 and
-legs extending to a floor 0.75 m below. A separate pedestal supports the robot.
-`table_center`, `table_size`, and `table_edge_margin` jointly define the geometry,
-action bounds, and scalar/batched start and goal placement. The default 5 cm
-inset retains reachable XY bounds `(0.32, 0.72)` and `(-0.34, 0.34)`; sampling
-reserves the full rope geometry plus approach clearance and rejects a rope that
-cannot fit. The planar rope can still be pushed outside the workspace: edges
-are not containment walls and off-table falling is not modeled.
-
-Stored RGB observations use the approved scene framing at 224 x 224: eye
-`(0.95, -0.50, 0.85)`, target `(0.52, -0.04, -0.25)`, vertical FOV 56 degrees.
-The overview uses the same framing at 448 x 448. The whole table, including its
-legs, remains inside the frame. Both views were checked locally before remote
-collection. A directional key light `(0.45, 0.55, -1)` and ambient fill provide
-native robot shadows; `enable_shadows=False` disables shadow rays for comparisons.
-Existing datasets/checkpoints using the old camera belong to a different RGB domain.
+### Scene preview
 
 ```bash
-python scripts/diagnostics/render_rope_rollout.py --environment-preview --seed 0 --pushes 4 --render-every 4 --out outputs/rope/scene-preview.mp4
-python -m jepa_agent.data.envs.isaaclab_rope.collect --out outputs/rope/data --episodes 1000 --pushes 20 --num-envs 64
+python scripts/diagnostics/render_rope_rollout.py --environment-preview --seed 0 --pushes 4 \
+  --render-every 4 --out outputs/rope/scene-preview.mp4
 ```
 
-The preview writes scene/observation videos, a reset-frame poster, and JSON with
-camera configuration, states and actions. Native collection batches worlds in
-one Newton model. Padding for an incomplete batch is discarded; 20 pushes yield
-21 rows per episode, with outgoing actions and a terminal zero action.
+The preview writes the scene and observation videos, a reset-frame poster, and
+a JSON file with the camera settings, states and actions.
 
-Scene camera overrides are optional. When omitted, they inherit the corresponding
-observation-camera values at configuration construction, including overrides of
-`camera_eye`, `camera_target` and `camera_fov`. Explicit `scene_camera_*` values
-are preserved for independent preview framing.
+## Provenance
+
+The task, goal construction, Chamfer metric and action sampler follow DINO-WM's
+`env/deformable_env` (MIT). The FR3 gains, tool geometry, IK and contact
+parameters follow Newton's Franka cable examples (Apache-2.0, The Newton
+Developers).

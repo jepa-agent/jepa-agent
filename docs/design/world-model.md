@@ -1,148 +1,154 @@
 # World-model architecture
 
-A JEPA world model learns to predict what happens next in a learned latent
-space instead of in pixels. jepa-agent builds every world model from a few
-parts that you choose in the config, so trying a new encoder, predictor or
-loss means changing one config option and not the training code. This page is
-for anyone who trains, loads, exports or publishes a world model.
+A JEPA world model predicts what happens next in a learned latent space
+instead of in pixels. Each model is built from parts chosen in the config.
+This page covers how a model is built, trained, loaded, exported and
+published.
 
 ## Model parts
 
-An observation is an image plus, for most envs, a proprioceptive vector such as
-the agent's position. A world model turns it into a prediction in four steps.
+An observation is an image plus, for most envs, a proprioceptive vector. A
+world model turns it into a prediction with four parts.
 
 1. The **encoder** maps each frame to a grid of latent tokens.
-2. The **predictor** takes the latents of the last few frames and the actions
-   taken from them, and predicts the latents one step ahead.
-3. Optional **heads** read something useful off a latent, such as pixels for
-   visualization or a pooled feature for a planning cost.
-4. The **objective** compares predictions with targets and sums the weighted
-   loss terms.
+2. The **predictor** takes the latents and actions of the last few frames and
+   predicts the latents one step ahead.
+3. Optional **heads** read an output off a latent, such as pixels or a pooled
+   feature for a planning cost.
+4. The **objective** sums the weighted loss terms.
 
-Each part is a config group under `model/`. You pick an option per group on the
-command line, as in this temporal-straightening run with a pooled DINOv2
+```python
+# JEPAWorldModel.forward in jepa_agent/models/jepa_wm.py, one training step
+z = self.encode(obs)  # 1. latents of every frame in the window
+z_pred = self.predict(z[:, : self.num_hist], act[:, : self.num_hist])  # 2. one step ahead
+ctx = LossContext(
+    optimizer_step=optimizer_step,
+    obs=obs,
+    act=act,
+    z=z,
+    z_pred=z_pred,
+    z_tgt=z[:, self.num_pred :],  # the frames the predictions target
+    heads=dict(self.heads.items()),  # 3. heads, which the loss terms read through
+    split=self.encoder.split,
+)
+logs = self.objective(ctx)  # 4. the weighted total as logs["loss"], and every term
+```
+
+Each part is a config group under `model/`. This run picks a pooled DINOv2
 encoder.
 
 ```bash
 uv run python projects/temporal-straightening/train.py --config-name=straighten model/encoder=dino_global
 ```
 
-| Group | Options |
-|---|---|
-| `model/encoder` | `dino`, `dino_cls`, `dino_global`, `dino_channel`, `dino_2view`, `dino_2view_pool2`, `resnet18`, `resnet_spatial`, `small_resnet`, `small_resnet_gem`, `vit_tiny` |
-| `model/predictor` | `vit`, `adaln` |
-| `model/action_encoder` | `proprio`, `action_embedder` |
-| `model/proprio_encoder` | `proprio`, `none` |
-| `model/head` | `vqvae`, `transposed_conv`, `avg_pool`, `flatten_pool`, `mlp_pool`, `none` |
-| `model/objective` | `jepa`, `latent`, `lewm` |
+| Group | Options | Default |
+|---|---|---|
+| `model/encoder` | `dino`, `dino_cls`, `dino_global`, `dino_channel`, `dino_2view`, `dino_2view_pool2`, `resnet18`, `resnet_spatial`, `small_resnet`, `small_resnet_gem`, `vit_tiny` | `dino` |
+| `model/predictor` | `vit`, `vit_gated`, `adaln` | `vit` |
+| `model/action_encoder` | `proprio`, `action_embedder` | `proprio` |
+| `model/proprio_encoder` | `proprio`, `none` | `proprio` |
+| `model/head` | `vqvae`, `transposed_conv`, `avg_pool`, `flatten_pool`, `mlp_pool`, `none` | `vqvae` as the decoder |
+| `model/objective` | `jepa`, `latent`, `lewm`, `svreg`, `slow_svreg`, `vicreg` | `jepa` |
 
-The DINOv2 encoders are the frozen backbone used by DINO-WM, read as a patch
-grid, a CLS token or a projected feature. Two encoders compose with any of
-them. `ConcatEncoder` runs the named parts of an input through their encoders and
-concatenates the tokens (see the next section). With `channels`, its parts are
-slices of one frame's channel axis, such as two camera views, and one shared
-encoder can run them all. `GridPool` average-pools an encoder's square token
-grid. `dino_2view` is two views through one DINOv2 (392 tokens at 224 px), and
-`dino_2view_pool2` pools each view 2x2 first (98 tokens).
+The defaults come from `model=jepa_wm`. `model=lewm` is LeWM, with the
+`vit_tiny` encoder and the `adaln` predictor, trained with `training=lewm`.
+`model=jepa_wm_2view` is the two-camera model below.
 
-A pixel decoder on these encoders decodes each view's token grid by itself and
-stacks the frames on the channel axis in view order, as the views stack in the
-observation (`ViewsDecoder`, wrapped around the decoder at build time).
-`model=jepa_wm_2view` is the default model with the pooled two-view encoder, no
-decoder, no proprio and the `latent` objective, as in the ManiSkill side + wrist
-runs (add `model/encoder=dino_2view` for the unpooled views, or
-`model/proprio_encoder=proprio` for proprio). `model=jepa_wm
-model/encoder=dino_2view_pool2` keeps the default decoder.
+### Encoders
 
-The factory refuses at build time, not at the first training step, a model whose
-decoder cannot read the visual tokens:
+The DINOv2 encoders run the frozen backbone that DINO-WM uses. `dino` reads its
+patch grid and `dino_cls` its CLS token, while `dino_global` and `dino_channel`
+add a trained projector. `resnet18` starts from ImageNet weights, and the other
+ResNet encoders and `vit_tiny` train from scratch.
 
-- a single-token decoder (`transposed_conv`) on a token grid,
-- a pixel decoder on tokens that are not square grids of one size, one per view,
-- a pixel decoder on views that are not RGB, 3 channels each (a depth view, say),
-- a pixel decoder on views fused on the embedding axis (`fusion: broadcast`), where
-  every token carries all views.
+`small_resnet` flattens its final 7x7 map, so it needs 224-pixel inputs. Set
+`model.encoder.pool=avg` to average the map over space, which works at any
+input size.
 
-The visual encoder receives the frames as one tensor, so a `ConcatEncoder` there
-needs `channels`. One whose parts are the keys of a dict is refused.
+### Camera views
 
-`resnet18` starts from ImageNet weights, and the other ResNet encoders and the ViT
-train from scratch. The `vit_tiny` encoder and the `adaln` predictor are LeWM's, and
-`model=lewm` selects the whole LeWM model, which you train with
-`training=lewm`. The defaults in `model/jepa_wm.yaml` are a `dino` encoder, a
-`vit` predictor and a `vqvae` decoder head. `small_resnet` flattens its final
-7x7 map and so needs 224-pixel inputs; `model.encoder.pool=avg` averages the
-map over space instead and works at any input size.
+`dino_2view` runs two camera views through one DINOv2 and concatenates their
+tokens, 392 per frame at 224 px. The frames carry the views on the channel
+axis. `dino_2view_pool2` average-pools each view's grid 2x2 first, which leaves
+98 tokens.
+
+`model=jepa_wm_2view` is the default model with `dino_2view_pool2`, no decoder,
+no proprio and the `latent` objective. Add `model/encoder=dino_2view` for the
+unpooled views, or `model/proprio_encoder=proprio` for proprio. `model=jepa_wm
+model/encoder=dino_2view_pool2` keeps the default decoder, which decodes each
+view on its own.
+
+A pixel decoder needs one square token grid per RGB view, all of one size, and
+building the model fails otherwise. `transposed_conv` decodes only a single
+token per frame, and a depth view cannot be decoded.
 
 ## Proprio and action fusion
 
-The model has to combine the image tokens with the proprio vector, and the
-predictor has to combine them with the action. One setting, `model.fusion`,
-chooses how both are done, so the latent layout stays consistent between the
-encoder and the predictor.
+`model.fusion` sets both how the encoder joins the proprio vector to the image
+tokens and how the predictor joins the action to the latents. `broadcast`, the
+default, copies the vector onto every image token, and `token` adds it as one
+extra token per frame.
 
-- `broadcast` copies the vector onto every image token, which makes each token
-  wider. This is the default.
-- `token` adds the vector as one extra token per frame.
+```text
+# per-frame shapes for p image tokens of width d (ConcatEncoder, ViTPredictor.fuse)
+model.fusion   encoder latent z      predictor input (z with the action)
+broadcast      (p, d + d_proprio)    (p, d + d_proprio + d_action)
+token          (p + 1, d)            (p + 2, d)
+# the predictor returns the shape of z: it drops the action's part of its output
+```
 
-The observation side is a `ConcatEncoder` with two parts, `visual` (the
-`model/encoder` choice) and `proprio`. Its parts are attributes of those names, such
-as `encoder.visual`, and `encoder.split(z)` returns one latent per modality for the
-heads, losses and planners.
-
-The latent itself never contains the action. To train without proprio, set
-`model/proprio_encoder=none`. Everything downstream still works without it. A
-different kind of fusion, such as cross-attention, is a new encoder for the
-observation side and a new predictor for the action side.
+To train without proprio, set `model/proprio_encoder=none`.
 
 ## Heads
 
-A head is a small network that reads one output from the latent. Heads are
-optional, and you add or remove them by name.
+A head is a small network that reads one output from the latent, added or
+removed by name.
 
-```bash
+```text
 model/head@model.heads.decoder=none model/objective=latent   # no decoder
 +model/head@model.heads.agg=mlp_pool                           # add a pooled feature
 ```
 
-The `decoder` head turns latents back into pixels. It is used for
-reconstruction training and to visualize rollouts. The `agg` head pools the
-latent into one vector, which a loss term or a planning cost can use.
-`mlp_pool` is the head from the temporal-straightening paper.
+The `decoder` head turns latents back into pixels, for reconstruction training
+and for visualizing rollouts. The `agg` head pools the latent into one vector
+for a loss term or a planning cost. `mlp_pool` is the head from the
+temporal-straightening paper.
 
-Training a head and training the representation through it are separate
-choices. By default the decoder learns on detached latents, so reconstruction
-improves the decoder without changing what the encoder learns. A head you only
-want at inference is marked `trainable: false`. Each trainable head must be
-read by some loss term, or the model refuses to build.
+By default the decoder learns on detached latents, so reconstruction does not
+change what the encoder learns. Mark a head you only want at inference
+`trainable: false`, because building the model fails if no loss term reads a
+trainable head.
 
 ### Decoder fitting
 
-You can fit a decoder after training on any checkpoint with
-`training/train_decoder.py` (root config `train_decoder`). It freezes the model
-and trains a decoder head on the encoder's latents. It can also train on the
-model's own predictions, but that is off by default, because a decoder trained
-on predictions hides prediction error.
+To fit a decoder to a finished checkpoint, the probe freezes the model and
+trains a decoder head on the encoder's latents. The temporal-straightening and
+TD-MPC2 projects each have an entry point.
+
+```bash
+# ckpt_path must be absolute: the job runs in its own output directory
+uv run python projects/temporal-straightening/train_decoder.py \
+    ckpt_path=<run>/checkpoints/model_latest.pt env=<name> dataset=<name>
+```
+
+Training the decoder on the model's own predictions is off by default,
+because a decoder trained on them hides prediction error.
 
 ## Objective
 
-The objective is a weighted sum of loss terms that you compose in the config.
-The main term predicts the next latent and blocks gradients through the target
-side. Other terms reconstruct pixels, keep the latents from collapsing or make
-latent trajectories straighter. Setting a term's weight to 0 logs it without
-training on it, and deleting it on the command line ablates it.
-
-[objectives.md](objectives.md) explains each term, the gradient settings and
-the defaults you need to reproduce the papers.
+The objective is a weighted sum of loss terms composed in the config. The main
+term predicts the next latent with a stop-gradient target, and others
+reconstruct pixels, prevent collapse or straighten latent trajectories.
+[objectives.md](objectives.md) explains each term and the defaults that
+reproduce the papers.
 
 ## Checkpoints and loading
 
-Training writes checkpoints that hold each part's weights, the resolved model
-config, the data dimensions and the normalization statistics of the training
-split (`ckpt.norm_stats`, see `docs/design/datasets.md`). Loading rebuilds the
-model from that stored config, so you do not need the original command line,
-and planning scales its data with the stored statistics. Older checkpoints from
-before the current layout load and upgrade automatically.
+A training checkpoint holds each part's weights, the resolved model config, the
+data dimensions and the training split's normalization statistics
+(`ckpt.norm_stats`). Loading rebuilds the model from the stored config, so you
+don't need the original command line, and planning normalizes with the stored
+statistics.
 
 ```python
 from jepa_agent.models.checkpoint import load_model
@@ -153,157 +159,168 @@ frames = wm.decode(z)  # pixels, if the model has a decoder head
 ```
 
 `load_model` takes a checkpoint file, an export directory or a published model
-`hf://<org>/<name>@<rev>`. It returns the model and the checkpoint record.
+`hf://<org>/<name>@<rev>`.
+
+```python
+# load_model and rebuild_model in jepa_agent/models/checkpoint.py, trimmed
+local = resolve_model_path(path)  # an hf:// reference becomes its downloaded snapshot
+if is_export_dir(local):
+    verify_model_export(local, str(path), require_digests=is_hub_path(path))
+    ckpt = load_export(local)
+else:
+    ckpt = load_checkpoint(local)  # upgrades an older checkpoint format first
+model = MODEL_KINDS[ckpt.kind].build(ckpt.config, ckpt.action_dim, ckpt.proprio_dim)
+for name, state_dict in ckpt.state_dicts.items():
+    load_component_state(getattr(model, name), state_dict)  # strict, one component at a time
+return model.to(device), ckpt
+```
 
 ## Exported weights
 
-An export is the shareable form of a finished run. It holds the weights as
+An export is the shareable form of a finished run, the weights as
 `model.safetensors` and a `config.json` with the model config, the data
-dimensions and the run's provenance, such as the checkpoint hash, env, epoch,
-git commit and dataset. It carries no optimizer state, so you cannot resume
-training from it.
+dimensions and the run's provenance. It has no optimizer state, so training
+cannot resume from it.
 
 With `training.export_weights=true`, the trainer writes an export to `export/`
-next to `checkpoints/model_latest.pt` at the end of a successful run. You can
-also export a JEPA world-model checkpoint yourself. TD-MPC2 checkpoints are not
-exported. Export loads and rebuilds the model, so on a
-cluster you run it as a job.
+at the end of a successful run. You can also export any JEPA world-model
+checkpoint, though not a TD-MPC2 one, as a job.
 
 ```bash
 bin/ja submit -- python -m jepa_agent.models.export <checkpoint> <out_dir>
 ```
-
-The same checkpoint always gives byte-identical exports. Loading an export
-checks its files against the hashes in `config.json`.
 
 ## Model publishing
 
 Publishing is a separate step that never runs automatically.
 
 ```bash
-ja model export <checkpoint> <out_dir>
-ja model push <out_dir> --name <name> --license <spdx>
+ja model push <out_dir> --name <name> --license <license>
 ja model fetch <name>[@<rev>]
 ```
 
-`push` uploads to the private model repo
-`agentic-learning-ai-lab/jepa-agent-<name>`, where the name follows
-`<env>-<encoder>-<arm>`. The license is required and must be a Hub license id
-such as `mit` or `cc-by-4.0`. The repo gets the weights, a cleaned
-`config.json` and a generated model card. A model with a DINO encoder credits
-DINOv2 (Apache-2.0, Meta).
+`push` uploads an export and a generated model card to the model repo
+`agentic-learning-ai-lab/jepa-agent-<name>`, which is private unless you pass
+`--public`. By convention the name is `<env>-<encoder>-<arm>`, and the license
+must be a Hub license id such as `mit` or `cc-by-4.0`.
+[Hub models](../cli.md#hub-models) lists every option.
 
-The push refuses any value that looks like a local path, so nothing published
-reveals your filesystem. A local dataset is published under its folder name
-alone. To quote benchmark results in the card, pass a
-`ja bench table --format json` output with `--results`. The card quotes it only
-if it was computed from this exact model.
-
-A published model loads by reference with
-`load_jepa_wm("hf://<org>/<name>@<rev>")`, verified like a fetch. A bench spec
-can name one in `checkpoint.path`, and the run then records the exact commit
-it used.
+A bench spec can name a published model in `checkpoint.path`, and the run then
+records the exact commit it used.
 
 ## Planners and other consumers
 
-Planners use a world model to imagine the outcome of candidate action
-sequences. Gradient-descent and CEM planners encode the current and goal
-frames, roll out candidates and score the predicted latents against the goal.
-Any model family that can encode, predict and roll out works with them.
+The GD and CEM planners work with any model family that can encode, predict and
+roll out. MPPI also needs a reward estimate, a value estimate, a policy prior
+and the action bound, which only TD-MPC2 models provide.
 
-MPPI needs more, namely a reward estimate, a value estimate, a policy prior and
-the action bound. Today only the TD-MPC2 family provides these. Its value heads
-are part of the TD-MPC2 model and not ordinary heads, because they depend on
-the action and the goal and are trained by the TD objective. The
-[roadmap](../roadmap.md) tracks what changes when a second value-based family
-arrives.
+```text
+# sketch of GDPlanner.plan and CEMPlanner.plan in jepa_agent/planning/planners/
+z_goal = wm.encoder.split(wm.encode(goal_obs))  # once per replan
+z_0 = wm.encode(current_obs)                    # once per replan
+repeat opt_steps times:
+    candidates = the plan itself (GD) | num_samples draws from N(mu, sigma) per episode (CEM)
+    z = wm.encoder.split(wm.rollout_from_z(z=z_0, act=candidates))
+    cost = objective_fn(z, z_goal, step=replan_idx)  # objective=last|all|staged, one per candidate
+    GD: one optimizer step on the plan, through the frozen model
+    CEM: mu, sigma = mean and std of the topk cheapest candidates
+return the plan (GD) | mu (CEM)
+```
 
-Test-time adaptation chooses which parameters to update on the agent side and
-adapts the visual backbone. [agents.md](agents.md) describes acting and
-adaptation, and [envs.md](envs.md) describes the environments. The model code
-never imports a concrete env.
+[agents.md](agents.md) describes acting and test-time adaptation.
 
 ## Training budget
 
-`training.epochs` sets the total epoch limit, including epochs completed before
-resume. `training.max_steps` optionally caps the total optimizer steps across
-all epochs. It defaults to `null`, which keeps epoch-based training unchanged.
-Set it to a positive integer, for example `training.max_steps=50000`.
-Training stops at whichever limit comes first. One step updates all active
-optimizer groups; the decoder group still follows `training.decoder_start_epoch`.
+Training stops at whichever of `training.epochs` and `training.max_steps`
+comes first.
 
-A step budget can end training partway through an epoch. The trainer then runs
-the epoch-end validation (when `validate_every_x_epoch` selects that epoch) and
-rollout plots, logs the epoch metrics, and saves the final weights to `checkpoints/model_latest.pt`, even when export is disabled.
-Validation also runs after each completed epoch, or every n epochs with
-`training.validate_every_x_epoch=n` (0 skips the epoch-end validation; the
-mid-epoch validation probe still runs). The optional warmup-cosine
-schedule uses the smaller of the step budget and epochs × batches per epoch
-as its horizon, including when computing the warmup length; its optional
-`final_fraction` (default `0`, must lie in `[0, 1]`) sets the factor the
-cosine decays to at the horizon. Checkpoints record the schedule and
-horizon (`None` without one), and resuming with a different schedule or
-horizon raises an error; older checkpoints without the key resume as
-before.
+| Key | Default | Effect |
+|---|---|---|
+| `training.epochs` | 20 (10 with `training=lewm`) | total epochs, including those before a resume |
+| `training.max_steps` | `null` | cap on optimizer steps across all epochs |
+| `training.validate_every_x_epoch` | 1 | epoch-end validation every n epochs; 0 skips it |
+| `training.save_every_x_iterations` | 0 (off) | also save `checkpoints/model_step<step>.pt` every n steps |
+| `training.log_every_x_iterations` | 1000 | log running means every n steps; 0 logs per epoch only |
+| `training.lr_schedule.final_fraction` | 0 | factor the warmup-cosine schedule ends at, in [0, 1] |
 
-By default every epoch reads the training windows in the order the dataset
-shuffled them once at build time. In a single-process run the last batch keeps
-whatever windows remain; distributed loading may pad batches with repeated
-windows under accelerate. Set `training.drop_last=true` to drop that
-incomplete last batch instead; a checkpoint records the setting and resumes
-only with the same one. Set `training.reshuffle_each_epoch=true` to draw a
-fresh permutation each epoch; it always drops the incomplete last batch, so
-it must be set together with `training.drop_last=true`. This option
-requires a sized map-style dataset. The permutation's seed is
-`training.seed + training.reshuffle_seed_offset` (default offset 9999), and
-epoch *e* uses the *e*-th permutation of that generator.
+Epoch-end saves go to `checkpoints/model_<epoch>.pt`, and every save also
+updates `model_latest.pt`. A step budget can stop training mid-epoch. The trainer
+then still logs the epoch and saves `model_latest.pt`, and it validates if
+`validate_every_x_epoch` selects that epoch.
 
-A resumed run rebuilds the same order and continues it at the next batch.
-Batches per epoch become the number of full batches, which also sets the
-schedule horizon and the resume position, so resume a run with the setting it
-started with. With several processes each global batch holds the same windows
-as in a single-process run.
+```text
+# sketch of Trainer.run and Trainer.train_epoch in jepa_agent/training/train_jepa_wm.py
+for epoch in range(start_epoch, epochs + 1):  # a resumed run continues its partial epoch
+    if max_steps is not None and global_step >= max_steps: break
+    for batch in the epoch's remaining batches:
+        one optimizer step; global_step += 1
+        if max_steps is not None and global_step >= max_steps: break  # mid-epoch stop
+    validate every validate_every_x_epoch epochs; log the epoch
+    if epoch % save_every_x_epoch == 0: save model_<epoch>.pt and model_latest.pt
+if max_steps is not None and steps ran since the last save: save both again
+export to export/ if training.export_weights
+```
 
-The trajectory slicer starts a window at every stored step by default.
-`dataset.window_stride=k` keeps every k-th start. The DM Control loader declares
-it; the shared collection loader (OGBench, ManiSkill, Meta-World, Isaac Lab rope)
-accepts it as `+dataset.window_stride=k`, since those configs do not declare it. When a
-collection stores every raw env step and the model frameskip is k, stride k
-starts windows only at the frames the agent observed. Checkpoints record the
-stride, and a resume with a different stride stops with an error, because the
-saved position refers to a different set of windows.
+The optional warmup-cosine schedule, `training.lr_schedule`, scales every
+optimizer group's learning rate at each step.
 
-Checkpoints record completed steps and the position within the epoch, with or
-without a step budget. `save_every_x_iterations` and `log_every_x_iterations`
-count completed steps across epochs. Step saves (`save_every_x_iterations`) go to
-`checkpoints/model_step<step>.pt` and epoch-end saves to `checkpoints/model_<epoch>.pt`;
-both also update `model_latest.pt`. Resume with the same budget and data layout
-to continue toward the same total, skipping batches already processed. Older
-checkpoints without step progress retain the completed-epoch interpretation. Checkpoints do not restore random
-number generator state, so resumed stochastic operations can differ from an
-uninterrupted run.
+```text
+# sketch of _init_lr_schedule and warmup_cosine_factor in jepa_agent/training/train_jepa_wm.py
+horizon = epochs * batches_per_epoch
+if max_steps is not None:
+    horizon = min(horizon, max_steps)
+warmup = max(1, int(warmup_fraction * horizon))
+# at each optimizer step: lr = base_lr * factor, with counter the step across epochs
+if counter < warmup:
+    factor = counter / warmup
+else:
+    cosine = 0.5 * (1 + cos(pi * (counter - warmup) / max(horizon - warmup, 1)))
+    factor = final_fraction + (1 - final_fraction) * cosine
+```
 
-### BatchNorm running-statistics recalibration
+### Data order
 
-Models with BatchNorm layers (such as `vit_tiny`'s projector, `adaln`'s `pred_proj`,
-`small_resnet`, `resnet_spatial`, or `ChannelProjector` with `norm_type: batch`) are
-planned in eval mode, which uses the saved running mean and variance. Because EMA
-running statistics can lag behind rapidly changing weights, set
-`training.bn_recalibrate_batches=N` (default `0`, off) to re-estimate the running
-statistics of every trainable BatchNorm layer that the encoder and predictor forward
-reaches, by cumulative averaging (`momentum=None`) over up to `N` no-grad training
-batches before each checkpoint write (head BatchNorm layers keep their saved
-statistics), with non-BatchNorm layers (dropout, frozen modules) held in eval mode
-and parameters, RNG state, and data order left unchanged. The extra cost is up to
-`N` forward passes of the encoder and predictor per checkpoint save (a no-op when
-the model has no trainable BatchNorm layers). The validation loss logged each epoch
-is measured before recalibration, so it does not match the saved checkpoint exactly.
+By default every epoch reads the training windows in one order, shuffled once
+when the dataset is built. The last batch keeps whatever windows remain, and
+distributed loading may pad it with repeated windows.
+
+- `training.drop_last=true` drops the incomplete last batch.
+- `training.reshuffle_each_epoch=true` draws a fresh order each epoch and needs
+  `drop_last=true`. The order's seed is `training.seed` plus
+  `training.reshuffle_seed_offset`, which defaults to 9999.
+- `dataset.window_stride=k` starts a window at every k-th stored step. For a
+  collection that stores every raw env step, set k to the model frameskip so
+  windows start only at frames the agent observed. The DM Control dataset
+  configs declare it, and the OGBench, ManiSkill, Meta-World and Isaac Lab rope
+  loaders take `+dataset.window_stride=k`.
+
+### Resume
+
+A resumed run rebuilds its window order and continues at the next batch,
+toward the same total. Resume with the settings the run started with. A changed
+`drop_last`, `reshuffle_each_epoch`, `window_stride` or schedule horizon stops
+with an error, and with a schedule, changing `epochs` or `max_steps` changes
+the horizon.
+
+Checkpoints do not restore random number generator state, so a resumed run can
+differ from an uninterrupted one.
+
+### BatchNorm recalibration
+
+Models with BatchNorm layers, such as `vit_tiny`, `adaln`, `small_resnet` and
+`resnet_spatial`, plan in eval mode with the saved running statistics, which
+can lag behind fast-changing weights. Set `training.bn_recalibrate_batches=N`
+(default 0, off) to re-estimate them before each checkpoint write. It averages
+over up to N training batches without gradients, for the trainable BatchNorm
+layers of the encoder and predictor, and costs up to N forward passes per save.
+
+The validation loss logged each epoch is measured before recalibration, so it
+does not match the saved checkpoint exactly.
 
 ## W&B logging
 
-Logging is set by the `wandb.*` config keys `entity`, `project` and `mode`, and
-project names live only in config. The default `mode: disabled` logs nothing
-and does not import wandb, so tests and CI run offline.
+The `wandb.*` config keys `entity`, `project`, `name` and `mode` set logging.
+The default `mode: disabled` logs nothing and does not import wandb.
 
 Training logs one metric per loss term, averaged per epoch, plus open-loop
 rollout errors. Planning logs the success rate after each replan
@@ -314,9 +331,9 @@ same wandb run.
 
 Two details silently change results.
 
-- Call `seed_everything` before you build a dataset. The dataset shuffles
-  its training windows with the global numpy RNG when it is built, and goal
-  sampling uses the global `random` module. Building them in a different order
-  silently changes the training curriculum and the evaluation set.
-- `cv2` resize and blur are part of PushT's observation function. Swapping
-  them for PIL or scikit-image changes the inputs the models were trained on.
+- Call `seed_everything` before you build a dataset. Dataset shuffling uses the
+  global numpy RNG and goal sampling the global `random` module, so a different
+  build order changes the training curriculum and the evaluation set.
+- PushT resizes its frames with `cv2`, and the `blur` corruption uses `cv2`
+  too. Swapping either for PIL or scikit-image changes the inputs the models
+  were trained on.
