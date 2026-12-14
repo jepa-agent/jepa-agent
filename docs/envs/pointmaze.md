@@ -6,11 +6,11 @@ maze under 2-D motor torques. This page covers the top-down view, and
 class is `jepa_agent.envs.pointmaze.PointMazeAgentEnv`, and it runs on
 `mujoco>=3.2`.
 
-<video controls autoplay loop muted playsinline width="100%" src="../assets/data/point_maze.mp4"></video>
+![Four training episodes in the U-maze.](../assets/data/point_maze.webp)
 
 *Four training episodes in the U-maze.*
 
-<video controls autoplay loop muted playsinline width="100%" src="../assets/data/point_maze_medium.mp4"></video>
+![Four training episodes in the Medium maze.](../assets/data/point_maze_medium.webp)
 
 *Four training episodes in the Medium maze.*
 

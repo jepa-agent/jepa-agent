@@ -5,7 +5,7 @@ a block into a goal zone. `pusht` and `pushobj` share the env class
 `jepa_agent.envs.pusht.PushTAgentEnv`. PushObj differs only in its dataset, its
 goal segments and the block shapes it uses at eval time.
 
-<video controls autoplay loop muted playsinline width="100%" src="../assets/data/pusht.mp4"></video>
+![Four training episodes of PushT.](../assets/data/pusht.webp)
 
 *Four training episodes of PushT.*
 
