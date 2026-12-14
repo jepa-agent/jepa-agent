@@ -19,7 +19,7 @@ hydra:
     dir: outputs/svreg/${hydra:job.config_name}/seed${seed}/${now:%Y-%m-%d_%H-%M-%S}
 dataset:
   _target_: svreg_cube.load_cube_paper_train_val
-  data_path: hf://jepa-agent/cube_paper80k@77e8f4cfb717c625167ce6f17beac7f5c9d4b00b
+  data_path: hf://jepa-agent/svreg_cube_80k@77e8f4cfb717c625167ce6f17beac7f5c9d4b00b
   val_split: planning # goals; actions normalize with the training split, as in training
   transform:
     _target_: svreg_cube.imagenet_transform

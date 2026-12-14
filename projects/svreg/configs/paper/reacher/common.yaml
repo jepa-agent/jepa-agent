@@ -15,7 +15,7 @@ env:
     action_repeat: 1 # the collection's; the loader checks it against the manifest
     floor_texture_anchor: corner # the paper's uniform floor on any MuJoCo version
 dataset:
-  data_path: hf://jepa-agent/dmc_reacher_hard_paper5k@371f913187671790dd683585f8f801eae27e5a44
+  data_path: hf://jepa-agent/svreg_dmc_reacher_hard_5k@371f913187671790dd683585f8f801eae27e5a44
   normalize_action: false # raw actions, as in the paper's runs; planning matches
   window_stride: 5 # windows start only at observed frames, as in the paper's sampler
 model:

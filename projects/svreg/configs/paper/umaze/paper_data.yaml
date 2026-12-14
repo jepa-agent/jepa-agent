@@ -5,7 +5,7 @@
 # frameskip is 1.
 frameskip: 1
 dataset:
-  data_path: hf://jepa-agent/point_maze_umaze_paper5k@0cd03cef8392c09344b862541e2fdd88d7400e35
+  data_path: hf://jepa-agent/svreg_point_maze_umaze_5k@0cd03cef8392c09344b862541e2fdd88d7400e35
 training:
   # The paper's runs skipped the epoch-end validation; on one long trajectory its
   # open-loop rollouts decode the whole episode. Mid-epoch val probes still log val_loss.

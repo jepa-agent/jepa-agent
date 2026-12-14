@@ -35,7 +35,7 @@ n_plot_samples: 0
 decode_for_viz: false
 save_latents: false
 dataset:
-  data_path: hf://jepa-agent/dmc_reacher_hard_paper5k@371f913187671790dd683585f8f801eae27e5a44
+  data_path: hf://jepa-agent/svreg_dmc_reacher_hard_5k@371f913187671790dd683585f8f801eae27e5a44
   normalize_action: false # must match training
   transform:
     img_size: 128 # the model's input size; the plan config does not read it from the checkpoint

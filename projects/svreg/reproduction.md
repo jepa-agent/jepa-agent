@@ -53,8 +53,8 @@ for both goal sets.
 
 The top-down maze paper settings train on the paper's own collections, which
 `configs/paper/<task>/paper_data.yaml` reads from the Hub:
-`hf://jepa-agent/point_maze_umaze_paper5k@0cd03cef` and
-`hf://jepa-agent/point_maze_medium_paper20k@3d273d3b`. Each holds one uniform-random
+`hf://jepa-agent/svreg_point_maze_umaze_5k@0cd03cef` and
+`hf://jepa-agent/svreg_point_maze_medium_20k@3d273d3b`. Each holds one uniform-random
 exploration trajectory for training (seed 0; 5k frames on U-maze, 20k on Medium) and
 one 5k-frame validation trajectory (seed 42). Stored frames are five env steps apart
 and each stored action packs those five raw actions, so these settings use model
@@ -314,7 +314,7 @@ for both columns.
 | Slow SVReg | 30 | 1/30 | 1e-4 | 89.1 ± 1.6 | 81.9 ± 2.5 |
 
 **Data.** The configs read the paper's own Cube data from the public collection
-`hf://jepa-agent/cube_paper80k@77e8f4cf`, so no `$DATASET_DIR` entry is needed. Its
+`hf://jepa-agent/svreg_cube_80k@77e8f4cf`, so no `$DATASET_DIR` entry is needed. Its
 episodes come unchanged from LeWM's `cube_single_expert` collection
 (`quentinll/lewm-cube`, MIT), OGBench's scripted expert on `cube-single`, 201 env steps
 per episode. The `train` split holds LeWM episodes 0–1999 (80k frames at frameskip 5),
@@ -323,7 +323,7 @@ from the LeWM file:
 
 ```bash
 python -m jepa_agent.data.lerobot convert ogbench-cube --src cube_single_expert.h5 \
-    --out cube_paper80k --workers 32 --license mit \
+    --out svreg_cube_80k --workers 32 --license mit \
     --split train=0:2000 --split val=9000:9125 --split planning=9000:10000
 ```
 
@@ -332,7 +332,7 @@ are both converted from the same LeWM file, so their frames, states and actions 
 identical episode by episode. They differ in which episodes they hold and how the
 configs use them:
 
-| | `cube_paper80k` (paper) | LeWM collection (`dataset=ogbench_cube_single`) |
+| | `svreg_cube_80k` (paper) | LeWM collection (`dataset=ogbench_cube_single`) |
 |---|---|---|
 | train episodes | LeWM 0–1999, in file order | a random 90% of all 10k (split seed 42) |
 | held-out episodes | `val` 9000–9124, `planning` 9000–9999 | the other 10% as `val` |
@@ -407,7 +407,7 @@ on all goals. Its seed 2 plans poorly, like the paper's seeds 3 and 5.
 **Data.** The paper's two uniform-random trajectories (train seed 42, val seed 43),
 each 5k observed frames five env steps apart, replayed at action repeat 1 into
 LeRobot v3. Every raw env step is stored (24,996 per trajectory), and the configs read
-the public collection `hf://jepa-agent/dmc_reacher_hard_paper5k@371f9131`, so no
+the public collection `hf://jepa-agent/svreg_dmc_reacher_hard_5k@371f9131`, so no
 `$DATASET_DIR` entry is needed. The frames were rendered under MuJoCo 3.12, so the
 configs set `env.kwargs.floor_texture_anchor=corner`, which draws the same floor
 under older MuJoCo versions ([docs/envs/dmc.md](../../docs/envs/dmc.md#reacher-floor)).
