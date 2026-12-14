@@ -15,7 +15,7 @@ goal segments and the block shapes it uses at eval time.
 | observation | `visual` uint8 HWC at `render_size` (default 224); `proprio` = agent position, plus velocity when present |
 | constructor knobs | `with_velocity` (default true), `with_target`, `render_size`, `shape` (block: T, I, L, Z, +, square, small_tee), `color`, `agent_color`, `goal_color` |
 | per-episode `reset` params | `shape`, `color`, `agent_color`, `goal_color`, each overriding the constructor value for one episode. A knob left out reverts to the constructor value |
-| dataset | LeRobot v3.0 collection with mp4 video. Actions and proprio normalize with the train split's statistics, or with DINO-WM's constants under `dataset.stats_from=constants` |
+| dataset | LeRobot v3.0 collection with mp4 video. Actions and proprio normalize with the train split's statistics, or with DINO-WM's constants under `+dataset.stats_from=constants` |
 | vectorization | gymnasium surface, so Sync or Async |
 
 Image corruption is a wrapper, set with `make_env(..., corruption=...)`.

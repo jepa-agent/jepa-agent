@@ -225,9 +225,9 @@ uses `goal_H=50`, a planner horizon of 50 and five executed steps per replan.
 ### Cost-geometry probe
 
 `python -m jepa_agent.evaluation.pointmaze_cost_geometry` compares a
-checkpoint's planning cost with maze distances. It reads the maze scale and
-agent radius from the run's Hydra config (`--run`), or from `--maze-scale` and
-`--agent-radius`. It reads frames from a raw collection, so pass the
+checkpoint's planning cost with maze distances. `--run` is required: the probe reads
+the maze scale and agent radius from the run's Hydra config, and `--maze-scale`
+and `--agent-radius` only override those values. It reads frames from a raw collection, so pass the
 validation collection as `--valid-data` (`KEEP_RAW=1` keeps it).
 
 Unlike `min_goal_distance`, the pair subsets are set in maze cells. The

@@ -22,8 +22,14 @@ __all__ = ["PointMazeEgoDataset", "load_point_maze_ego_planning", "load_point_ma
 
 
 def __getattr__(name: str) -> Any:
-    if name in __all__:
-        from jepa_agent.data.envs.point_maze_ego import loader
+    if name not in __all__:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from jepa_agent.data.envs.point_maze_ego import loader
 
-        return getattr(loader, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(loader, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

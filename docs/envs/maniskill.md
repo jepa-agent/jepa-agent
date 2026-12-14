@@ -136,7 +136,10 @@ uv run python -m jepa_agent.hub fetch maniskill --revision 1c0893e8
 ```
 
 A fetch keeps locally added files, such as rendered wrist views, and warns if
-they come from another revision.
+they come from another revision. Render a kept view again if the new revision
+changed its source frames. An old copy without a checksum list is not merged
+but moved aside to `.<name>.local-<time>`; remove it once nothing in it is
+needed.
 
 ### Rendering the wrist views
 

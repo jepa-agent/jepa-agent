@@ -127,6 +127,7 @@ Run the packaged `plan_ogbench_cube_lewm` config through any planning entry
 point. Planning steps the sim, so it also needs the `envs-ogbench` extra.
 
 ```bash
+# ckpt_path must be absolute: the job runs in its own output directory
 python projects/temporal-straightening/plan.py \
     --config-path=pkg://jepa_agent.configs --config-name=plan_ogbench_cube_lewm \
     ckpt_path=<run>/checkpoints/model_latest.pt dataset.data_path=/data/cube-v3
