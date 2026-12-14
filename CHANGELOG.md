@@ -162,7 +162,7 @@ results.
 - A Franka arm pushing a planar rope in Isaac Lab (`env=isaaclab_rope`) is
   available in the `envs-isaaclab` extra, with Newton physics and batched worlds,
   described in `docs/envs/rope.md`.
-- `scripts/render_rope_rollout.py` renders a random-push rope rollout to mp4.
+- `scripts/diagnostics/render_rope_rollout.py` renders a random-push rope rollout to mp4.
 - Environments can now report a distance to the goal, and the `dset` and
   `random_action` task sources can use it to skip tasks that start too close to
   their goal (`min_start_measures`, `min_mean_measures`).
@@ -197,7 +197,7 @@ results.
 - Converters turn the raw mmbench2 ManiSkill and OGBench collections and LeWM's
   OGBench cube data into LeRobot datasets, and the `plan_ogbench_cube_lewm`
   preset evaluates on the cube data.
-- `scripts/pusht_segment_stats.py` reports how often the agent touches the block
+- `scripts/diagnostics/pusht_segment_stats.py` reports how often the agent touches the block
   and how far the block moves in PushT dataset segments, summarized in
   `docs/envs/pusht.md` (#19).
 - Collection loaders take `views`, which stacks camera views on the channel axis
