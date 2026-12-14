@@ -164,7 +164,7 @@ def test_the_committed_matrix_expands_to_every_suite(v05_specs):
         assert re.fullmatch(
             r"hf://jepa-agent/ja-benchmark-v0\.5@[0-9a-f]{40}/[\w-]+/\w+", spec.ckpt_path
         )
-        assert re.match(r"hf://jepa-agent/ja_benchmark@[0-9a-f]{40}/", spec.task_file)
+        assert re.match(r"hf://jepa-agent/ja-benchmark@[0-9a-f]{40}/", spec.task_file)
         assert sorted(spec.task_sha256) == ["100", "101", "102"]
 
 

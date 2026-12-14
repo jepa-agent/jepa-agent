@@ -93,7 +93,7 @@ dataset:
   data_path: hf://agentic-learning-ai-lab/jepa-agent-point_maze
   revision: e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29
 tasks:
-  file: hf://jepa-agent/ja_benchmark@<commit>/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+  file: hf://jepa-agent/ja-benchmark@<commit>/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
   sha256: {100: "<digest>", 101: "<digest>", 102: "<digest>"}
 checkpoint:
   path: hf://jepa-agent/ja-benchmark-v0.5@<commit>/umaze/svreg

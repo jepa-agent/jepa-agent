@@ -9,7 +9,7 @@ planning. The checkpoints and the task files are pinned on the Hub, and
 
 The Hub repos are private for now: the models are in one model repo,
 `jepa-agent/ja-benchmark-v0.5`, under `<env>/<method>/`, and the task files
-are in the dataset `jepa-agent/ja_benchmark`.
+are in the dataset `jepa-agent/ja-benchmark`.
 
 ## Methods
 
