@@ -3,8 +3,8 @@
 A suite spec (YAML) pins everything a number depends on: the planning entry
 point and config, the dataset and its revision, the task file and the
 checkpoint (both sha256-verified before anything is submitted — for an
-``hf://`` checkpoint, a Hub model repo, the sha256 names its
-``model.safetensors``), and the
+``hf://`` checkpoint, a Hub model repo or a folder of one, the sha256 names
+its ``model.safetensors``), and the
 evaluation seeds. The task file may be a file in a Hub dataset
 (``hf://<org>/<name>@<commit>/<path>``), and may name ``{seed}`` with one
 sha256 per evaluation seed when each seed has its own tasks. A matrix file
@@ -74,6 +74,7 @@ from jepa_agent.hub import (
     resolve_hub_file,
     resolve_model_path,
     sha256_file,
+    split_model_path,
 )
 
 #: the schema version of the manifest, the execution provenance and the
@@ -698,11 +699,15 @@ def _pinned_checkpoint(spec: SuiteSpec, checkout: Path) -> tuple[str, dict[str, 
     if not is_hub_path(spec.ckpt_path):
         _verify("checkpoint", checkout / spec.ckpt_path, spec.ckpt_sha256)
         return str(checkout / spec.ckpt_path), None
-    ref = HubRef.parse(spec.ckpt_path)
-    commit = _pinned_commit(ref, "model", repo_type="model")
-    pinned = str(HubRef(ref.repo_id, commit))
     try:
-        actual = lfs_sha256(ref.repo_id, commit, WEIGHTS_FILE)
+        ref, folder = split_model_path(spec.ckpt_path)
+    except ValueError as err:
+        raise BenchError(f"checkpoint.path: {err}") from err
+    commit = _pinned_commit(ref, "model", repo_type="model")
+    pinned = str(HubRef(ref.repo_id, commit)) + (f"/{folder}" if folder else "")
+    weights = f"{folder}/{WEIGHTS_FILE}" if folder else WEIGHTS_FILE
+    try:
+        actual = lfs_sha256(ref.repo_id, commit, weights)
     except Exception as err:  # no network, no access, or no digest for the file there
         raise BenchError(f"cannot verify the pin of checkpoint {ref}: {err}") from err
     if actual != spec.ckpt_sha256:
@@ -710,7 +715,10 @@ def _pinned_checkpoint(spec: SuiteSpec, checkout: Path) -> tuple[str, dict[str, 
             f"checkpoint {ref} fails its pin: {WEIGHTS_FILE} sha256 {actual}, "
             f"expected {spec.ckpt_sha256}"
         )
-    return pinned, {"repo": ref.repo_id, "commit": commit}
+    model = {"repo": ref.repo_id, "commit": commit}
+    if folder:  # a repo of several models: the folder says which one
+        model["path"] = folder
+    return pinned, model
 
 
 def _snapshot_text(spec: SuiteSpec) -> str:
@@ -1089,7 +1097,10 @@ def _verify_checkpoint(
         raise BenchError(
             f"{manifest_path} records no model: the run was not submitted through bench"
         )
-    local = resolve_model_path(str(HubRef(model["repo"], model["commit"])))
+    folder = model.get("path")
+    local = resolve_model_path(
+        str(HubRef(model["repo"], model["commit"])) + (f"/{folder}" if folder else "")
+    )
     actual = sha256_file(local / WEIGHTS_FILE)
     if actual != spec.ckpt_sha256:
         raise BenchError(
@@ -1298,6 +1309,8 @@ def _record_identity(record: dict[str, Any], run: dict[str, Any]) -> dict[str, A
     if not isinstance(model, dict) or not model.get("repo") or not model.get("commit"):
         raise BenchError(f"{run['dir']}: the record states a model without a repo and commit")
     identity["model"] = {"repo": model["repo"], "commit": model["commit"]}
+    if model.get("path"):
+        identity["model"]["path"] = model["path"]
     return identity
 
 

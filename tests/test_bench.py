@@ -161,7 +161,9 @@ def test_the_committed_matrix_expands_to_every_suite(v05_specs):
         assert spec.config == "plan_mpc"
         assert spec.eval_seeds == [100, 101, 102]
         # every model and task file is pinned on the Hub at a commit
-        assert re.fullmatch(r"hf://jepa-agent/v0\.5-[\w.-]+@[0-9a-f]{40}", spec.ckpt_path)
+        assert re.fullmatch(
+            r"hf://jepa-agent/ja-benchmark-v0\.5@[0-9a-f]{40}/[\w-]+/\w+", spec.ckpt_path
+        )
         assert re.match(r"hf://jepa-agent/ja_benchmark@[0-9a-f]{40}/", spec.task_file)
         assert sorted(spec.task_sha256) == ["100", "101", "102"]
 
@@ -1292,6 +1294,45 @@ def test_run_pins_an_hf_checkpoint_to_its_commit_and_verifies_model_safetensors(
     record = json.loads((run_dir / "record.json").read_text())
     assert record["provenance"]["model"] == {"repo": MODEL_REPO, "commit": MODEL_COMMIT}
     assert record["provenance"]["checkpoint_sha256"] == sha256_file(hub_repo.snap / WEIGHTS_FILE)
+
+
+def test_an_hf_checkpoint_may_name_a_folder_of_a_repo(cluster, tmp_path, monkeypatch):
+    """A repo that holds several models keeps each in a folder: the digest is
+    asked for that folder's weights, the folder stays in what every task
+    loads and in the manifest, and a task downloads that folder only."""
+    import huggingface_hub
+
+    checkout, _, _ = cluster
+    a_hub(monkeypatch)
+    snap = tmp_path / "hub" / "snapshots" / MODEL_COMMIT
+    (snap / "umaze" / "sg").mkdir(parents=True)
+    (snap / "umaze" / "sg" / WEIGHTS_FILE).write_bytes(_MODEL_WEIGHTS)
+    digest = sha256_file(snap / "umaze" / "sg" / WEIGHTS_FILE)
+    asked, downloads = [], []
+
+    def lfs_sha256(rid, revision, filename):
+        asked.append(filename)
+        return digest
+
+    def snapshot_download(repo_id, *, repo_type, revision, allow_patterns):
+        downloads.append((repo_id, revision, allow_patterns))
+        return str(snap)
+
+    monkeypatch.setattr(bench, "lfs_sha256", lfs_sha256)
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    pinned = f"hf://{MODEL_REPO}@{MODEL_COMMIT}/umaze/sg"
+    spec = write_spec(checkout, checkpoint={"path": pinned, "sha256": digest})
+    manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
+    assert asked == [f"umaze/sg/{WEIGHTS_FILE}"]
+    for line in (manifest_path.parent / "commands.txt").read_text().splitlines():
+        assert f"ckpt_path='{pinned}'" in shlex.split(line)
+    assert json.loads(manifest_path.read_text())["model"] == {
+        "repo": MODEL_REPO,
+        "commit": MODEL_COMMIT,
+        "path": "umaze/sg",
+    }
+    bench.begin(manifest_path.parent / "seed100")
+    assert downloads == [(MODEL_REPO, MODEL_COMMIT, ["umaze/sg/*"])]
 
 
 def test_run_refuses_an_hf_checkpoint_that_fails_its_pin(cluster, tmp_path, monkeypatch):

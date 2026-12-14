@@ -96,7 +96,7 @@ tasks:
   file: hf://jepa-agent/ja_benchmark@<commit>/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
   sha256: {100: "<digest>", 101: "<digest>", 102: "<digest>"}
 checkpoint:
-  path: hf://jepa-agent/v0.5-umaze-svreg@<commit>
+  path: hf://jepa-agent/ja-benchmark-v0.5@<commit>/umaze/svreg
   sha256: "<digest>"
 eval_seeds: [100, 101, 102]
 sbatch: [--gres=gpu:1, --time=4:00:00]
@@ -107,7 +107,9 @@ sbatch: [--gres=gpu:1, --time=4:00:00]
 The task file and the checkpoint are checked against their sha256 digests at
 submit time and again when each task starts. An `hf://` dataset revision is
 resolved to its commit at submit time, so every seed reads the same data. A
-local data path is not verified.
+local data path is not verified. An `hf://` checkpoint names a model repo, or a
+folder of one after the commit (`hf://<org>/<name>@<commit>/<folder>`) when the
+repo holds several models.
 
 Paths in a spec may name environment variables as `${NAME}`, which keeps
 personal directories out of committed specs. The spec must live in the
@@ -141,7 +143,7 @@ envs:
     tasks:
       hard: {file: hf://.../task_spec_s{seed}.npz, sha256: {100: ..., 101: ..., 102: ...}}
     models:
-      svreg: {path: hf://jepa-agent/v0.5-umaze-svreg@<commit>, sha256: ...}
+      svreg: {path: hf://jepa-agent/ja-benchmark-v0.5@<commit>/umaze/svreg, sha256: ...}
 ```
 
 ```bash

@@ -1636,3 +1636,23 @@ def test_cli_model_push_requires_a_name_and_a_license(tmp_path):
             hub.main(argv)
     with pytest.raises(SystemExit):
         hub.main(["model"])  # a subcommand is required too
+
+
+@pytest.mark.parametrize(
+    ("path", "repo", "revision", "folder"),
+    [
+        ("hf://org/name", "org/name", None, None),
+        ("hf://org/name@abc", "org/name", "abc", None),
+        ("hf://org/name@abc/umaze/sg", "org/name", "abc", "umaze/sg"),
+        ("hf://org/name/umaze", "org/name", None, "umaze"),
+    ],
+)
+def test_split_model_path_reads_an_optional_folder(path, repo, revision, folder):
+    ref, got = hub.split_model_path(path)
+    assert (ref.repo_id, ref.revision, got) == (repo, revision, folder)
+
+
+@pytest.mark.parametrize("path", ["hf://org/name@abc/", "hf://org/name@abc/../x"])
+def test_split_model_path_refuses_a_folder_outside_the_repo(path):
+    with pytest.raises(ValueError):
+        hub.split_model_path(path)

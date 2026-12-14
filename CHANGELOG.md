@@ -45,6 +45,9 @@ results.
   per evaluation seed.
 - `ja model push --repo <org>/<name>` publishes to a repo outside the default
   org.
+- An `hf://` model path may name a folder after the revision
+  (`hf://<org>/<name>@<commit>/<folder>`), for a repo that holds several
+  models; only that folder is downloaded.
 - DM Control Reacher takes `floor_texture_anchor=center`, which keeps the floor
   pattern centred at any render size.
 - First-person PointMaze loaders support `dataset.normalize_action=true`.

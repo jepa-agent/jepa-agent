@@ -7,8 +7,9 @@ planning. The checkpoints and the task files are pinned on the Hub, and
 `benchmarks/v0.5.yaml` lists every suite, so each number can be rerun with
 `ja bench`.
 
-The Hub repos are private for now: the models are `jepa-agent/v0.5-<env>-<method>`
-and the task files are in the dataset `jepa-agent/ja_benchmark`.
+The Hub repos are private for now: the models are in one model repo,
+`jepa-agent/ja-benchmark-v0.5`, under `<env>/<method>/`, and the task files
+are in the dataset `jepa-agent/ja_benchmark`.
 
 ## Methods
 

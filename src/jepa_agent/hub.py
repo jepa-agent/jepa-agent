@@ -151,13 +151,39 @@ def resolve_hub_file(path: str | Path) -> Path:
     return local
 
 
+def split_model_path(path: str | Path) -> tuple[HubRef, str | None]:
+    """The repo and, when the path names one, the folder of a model inside it:
+    ``hf://<org>/<name>[@<revision>][/<folder>]``. A repo that holds several
+    models keeps each in its own folder."""
+    text = str(path)
+    parts = text[len(HF_PREFIX) :].split("/", 2) if is_hub_path(text) else []
+    ref = HubRef.parse(HF_PREFIX + "/".join(parts[:2]))
+    if len(parts) < 3:
+        return ref, None
+    folder = PurePosixPath(parts[2])
+    if not parts[2] or folder.is_absolute() or ".." in folder.parts:
+        raise ValueError(f"the folder must be a relative path inside the repo, got {text!r}")
+    return ref, folder.as_posix()
+
+
 def resolve_model_path(path: str | Path) -> Path:
     """A local directory for ``path``: itself, or the model snapshot it names.
-    The same ``hf://`` syntax as :func:`resolve_data_path`; the caller picks
+    The same ``hf://`` syntax as :func:`resolve_data_path`, with an optional
+    folder after the revision for a repo that holds several models
+    (:func:`split_model_path`); only that folder is downloaded. The caller picks
     the repo type, since the path alone does not say which it names."""
     if not is_hub_path(path):
         return Path(path)
-    return _download_snapshot(HubRef.parse(str(path)), "model")
+    ref, folder = split_model_path(path)
+    if folder is None:
+        return _download_snapshot(ref, "model")
+    from huggingface_hub import snapshot_download
+
+    snapshot = snapshot_download(
+        ref.repo_id, repo_type="model", revision=ref.revision, allow_patterns=[f"{folder}/*"]
+    )
+    log.info("Resolved %s to %s/%s", ref, snapshot, folder)
+    return Path(snapshot) / folder
 
 
 def pin_data_path(path: str | Path) -> str:
