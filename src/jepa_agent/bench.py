@@ -367,6 +367,16 @@ def load_spec(path: Path | str, *, expand: bool = False) -> SuiteSpec:
         data_path = _expand_env("dataset.data_path", data_path, expanded_from, bad)
         task_file = _expand_env("tasks.file", task_file, expanded_from, bad)
         ckpt_path = _expand_env("checkpoint.path", ckpt_path, expanded_from, bad)
+    if is_hub_path(task_file):
+        # The planning entry downloads the file again from this address, after
+        # its digest was checked: only a commit keeps the two the same file.
+        repo_name = task_file[len("hf://") :].split("/", 2)[1:2]
+        commit = repo_name[0].partition("@")[2] if repo_name else ""
+        if not _HEX40.fullmatch(commit):
+            raise bad(
+                "an hf:// tasks.file must name a full commit, "
+                f"hf://<org>/<name>@<40-hex commit>/<file>, got {task_file!r}"
+            )
 
     # One revision authority: dataset.revision. Set, it is written into an
     # hf:// data path (and must agree with any revision already there);
@@ -870,8 +880,11 @@ _MATRIX_ENV_KEYS = ("overrides", "dataset", "tasks", "models")
 _MATRIX_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
-def expand_matrix(matrix_path: Path, out_dir: Path) -> list[Path]:
-    """Write one suite spec per cell of a matrix into ``out_dir``.
+def expand_matrix(
+    matrix_path: Path, out_dir: Path | None = None, *, specs_root: Path | None = None
+) -> list[Path]:
+    """Write one suite spec per cell of a matrix into ``out_dir``, or into
+    ``<specs_root>/<the matrix's name>`` when ``out_dir`` is not given.
 
     A matrix names what a set of suites shares — the entry, its config, the
     evaluation seeds, common overrides — and what varies: ``planners`` (a name
@@ -930,6 +943,10 @@ def expand_matrix(matrix_path: Path, out_dir: Path) -> list[Path]:
         for planner, value in names("planners", raw["planners"]).items()
     }
 
+    if out_dir is None:
+        if specs_root is None:
+            raise ValueError("expand_matrix needs out_dir or specs_root")
+        out_dir = Path(specs_root) / name
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -957,6 +974,11 @@ def expand_matrix(matrix_path: Path, out_dir: Path) -> list[Path]:
                 "sbatch": raw["sbatch"],
             }
             path = out_dir / f"{suite}.yaml"
+            if path in written:
+                raise bad(
+                    f"two cells are both named {suite}: names joined by '-' must not "
+                    "collide (for example env a-b with tasks c, and env a with tasks b-c)"
+                )
             path.write_text(
                 f"# Generated from the matrix {matrix_path.name}: edit that, not this file.\n"
                 + OmegaConf.to_yaml(OmegaConf.create(spec))
@@ -1593,8 +1615,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         elif args.command == "expand":
-            out = args.out or _bench_root(args.bench_dir) / "specs" / args.matrix.stem
-            for path in expand_matrix(args.matrix, out):
+            specs = _bench_root(args.bench_dir) / "specs"
+            for path in expand_matrix(args.matrix, args.out, specs_root=specs):
                 print(path)
         elif args.command == "begin":
             print(begin(args.run))

@@ -167,6 +167,8 @@ def _train_stats(dataset: PointMazeEgoDataset) -> NormStats:
     lengths = dataset.seq_lengths
     moves = torch.cat([dataset.actions[i, : int(n)] for i, n in enumerate(lengths)]).reshape(-1, 2)
     repeats = dataset.action_dim // 2
+    if not bool((moves.std(dim=0) > 0).all()):
+        raise ValueError("normalize_action needs both action columns to vary in the training data")
     stats = {
         "action_mean": moves.mean(dim=0).repeat(repeats),
         "action_std": moves.std(dim=0).repeat(repeats),

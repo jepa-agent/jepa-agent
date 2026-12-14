@@ -125,6 +125,18 @@ def test_planning_rejects_wrong_cadence(packed, frameskip):
         load_point_maze_ego_planning(data_path=str(packed / "root"), frameskip=frameskip)
 
 
+def test_action_statistics_refuse_a_constant_column():
+    from types import SimpleNamespace
+
+    from jepa_agent.data.envs.point_maze_ego.loader import _train_stats
+
+    actions = torch.rand(1, 6, 2)
+    actions[..., 1] = 0.5  # the turn never changes
+    dataset = SimpleNamespace(seq_lengths=[6], actions=actions, action_dim=2)
+    with pytest.raises(ValueError, match="both action columns to vary"):
+        _train_stats(dataset)  # type: ignore[arg-type]
+
+
 def test_normalizes_both_splits_with_the_training_trajectory(packed):
     root = str(packed / "root")
     _, raw = load_point_maze_ego_train_val(data_path=root)

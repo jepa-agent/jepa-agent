@@ -35,7 +35,8 @@ Ball-in-cup's target sits inside the moving cup, so it stays in the scene.
 MuJoCo 3.12 and later anchor a finite plane's texture at its corner, so
 Reacher's floor shows one dark checker cell, where older versions show a 2x2
 checker. `floor_texture_anchor=corner` draws the corner-anchored floor on any
-version, and `native` (default) follows the installed MuJoCo. To plan under an
+version, `center` draws the older 2x2 checker on any version, and `native`
+(default) follows the installed MuJoCo. To plan under an
 older MuJoCo on data collected under 3.12 or later, such as the paper Reacher
 collection, set `env.kwargs.floor_texture_anchor=corner`.
 

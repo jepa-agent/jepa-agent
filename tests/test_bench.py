@@ -2370,13 +2370,13 @@ def test_an_hf_task_file_is_fetched_verified_and_passed_as_it_stands(
         return checkout / "tasks" / str(path).rsplit("/", 1)[1]
 
     monkeypatch.setattr(bench, "resolve_hub_file", resolve)
-    remote = "hf://org/tasks@v1/maze/task_spec_s{seed}.npz"
+    remote = TASKS_REPO + "/maze/task_spec_s{seed}.npz"
     spec = write_spec(checkout, tasks={"file": remote, "sha256": local["sha256"]})
     manifest_path = run_suite_here(cluster, monkeypatch, spec, tmp_path / "bench")
     assert asked == [remote.replace("{seed}", str(seed)) for seed in (100, 101, 102)]
     lines = (manifest_path.parent / "commands.txt").read_text().splitlines()
     for seed, line in zip((100, 101, 102), lines, strict=True):
-        assert f"task_spec_path='hf://org/tasks@v1/maze/task_spec_s{seed}.npz'" in shlex.split(line)
+        assert f"task_spec_path='{remote.replace('{seed}', str(seed))}'" in shlex.split(line)
 
     (checkout / "tasks/task_spec_s100.npz").write_bytes(b"moved")
     with pytest.raises(bench.BenchError, match="fails its pin"):
@@ -2391,12 +2391,15 @@ def test_an_hf_task_file_that_cannot_be_fetched_refuses_the_run(cluster, tmp_pat
 
     monkeypatch.setattr(bench, "resolve_hub_file", offline)
     body = spec_body(checkout)
-    body["tasks"]["file"] = "hf://org/tasks@v1/task_spec.npz"
+    body["tasks"]["file"] = TASKS_REPO + "/task_spec.npz"
     with pytest.raises(bench.BenchError, match="cannot fetch the task file"):
         run_suite_here(cluster, monkeypatch, dump_spec(checkout, body), tmp_path / "bench")
 
 
 # -- a matrix of suites ---------------------------------------------------------------
+
+
+TASKS_REPO = "hf://org/tasks@" + "ab" * 20
 
 
 def a_matrix(**changes) -> dict:
@@ -2414,7 +2417,7 @@ def a_matrix(**changes) -> dict:
                 "dataset": {"data_path": "hf://org/point_maze", "revision": "a" * 40},
                 "tasks": {
                     "hard": {
-                        "file": "hf://org/tasks@v1/umaze/hard/task_spec_s{seed}.npz",
+                        "file": TASKS_REPO + "/umaze/hard/task_spec_s{seed}.npz",
                         "sha256": {100: "1" * 64, 101: "2" * 64},
                     }
                 },
@@ -2459,7 +2462,7 @@ def test_expand_writes_one_valid_spec_per_cell(tmp_path):
     assert (spec.entry, spec.config) == ("projects/dummy/plan.py", "plan_mpc")
     assert spec.overrides == ["n_evals=50", "env=point_maze", "planner=cem"]
     assert spec.data_path == "hf://org/point_maze@" + "a" * 40
-    assert spec.task_file == "hf://org/tasks@v1/umaze/hard/task_spec_s{seed}.npz"
+    assert spec.task_file == TASKS_REPO + "/umaze/hard/task_spec_s{seed}.npz"
     assert spec.task_sha256 == {"100": "1" * 64, "101": "2" * 64}
     assert (spec.ckpt_path, spec.ckpt_sha256) == ("hf://org/r9-umaze-svreg@" + "b" * 40, "3" * 64)
     assert spec.eval_seeds == [100, 101]
@@ -2490,6 +2493,34 @@ def test_expand_refuses_a_malformed_matrix(tmp_path, changes, message):
     with pytest.raises(bench.BenchError) as err:
         bench.expand_matrix(write_matrix(tmp_path, a_matrix(**changes)), tmp_path / "specs")
     assert message in str(err.value)
+
+
+@pytest.mark.parametrize("address", ["hf://org/tasks@main/t.npz", "hf://org/tasks/t.npz"])
+def test_an_hf_task_file_must_name_a_commit(cluster, address):
+    """The planning entry downloads the file again after its digest was checked,
+    so a branch, a tag or no revision at all is refused."""
+    checkout, _, _ = cluster
+    body = spec_body(checkout)
+    body["tasks"]["file"] = address
+    with pytest.raises(bench.BenchError, match="must name a full commit"):
+        bench.load_spec(dump_spec(checkout, body))
+
+
+def test_expand_refuses_cells_whose_names_collide(tmp_path):
+    body = a_matrix()
+    cell = body["envs"].pop("pusht")
+    body["envs"] = {
+        "a-b": {**cell, "tasks": {"c": cell["tasks"]["seg25"]}},
+        "a": {**cell, "tasks": {"b-c": cell["tasks"]["seg25"]}},
+    }
+    with pytest.raises(bench.BenchError, match="two cells are both named r9-a-b-c-svreg-gd"):
+        bench.expand_matrix(write_matrix(tmp_path, body), tmp_path / "specs")
+
+
+def test_expand_cli_names_the_default_folder_after_the_matrix(tmp_path):
+    matrix = write_matrix(tmp_path, a_matrix()).rename(tmp_path / "experiment.yaml")
+    result = run_cli("expand", str(matrix), "--bench-dir", str(tmp_path / "bench"), cwd=ROOT)
+    assert result.stdout.split()[0] == str(tmp_path / "bench/specs/r9/r9-umaze-hard-svreg-gd.yaml")
 
 
 def test_expand_refuses_an_incomplete_environment(tmp_path):

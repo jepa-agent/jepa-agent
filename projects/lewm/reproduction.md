@@ -61,6 +61,7 @@ LeWM checkpoint. For GD and CEM, point copies of the `<env>-gd.yaml` and
 `<env>-cem.yaml` specs at the same checkpoint.
 
 ```bash
+mkdir -p "$BENCH_DIR/specs"
 git show d1d62364:benchmarks/v0.1/pusht-gd.yaml > "$BENCH_DIR/specs/pusht-gd-lewm.yaml"
 sha256sum <run>/checkpoints/model_latest.pt
 # in the copy, set suite to pusht-gd-lewm, checkpoint.path to the checkpoint

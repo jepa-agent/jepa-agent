@@ -144,7 +144,7 @@ export format.
 
 ```text
 ja model export <checkpoint> <out_dir>
-ja model push <out_dir> --name NAME --license ID [--public] [--message MSG]
+ja model push <out_dir> --name NAME --license ID [--public] [--repo ID] [--message MSG]
               [--results FILE] [--training-data REF]
 ja model fetch <name>[@<revision>]
 ```

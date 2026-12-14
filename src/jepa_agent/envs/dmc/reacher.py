@@ -108,7 +108,8 @@ class DMCReacherAgentEnv(DMCVisualGoalEnv):
         """``floor_texture_anchor``: ``"native"`` draws the floor as the installed
         MuJoCo does; ``"corner"`` draws it as MuJoCo >= 3.12 does (a uniform floor,
         the frames of the paper's Reacher data) on any version (see
-        :meth:`_anchor_floor_texture`)."""
+        :meth:`_anchor_floor_texture`); ``"center"`` draws it as MuJoCo before 3.12
+        does (a 2x2 checker) on any version (see :meth:`_center_floor_texture`)."""
         if floor_texture_anchor not in ("native", "corner", "center"):
             raise ValueError(
                 "floor_texture_anchor must be 'native', 'corner' or 'center', "
