@@ -31,6 +31,7 @@ A planning evaluation runs through a project's `plan.py`, as in these AdaJEPA
 cases.
 
 ```bash
+# ckpt_path must be absolute: the job runs in its own output directory
 # AdaJEPA arm on pre-sampled segments (paper protocol; agent=adajepa is the config default)
 uv run python projects/adajepa/plan.py --config-name=pushobj_eval \
     ckpt_path=... segments_path=$DATASET_DIR/pushobj/val_T/meta/jepa_agent/plan_targets.pkl

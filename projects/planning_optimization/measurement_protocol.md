@@ -139,6 +139,7 @@ add that write-up's flag where it has one, then pool the seeds. This command
 runs `main` in closed loop with CEM at seed 100.
 
 ```bash
+# ckpt_path must be absolute: the job runs in its own output directory
 uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   ckpt_path=<.../dinowm_checkpoints/converted/pusht_wm.pt> env=pusht dataset=pusht task_source=dset \
   goal_H=25 n_evals=50 seed=100 \
@@ -199,6 +200,7 @@ Pooled timings include the first, cold call. This command runs one closed-loop
 cell.
 
 ```bash
+# ckpt_path must be absolute: the job runs in its own output directory
 uv run python projects/temporal-straightening/plan.py --config-name=plan_mpc \
   ckpt_path=<pooled model_latest.pt> env=pusht dataset=pusht task_source=dset \
   agent=planner planner=<cem|gd> n_evals=50 seed=<100|101|102> \
