@@ -14,7 +14,8 @@ which upstream registers but never runs under ``norm_type: layer``, are dropped
 after a check that their buffers are untouched.
 
 usage:
-    python scripts/convert_upstream_checkpoint.py <run dir> <template config.json> <out.pt>
+    python projects/temporal-straightening/convert_upstream_checkpoint.py \
+        <run dir> <template config.json> <out.pt>
 
 ``<template config.json>`` is the exported config of a jepa-agent checkpoint of
 the same environment (for example the Hub ``dino_channel-base`` export); it

@@ -4,21 +4,27 @@ Uses outgoing packed actions and independent train/validation rollout seeds.
 Run on a machine with MUJOCO_GL=egl. No rendering or torch work at import time.
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from jepa_agent.envs.pointmaze.env import ActionMode, View, WallStyle
 
 
 def collect(
     output: Path,
     *,
     maze: str = "u_maze",
-    view: str = "topdown",
-    action_mode: str | None = None,
+    view: View = "topdown",
+    action_mode: ActionMode | None = None,
     max_turn: float = math.pi / 10,
     lateral_damping: float | None = None,
-    wall_style: str = "uniform",
+    wall_style: WallStyle = "uniform",
     wall_seed: int = 0,
     ego_fovy: float = 120.0,
     ego_cam_height: float = 0.3,
@@ -111,7 +117,7 @@ def collect(
         images = np.empty((frames, render_size, render_size, 3), dtype=np.uint8)
         states = np.empty((1, frames, len(state)), dtype=np.float32)
         actions = np.empty((1, frames, frameskip * 2), dtype=np.float32)
-        policy = (
+        policy: Drive | ReflexDrive | Mixture = (
             Drive(rng, drive_policy_config)
             if exploration == "drive"
             else ReflexDrive(rng, policy_config)
@@ -142,8 +148,8 @@ def collect(
                 diagnostics.record(
                     env.env,
                     block[raw_step],
-                    policy.label if exploration == "mixture" else exploration,
-                    policy.segment_id if exploration == "mixture" else None,
+                    policy.label if isinstance(policy, Mixture) else exploration,
+                    policy.segment_id if isinstance(policy, Mixture) else None,
                 )
             actions[0, t] = block.ravel()
             if t + 1 < frames:
@@ -198,7 +204,7 @@ def collect(
             heading_alpha=env.env.heading_alpha,
             action_convention="outgoing flattened raw action block; final endpoint not stored",
             initial_state=initial.tolist(),
-            generator="scripts/collect_pointmaze.py",
+            generator="jepa_agent.data.envs.point_maze_ego.collect",
             provenance="reconstructed documented DINO-WM protocol; legacy RNG parity unverified",
         )
         for key in (

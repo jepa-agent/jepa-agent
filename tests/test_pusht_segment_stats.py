@@ -1,4 +1,4 @@
-"""scripts/pusht_segment_stats.py: per-segment aggregation of an env's
+"""scripts/diagnostics/pusht_segment_stats.py: per-segment aggregation of an env's
 measures, on a stub env; the contact geometry itself is the env's
 (tests/envs/test_pusht.py)."""
 
@@ -12,7 +12,7 @@ import pytest
 
 _spec = importlib.util.spec_from_file_location(
     "pusht_segment_stats",
-    Path(__file__).resolve().parents[1] / "scripts" / "pusht_segment_stats.py",
+    Path(__file__).resolve().parents[1] / "scripts" / "diagnostics" / "pusht_segment_stats.py",
 )
 assert _spec is not None and _spec.loader is not None
 stats = importlib.util.module_from_spec(_spec)

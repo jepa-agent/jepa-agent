@@ -19,7 +19,7 @@ that ``ja data verify`` and ``ja data push`` leave it out of the collection:
   precision it was encoded at, the episode lengths and fingerprint, the row count and
   the shape of one row, and each shard's file, first row and row count.
 
-Build one with ``scripts/build_cache.py features``; a dataset reads it with
+Build one with ``python -m jepa_agent.data.build_cache features``; a dataset reads it with
 ``frozen_features=<name>``
 (:meth:`~jepa_agent.data.lerobot.LeRobotV3Reader.attach_feature_cache`), and also serves the
 frames when a frame cache is attached too (``frame_cache=true``).
@@ -96,7 +96,7 @@ class FeatureCache:
         if not meta_path.is_file():
             raise FileNotFoundError(
                 f"no feature cache {name!r} at {root}; "
-                "build it with scripts/build_cache.py features"
+                "build it with python -m jepa_agent.data.build_cache features"
             )
         meta = read_meta(
             meta_path, FORMAT, ("episode_lengths", "shape", "shards", "encoder", "transform")
@@ -400,7 +400,7 @@ def check_feature_meta(
             raise ValueError(
                 f"the feature cache's {key} differs from the run's:\n"
                 f"  cache: {meta.get(key)}\n  run:   {value}\n"
-                "rebuild the cache with scripts/build_cache.py features"
+                "rebuild the cache with python -m jepa_agent.data.build_cache features"
             )
 
 

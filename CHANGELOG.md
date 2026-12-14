@@ -75,24 +75,24 @@ results.
   `jepa-agent/dmc_reacher_hard_paper5k` collection.
 - `+dataset.frame_cache=true` reads each split's frames from a raw uint8 cache instead of decoding its video.
 - `+dataset.frozen_features=<name>` serves a frozen DINOv2 backbone's cached output, skipping video and backbone.
-- `scripts/build_cache.py` builds frame caches and sharded float16 feature caches beside a dataset's splits.
+- `python -m jepa_agent.data.build_cache` builds frame caches and sharded float16 feature caches beside a dataset's splits.
 - **Egocentric PointMaze**: a first-person camera on the point maze with
   reversible unicycle controls (radius 0.25, camera setback 0.10, maze scale 2,
   gear 200, damping 20, a pi/10 turn limit per raw step, speed cap 10, success
   radius 1), deterministic wall styles (`unique` per-face decals by default),
   and heading and pose metrics; top-down defaults are unchanged.
-  `scripts/collect_pointmaze.py` collects one driving trajectory with a
+  `python -m jepa_agent.data.envs.point_maze_ego.collect` collects one driving trajectory with a
   manifest and raw-step diagnostics (`drive`, `reflex_drive` or `mixture`
   exploration, optional escape); `python -m jepa_agent.data.envs.point_maze_ego
   pack` turns a train/val pair into a LeRobot v3.0 root, and
-  `scripts/collect_pointmaze_ego.sh` collects and packs the U-maze (5k frames)
+  `projects/svreg/collect_pointmaze_ego.sh` collects and packs the U-maze (5k frames)
   and Medium (20k frames) collections. Shared `env`/`dataset` groups,
   train/plan examples, the `pointmaze_recorded` task source (recorded start and
   goal poses with a minimum Euclidean distance), manifest-range planner bounds,
   a scale-aware geometry probe and a rollout video tool.
 - Isaac Lab rope training collection through the registered FR3 planar-chain env,
   with LeRobot v3 train/val splits, standard checksums and a training loader
-  (`scripts/collect_isaaclab_rope.py`, `dataset=isaaclab_rope`). Collection and
+  (`python -m jepa_agent.data.envs.isaaclab_rope.collect`, `dataset=isaaclab_rope`). Collection and
   planning share one fixed camera framing the rope workspace and robot arm.
 
 - SVReg, Slow SVReg and mean-convention VICReg presets provide squared variance
@@ -115,10 +115,10 @@ results.
 - PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
   hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
   `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
-  generator `scripts/pointmaze_leveled_tasks.py` (#113).
+  generator `python -m jepa_agent.envs.pointmaze.leveled_tasks` (#113).
 - `task_source=file` reads a task file from a dataset repo with
   `task_spec_path=hf://<org>/<name>[@<revision>]/<file>` (`resolve_hub_file`).
-- `scripts/convert_upstream_checkpoint.py` turns a run of the upstream
+- `projects/temporal-straightening/convert_upstream_checkpoint.py` turns a run of the upstream
   temporal-straightening code into a jepa-agent checkpoint, for the four
   encoders of its Table 1.
 
@@ -151,7 +151,7 @@ results.
   MuJoCo without `mujoco_py`, `d4rl` or `gym`.
 - DM Control `reacher/hard`, `cartpole/swingup` and `ball_in_cup/catch` are
   available as visual goal-reaching tasks in the `envs-dmc` extra, with
-  `scripts/collect_dmc.py` to collect data.
+  `python -m jepa_agent.data.envs.dmc.collect` to collect data.
 - Eight mmbench2 ManiSkill tasks are available as evaluation environments in the
   `envs-maniskill` extra, with their two deviations listed in
   `docs/envs/maniskill.md`.
@@ -162,7 +162,7 @@ results.
 - A Franka arm pushing a planar rope in Isaac Lab (`env=isaaclab_rope`) is
   available in the `envs-isaaclab` extra, with Newton physics and batched worlds,
   described in `docs/envs/rope.md`.
-- `scripts/render_rope_rollout.py` renders a random-push rope rollout to mp4.
+- `scripts/diagnostics/render_rope_rollout.py` renders a random-push rope rollout to mp4.
 - Environments can now report a distance to the goal, and the `dset` and
   `random_action` task sources can use it to skip tasks that start too close to
   their goal (`min_start_measures`, `min_mean_measures`).
@@ -197,7 +197,7 @@ results.
 - Converters turn the raw mmbench2 ManiSkill and OGBench collections and LeWM's
   OGBench cube data into LeRobot datasets, and the `plan_ogbench_cube_lewm`
   preset evaluates on the cube data.
-- `scripts/pusht_segment_stats.py` reports how often the agent touches the block
+- `scripts/diagnostics/pusht_segment_stats.py` reports how often the agent touches the block
   and how far the block moves in PushT dataset segments, summarized in
   `docs/envs/pusht.md` (#19).
 - Collection loaders take `views`, which stacks camera views on the channel axis
@@ -302,6 +302,25 @@ results.
 
 ### Changed
 
+- Collectors, converters and task generators moved from `scripts/` into the
+  package, each run with `python -m` (#165). The old paths are gone, with no
+  aliases: `scripts/collect_dmc.py` is now `jepa_agent.data.envs.dmc.collect`,
+  `data.envs.metaworld_collect` is `data.envs.metaworld.collect`,
+  `data.envs.ogbench_convert` and `ogbench_cube_convert` are
+  `data.envs.ogbench.convert` and `.cube_convert`,
+  `data.envs.isaaclab_rope_collect` (and `scripts/collect_isaaclab_rope.py`) is
+  `data.envs.isaaclab_rope.collect`, `scripts/collect_pointmaze.py` is
+  `data.envs.point_maze_ego.collect`, and `scripts/pointmaze_leveled_tasks.py`
+  is `jepa_agent.envs.pointmaze.leveled_tasks`. The DMC, Meta-World, OGBench,
+  Isaac Lab rope and egocentric PointMaze loaders are now `<suite>/loader.py`
+  inside those packages, which re-export them, so dataset `_target_`s and
+  imports of the `load_*` functions are unchanged.
+  `scripts/build_cache.py` is now `python -m jepa_agent.data.build_cache`.
+  `scripts/convert_upstream_checkpoint.py` moved to
+  `projects/temporal-straightening/`, `scripts/collect_pointmaze_ego.sh` to
+  `projects/svreg/`, and `pusht_segment_stats.py`, `render_pointmaze_rollout.py`
+  and `render_rope_rollout.py` to `scripts/diagnostics/`.
+
 - PointMaze Medium leveled tasks: the two upper levels are named `medium` (3.5 to 5 cells) and
   `hard` (5 cells and up); they were `hard` and `long`. The task dataset's folders are renamed from
   revision `1d975e7febd96e15aaf46beb71f331c1688d4f05` on, and `point_maze_medium/hard` there now
@@ -320,9 +339,7 @@ results.
   planning, resuming or probing one on a normalized dataset now requires
   `+dataset.stats_from=train_val` (PushT: `constants`) to reproduce what they
   trained under, or `train` to accept the new rule; the `benchmarks/v0.1` specs
-  name the rule their pinned exports trained under, and
-  `scripts/openloop_decode_metrics.py` scores with the checkpoint's statistics
-  (`--stats_from` for a checkpoint without them). A DM Control column that is
+  name the rule their pinned exports trained under. A DM Control column that is
   constant within `train/` alone now refuses to normalize where train+val did not.
 
 - The `ogbench-cube` converter and the collection loader keep float64 states as float64 (LeWM's qpos and qvel).
@@ -469,6 +486,10 @@ results.
   unchanged.
 - `model.num_proprio_repeat` is removed: every config set it to 1, and a config
   or checkpoint with another value is refused when it builds or loads.
+- `scripts/fetch_data.py` is removed; `bin/ja data fetch` and
+  `python -m jepa_agent.hub` do the same (#165).
+- `scripts/openloop_decode_metrics.py`, a ManiSkill-only open-loop decoding
+  score that nothing referenced, is removed (#165).
 
 ### Fixed
 

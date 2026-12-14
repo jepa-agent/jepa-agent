@@ -103,7 +103,8 @@ Other `ja` subcommands check your setup and move data and models.
 - `bin/ja doctor` checks `env.sh`, the image, the venv and `$HOME` paths before
   you submit.
 - `bin/ja data fetch <name>` downloads a published collection into
-  `$DATASET_DIR`, and `scripts/fetch_data.py` does the same from a checkout.
+  `$DATASET_DIR`, and `python -m jepa_agent.hub fetch <name>` does the same
+  from any install.
 - `bin/ja data convert` turns a dataset in an older layout into the LeRobot
   v3.0 collection the loaders read, as a job.
 - `bin/ja model push <export_dir> --name <name> --license <hub-license-id>`

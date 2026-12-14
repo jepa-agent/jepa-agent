@@ -1,4 +1,4 @@
-# Meta-World handle-pull-side-v3 collection (jepa_agent.data.envs.metaworld_collect).
+# Meta-World handle-pull-side-v3 collection (jepa_agent.data.envs.metaworld.collect).
 _target_: jepa_agent.data.envs.metaworld.load_metaworld_slice_train_val
 env_name: metaworld_handle_pull_side
 n_rollout: null

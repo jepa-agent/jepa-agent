@@ -81,13 +81,13 @@ These commands collect Cartpole and Ball-in-cup with eight workers each.
 
 ```bash
 MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
-  python scripts/collect_dmc.py \
+  python -m jepa_agent.data.envs.dmc.collect \
   --env dmc_cartpole_swingup \
   --output "$DATASET_DIR/dmc_cartpole_swingup" \
   --episodes 3000 --steps 100 --workers 8
 
 MUJOCO_GL=egl uv run --extra envs-dmc --extra train \
-  python scripts/collect_dmc.py \
+  python -m jepa_agent.data.envs.dmc.collect \
   --env dmc_ball_in_cup_catch \
   --output "$DATASET_DIR/dmc_ball_in_cup_catch" \
   --episodes 3000 --steps 100 --workers 8

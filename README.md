@@ -61,7 +61,7 @@ symlink it into `~/.local/bin` to call it as plain `ja`.
 | `projects/` | One directory per paper: thin entry points + configs composing on the library ([conventions](projects/README.md)) |
 | `tests/` | Tiered tests: unit (default), `env`, `slow`, `gpu` markers |
 | `bin/` | `ja`, the one entry point: `ja submit`, `ja data`, `ja model`, `ja bench`, `ja doctor` |
-| `scripts/` | Committed operational scripts and cluster launchers |
+| `scripts/` | Repo tooling (CI, docs build, Slurm launchers, PR checks), and in `scripts/diagnostics/` analysis and rendering for people to read; collectors, converters and task generators live in `src/` with a `python -m` entry |
 | `docs/` | The documentation site: guides, environments, design notes, roadmap |
 
 ## Release status

@@ -1,7 +1,7 @@
 """Meta-World collections: the shared collection loader at the stored widths.
 
 Layout and loader: :mod:`jepa_agent.data.collection`; the collector is
-:mod:`jepa_agent.data.envs.metaworld_collect`. The state layout is the env's
+:mod:`jepa_agent.data.envs.metaworld.collect`. The state layout is the env's
 (``obs(39) | native_success(1) | mocap(3) | qpos | qvel | rand_vec``, ranges in
 the sidecar's ``source_manifest``); its width is fixed within a task's
 collection, so the stored widths are the real ones. Actions are OUTGOING;

@@ -65,13 +65,13 @@ keeps the raw collections). These settings follow the paper's first-person maze 
 
 ```bash
 source env.sh
-bin/ja submit -- bash scripts/collect_pointmaze_ego.sh
+bin/ja submit -- bash projects/svreg/collect_pointmaze_ego.sh
 ```
 
 For an individual 20,000-raw-step collection (4,000 stored frames):
 
 ```bash
-python scripts/collect_pointmaze.py --output "$DATASET_DIR/pointmaze_audit" \
+python -m jepa_agent.data.envs.point_maze_ego.collect --output "$DATASET_DIR/pointmaze_audit" \
   --maze u_maze --view egocentric --maze-scale 2 \
   --wall-style sparse --exploration drive \
   --seed 0 --frames 4000 --frameskip 5
@@ -130,8 +130,9 @@ of overrides), all serialized under
 `reflex_drive`. Rays and policy state are collection-only, never model inputs.
 `exploration=iid` samples independently from the environment's legal box.
 
-`scripts/collect_pointmaze.py` writes one trajectory in the raw tensor layout:
-`states.pth`, `actions.pth`, `seq_lengths.pth`, and `obses/episode_000.pth`. Each
+`python -m jepa_agent.data.envs.point_maze_ego.collect` writes one trajectory in the
+raw tensor layout: `states.pth`, `actions.pth`, `seq_lengths.pth`, and
+`obses/episode_000.pth`. Each
 stored action is an outgoing block of five raw `(thrust, turn)` pairs; the final
 endpoint is not stored. The collector generates, executes and records each raw
 action in sequence. Existing destinations are never overwritten. The loaders
@@ -227,7 +228,7 @@ Render a raw-step rollout with ego view, top-down walls, heading/velocity arrows
 thrust/turn, speed and clearance:
 
 ```bash
-MUJOCO_GL=egl python scripts/render_pointmaze_rollout.py \
+MUJOCO_GL=egl python scripts/diagnostics/render_pointmaze_rollout.py \
   "$DATASET_DIR/pointmaze_audit" --output rollout.mp4 --max-steps 1800
 ```
 

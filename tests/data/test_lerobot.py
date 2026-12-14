@@ -32,10 +32,10 @@ iio = pytest.importorskip("imageio.v3")
 pytest.importorskip("imageio_ffmpeg")
 
 from jepa_agent.data.collection import load_collection_slice_train_val  # noqa: E402
-from jepa_agent.data.envs.dmc import check_manifest, load_dmc_slice_train_val  # noqa: E402
+from jepa_agent.data.envs.dmc.loader import check_manifest, load_dmc_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.metaworld import load_metaworld_slice_train_val  # noqa: E402
 from jepa_agent.data.envs.ogbench import load_ogbench_slice_train_val  # noqa: E402
-from jepa_agent.data.envs.ogbench_cube_convert import (  # noqa: E402
+from jepa_agent.data.envs.ogbench.cube_convert import (  # noqa: E402
     PROPRIO_H5_KEYS,
     split_episodes,
 )

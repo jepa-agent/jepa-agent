@@ -93,7 +93,7 @@ unchanged copy of its planning pool, while `pushtonly` is not on the Hub.
 Two measures show whether a segment asks for manipulation at all.
 The first is the share of the segment's frames in which the agent touches the
 block. The second is how far the block moves between the segment's first and
-last state. `scripts/pusht_segment_stats.py` computes both over every segment
+last state. `scripts/diagnostics/pusht_segment_stats.py` computes both over every segment
 of 25 env steps, one per start frame.
 
 Contact and the block distances come from the env's own `measure`, with one
@@ -182,10 +182,10 @@ cause, but the script does not check it.
 These commands produce the numbers in the tables above.
 
 ```bash
-python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pusht_noise
-python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
+python scripts/diagnostics/pusht_segment_stats.py --data-path $DATASET_DIR/pusht_noise
+python scripts/diagnostics/pusht_segment_stats.py --data-path $DATASET_DIR/pushobj \
     --segments $DATASET_DIR/pushobj/val_{T,L,Z,+,I,small_tee,square}/meta/jepa_agent/plan_targets.pkl
-python scripts/pusht_segment_stats.py --data-path $DATASET_DIR/pushtonly
+python scripts/diagnostics/pusht_segment_stats.py --data-path $DATASET_DIR/pushtonly
 ```
 
 The script reads the `observation.state` column of a LeRobot v3.0 split, so

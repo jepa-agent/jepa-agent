@@ -167,7 +167,7 @@ Drop the three horizon overrides for the easy level or for MPC
 are on that commit of the dataset repo.
 
 The checkpoints are the upstream Table 1 runs converted with
-`scripts/convert_upstream_checkpoint.py`: `dino_channel` (DINOv2 patch tokens, channel
+`convert_upstream_checkpoint.py` in this directory: `dino_channel` (DINOv2 patch tokens, channel
 projector, 14×14×8), `dino_global` (global projector, 1×384), `resnet_spatial` (scratch
 ResNet, 14×14×8) and the scratch global ResNet (1×384). Under the dataset-segment
 protocol each converted checkpoint lands within a task or two of the upstream README's
@@ -377,7 +377,7 @@ episodes, 100 frames per episode, 84 x 84 pixels and seed 42. The output path mu
 exist yet.
 
 ```bash
-uv run python scripts/collect_dmc.py \
+uv run python -m jepa_agent.data.envs.dmc.collect \
   --env dmc_reacher_hard \
   --output "$DATASET_DIR/dmc_reacher_hard" \
   --episodes 3000 --steps 100 --image-size 84 \

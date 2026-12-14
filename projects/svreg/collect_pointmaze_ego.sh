@@ -38,7 +38,7 @@ for maze in ${MAZES:-umaze medium}; do
     # the collector writes manifest.json last: without it the collection is incomplete
     [[ -e "$raw/$split/manifest.json" ]] && continue
     rm -rf "${raw:?}/$split"
-    python scripts/collect_pointmaze.py \
+    python -m jepa_agent.data.envs.point_maze_ego.collect \
       --maze "$preset" --view egocentric --wall-style unique --wall-seed 0 \
       --maze-scale 2.0 --exploration drive --escape --drive-config "$DRIVE" \
       --agent-radius 0.25 --ego-cam-back 0.10 \

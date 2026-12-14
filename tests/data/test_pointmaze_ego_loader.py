@@ -16,7 +16,7 @@ except Exception:  # RuntimeError when FFmpeg is missing, not just ImportError
     pytest.skip("torchcodec/FFmpeg unavailable", allow_module_level=True)
 pytest.importorskip("imageio_ffmpeg")
 
-from jepa_agent.data.envs.point_maze_ego import (  # noqa: E402
+from jepa_agent.data.envs.point_maze_ego.loader import (  # noqa: E402
     load_point_maze_ego_planning,
     load_point_maze_ego_train_val,
     pack,
@@ -211,7 +211,7 @@ def test_loader_compares_only_contract_fields_and_normalizes_maze(packed):
 
 
 def test_pack_conversion_failure_preserves_existing_output(tmp_path, monkeypatch):
-    import jepa_agent.data.envs.point_maze_ego as module
+    import jepa_agent.data.envs.point_maze_ego.loader as module
 
     write_collection(tmp_path / "train", 6, 0, seed=0)
     write_collection(tmp_path / "val", 6, 100, seed=42)
@@ -239,7 +239,7 @@ def test_pack_conversion_failure_preserves_existing_output(tmp_path, monkeypatch
 def test_pack_publication_failure_restores_output_and_retains_replacement(
     tmp_path, monkeypatch, failure
 ):
-    import jepa_agent.data.envs.point_maze_ego as module
+    import jepa_agent.data.envs.point_maze_ego.loader as module
 
     write_collection(tmp_path / "train", 6, 0, seed=0)
     write_collection(tmp_path / "val", 6, 100, seed=42)

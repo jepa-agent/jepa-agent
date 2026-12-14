@@ -28,7 +28,13 @@ build the venv or pull the image by hand on the cluster; `submit` does both
 - `src/jepa_agent/` — installable src-layout package; hydra configs are packaged at
   `src/jepa_agent/configs` and composed via `pkg://jepa_agent.configs`.
 - `projects/<name>/` — per-paper entry points/configs; import from `jepa_agent` only.
-- `scripts/` — operational scripts and cluster launchers, always committed.
+- `scripts/` — repo tooling (CI, docs build, Slurm launchers, PR checks), always
+  committed; `scripts/diagnostics/` holds analysis and rendering for people to read,
+  which nothing imports.
+- A step of the data or eval pipeline (collector, converter, task generator) goes in
+  `src/` with a `python -m` entry, not in `scripts/`. Collectors and converters sit
+  beside their loader as `data/envs/<suite>/collect.py` / `convert.py`; the package
+  `__init__` re-exports the loader, so dataset `_target_`s name the package.
 - `tests/` — tiers via markers: unmarked unit, `env`, `slow`, `gpu`.
 
 ## Hard rules

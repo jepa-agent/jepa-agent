@@ -1,8 +1,7 @@
 import os
-import runpy
 import sys
-from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -37,9 +36,10 @@ def test_collectors_preserve_a_running_writers_staging(collector, monkeypatch, t
         assert_locked()
         return env
 
+    collect: Any  # the collector under test; its module globals are patched below
     if collector == "dmc":
-        module = runpy.run_path(str(Path(__file__).parents[2] / "scripts/collect_dmc.py"))
-        collect = module["collect"]
+        from jepa_agent.data.envs.dmc.collect import collect
+
         kwargs = dict(
             output=final,
             env_name="dmc_reacher_hard",
@@ -64,7 +64,7 @@ def test_collectors_preserve_a_running_writers_staging(collector, monkeypatch, t
         monkeypatch.setitem(collect.__globals__, "version", lambda name: "test")
         env.env = SimpleNamespace(control_timestep=lambda: 0.02)
     else:
-        from jepa_agent.data.envs import metaworld_collect
+        from jepa_agent.data.envs.metaworld import collect as metaworld_collect
 
         collect = metaworld_collect.collect
         kwargs = dict(task="drawer-open-v3", out_dir=str(final), n_episodes=1, max_steps=0)

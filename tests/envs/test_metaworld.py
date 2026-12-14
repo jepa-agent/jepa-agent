@@ -158,7 +158,7 @@ def test_metaworld_restore_replay_tracks(tmp_path):
     """Restore an expert episode's first state, replay its recorded actions, and assert the
     recorded states and frames track — the reviewer's acceptance test for ``restore``."""
     require_sim()
-    from jepa_agent.data.envs.metaworld_collect import collect
+    from jepa_agent.data.envs.metaworld.collect import collect
     from jepa_agent.envs.metaworld.wrapper import MetaworldAgentEnv
 
     task = "drawer-open-v3"
