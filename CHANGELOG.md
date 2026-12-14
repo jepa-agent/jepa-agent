@@ -38,6 +38,8 @@ results.
 - `python -m jepa_agent.envs.dmc.reacher_tasks` samples random Reacher tasks, and
   `python -m jepa_agent.envs.pointmaze.ego_tasks` converts top-down maze task
   files into first-person ones.
+- The PushT, PointMaze, first-person PointMaze, OGBench and DM Control
+  environment pages open with a clip of four training episodes.
 - `ja bench expand <matrix>` writes one suite spec per environment, task set,
   model and planner of a matrix file.
 - A suite's `tasks.file` may be a file in a Hub dataset

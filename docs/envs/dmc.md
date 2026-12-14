@@ -4,6 +4,10 @@ The DM Control env covers three tasks from the DeepMind Control Suite. Each task
 uses the suite's MuJoCo model and camera, but planning targets a recorded future
 observation rather than the suite reward.
 
+<video autoplay loop muted playsinline width="100%" src="../assets/data/dmc_reacher.mp4"></video>
+
+*Four training episodes of Reacher.*
+
 ## Interface
 
 | | |
