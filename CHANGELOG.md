@@ -30,6 +30,30 @@ results.
 
 ### Added
 
+- Benchmark v0.5: `benchmarks/v0.5.yaml` pins 210 planning suites that compare
+  five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
+  Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
+  first-person mazes, with the models and task files on the Hub
+  (`projects/benchmark`).
+- `python -m jepa_agent.envs.dmc.reacher_tasks` samples random Reacher tasks, and
+  `python -m jepa_agent.envs.pointmaze.ego_tasks` converts top-down maze task
+  files into first-person ones.
+- `ja bench expand <matrix>` writes one suite spec per environment, task set,
+  model and planner of a matrix file.
+- A suite's `tasks.file` may be a file in a Hub dataset
+  (`hf://<org>/<name>@<commit>/<path>`), and may name `{seed}` with one sha256
+  per evaluation seed.
+- `ja model push --repo <org>/<name>` publishes to a repo outside the default
+  org.
+- An `hf://` model path may name a folder after the revision
+  (`hf://<org>/<name>@<commit>/<folder>`), for a repo that holds several
+  models; only that folder is downloaded.
+- DM Control Reacher takes `floor_texture_anchor=center`, which keeps the floor
+  pattern centred at any render size.
+- First-person PointMaze loaders support `dataset.normalize_action=true`.
+- The landing page shows the v0.5 results as charts and has clips for the
+  first-person mazes, ManiSkill, Meta-World and the rope task.
+
 - `training.lr_schedule.final_fraction` (default `0`, in `[0, 1]`) sets the
   cosine floor of `warmup_cosine` schedules. JEPA checkpoints record the active
   schedule (`type`, `warmup_steps`, `total_optimizer_steps`, `final_fraction`,
@@ -468,6 +492,8 @@ results.
 
 ### Removed
 
+- The v0.1 benchmark suites (`benchmarks/v0.1/`) are removed; benchmark v0.5
+  replaces them. Commit `d1d62364` is the last one that holds them.
 - The old per-episode dataset formats and their options `split_ratio`,
   `split_mode`, `use_preprocessed` and `use_frame_files` are removed (#114).
 - The Meta-World collector's `--val_fraction` is removed, and it uses a seeded

@@ -890,6 +890,17 @@ def test_push_model_uploads_exactly_three_files_to_a_private_model_repo(tmp_path
     assert not (src / CARD).exists()  # nothing is written into the export itself
 
 
+def test_push_model_takes_a_repo_outside_the_default_org(tmp_path, fake_api):
+    src = an_export(tmp_path / "export")
+    hub.push_model(src, "umaze-svreg", "mit", repo="other-org/r1-umaze-svreg")
+    create, upload = fake_api.calls
+    assert create == ("create", "other-org/r1-umaze-svreg", "model", True)
+    assert upload[2] == "other-org/r1-umaze-svreg"
+    assert b"hf://other-org/r1-umaze-svreg@<revision>" in fake_api.uploaded[CARD]
+    with pytest.raises(ValueError, match="<org>/<name>"):
+        hub.push_model(src, "umaze-svreg", "mit", repo="a/b/c")
+
+
 def test_push_model_uploads_the_verified_staging_copy_not_the_live_directory(
     tmp_path, fake_api, monkeypatch
 ):
@@ -1625,3 +1636,23 @@ def test_cli_model_push_requires_a_name_and_a_license(tmp_path):
             hub.main(argv)
     with pytest.raises(SystemExit):
         hub.main(["model"])  # a subcommand is required too
+
+
+@pytest.mark.parametrize(
+    ("path", "repo", "revision", "folder"),
+    [
+        ("hf://org/name", "org/name", None, None),
+        ("hf://org/name@abc", "org/name", "abc", None),
+        ("hf://org/name@abc/umaze/sg", "org/name", "abc", "umaze/sg"),
+        ("hf://org/name/umaze", "org/name", None, "umaze"),
+    ],
+)
+def test_split_model_path_reads_an_optional_folder(path, repo, revision, folder):
+    ref, got = hub.split_model_path(path)
+    assert (ref.repo_id, ref.revision, got) == (repo, revision, folder)
+
+
+@pytest.mark.parametrize("path", ["hf://org/name@abc/", "hf://org/name@abc/../x"])
+def test_split_model_path_refuses_a_folder_outside_the_repo(path):
+    with pytest.raises(ValueError):
+        hub.split_model_path(path)

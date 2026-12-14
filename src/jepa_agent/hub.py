@@ -151,13 +151,39 @@ def resolve_hub_file(path: str | Path) -> Path:
     return local
 
 
+def split_model_path(path: str | Path) -> tuple[HubRef, str | None]:
+    """The repo and, when the path names one, the folder of a model inside it:
+    ``hf://<org>/<name>[@<revision>][/<folder>]``. A repo that holds several
+    models keeps each in its own folder."""
+    text = str(path)
+    parts = text[len(HF_PREFIX) :].split("/", 2) if is_hub_path(text) else []
+    ref = HubRef.parse(HF_PREFIX + "/".join(parts[:2]))
+    if len(parts) < 3:
+        return ref, None
+    folder = PurePosixPath(parts[2])
+    if not parts[2] or folder.is_absolute() or ".." in folder.parts:
+        raise ValueError(f"the folder must be a relative path inside the repo, got {text!r}")
+    return ref, folder.as_posix()
+
+
 def resolve_model_path(path: str | Path) -> Path:
     """A local directory for ``path``: itself, or the model snapshot it names.
-    The same ``hf://`` syntax as :func:`resolve_data_path`; the caller picks
+    The same ``hf://`` syntax as :func:`resolve_data_path`, with an optional
+    folder after the revision for a repo that holds several models
+    (:func:`split_model_path`); only that folder is downloaded. The caller picks
     the repo type, since the path alone does not say which it names."""
     if not is_hub_path(path):
         return Path(path)
-    return _download_snapshot(HubRef.parse(str(path)), "model")
+    ref, folder = split_model_path(path)
+    if folder is None:
+        return _download_snapshot(ref, "model")
+    from huggingface_hub import snapshot_download
+
+    snapshot = snapshot_download(
+        ref.repo_id, repo_type="model", revision=ref.revision, allow_patterns=[f"{folder}/*"]
+    )
+    log.info("Resolved %s to %s/%s", ref, snapshot, folder)
+    return Path(snapshot) / folder
 
 
 def pin_data_path(path: str | Path) -> str:
@@ -1323,9 +1349,11 @@ def push_model(
     message: str | None = None,
     results: dict | None = None,
     training_data: str | None = None,
+    repo: str | None = None,
 ) -> str:
     """Card and upload the export directory ``export_dir`` as the model
-    ``name``; returns the commit.
+    ``name``; returns the commit. ``repo`` names the model repo when it is not
+    ``<org>/jepa-agent-<name>``.
 
     The export is copied into a staging directory only this push owns — in
     the default temp location, which the push can always write even when the
@@ -1376,7 +1404,12 @@ def push_model(
         (stage / CONFIG_FILE).write_text(json.dumps(config, indent=2) + "\n")
         if results is not None:
             _check_results_identity(results, config)
-        rid = repo_id(name)
+        if repo is not None:
+            if repo.count("/") != 1:
+                raise ValueError(f"expected --repo <org>/<name>, got {repo!r}")
+            for part, what in zip(repo.split("/"), ("repo org", "repo name"), strict=True):
+                _check_repo_name(part, f"the model {what}")
+        rid = repo or repo_id(name)
         (stage / CARD).write_text(model_card(name, license_id, rid, config, results, training_data))
         # the backstop over the exact bytes about to leave: every published
         # field is validated before this, so what is left to catch is a word
@@ -1467,6 +1500,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("dir", type=Path)
     p.add_argument("--name", required=True)
     p.add_argument("--license", required=True, dest="license_id", help="Hub license id, e.g. mit")
+    p.add_argument("--repo", default=None, help="repo id, when it is not <org>/jepa-agent-<name>")
     p.add_argument("--public", action="store_true", help="a public repo (default: private)")
     p.add_argument("--message", default=None)
     p.add_argument(
@@ -1523,6 +1557,7 @@ def main(argv: list[str] | None = None) -> int:
                     args.message,
                     results,
                     args.training_data,
+                    args.repo,
                 )
             )
         else:

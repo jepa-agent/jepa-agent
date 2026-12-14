@@ -125,10 +125,63 @@ def test_planning_rejects_wrong_cadence(packed, frameskip):
         load_point_maze_ego_planning(data_path=str(packed / "root"), frameskip=frameskip)
 
 
-def test_rejects_normalization_and_env_mismatch(packed):
+def test_action_statistics_refuse_a_constant_column():
+    from types import SimpleNamespace
+
+    from jepa_agent.data.envs.point_maze_ego.loader import _train_stats
+
+    actions = torch.rand(1, 6, 2)
+    actions[..., 1] = 0.5  # the turn never changes
+    dataset = SimpleNamespace(seq_lengths=[6], actions=actions, action_dim=2)
+    with pytest.raises(ValueError, match="both action columns to vary"):
+        _train_stats(dataset)  # type: ignore[arg-type]
+
+
+def test_normalizes_both_splits_with_the_training_trajectory(packed):
     root = str(packed / "root")
-    with pytest.raises(ValueError, match="raw actions"):
-        load_point_maze_ego_train_val(data_path=root, normalize_action=True)
+    _, raw = load_point_maze_ego_train_val(data_path=root)
+    _, norm = load_point_maze_ego_train_val(data_path=root, normalize_action=True)
+    moves = raw["train"].actions[0].reshape(-1, 2)
+    mean, std = moves.mean(dim=0), moves.std(dim=0)
+    for split in ("train", "valid"):
+        torch.testing.assert_close(norm[split].action_mean, mean.repeat(5))
+        torch.testing.assert_close(norm[split].action_std, std.repeat(5))
+        torch.testing.assert_close(
+            norm[split].actions, (raw[split].actions - mean.repeat(5)) / std.repeat(5)
+        )
+        torch.testing.assert_close(norm[split].states, raw[split].states)  # states stay raw
+        torch.testing.assert_close(norm[split].proprio_mean, raw["train"].states[0].mean(dim=0))
+    with pytest.raises(ValueError, match="stats_from"):
+        load_point_maze_ego_train_val(data_path=root, normalize_action=True, stats_from="train_val")
+
+
+def test_a_checkpoints_statistics_replace_the_loaders(packed):
+    from jepa_agent.data.stats import stats_of
+
+    root = str(packed / "root")
+    _, norm = load_point_maze_ego_train_val(data_path=root, normalize_action=True)
+    saved = stats_of(norm["train"])
+    # a raw config adopts a normalized checkpoint's statistics, and planning reduces them
+    _, adopted = load_point_maze_ego_train_val(data_path=root, norm_stats=saved)
+    torch.testing.assert_close(adopted["valid"].actions, norm["valid"].actions)
+    _, plan = load_point_maze_ego_planning(data_path=root, frameskip=5, norm_stats=saved)
+    for dataset in plan.values():
+        assert dataset.action_dim == 2
+        torch.testing.assert_close(dataset.action_mean, saved["action_mean"][:2])
+        torch.testing.assert_close(dataset.action_std, saved["action_std"][:2])
+        torch.testing.assert_close(
+            dataset.actions, norm["valid" if dataset is plan["valid"] else "train"].actions
+        )
+    # a checkpoint that trained raw keeps the data raw even when the config normalizes
+    _, raw = load_point_maze_ego_train_val(data_path=root)
+    _, kept = load_point_maze_ego_train_val(
+        data_path=root, normalize_action=True, norm_stats=stats_of(raw["train"])
+    )
+    torch.testing.assert_close(kept["train"].actions, raw["train"].actions)
+
+
+def test_rejects_env_mismatch(packed):
+    root = str(packed / "root")
     with pytest.raises(ValueError, match="env maze_scale"):
         load_point_maze_ego_train_val(data_path=root, env_config={"maze_scale": 1})
     load_point_maze_ego_train_val(data_path=root, env_config={"maze_scale": 2.0, "x": None})

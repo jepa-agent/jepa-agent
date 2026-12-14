@@ -124,6 +124,7 @@ nav:
     - Agents: design/agents.md
     - Environments: design/envs.md
   - Results:
+    - Benchmark v0.5: projects/benchmark/README.md
     - AdaJEPA:
       - Overview: projects/adajepa/README.md
       - Reproduction: projects/adajepa/reproduction.md

@@ -22,7 +22,8 @@ conversion.
 | [`ja model export`](#hub-models) | Exports a checkpoint's weights for publishing | `ja model export <checkpoint> <out_dir>` |
 | [`ja model push`](#hub-models) | Publishes an exported model to the Hub, privately by default | `ja model push <out_dir> --name <name> --license mit` |
 | [`ja model fetch`](#hub-models) | Downloads a published model and verifies it | `ja model fetch <name>` |
-| [`ja bench run`](#benchmarks) | Runs a planning benchmark suite over its seeds | `ja bench run benchmarks/v0.1/pointmaze-cem.yaml` |
+| [`ja bench expand`](#benchmarks) | Writes one suite spec per cell of a suite matrix | `ja bench expand benchmarks/v0.5.yaml` |
+| [`ja bench run`](#benchmarks) | Runs a planning benchmark suite over its seeds | `ja bench run <spec>` |
 | [`ja bench table`](#benchmarks) | Builds the results table of a finished run | `ja bench table <manifest>` |
 | [`ja doctor`](#setup-checks) | Checks the checkout, venv, container image and cluster setup | `ja doctor` |
 
@@ -143,7 +144,7 @@ export format.
 
 ```text
 ja model export <checkpoint> <out_dir>
-ja model push <out_dir> --name NAME --license ID [--public] [--message MSG]
+ja model push <out_dir> --name NAME --license ID [--public] [--repo ID] [--message MSG]
               [--results FILE] [--training-data REF]
 ja model fetch <name>[@<revision>]
 ```
@@ -181,35 +182,39 @@ local directory.
 records.
 
 ```text
+ja bench expand <matrix> [--out DIR] [--bench-dir DIR]
 ja bench run <spec> [--max-parallel N] [--bench-dir DIR] [--dry-run]
 ja bench table <manifest> [--format md|csv|json] [--baseline FILE]
 ```
 
-`run` checks the pinned files in a suite spec, submits one Slurm array with a
+`expand` writes the suite specs of a matrix such as `benchmarks/v0.5.yaml` and
+prints their paths. `run` checks the pinned files in a suite spec, submits one Slurm array with a
 task per seed and prints the path of the run's `manifest.json`. `table` prints
 one row with the mean ± sample SD of each metric, followed by the recorded,
 missing and duplicate seeds.
 
 | Option | Meaning | Default |
 | --- | --- | --- |
+| `--out DIR` | `expand`: where the specs go. | `<bench root>/specs/<matrix name>` |
 | `--max-parallel N` | `run`: run at most `N` tasks at once. | no cap |
-| `--bench-dir DIR` | `run`: root for the suite's run directories. | `$BENCH_DIR`, else `$SCRATCH/jepa-bench` |
+| `--bench-dir DIR` | `run` and `expand`: root for the suite's run directories and generated specs. | `$BENCH_DIR`, else `$SCRATCH/jepa-bench` |
 | `--dry-run` | `run`: check the pins and write the run directory and manifest, then print the submission without making it. | off |
 | `--format FMT` | `table`: output as `md`, `csv` or `json`. | `md` |
 | `--baseline FILE` | `table`: an earlier `--format json` output with a `thresholds` entry. Adds per-metric deltas and regression flags. | none |
 
 ```bash
-bin/ja bench run benchmarks/v0.1/pointmaze-cem.yaml
-bin/ja bench table <bench_dir>/pointmaze-cem/<stamp>/manifest.json
+bin/ja bench expand benchmarks/v0.5.yaml
+bin/ja bench run <bench_dir>/specs/v0.5/v0.5-umaze-hard-svreg-cem.yaml
+bin/ja bench table <bench_dir>/v0.5-umaze-hard-svreg-cem/<stamp>/manifest.json
 ```
 
 A baseline's thresholds give each metric a tolerance:
 
 ```bash
-bin/ja bench table <bench_dir>/pointmaze-cem/<old_stamp>/manifest.json --format json > baseline.json
+bin/ja bench table <bench_dir>/v0.5-umaze-hard-svreg-cem/<old_stamp>/manifest.json --format json > baseline.json
 # in baseline.json, fill the empty "thresholds" entry, for example
 #   "thresholds": {"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}
-bin/ja bench table <bench_dir>/pointmaze-cem/<stamp>/manifest.json --baseline baseline.json
+bin/ja bench table <bench_dir>/v0.5-umaze-hard-svreg-cem/<stamp>/manifest.json --baseline baseline.json
 # a metric is flagged when its mean is worse than the baseline's by more than its threshold
 ```
 

@@ -214,7 +214,10 @@ both commands and `min_goal_distance=6.0` when planning.
 seed but should use different rollout seeds.
 
 Training uses model frameskip 1, because stored frames are already five env
-steps apart. Planning steps the env at frameskip 5, so one 10-D model action is
+steps apart. Actions are raw by default. With
+`dataset.normalize_action=true` they are scaled with the training trajectory's
+mean and std per raw column (thrust, turn), and planning takes the statistics
+from the checkpoint. Planning steps the env at frameskip 5, so one 10-D model action is
 five raw 2-D actions. With `raw_action_low` and `raw_action_high` left null,
 planner actions are clamped to the manifest's action range. The plan config
 uses `goal_H=50`, a planner horizon of 50 and five executed steps per replan.
