@@ -28,8 +28,8 @@ PAPER = {
 }
 # the paper's top-down collections on the Hub (training data and planning tasks)
 MAZE_DATA = {
-    "umaze": "hf://jepa-agent/point_maze_umaze_paper5k@0cd03cef8392c09344b862541e2fdd88d7400e35",
-    "medium": "hf://jepa-agent/point_maze_medium_paper20k@3d273d3b63c964c2bdc6d91c479b9d7adf08a32d",
+    "umaze": "hf://jepa-agent/svreg_point_maze_umaze_5k@0cd03cef8392c09344b862541e2fdd88d7400e35",
+    "medium": "hf://jepa-agent/svreg_point_maze_medium_20k@3d273d3b63c964c2bdc6d91c479b9d7adf08a32d",
 }
 SHARED_ARMS = ["sigreg", "vicreg", "svreg", "slow_svreg", "slow_svreg_id"]
 # first-person mazes: (maze, goals): (encoder lr, steps, goal steps, min goal distance)
@@ -290,7 +290,7 @@ def test_first_person_cosine_configs(monkeypatch, maze):
 def test_reacher_paper_configs():
     cfg = make_cfg("paper/reacher/svreg")
     assert cfg.env.name == "dmc_reacher_hard"
-    assert cfg.dataset.data_path.startswith("hf://jepa-agent/dmc_reacher_hard_paper5k@")
+    assert cfg.dataset.data_path.startswith("hf://jepa-agent/svreg_dmc_reacher_hard_5k@")
     assert (cfg.dataset.normalize_action, cfg.dataset.window_stride, cfg.frameskip) == (False, 5, 5)
     assert cfg.dataset.action_repeat == cfg.env.kwargs.action_repeat == 1
     assert cfg.env.kwargs.floor_texture_anchor == "corner"

@@ -80,7 +80,9 @@ def test_paper_checkpoint_trains_resumes_and_plans(tmp_path, monkeypatch, maze):
                 "training.save_every_x_iterations=0",
             ],
         )
-        assert cfg.frameskip == 1 and "_paper" in cfg.dataset.data_path
+        expected = {"umaze": "svreg_point_maze_umaze_5k", "medium": "svreg_point_maze_medium_20k"}
+        assert cfg.frameskip == 1
+        assert cfg.dataset.data_path.startswith(f"hf://jepa-agent/{expected[maze]}@")
         cfg.dataset.data_path = str(packed)
         trainer = Trainer(cfg)
         trainer.run()

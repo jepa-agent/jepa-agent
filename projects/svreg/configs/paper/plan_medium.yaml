@@ -24,7 +24,7 @@ seed: 100
 # the paper's own tasks (start state, goal state and goal frame), task seeds 100-102;
 # task_source=dset draws new ones from the validation split
 task_source: file
-task_spec_path: hf://jepa-agent/point_maze_medium_paper20k@3d273d3b63c964c2bdc6d91c479b9d7adf08a32d/tasks/hard_seed${seed}.npz
+task_spec_path: hf://jepa-agent/svreg_point_maze_medium_20k@3d273d3b63c964c2bdc6d91c479b9d7adf08a32d/tasks/hard_seed${seed}.npz
 success_check: block_end
 raw_action_low: [-1.0, -1.0]
 raw_action_high: [1.0, 1.0]
