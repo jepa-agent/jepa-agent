@@ -22,7 +22,7 @@ conversion.
 | [`ja model export`](#hub-models) | Exports a checkpoint's weights for publishing | `ja model export <checkpoint> <out_dir>` |
 | [`ja model push`](#hub-models) | Publishes an exported model to the Hub, privately by default | `ja model push <out_dir> --name <name> --license mit` |
 | [`ja model fetch`](#hub-models) | Downloads a published model and verifies it | `ja model fetch <name>` |
-| [`ja bench expand`](#benchmarks) | Writes one suite spec per cell of a suite matrix | `ja bench expand benchmarks/v0.5.yaml` |
+| [`ja bench expand`](#benchmarks) | Writes one suite spec per cell of a suite matrix | `ja bench expand projects/ja-benchmark-v0.5/suites` |
 | [`ja bench run`](#benchmarks) | Runs a planning benchmark suite over its seeds | `ja bench run <spec>` |
 | [`ja bench table`](#benchmarks) | Builds the results table of a finished run | `ja bench table <manifest>` |
 | [`ja doctor`](#setup-checks) | Checks the checkout, venv, container image and cluster setup | `ja doctor` |
@@ -187,8 +187,8 @@ ja bench run <spec> [--max-parallel N] [--bench-dir DIR] [--dry-run]
 ja bench table <manifest> [--format md|csv|json] [--baseline FILE]
 ```
 
-`expand` writes the suite specs of a matrix such as `benchmarks/v0.5.yaml` and
-prints their paths. `run` checks the pinned files in a suite spec, submits one Slurm array with a
+`expand` writes the suite specs of a matrix, a YAML file or a folder such as
+`projects/ja-benchmark-v0.5/suites`, and prints their paths. `run` checks the pinned files in a suite spec, submits one Slurm array with a
 task per seed and prints the path of the run's `manifest.json`. `table` prints
 one row with the mean ± sample SD of each metric, followed by the recorded,
 missing and duplicate seeds.
@@ -203,7 +203,7 @@ missing and duplicate seeds.
 | `--baseline FILE` | `table`: an earlier `--format json` output with a `thresholds` entry. Adds per-metric deltas and regression flags. | none |
 
 ```bash
-bin/ja bench expand benchmarks/v0.5.yaml
+bin/ja bench expand projects/ja-benchmark-v0.5/suites
 bin/ja bench run <bench_dir>/specs/v0.5/v0.5-umaze-hard-svreg-cem.yaml
 bin/ja bench table <bench_dir>/v0.5-umaze-hard-svreg-cem/<stamp>/manifest.json
 ```

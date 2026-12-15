@@ -55,7 +55,7 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
   and success counts at any env step.
 
 The v0.1 suite specs are no longer in the repository, because
-[benchmark v0.5](../benchmark/README.md) replaced them. Commit `d1d62364` is the
+[benchmark v0.5](../ja-benchmark-v0.5/README.md) replaced them. Commit `d1d62364` is the
 last one that holds them, and its `<env>-mpc-lewm.yaml` specs pin the seed-0
 LeWM checkpoint. For GD and CEM, point copies of the `<env>-gd.yaml` and
 `<env>-cem.yaml` specs at the same checkpoint.

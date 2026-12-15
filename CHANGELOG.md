@@ -30,16 +30,18 @@ results.
 
 ### Added
 
-- Benchmark v0.5: `benchmarks/v0.5.yaml` pins 210 planning suites that compare
-  five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
+- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 210 planning suites that
+  compare five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
   Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
   first-person mazes, with the models and task files on the Hub
-  (`projects/benchmark`).
+  (`projects/ja-benchmark-v0.5`).
 - `python -m jepa_agent.envs.dmc.reacher_tasks` samples random Reacher tasks, and
   `python -m jepa_agent.envs.pointmaze.ego_tasks` converts top-down maze task
   files into first-person ones.
 - `ja bench expand <matrix>` writes one suite spec per environment, task set,
   model and planner of a matrix file.
+- A suite matrix may be a folder: `common.yaml` holds what the suites share and
+  each other file its environments.
 - A suite's `tasks.file` may be a file in a Hub dataset
   (`hf://<org>/<name>@<commit>/<path>`), and may name `{seed}` with one sha256
   per evaluation seed.
