@@ -42,6 +42,9 @@ results.
   model and planner of a matrix file.
 - A suite matrix may be a folder: `common.yaml` holds what the suites share and
   each other file its environments.
+- Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
+  `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
+  old entry point: expand them again.
 - A suite's `tasks.file` may be a file in a Hub dataset
   (`hf://<org>/<name>@<commit>/<path>`), and may name `{seed}` with one sha256
   per evaluation seed.

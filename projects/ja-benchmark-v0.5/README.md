@@ -152,14 +152,11 @@ done
 
 ## Results
 
-The landing page (`landing/index.html`, served at
-[jepa-agent.org](https://jepa-agent.org)) charts the success rates. To get the
-numbers of a run, pass its manifest to `ja bench table`, which prints the mean ±
-sample SD over the three task seeds.
+The result tables will be published with the formal release. Until then,
+`ja bench table` prints the numbers of a run from its manifest.
 
-Each model's folder in `jepa-agent/ja-benchmark-v0.5` has a card that names its
-selected learning rate and regularizer weight. One model per environment and
-method was selected from a sweep of 4 learning rates and 3 weights.
+One model per environment and method was selected from a sweep of 4 learning
+rates and 3 weights.
 
 All models train at batch size 64 with actions normalized by the training split's
 statistics. The training entry point and the sweep configs are not in the
