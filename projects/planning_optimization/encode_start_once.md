@@ -154,7 +154,7 @@ agrees in direction.
 ## Reproduction
 
 The patch-encoder tables compare `main` against
-[`4239510`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/4239510e4e83efcb25cb233a98f65bf9b7592546),
+[`4239510`](https://github.com/jepa-agent/jepa-agent/tree/4239510e4e83efcb25cb233a98f65bf9b7592546),
 *Encode the starting frames once per plan, not once per candidate*. Run the
 [re-run commands](measurement_protocol.md#re-run-commands) at both commits.
 There is no flag to add.
