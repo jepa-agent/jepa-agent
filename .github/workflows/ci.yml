@@ -137,7 +137,10 @@ jobs:
           fetch-depth: 0
       # Pinned CLI binary instead of gitleaks/gitleaks-action: the action requires a
       # paid GITLEAKS_LICENSE for organization repos; the CLI is free (MIT).
-      - name: Run gitleaks over full history
+      # --log-opts=HEAD: the history of the commit under test (a PR's merge commit, or
+      # main), not every branch the checkout fetched. A finding on someone else's
+      # branch fails that branch's PR, not every PR.
+      - name: Run gitleaks over the full history of this commit
         run: |
           curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz | tar -xz gitleaks
-          ./gitleaks git --no-banner --redact --exit-code 1 .
+          ./gitleaks git --no-banner --redact --exit-code 1 --log-opts="HEAD" .

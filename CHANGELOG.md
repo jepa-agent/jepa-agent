@@ -328,6 +328,11 @@ results.
 
 ### Changed
 
+- The SVReg paper's Hub collections carry the method name: `cube_paper80k` is now
+  `jepa-agent/svreg_cube_80k`, `dmc_reacher_hard_paper5k` is `svreg_dmc_reacher_hard_5k`,
+  `point_maze_umaze_paper5k` is `svreg_point_maze_umaze_5k` and `point_maze_medium_paper20k`
+  is `svreg_point_maze_medium_20k`. The `projects/svreg` paper configs read the new names at
+  the same revisions. The Hub redirects the old names, so older configs still load.
 - Collectors, converters and task generators moved from `scripts/` into the
   package, each run with `python -m` (#165). The old paths are gone, with no
   aliases: `scripts/collect_dmc.py` is now `jepa_agent.data.envs.dmc.collect`,
