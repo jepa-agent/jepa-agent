@@ -330,6 +330,9 @@ results.
 
 ### Changed
 
+- The landing page's benchmark section shows only the five bar charts, with the
+  plots aligned and a shorter caption. The first-person Medium line charts are
+  gone.
 - Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
   `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
   old entry point: expand them again.
