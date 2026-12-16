@@ -84,9 +84,9 @@ checkpoints can be compared on exactly the same tasks. A suite spec pins every
 input.
 
 ```yaml
-# one of the specs that `ja bench expand benchmarks/v0.5.yaml` writes
+# one of the specs that `ja bench expand projects/ja-benchmark-v0.5/suites` writes
 suite: v0.5-umaze-hard-svreg-cem
-entry: projects/benchmark/plan.py
+entry: projects/ja-benchmark-v0.5/plan.py
 config: plan_mpc
 overrides: [env=point_maze, dataset=point_maze, objective=all, planner=cem]
 dataset:
@@ -121,14 +121,14 @@ names `{seed}` and `sha256` maps every evaluation seed to its file's digest.
 
 ### Suite matrices
 
-A benchmark with many suites is one matrix file. `ja bench expand` writes a spec
+A benchmark with many suites is one matrix. `ja bench expand` writes a spec
 for every combination of environment, task set, model and planner, named
 `<name>-<env>-<tasks>-<model>-<planner>`.
 
 ```yaml
-# the shape of benchmarks/v0.5.yaml
+# a matrix in one file
 name: v0.5
-entry: projects/benchmark/plan.py
+entry: projects/ja-benchmark-v0.5/plan.py
 config: plan_mpc
 overrides: []                        # for every suite
 eval_seeds: [100, 101, 102]
@@ -146,11 +146,22 @@ envs:
       svreg: {path: hf://jepa-agent/ja-benchmark-v0.5@<commit>/umaze/svreg, sha256: ...}
 ```
 
-```bash
-bin/ja bench expand benchmarks/v0.5.yaml     # writes $BENCH_DIR/specs/v0.5/*.yaml, prints the paths
+A matrix can also be a folder, as `projects/ja-benchmark-v0.5/suites` is.
+`common.yaml` holds everything but `envs`, and every other `*.yaml` file maps
+environment names to their cells:
+
+```text
+suites/
+  common.yaml       # name, entry, config, overrides, eval_seeds, sbatch, planners
+  umaze.yaml        # umaze: {overrides, dataset, tasks, models}
+  egoumaze.yaml     # egoumaze-1traj: {...}, egoumaze-4traj: {...}, ...
 ```
 
-The generated specs are not committed. [Benchmark v0.5](../projects/benchmark/README.md)
+```bash
+bin/ja bench expand projects/ja-benchmark-v0.5/suites     # writes $BENCH_DIR/specs/v0.5/*.yaml, prints the paths
+```
+
+The generated specs are not committed. [Benchmark v0.5](../projects/ja-benchmark-v0.5/README.md)
 describes its environments, methods and protocol.
 
 ### Suite runs

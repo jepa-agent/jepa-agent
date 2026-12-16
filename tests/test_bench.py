@@ -143,7 +143,7 @@ def record_env(**extra: str) -> dict:
 # -- the suite spec ----------------------------------------------------------------
 
 
-MATRIX = ROOT / "benchmarks" / "v0.5.yaml"
+MATRIX = ROOT / "projects" / "ja-benchmark-v0.5" / "suites"
 
 
 @pytest.fixture(scope="module")
@@ -157,7 +157,7 @@ def test_the_committed_matrix_expands_to_every_suite(v05_specs):
     assert len(specs) == 210  # 130 on the hardest tasks, 80 on first-person Medium easy and medium
     assert len({s.suite for s in specs}) == 210
     for spec in specs:
-        assert spec.entry == "projects/benchmark/plan.py"
+        assert spec.entry == "projects/ja-benchmark-v0.5/plan.py"
         assert spec.config == "plan_mpc"
         assert spec.eval_seeds == [100, 101, 102]
         # every model and task file is pinned on the Hub at a commit
@@ -2562,6 +2562,73 @@ def test_expand_cli_names_the_default_folder_after_the_matrix(tmp_path):
     matrix = write_matrix(tmp_path, a_matrix()).rename(tmp_path / "experiment.yaml")
     result = run_cli("expand", str(matrix), "--bench-dir", str(tmp_path / "bench"), cwd=ROOT)
     assert result.stdout.split()[0] == str(tmp_path / "bench/specs/r9/r9-umaze-hard-svreg-gd.yaml")
+
+
+def write_matrix_folder(root: Path, body: dict) -> Path:
+    """The matrix as a folder: common.yaml, then one file per environment."""
+    folder = root / "suites"
+    folder.mkdir()
+    envs = body.pop("envs")
+    (folder / bench.MATRIX_COMMON).write_text(json.dumps(body, indent=2) + "\n")
+    for env, cell in envs.items():
+        (folder / f"{env}.yaml").write_text(json.dumps({env: cell}, indent=2) + "\n")
+    return folder
+
+
+def test_expand_reads_a_matrix_folder_like_the_one_file(tmp_path):
+    """common.yaml holds what the suites share and every other file its
+    environments, read in file-name order; the specs are the same ones."""
+    one = bench.expand_matrix(write_matrix(tmp_path, a_matrix()), tmp_path / "one")
+    folder = bench.expand_matrix(write_matrix_folder(tmp_path, a_matrix()), tmp_path / "folder")
+    assert sorted(p.name for p in folder) == sorted(p.name for p in one)
+    assert folder[0].stem == "r9-pusht-seg25-svreg-gd"  # pusht.yaml sorts first
+    body = {p.name: p.read_text().split("\n", 1)[1] for p in one}  # past the header comment
+    assert {p.name: p.read_text().split("\n", 1)[1] for p in folder} == body
+
+
+def test_expand_refuses_a_matrix_folder_without_its_common_file(tmp_path):
+    folder = write_matrix_folder(tmp_path, a_matrix())
+    (folder / bench.MATRIX_COMMON).unlink()
+    with pytest.raises(bench.BenchError, match=r"needs a common\.yaml"):
+        bench.expand_matrix(folder, tmp_path / "specs")
+
+
+def test_expand_refuses_envs_in_the_common_file(tmp_path):
+    folder = write_matrix_folder(tmp_path, a_matrix())
+    (folder / bench.MATRIX_COMMON).write_text(json.dumps(a_matrix(), indent=2) + "\n")
+    with pytest.raises(bench.BenchError, match="envs belong in the folder's other files"):
+        bench.expand_matrix(folder, tmp_path / "specs")
+
+
+def test_expand_refuses_a_shared_key_in_an_environment_file(tmp_path):
+    folder = write_matrix_folder(tmp_path, a_matrix())
+    (folder / "pusht.yaml").write_text(json.dumps({"eval_seeds": [100]}) + "\n")
+    with pytest.raises(
+        bench.BenchError, match=r"pusht\.yaml: eval_seeds .* belongs in common\.yaml"
+    ):
+        bench.expand_matrix(folder, tmp_path / "specs")
+
+
+def test_expand_refuses_a_yml_file_in_a_matrix_folder(tmp_path):
+    folder = write_matrix_folder(tmp_path, a_matrix())
+    (folder / "pusht.yaml").rename(folder / "pusht.yml")
+    with pytest.raises(bench.BenchError, match=r"reads \*\.yaml files; rename \['pusht\.yml'\]"):
+        bench.expand_matrix(folder, tmp_path / "specs")
+
+
+def test_a_spec_from_a_matrix_folder_names_the_folder_with_its_parent(tmp_path):
+    paths = bench.expand_matrix(write_matrix_folder(tmp_path, a_matrix()), tmp_path / "specs")
+    header = paths[0].read_text().splitlines()[0]
+    assert (
+        header == f"# Generated from the matrix {tmp_path.name}/suites: edit that, not this file."
+    )
+
+
+def test_expand_refuses_an_environment_defined_in_two_files(tmp_path):
+    folder = write_matrix_folder(tmp_path, a_matrix())
+    (folder / "again.yaml").write_text((folder / "pusht.yaml").read_text())
+    with pytest.raises(bench.BenchError, match=r"pusht is already defined in again\.yaml"):
+        bench.expand_matrix(folder, tmp_path / "specs")
 
 
 def test_expand_refuses_an_incomplete_environment(tmp_path):

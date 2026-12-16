@@ -888,6 +888,43 @@ _MATRIX_ENV_KEYS = ("overrides", "dataset", "tasks", "models")
 _MATRIX_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
+#: in a matrix folder, the file that holds everything but the environments
+MATRIX_COMMON = "common.yaml"
+
+
+def _read_matrix_folder(folder: Path, read: Any) -> dict[str, Any]:
+    """A matrix kept as a folder, as the one mapping a matrix file holds."""
+    common_path = folder / MATRIX_COMMON
+    if not common_path.is_file():
+        raise BenchError(f"{folder}: a matrix folder needs a {MATRIX_COMMON}")
+    common = read(common_path)
+    if not isinstance(common, dict):
+        raise BenchError(f"{common_path}: must be a mapping")
+    if "envs" in common:
+        raise BenchError(f"{common_path}: envs belong in the folder's other files")
+    stray = sorted(path.name for path in folder.glob("*.yml"))
+    if stray:
+        raise BenchError(f"{folder}: a matrix folder reads *.yaml files; rename {stray}")
+    envs: dict[str, Any] = {}
+    sources: dict[str, str] = {}
+    for path in sorted(folder.glob("*.yaml")):
+        if path.name == MATRIX_COMMON:
+            continue
+        cells = read(path)
+        if not isinstance(cells, dict) or not cells:
+            raise BenchError(f"{path}: must map environment names to their cells")
+        for env, cell in cells.items():
+            if env in _MATRIX_KEYS:
+                raise BenchError(
+                    f"{path}: {env} is shared by every suite, so it belongs in {MATRIX_COMMON}"
+                )
+            if env in envs:
+                raise BenchError(f"{path}: {env} is already defined in {sources[env]}")
+            envs[env] = cell
+            sources[env] = path.name
+    return {**common, "envs": envs}
+
+
 def expand_matrix(
     matrix_path: Path, out_dir: Path | None = None, *, specs_root: Path | None = None
 ) -> list[Path]:
@@ -901,15 +938,29 @@ def expand_matrix(
     ``tasks`` takes) and its ``models`` (a name, and the ``path`` and
     ``sha256`` a spec's ``checkpoint`` takes). The suite of one cell is
     ``<name>-<env>-<tasks>-<model>-<planner>``, its overrides the common ones,
-    then the environment's, then the planner's. Every spec written is loaded
+    then the environment's, then the planner's. A matrix is one YAML file, or
+    a folder: ``common.yaml`` holds everything but ``envs``, and every other
+    ``*.yaml`` in it maps environment names to their cells, read in file-name
+    order. Every spec written is loaded
     back, so a matrix that expands is a set of valid specs; nothing on the Hub
     or on disk is checked here — ``run`` does that, per suite. Returns the
     spec paths, in the matrix's order."""
     matrix_path = Path(matrix_path)
-    try:
-        raw = OmegaConf.to_container(OmegaConf.load(matrix_path))
-    except Exception as err:  # a missing file, or YAML this cannot parse
-        raise BenchError(f"cannot read the suite matrix {matrix_path}: {err}") from err
+
+    def read(path: Path) -> Any:
+        try:
+            return OmegaConf.to_container(OmegaConf.load(path))
+        except Exception as err:  # a missing file, or YAML this cannot parse
+            raise BenchError(f"cannot read the suite matrix {path}: {err}") from err
+
+    # what a generated spec says it came from: a folder is named with its parent,
+    # since every matrix folder may be called the same
+    source = matrix_path.name
+    if matrix_path.is_dir():
+        raw = _read_matrix_folder(matrix_path, read)
+        source = f"{matrix_path.resolve().parent.name}/{matrix_path.resolve().name}"
+    else:
+        raw = read(matrix_path)
 
     def bad(message: str) -> BenchError:
         return BenchError(f"{matrix_path}: {message}")
@@ -988,7 +1039,7 @@ def expand_matrix(
                     "collide (for example env a-b with tasks c, and env a with tasks b-c)"
                 )
             path.write_text(
-                f"# Generated from the matrix {matrix_path.name}: edit that, not this file.\n"
+                f"# Generated from the matrix {source}: edit that, not this file.\n"
                 + OmegaConf.to_yaml(OmegaConf.create(spec))
             )
             try:
@@ -1590,7 +1641,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     p = sub.add_parser("expand", help="write one suite spec per cell of a suite matrix")
-    p.add_argument("matrix", type=Path, help="the suite matrix YAML")
+    p.add_argument("matrix", type=Path, help="the suite matrix: a YAML file or a folder")
     p.add_argument(
         "--out",
         type=Path,

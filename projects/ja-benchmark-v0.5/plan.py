@@ -1,6 +1,6 @@
 """Benchmark v0.5 planning entry point: closed-loop MPC with a GD or CEM sub-planner.
 
-    python projects/benchmark/plan.py --config-name=plan_mpc planner=gd seed=42 \
+    python projects/ja-benchmark-v0.5/plan.py --config-name=plan_mpc planner=gd seed=42 \
         env=point_maze dataset=point_maze ckpt_path=<run>/checkpoints/model_latest.pt \
         hydra.run.dir=<run>/plan/latest/mpc_gd/seed42
 """
