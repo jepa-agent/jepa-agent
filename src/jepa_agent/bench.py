@@ -902,6 +902,9 @@ def _read_matrix_folder(folder: Path, read: Any) -> dict[str, Any]:
         raise BenchError(f"{common_path}: must be a mapping")
     if "envs" in common:
         raise BenchError(f"{common_path}: envs belong in the folder's other files")
+    stray = sorted(path.name for path in folder.glob("*.yml"))
+    if stray:
+        raise BenchError(f"{folder}: a matrix folder reads *.yaml files; rename {stray}")
     envs: dict[str, Any] = {}
     sources: dict[str, str] = {}
     for path in sorted(folder.glob("*.yaml")):
@@ -911,6 +914,10 @@ def _read_matrix_folder(folder: Path, read: Any) -> dict[str, Any]:
         if not isinstance(cells, dict) or not cells:
             raise BenchError(f"{path}: must map environment names to their cells")
         for env, cell in cells.items():
+            if env in _MATRIX_KEYS:
+                raise BenchError(
+                    f"{path}: {env} is shared by every suite, so it belongs in {MATRIX_COMMON}"
+                )
             if env in envs:
                 raise BenchError(f"{path}: {env} is already defined in {sources[env]}")
             envs[env] = cell
@@ -946,8 +953,12 @@ def expand_matrix(
         except Exception as err:  # a missing file, or YAML this cannot parse
             raise BenchError(f"cannot read the suite matrix {path}: {err}") from err
 
+    # what a generated spec says it came from: a folder is named with its parent,
+    # since every matrix folder may be called the same
+    source = matrix_path.name
     if matrix_path.is_dir():
         raw = _read_matrix_folder(matrix_path, read)
+        source = f"{matrix_path.resolve().parent.name}/{matrix_path.resolve().name}"
     else:
         raw = read(matrix_path)
 
@@ -1028,7 +1039,7 @@ def expand_matrix(
                     "collide (for example env a-b with tasks c, and env a with tasks b-c)"
                 )
             path.write_text(
-                f"# Generated from the matrix {matrix_path.name}: edit that, not this file.\n"
+                f"# Generated from the matrix {source}: edit that, not this file.\n"
                 + OmegaConf.to_yaml(OmegaConf.create(spec))
             )
             try:

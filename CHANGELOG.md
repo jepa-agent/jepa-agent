@@ -42,9 +42,6 @@ results.
   model and planner of a matrix file.
 - A suite matrix may be a folder: `common.yaml` holds what the suites share and
   each other file its environments.
-- Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
-  `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
-  old entry point: expand them again.
 - A suite's `tasks.file` may be a file in a Hub dataset
   (`hf://<org>/<name>@<commit>/<path>`), and may name `{seed}` with one sha256
   per evaluation seed.
@@ -331,6 +328,9 @@ results.
 
 ### Changed
 
+- Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
+  `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
+  old entry point: expand them again.
 - The SVReg paper's Hub collections carry the method name: `cube_paper80k` is now
   `jepa-agent/svreg_cube_80k`, `dmc_reacher_hard_paper5k` is `svreg_dmc_reacher_hard_5k`,
   `point_maze_umaze_paper5k` is `svreg_point_maze_umaze_5k` and `point_maze_medium_paper20k`

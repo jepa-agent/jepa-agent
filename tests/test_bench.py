@@ -2600,6 +2600,30 @@ def test_expand_refuses_envs_in_the_common_file(tmp_path):
         bench.expand_matrix(folder, tmp_path / "specs")
 
 
+def test_expand_refuses_a_shared_key_in_an_environment_file(tmp_path):
+    folder = write_matrix_folder(tmp_path, a_matrix())
+    (folder / "pusht.yaml").write_text(json.dumps({"eval_seeds": [100]}) + "\n")
+    with pytest.raises(
+        bench.BenchError, match=r"pusht\.yaml: eval_seeds .* belongs in common\.yaml"
+    ):
+        bench.expand_matrix(folder, tmp_path / "specs")
+
+
+def test_expand_refuses_a_yml_file_in_a_matrix_folder(tmp_path):
+    folder = write_matrix_folder(tmp_path, a_matrix())
+    (folder / "pusht.yaml").rename(folder / "pusht.yml")
+    with pytest.raises(bench.BenchError, match=r"reads \*\.yaml files; rename \['pusht\.yml'\]"):
+        bench.expand_matrix(folder, tmp_path / "specs")
+
+
+def test_a_spec_from_a_matrix_folder_names_the_folder_with_its_parent(tmp_path):
+    paths = bench.expand_matrix(write_matrix_folder(tmp_path, a_matrix()), tmp_path / "specs")
+    header = paths[0].read_text().splitlines()[0]
+    assert (
+        header == f"# Generated from the matrix {tmp_path.name}/suites: edit that, not this file."
+    )
+
+
 def test_expand_refuses_an_environment_defined_in_two_files(tmp_path):
     folder = write_matrix_folder(tmp_path, a_matrix())
     (folder / "again.yaml").write_text((folder / "pusht.yaml").read_text())

@@ -130,7 +130,8 @@ Rendering the goal frames needs a GL backend (`MUJOCO_GL=egl` on a GPU node).
 ## Running it
 
 The suites are defined in `suites/`: `common.yaml` holds the shared protocol and
-each other file one environment. `ja bench expand` writes one suite spec per
+each other file one environment, or the four trajectory counts of a
+first-person maze. `ja bench expand` writes one suite spec per
 environment, task set, method and planner, 210 in total. Each spec is named `v0.5-<env>-<tasks>-<method>-<planner>`.
 
 ```bash
