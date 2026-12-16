@@ -9,6 +9,10 @@ collections, and the cube matches LeWM's `cube_single_expert` collection.
 The simulator is built on first use, so only stepping and rendering need a GL
 backend, as [the envs design page](../design/envs.md) describes.
 
+![Four training episodes of cube-single.](../assets/data/ogbench_cube.webp)
+
+*Four training episodes of cube-single.*
+
 ## Interface
 
 | | |

@@ -5,6 +5,14 @@ first-person camera and reversible unicycle controls, thrust and turn. The
 `point_maze_ego` and `point_maze_medium_ego` config groups set the driving
 defaults below, with maze cells two world units wide.
 
+![Parts of four training trajectories in the first-person U-maze.](../assets/data/point_maze_ego_umaze.webp)
+
+*Parts of four training trajectories in the first-person U-maze.*
+
+![Parts of four training trajectories in the first-person Medium maze.](../assets/data/point_maze_ego_medium.webp)
+
+*Parts of four training trajectories in the first-person Medium maze.*
+
 ## Interface
 
 | | |
