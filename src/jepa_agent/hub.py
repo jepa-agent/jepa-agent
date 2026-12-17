@@ -688,7 +688,7 @@ def dataset_card(name: str, license_id: str, rid: str, manifest: dict | None) ->
     """The card the Hub shows: front matter it indexes, then what a reader needs."""
     _check_license(license_id)
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
-    repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
+    repo_url = "https://github.com/jepa-agent/jepa-agent"
     body = [f"# {name}", "", f"A [jepa-agent]({repo_url}) collection."]
     if manifest:
         env = manifest.get("env_name")
@@ -1294,7 +1294,7 @@ def model_card(
     refuses it, so the card cannot contradict ``config.json``."""
     _check_license(license_id)
     front = f"---\nlicense: {license_id}\ntags:\n- jepa-agent\npretty_name: {name}\n---\n"
-    repo_url = "https://github.com/agentic-learning-ai-lab/jepa-agent"
+    repo_url = "https://github.com/jepa-agent/jepa-agent"
     model_cfg = config.get("model") or {}
     prov = config.get("checkpoint") or {}
     dataset = prov.get("dataset") or {}

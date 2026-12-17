@@ -14,7 +14,7 @@ nodes need `flock`.
 
 ```bash
 cd /scratch/$USER
-git clone https://github.com/agentic-learning-ai-lab/jepa-agent.git
+git clone https://github.com/jepa-agent/jepa-agent.git
 cd jepa-agent
 cp scripts/slurm/env.example.sh env.sh && chmod 600 env.sh   # git-ignored; may hold keys
 $EDITOR env.sh

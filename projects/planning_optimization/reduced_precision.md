@@ -154,7 +154,7 @@ agrees in direction.
 ## Reproduction
 
 The patch-encoder tables compare `main` against
-[`dd029b8`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/dd029b8015868fa3451581310efbda1a34d33d7c),
+[`dd029b8`](https://github.com/jepa-agent/jepa-agent/tree/dd029b8015868fa3451581310efbda1a34d33d7c),
 *Planner acceleration PR1/4: bf16 autocast, isolated*. Run the
 [re-run commands](measurement_protocol.md#re-run-commands) at both commits, and
 add `planner.precision=bf16` for the reduced-precision arm.

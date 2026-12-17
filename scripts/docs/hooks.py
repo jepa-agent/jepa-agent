@@ -16,7 +16,7 @@ from mkdocs.structure.files import File
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = re.compile(r"\.(png|jpe?g|gif|svg|webp)$", re.IGNORECASE)
-GITHUB = "https://github.com/agentic-learning-ai-lab/jepa-agent"
+GITHUB = "https://github.com/jepa-agent/jepa-agent"
 
 # Repository file -> path on the site. Root files get flat page names;
 # project write-ups and their images keep their repo paths so their relative
