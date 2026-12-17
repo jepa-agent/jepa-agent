@@ -408,7 +408,7 @@ agent = MyAgent()</pre>
   <h2 class="sec">benchmarks</h2>
   <p class="lead">Rerun any result from the pinned suites: <code>ja bench expand projects/ja-benchmark-v0.5/suites</code></p>
   <div class="bench-bar">
-    <div class="seg" role="group" aria-label="Planner"><button type="button" data-planner="cem" aria-pressed="true">CEM</button><button type="button" data-planner="gd" aria-pressed="false">GD</button></div>
+    <div class="seg" role="group" aria-label="Planner"><button type="button" data-planner="gd" aria-pressed="true">GD</button><button type="button" data-planner="cem" aria-pressed="false">CEM</button></div>
     <div class="legend" id="bench-legend"></div>
   </div>
   <div class="charts four" id="bench-bars"></div>
@@ -479,7 +479,7 @@ agent = MyAgent()</pre>
     // a chart is [panel, title, caption]; a fourth entry lists [panel, label, opacity] layers drawn over one another in each bar
     var ENVS = [["umaze", "PointMaze UMaze", "hard goals"], ["medmaze", "PointMaze Medium", "hard goals"], ["egoumaze-1", "First-person UMaze", "goals", [["egoumaze-easy-1", "easy", 0.3], ["egoumaze-1", "hard", 1]]], ["egomedmaze-1", "First-person Medium", "goals", [["egomedmaze-easy-1", "easy", 0.3], ["egomedmaze-medium-1", "medium", 0.6], ["egomedmaze-1", "hard", 1]]], ["pusht", "PushT", "25-step goals"], ["cube", "OGBench Cube", "25-step goals*"], ["reacher", "DMC Reacher", "random goals"]];
     var NS = "http://www.w3.org/2000/svg";
-    var planner = "cem";
+    var planner = "gd";
     var color = {}, name = {};
     METHODS.forEach(function (m, i) { color[m[0]] = "var(--s" + (i + 1) + ")"; name[m[0]] = m[1]; });
     function el(tag, attrs, text) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }
