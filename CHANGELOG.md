@@ -30,7 +30,7 @@ results.
 
 ### Added
 
-- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 210 planning suites that
+- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 250 planning suites that
   compare five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
   Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
   first-person mazes, with the models and task files on the Hub
@@ -331,8 +331,10 @@ results.
 ### Changed
 
 - The landing page's benchmark section shows bar charts only, with the plots
-  aligned and a shorter caption. The first-person mazes have a bar chart each
-  (hard goals, one training trajectory) in place of the line charts.
+  aligned and a shorter caption. The first-person mazes have a bar chart each,
+  with a layer per goal level, in place of the line charts.
+- Benchmark v0.5 also evaluates first-person UMaze on its `easy` goals, with the
+  models selected on `hard`: 250 suites, up from 210.
 - Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
   `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
   old entry point: expand them again.

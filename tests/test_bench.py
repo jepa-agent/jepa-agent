@@ -154,8 +154,9 @@ def v05_specs(tmp_path_factory):
 
 def test_the_committed_matrix_expands_to_every_suite(v05_specs):
     specs = [bench.load_spec(p) for p in v05_specs]
-    assert len(specs) == 210  # 130 on the hardest tasks, 80 on first-person Medium easy and medium
-    assert len({s.suite for s in specs}) == 210
+    # 130 on the hardest tasks, 120 on the first-person mazes' easier levels
+    assert len(specs) == 250
+    assert len({s.suite for s in specs}) == 250
     for spec in specs:
         assert spec.entry == "projects/ja-benchmark-v0.5/plan.py"
         assert spec.config == "plan_mpc"
