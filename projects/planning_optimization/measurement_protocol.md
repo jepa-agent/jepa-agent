@@ -10,7 +10,7 @@ number compares only with other pooled numbers, never with a patch number.
 ## Patch-encoder setup
 
 Every patch-encoder table compares a change against `main` at
-[`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a),
+[`da38cc7`](https://github.com/jepa-agent/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a),
 unless its write-up says otherwise. A bare `main` in the write-ups means that
 commit.
 
@@ -179,8 +179,8 @@ reported figures, not as a target to re-measure.
 
 | term | what it is | version |
 | --- | --- | --- |
-| `main` | the unchanged library, the reference for every **patch-encoder** comparison | [`da38cc7`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) |
-| baseline (pooled) | the unchanged **pooled** configuration, run as an arm of this grid alongside the changed ones, not `main` | [`c08b6110`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c08b6110) |
+| `main` | the unchanged library, the reference for every **patch-encoder** comparison | [`da38cc7`](https://github.com/jepa-agent/jepa-agent/tree/da38cc7a7ab0f9b71134346564edbb73d8fe2f3a) |
+| baseline (pooled) | the unchanged **pooled** configuration, run as an arm of this grid alongside the changed ones, not `main` | [`c08b6110`](https://github.com/jepa-agent/jepa-agent/tree/c08b6110) |
 | arm | one configuration in the grid: the baseline, or the baseline plus exactly one change | same commit as the baseline |
 
 ### Pooled grid
@@ -193,7 +193,7 @@ reported figures, not as a target to re-measure.
 | checkpoint | the pooled world model trained for this work, `model_latest.pt`, md5 `b45cfc3c3e1ccd0d5071d64d8afba0cf` (548 MB), verified per cell |
 | closed loop | 20 replans x 5 env steps, staged objective |
 | open loop | 1 replan x 25 env steps, terminal objective |
-| commit | public [`c08b6110`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c08b6110) plus timing instrumentation, the same for every arm |
+| commit | public [`c08b6110`](https://github.com/jepa-agent/jepa-agent/tree/c08b6110) plus timing instrumentation, the same for every arm |
 | timing | `t_act_s` and `n_active` per replan, from `per_iter_logs.json`. The grid's profiling harness is not in this repository, so a re-run reproduces the metric, not the exact timings |
 
 Pooled timings include the first, cold call. This command runs one closed-loop

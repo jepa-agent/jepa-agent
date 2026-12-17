@@ -5,7 +5,7 @@
 
 # jepa-agent
 
-[![ci](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/agentic-learning-ai-lab/jepa-agent/actions/workflows/ci.yml)
+[![ci](https://github.com/jepa-agent/jepa-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/jepa-agent/jepa-agent/actions/workflows/ci.yml)
 
 jepa-agent is a Python package of JEPA world models, planners and environments
 for embodied agents, from the
@@ -21,7 +21,7 @@ On a laptop or workstation, install [uv](https://docs.astral.sh/uv/), which
 provides Python 3.12, then run:
 
 ```bash
-git clone git@github.com:agentic-learning-ai-lab/jepa-agent.git
+git clone https://github.com/jepa-agent/jepa-agent.git
 cd jepa-agent
 uv sync                      # creates .venv with the package and dev tools
 uv run pre-commit install    # local gates: ruff, gitleaks, large-file blocker

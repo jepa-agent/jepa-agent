@@ -2,7 +2,7 @@ site_name: jepa-agent
 site_url: https://jepa-agent.org/docs/
 site_description: JEPA world models, planners, and environments for embodied agents.
 
-repo_url: https://github.com/agentic-learning-ai-lab/jepa-agent
+repo_url: https://github.com/jepa-agent/jepa-agent
 repo_name: jepa-agent
 edit_uri: edit/main/docs/
 
@@ -63,7 +63,7 @@ extra:
   staging: !ENV [JEPA_AGENT_SITE_STAGING, true]
   social:
     - icon: lab/github
-      link: https://github.com/agentic-learning-ai-lab/jepa-agent
+      link: https://github.com/jepa-agent/jepa-agent
       name: GitHub
 
 validation:

@@ -330,6 +330,8 @@ results.
 
 ### Changed
 
+- The docs site, README, write-ups and newly written Hub model and dataset
+  cards link to the public repository, `github.com/jepa-agent/jepa-agent`.
 - Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
   `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
   old entry point: expand them again.
