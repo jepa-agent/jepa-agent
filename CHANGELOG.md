@@ -330,9 +330,9 @@ results.
 
 ### Changed
 
-- The landing page's benchmark section shows only the five bar charts, with the
-  plots aligned and a shorter caption. The first-person Medium line charts are
-  gone.
+- The landing page's benchmark section shows bar charts only, with the plots
+  aligned and a shorter caption. The first-person mazes have a bar chart each
+  (hard goals, one training trajectory) in place of the line charts.
 - Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
   `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
   old entry point: expand them again.

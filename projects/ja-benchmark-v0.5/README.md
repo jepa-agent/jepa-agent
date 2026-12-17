@@ -156,9 +156,10 @@ done
 For the success rates, see the charts in the
 [benchmarks section](https://jepa-agent.org/#benchmarks) of the landing page
 (`landing/index.html` in this repository). They cover the two top-down mazes,
-PushT, Cube and Reacher under both planners; the first-person mazes are not
-charted. The full result tables will be published with the formal release.
-Until then, `ja bench table` prints the numbers of a run from its manifest.
+the two first-person mazes with one training trajectory, PushT, Cube and
+Reacher, under both planners. The full result tables will be published with
+the formal release. Until then, `ja bench table` prints the numbers of a run
+from its manifest.
 
 One model per environment and method was selected from a sweep of 4 learning
 rates and 3 weights.
