@@ -42,7 +42,7 @@ build the venv or pull the image by hand on the cluster; `submit` does both
 - **Merge commits only** — never rebase, squash, or force-push. History is never
   rewritten.
 - Never commit secrets, personal cluster paths, or files >500 KB (SECURITY.md has
-  the full list). `main`'s history goes public at first release.
+  the full list). `main`'s history is public and never rewritten.
 - Imports are absolute (`from jepa_agent...`); code must work from an installed
   wheel — no repo-root-relative paths.
 - Dependency changes: add to the owning extra / dev group in `pyproject.toml`,

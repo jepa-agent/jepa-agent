@@ -1,8 +1,8 @@
 # Security and repo hygiene
 
-The full git history of `main` becomes public at the first release, and it
-cannot be rewritten afterward, so gitleaks runs in pre-commit and in CI, and a
-pre-commit hook blocks files over 500 KB.
+Every commit on `main` is public, and published history is never rewritten.
+Gitleaks therefore runs in pre-commit and in CI, and a pre-commit hook blocks
+files over 500 KB.
 
 ## Never-commit list
 
@@ -14,13 +14,13 @@ pre-commit hook blocks files over 500 KB.
 - Reviewer identities, review text or rebuttal drafts.
 - Unpublished paper text or figures, which belong in Overleaf.
 - Binaries or files over 500 KB, except `uv.lock`, which outgrows the limit as
-  extras are added. Checkpoints, datasets and videos go to the Hub.
+  extras are added. Checkpoints, datasets and videos go to the Hugging Face Hub.
 - Broad-permission share links, such as Drive folders open to anyone with the
   link.
 
 ## Local credentials
 
-Keep your credentials in the git-ignored `env.sh`. Don't run `wandb login` or
+On a cluster, keep your credentials in the git-ignored `env.sh`. Don't run `wandb login` or
 `hf auth login`, because they write `~/.netrc` and a token file under
 `HF_HOME`, which defaults to the home directory.
 
@@ -35,11 +35,11 @@ export HF_TOKEN=<hf-token>
 If you commit a secret:
 
 1. Rotate it immediately. Assume it is compromised the moment you push it.
-2. Tell the PI.
+2. Tell the maintainers at mengye@nyu.edu.
 
-While the repository is private, a coordinated history rewrite can also remove
-the secret. After the public release, rotation is the only remedy.
+A history rewrite does not help once the commit is public, so rotation is the
+only remedy.
 
 ## Vulnerability reports
 
-To report a vulnerability, email the PI at mengye@nyu.edu.
+Report a vulnerability by email to mengye@nyu.edu, not in a public issue.

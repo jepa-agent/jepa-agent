@@ -1,6 +1,9 @@
 # Contributing
 
-This page covers how changes reach `main`.
+This page covers how changes reach `main`, from the lab or outside it. For a
+new environment, model or planner, or a change to a shared interface, open an
+[issue](https://github.com/jepa-agent/jepa-agent/issues) first to agree on the
+approach.
 
 ## Setup
 
@@ -13,11 +16,12 @@ uv run pre-commit install
 
 ## Branches and merges
 
+Fork the repository, or branch in it directly if you have write access.
 Branch off `main` and name the branch `feat/<topic>`, `fix/<topic>`, or
 `proj/<name>` for a paper project.
 
 The repository merges with merge commits only and never rewrites history,
-because commit hashes are permanent once public. Keep a long-lived branch
+because commit hashes are public and permanent. Keep a long-lived branch
 current with `git merge main`, not a rebase, and never force-push a shared
 branch.
 
@@ -26,13 +30,17 @@ branch.
 A PR needs six CI checks to pass: `lint`, `types`, `test`, `test-extras`,
 `lock` and `gitleaks`. The `wheel` and `docs` jobs also run on every PR but are
 not required. A PR also needs approval from a code owner in
-`.github/CODEOWNERS` other than its author.
+`.github/CODEOWNERS` other than its author. On a first-time contributor's PR,
+the checks start once a maintainer approves the run. By opening a PR, you license your
+contribution under the repository's [MIT License](LICENSE).
 
 ### Changelog entries
 
 Add an entry to `CHANGELOG.md` under `[Unreleased]` for each user-visible
 change. When entries from other PRs land first, GitHub shows a conflict, so
-merge `origin/main` locally and push:
+merge `origin/main` locally and push (from a fork, add
+`https://github.com/jepa-agent/jepa-agent.git` as the `upstream` remote and
+merge `upstream/main`):
 
 ```bash
 git fetch origin && git merge origin/main   # union merge keeps both sides' entries
@@ -96,7 +104,8 @@ is an error.
 
 `ruff` lints and formats with a line length of 100, so run
 `uv run ruff check --fix . && uv run ruff format .` before you push. Type hints
-are optional, but `uv run mypy` must pass under its lenient config.
+are optional, but `uv run mypy` must pass under its lenient config, with the
+extras installed as in CI (`uv sync --all-extras --no-extra envs-isaaclab`).
 
 Imports are absolute, as in `from jepa_agent...`, and code must work from an
 installed wheel, with no repo-root-relative paths or `sys.path` hacks.
@@ -144,8 +153,9 @@ Don't edit code after launching a job, because a job runs the code as it is
 when the job starts, not when you queued it.
 
 W&B settings come from the `wandb.*` keys in the Hydra config, with the entity
-`nyu-mengye-group`, so never hardcode project names in code.
+`nyu-mengye-group` (outside the lab, set your own), so never hardcode project
+names in code.
 
-## Confidentiality
+## Never-commit list
 
 Read the never-commit list in [SECURITY.md](SECURITY.md) before you commit.
