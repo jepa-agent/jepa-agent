@@ -19,6 +19,6 @@
 ## Checklist
 
 - [ ] No secrets, credentials, or cluster-specific personal paths
-- [ ] No binaries or files >500 KB (checkpoints/datasets belong on the Hub, see docs/roadmap.md)
+- [ ] No binaries or files >500 KB (checkpoints/datasets belong on the Hugging Face Hub)
 - [ ] `uv.lock` regenerated if dependencies changed
 - [ ] CHANGELOG.md updated under [Unreleased] for user-visible changes
