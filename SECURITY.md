@@ -1,8 +1,8 @@
 # Security and repo hygiene
 
 Every commit on `main` is public, and published history is never rewritten.
-Gitleaks therefore runs in pre-commit and in CI, and a pre-commit hook blocks
-files over 500 KB.
+Gitleaks runs in pre-commit and CI, and a pre-commit hook blocks files over
+500 KB.
 
 ## Never-commit list
 
@@ -37,7 +37,7 @@ If you commit a secret:
 1. Rotate it immediately. Assume it is compromised the moment you push it.
 2. Tell the maintainers at mengye@nyu.edu.
 
-A history rewrite does not help once the commit is public, so rotation is the
+Rewriting history does not help once the commit is public, so rotation is the
 only remedy.
 
 ## Vulnerability reports

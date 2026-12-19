@@ -1,9 +1,9 @@
 # Contributing
 
-This page covers how changes reach `main`, from the lab or outside it. For a
-new environment, model or planner, or a change to a shared interface, open an
-[issue](https://github.com/jepa-agent/jepa-agent/issues) first to agree on the
-approach.
+This page covers how changes reach `main`, from inside or outside the lab.
+Before adding an environment, model or planner, or changing a shared
+interface, open an [issue](https://github.com/jepa-agent/jepa-agent/issues)
+to agree on the approach.
 
 ## Setup
 
@@ -16,7 +16,7 @@ uv run pre-commit install
 
 ## Branches and merges
 
-Fork the repository, or branch in it directly if you have write access.
+If you don't have write access, fork the repository first.
 Branch off `main` and name the branch `feat/<topic>`, `fix/<topic>`, or
 `proj/<name>` for a paper project.
 
@@ -31,22 +31,23 @@ A PR needs six CI checks to pass: `lint`, `types`, `test`, `test-extras`,
 `lock` and `gitleaks`. The `wheel` and `docs` jobs also run on every PR but are
 not required. A PR also needs approval from a code owner in
 `.github/CODEOWNERS` other than its author. On a first-time contributor's PR,
-the checks start once a maintainer approves the run. By opening a PR, you license your
-contribution under the repository's [MIT License](LICENSE).
+CI checks start once a maintainer approves the run. By opening a PR, you
+license your contribution under the repository's [MIT License](LICENSE).
 
 ### Changelog entries
 
 Add an entry to `CHANGELOG.md` under `[Unreleased]` for each user-visible
 change. When entries from other PRs land first, GitHub shows a conflict, so
-merge `origin/main` locally and push (from a fork, add
-`https://github.com/jepa-agent/jepa-agent.git` as the `upstream` remote and
-merge `upstream/main`):
+merge `origin/main` locally and push:
 
 ```bash
 git fetch origin && git merge origin/main   # union merge keeps both sides' entries
 git diff ORIG_HEAD -- CHANGELOG.md          # look for a duplicated ### heading or a missing blank line
 git push
 ```
+
+If you work from a fork, add `https://github.com/jepa-agent/jepa-agent.git` as
+the `upstream` remote and fetch and merge `upstream/main` instead.
 
 ### The PR message
 
@@ -104,8 +105,8 @@ is an error.
 
 `ruff` lints and formats with a line length of 100, so run
 `uv run ruff check --fix . && uv run ruff format .` before you push. Type hints
-are optional, but `uv run mypy` must pass under its lenient config, with the
-extras installed as in CI (`uv sync --all-extras --no-extra envs-isaaclab`).
+are optional, but `uv run mypy` must pass under its lenient config. Install
+the same extras as CI with `uv sync --all-extras --no-extra envs-isaaclab`.
 
 Imports are absolute, as in `from jepa_agent...`, and code must work from an
 installed wheel, with no repo-root-relative paths or `sys.path` hacks.
@@ -152,9 +153,9 @@ The build defaults to staging, which blocks crawlers, so set
 Don't edit code after launching a job, because a job runs the code as it is
 when the job starts, not when you queued it.
 
-W&B settings come from the `wandb.*` keys in the Hydra config, with the entity
-`nyu-mengye-group` (outside the lab, set your own), so never hardcode project
-names in code.
+W&B settings come from the `wandb.*` keys in the Hydra config, so never
+hardcode project names in code. If you are outside the lab, override the
+default `nyu-mengye-group` entity with your own.
 
 ## Never-commit list
 
