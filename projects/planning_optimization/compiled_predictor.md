@@ -152,7 +152,7 @@ the planner.
 ## Reproduction
 
 The patch-encoder tables compare `main` against
-[`c47b29d`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/c47b29d4f53d7d018c85714802417f4a02ee4e4b),
+[`c47b29d`](https://github.com/jepa-agent/jepa-agent/tree/c47b29d4f53d7d018c85714802417f4a02ee4e4b),
 *Opt-in torch.compile of the predictor, isolated*. Run the
 [re-run commands](measurement_protocol.md#re-run-commands) at both commits, and
 add `planner.compile=true` for the compiled arm. To separate the first call

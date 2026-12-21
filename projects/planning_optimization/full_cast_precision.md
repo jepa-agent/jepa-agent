@@ -80,7 +80,7 @@ baseline is the same checkout at `planner.precision=fp32`, not `main`.
 
 | | autocast (`bf16`) | full cast (`bf16-full`) |
 |---|---|---|
-| commit, each against its own fp32 baseline | [`dd029b8`](https://github.com/agentic-learning-ai-lab/jepa-agent/commit/dd029b8) | [`ac74862`](https://github.com/agentic-learning-ai-lab/jepa-agent/commit/ac74862) |
+| commit, each against its own fp32 baseline | [`dd029b8`](https://github.com/jepa-agent/jepa-agent/commit/dd029b8) | [`ac74862`](https://github.com/jepa-agent/jepa-agent/commit/ac74862) |
 | success, CEM | 0.920 → 0.913 (−0.007) | 0.920 → **0.927** (+0.007) |
 | success, GD | 0.733 → 0.700 (−0.033) | 0.733 → **0.673** (−0.060) |
 | s / replan, CEM | 23.30 → 10.77 (−53.8%) | 23.29 → **8.35** (−64.1%) |
@@ -107,7 +107,7 @@ converted values can be held alongside their fp32 sources.
 ## Reproduction
 
 Both columns come from commit
-[`ac74862`](https://github.com/agentic-learning-ai-lab/jepa-agent/commit/ac74862),
+[`ac74862`](https://github.com/jepa-agent/jepa-agent/commit/ac74862),
 and only the precision value changes. Run the closed-loop
 [re-run commands](measurement_protocol.md#re-run-commands) at that commit,
 adding `planner.precision=bf16-full` for the full cast and

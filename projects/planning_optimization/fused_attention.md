@@ -171,7 +171,7 @@ taking 99 → 25 min with CEM and 16 → 5 min with GD.
 ## Reproduction
 
 The patch-encoder tables compare `main` against
-[`47f747d`](https://github.com/agentic-learning-ai-lab/jepa-agent/tree/47f747d11a3d07c071a3be43f849cc186c8ba10d),
+[`47f747d`](https://github.com/jepa-agent/jepa-agent/tree/47f747d11a3d07c071a3be43f849cc186c8ba10d),
 *Use the fused attention kernel in the predictor*. Run the
 [re-run commands](measurement_protocol.md#re-run-commands) at both commits.
 There is no flag to add.
