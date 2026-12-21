@@ -40,7 +40,13 @@ bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 `submit` pulls the image and builds the `.venv` in a short CPU job when either
 is missing or out of date. Jobs read LeRobot v3.0 collections from
 `DATASET_DIR`, which can point at a shared copy on your cluster or at collections
-you download with `bin/ja data fetch <name>` once the venv exists.
+you download with `bin/ja data fetch <name>` once the venv exists. For example,
+this downloads the public PushT dataset (2.3 GB):
+
+```bash
+bin/ja data fetch pusht_noise --repo jepa-agent/pusht_dinowm_noise
+```
+
 [Running on a cluster](docs/cluster.md) covers setup, sweeps and
 troubleshooting.
 
