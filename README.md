@@ -10,10 +10,8 @@
 jepa-agent is a Python package of JEPA world models, planners and environments
 for embodied agents, from the
 [Agentic Learning AI Lab](https://agenticlearning.ai) at New York University.
-This README shows lab members how to set it up and contribute.
-
-> **Private, unpublished research.** This repo is confidential until its first
-> public release, so do not share code, results or ideas outside the lab.
+It is in early development, so interfaces can change between 0.x releases. The
+documentation is at [jepa-agent.org/docs](https://jepa-agent.org/docs/).
 
 ## Quickstart
 
@@ -41,7 +39,7 @@ bin/ja submit --gres=gpu:1 -t 4:00:00 -- python projects/adajepa/train.py
 
 `submit` pulls the image and builds the `.venv` in a short CPU job when either
 is missing or out of date. Jobs read LeRobot v3.0 collections from
-`DATASET_DIR`, which can point at the lab's converted copy or at collections
+`DATASET_DIR`, which can point at a shared copy on your cluster or at collections
 you download with `bin/ja data fetch <name>` once the venv exists.
 [Running on a cluster](docs/cluster.md) covers setup, sweeps and
 troubleshooting.
@@ -58,15 +56,12 @@ troubleshooting.
 | `scripts/` | Repo tooling (CI, docs build, Slurm launchers, PR checks), and analysis and rendering scripts in `scripts/diagnostics/` |
 | `docs/` | The documentation site |
 
-## Release status
-
-The repo goes public at its first release, with the full git history of
-`main`. Every commit must therefore be safe to publish, and gitleaks and
-pre-commit check this. The private `jepa-agent-ops` repo holds the release
-procedure and says where unpublished work lives after the release.
-
 ## Contributing
 
-Before your first PR, read [CONTRIBUTING.md](CONTRIBUTING.md) for branching,
-CI, style and tests, and [SECURITY.md](SECURITY.md) for what must never be
-committed.
+Bug reports and pull requests are welcome. Before your first PR, read
+[CONTRIBUTING.md](CONTRIBUTING.md) for branching, CI, style and tests, and
+[SECURITY.md](SECURITY.md) for what must never be committed.
+
+## License
+
+jepa-agent is released under the [MIT License](LICENSE).

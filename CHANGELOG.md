@@ -332,6 +332,7 @@ results.
 
 ### Changed
 
+- README, CONTRIBUTING.md and SECURITY.md are written for outside contributors and no longer describe the repository as confidential.
 - The docs site, README, write-ups and newly written Hub model and dataset
   cards link to the public repository, `github.com/jepa-agent/jepa-agent`.
 - Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
