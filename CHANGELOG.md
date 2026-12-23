@@ -341,7 +341,7 @@ results.
 - Hub ids use the `jepa-agent` org with bare names: collection or model `<name>` is
   `jepa-agent/<name>`, not `agentic-learning-ai-lab/jepa-agent-<name>`; pass `--repo` for a
   lab repo. The umaze and medmaze suites read `hf://jepa-agent/ja-benchmark/umaze` and
-  `/medmaze` (the same files as the lab copies the models trained on), the pusht suite reads
+  `/medmaze` (the same data files as the lab copies the models trained on), the pusht suite reads
   `jepa-agent/pusht_dinowm_noise`, and the docs point at public repos.
 - `pointmaze_cost_geometry.py` also reads a LeRobot v3.0 collection's `val/` split, such as
   `hf://jepa-agent/ja-benchmark/medmaze`, and samples the same held-out frames as from the

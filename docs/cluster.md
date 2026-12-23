@@ -91,7 +91,7 @@ config: plan_mpc
 overrides: [env=point_maze, dataset=point_maze, objective=all, planner=cem]
 dataset:
   data_path: hf://jepa-agent/ja-benchmark/umaze
-  revision: 5b96d0f3f9104143c764c31cf1bb071bccb2b6c3
+  revision: f558e617132187e77db30bcd7129562dd1680371
 tasks:
   file: hf://jepa-agent/ja-benchmark@<commit>/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
   sha256: {100: "<digest>", 101: "<digest>", 102: "<digest>"}
