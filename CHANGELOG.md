@@ -329,6 +329,7 @@ results.
 - `scripts/check_pr_message.py` checks a PR message against the format in
   CONTRIBUTING.md.
 - `RELEASING.md` describes versioning and how a release is cut.
+- Tagged releases publish to PyPI through `.github/workflows/release.yml`.
 
 ### Changed
 
