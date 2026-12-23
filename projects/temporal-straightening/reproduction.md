@@ -141,7 +141,7 @@ levels.
 python projects/temporal-straightening/plan.py --config-name=plan_gd \
     env=point_maze dataset=point_maze ckpt_path=<checkpoint> \
     task_source=file n_evals=50 seed=100 \
-    task_spec_path=hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/umaze/leveled_eval/hard/seeds/task_spec_s100.npz \
+    task_spec_path=hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/umaze/leveled_eval/hard/seeds/task_spec_s100.npz \
     goal_H=50 planner.horizon_env_steps=50 agent.n_taken_env_steps=50
 ```
 

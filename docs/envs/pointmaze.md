@@ -79,7 +79,7 @@ shorter.
 
 The leveled tasks are fixed start and goal sets for the U-maze and Medium,
 grouped by how far the goal is along the maze. They are on the Hub in
-`jepa-agent/ja-benchmark`, revision `69db41dddcbeaa9c8aeaee6436af726aaeea8c11`, as
+`jepa-agent/ja-benchmark`, revision `d36521df9517656b000f198463a91740f72444eb`, as
 `umaze/leveled_eval/<level>/` and `medmaze/leveled_eval/<level>/`.
 
 - `seeds/task_spec_s<seed>.npz` holds 50 tasks. Seeds 100, 101 and 102 are the

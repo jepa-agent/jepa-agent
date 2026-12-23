@@ -12,7 +12,7 @@ reacher:
     data_path: ${DATASET_DIR}/dmc_reacher_hard_lewm
   tasks:
     random:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/reacher/random_eval/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/reacher/random_eval/seeds/task_spec_s{seed}.npz
       sha256:
         100: 85387e580ee00d66c2ac019bfc3aaff8ae7d4400d8f738652a2ed34ca1dfdaac
         101: 7349f2d1c4c2bf1b78e11a326015228d1ba829194078990b8490241a40302743

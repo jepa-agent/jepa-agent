@@ -5,10 +5,10 @@ umaze:
   - objective=all
   dataset:
     data_path: hf://jepa-agent/ja-benchmark/umaze
-    revision: 69db41dddcbeaa9c8aeaee6436af726aaeea8c11
+    revision: d36521df9517656b000f198463a91740f72444eb
   tasks:
     hard:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
       sha256:
         100: d0a33f4a01d712255e8ac34ae64cc739a73a1e32083054ffb3452d88c8da5f2e
         101: a869d1f53e93a7336a5c2f4ec82c7ca43b3b778919d9e6140cf5000194cd3e92

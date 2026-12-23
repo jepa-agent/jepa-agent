@@ -12,13 +12,13 @@ egoumaze-1traj:
     revision: 331e082a8c586ca137235b9283aad45b2c95ac12
   tasks:
     easy:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/egoumaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/egoumaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
       sha256:
         100: a525df4cac1df9ec6dd600c0aca71d924df518dc8838eaec7f6d23d84a62f726
         101: fe10745187dc9b695e5b30c2f0f23bcd121b68a89866e61f5eda9b36f5868b85
         102: 0155a2d6d66f26863a3edbf5584f5738e7991f2f32039562c3e522627997d309
     hard:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
       sha256:
         100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
         101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
@@ -43,13 +43,13 @@ egoumaze-4traj:
     revision: 331e082a8c586ca137235b9283aad45b2c95ac12
   tasks:
     easy:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/egoumaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/egoumaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
       sha256:
         100: a525df4cac1df9ec6dd600c0aca71d924df518dc8838eaec7f6d23d84a62f726
         101: fe10745187dc9b695e5b30c2f0f23bcd121b68a89866e61f5eda9b36f5868b85
         102: 0155a2d6d66f26863a3edbf5584f5738e7991f2f32039562c3e522627997d309
     hard:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
       sha256:
         100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
         101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
@@ -74,13 +74,13 @@ egoumaze-8traj:
     revision: 331e082a8c586ca137235b9283aad45b2c95ac12
   tasks:
     easy:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/egoumaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/egoumaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
       sha256:
         100: a525df4cac1df9ec6dd600c0aca71d924df518dc8838eaec7f6d23d84a62f726
         101: fe10745187dc9b695e5b30c2f0f23bcd121b68a89866e61f5eda9b36f5868b85
         102: 0155a2d6d66f26863a3edbf5584f5738e7991f2f32039562c3e522627997d309
     hard:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
       sha256:
         100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
         101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
@@ -105,13 +105,13 @@ egoumaze-16traj:
     revision: 331e082a8c586ca137235b9283aad45b2c95ac12
   tasks:
     easy:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/egoumaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/egoumaze/leveled_eval/easy/seeds/task_spec_s{seed}.npz
       sha256:
         100: a525df4cac1df9ec6dd600c0aca71d924df518dc8838eaec7f6d23d84a62f726
         101: fe10745187dc9b695e5b30c2f0f23bcd121b68a89866e61f5eda9b36f5868b85
         102: 0155a2d6d66f26863a3edbf5584f5738e7991f2f32039562c3e522627997d309
     hard:
-      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
       sha256:
         100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
         101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
