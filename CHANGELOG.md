@@ -33,14 +33,16 @@ results.
 - A dataset `data_path` can name a folder inside a Hub repo,
   `hf://<org>/<repo>[@<revision>]/<folder>`: only that folder is downloaded, and run
   records and model cards name it.
-- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 250 planning suites that
 - The landing page and docs pages carry link-preview tags, so Slack and social
   sites show the jepa agent logo card.
-- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 250 planning suites that
+- Benchmark v0: `projects/ja-benchmark-v0/suites` pins 250 planning suites that
   compare five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
   Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
-  first-person mazes, with the models and task files on the Hub
-  (`projects/ja-benchmark-v0.5`).
+  first-person mazes (`projects/ja-benchmark-v0`). The task files are in the Hub dataset
+  `jepa-agent/ja-benchmark`, and the models in the model zoo `jepa-agent/model-zoo`, laid
+  out `<env>/<method>/<variant>`: `umaze/svreg/ja-v0`, or `egoumaze/svreg/ja-v0-1traj` for
+  the first-person mazes. The benchmark is numbered apart from the package: v0 is
+  preliminary, and v0.1, v0.2 and so on follow until v1.
 - `python -m jepa_agent.envs.dmc.reacher_tasks` samples random Reacher tasks, and
   `python -m jepa_agent.envs.pointmaze.ego_tasks` converts top-down maze task
   files into first-person ones.
@@ -61,7 +63,7 @@ results.
 - DM Control Reacher takes `floor_texture_anchor=center`, which keeps the floor
   pattern centred at any render size.
 - First-person PointMaze loaders support `dataset.normalize_action=true`.
-- The landing page shows the v0.5 results as charts and has clips for the
+- The landing page shows the benchmark v0 results as charts and has clips for the
   first-person mazes, ManiSkill, Meta-World and the rope task.
 
 - `training.lr_schedule.final_fraction` (default `0`, in `[0, 1]`) sets the
@@ -341,12 +343,6 @@ results.
   lab repo. The umaze and medmaze suites read `hf://jepa-agent/ja-benchmark/umaze` and
   `/medmaze` (the same files as the lab copies the models trained on), the pusht suite reads
   `jepa-agent/pusht_dinowm_noise`, and the docs point at public repos.
-- Benchmark v0.5 is renamed v0 (preliminary; v0.1, v0.2 and so on follow until v1, numbered
-  apart from the package): `projects/ja-benchmark-v0` and suite names `v0-<env>-...`. Specs
-  expanded before the rename name the old entry point: expand them again.
-- The benchmark models moved to the model zoo `jepa-agent/model-zoo`, laid out
-  `<env>/<method>/<variant>`: `umaze/svreg/ja-v0`, and `egoumaze/svreg/ja-v0-1traj` for the
-  first-person mazes. The suites pin its commit; the weights are unchanged.
 - `pointmaze_cost_geometry.py` also reads a LeRobot v3.0 collection's `val/` split, such as
   `hf://jepa-agent/ja-benchmark/medmaze`, and samples the same held-out frames as from the
   legacy `.pth` layout.
@@ -355,13 +351,14 @@ results.
 - The landing page's benchmark section shows bar charts only, with the plots
   aligned and a shorter caption. The first-person mazes have a bar chart each,
   with a layer per goal level, in place of the line charts.
-- Benchmark v0.5 also evaluates first-person UMaze on its `easy` goals, with the
+- Benchmark v0 also evaluates first-person UMaze on its `easy` goals, with the
   models selected on `hard`: 250 suites, up from 210.
 - README, CONTRIBUTING.md and SECURITY.md are written for outside contributors and no longer describe the repository as confidential.
 - The docs site, README, write-ups and newly written Hub model and dataset
   cards link to the public repository, `github.com/jepa-agent/jepa-agent`.
-- Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
-  `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
+- Benchmark v0, called v0.5 before, moved from `benchmarks/v0.5.yaml` and
+  `projects/benchmark/` to `projects/ja-benchmark-v0/`, with suites named `v0-<env>-...`
+  and models from `jepa-agent/model-zoo`. Suite specs expanded before the move name the
   old entry point: expand them again.
 - The SVReg paper's Hub collections carry the method name: `cube_paper80k` is now
   `jepa-agent/svreg_cube_80k`, `dmc_reacher_hard_paper5k` is `svreg_dmc_reacher_hard_5k`,
@@ -534,7 +531,7 @@ results.
 
 ### Removed
 
-- The v0.1 benchmark suites (`benchmarks/v0.1/`) are removed; benchmark v0.5
+- The v0.1 benchmark suites (`benchmarks/v0.1/`) are removed; benchmark v0
   replaces them. Commit `d1d62364` is the last one that holds them.
 - The old per-episode dataset formats and their options `split_ratio`,
   `split_mode`, `use_preprocessed` and `use_frame_files` are removed (#114).
