@@ -306,8 +306,6 @@ results.
   and paper configs for those two papers.
 - `ja bench` runs pinned planning benchmark suites over several seeds and
   builds tables of their results, as described in `docs/cluster.md` (#76).
-- `benchmarks/v0.1/` holds the v0.1 suites for point maze, two-room and PushT
-  under GD, MPC and CEM, plus MPC suites for LeWM (#116).
 
 #### Hub models
 
@@ -401,8 +399,7 @@ results.
   when the data's own differ. Checkpoints from before this carry none, so
   planning, resuming or probing one on a normalized dataset now requires
   `+dataset.stats_from=train_val` (PushT: `constants`) to reproduce what they
-  trained under, or `train` to accept the new rule; the `benchmarks/v0.1` specs
-  name the rule their pinned exports trained under. A DM Control column that is
+  trained under, or `train` to accept the new rule. A DM Control column that is
   constant within `train/` alone now refuses to normalize where train+val did not.
 
 - The `ogbench-cube` converter and the collection loader keep float64 states as float64 (LeWM's qpos and qvel).
@@ -439,10 +436,6 @@ results.
   `val_splits` (#114).
 - DMC data now lives at `$DATASET_DIR/dmc_<task>`, and the Cube config reads
   `$DATASET_DIR/cube_single_expert` (#114).
-- The v0.1 suites now pin the converted Hub datasets, and the U-maze suites read
-  DINO-WM's point maze (#114).
-- The v0.1 suites load their checkpoints from Hub model repos pinned to a
-  commit, instead of a cluster path.
 - ManiSkill dataset configs need an explicit `data_path`.
 - The ManiSkill mmbench2 converter now runs as
   `python -m jepa_agent.data.envs.maniskill.convert`, in the new
@@ -531,8 +524,8 @@ results.
 
 ### Removed
 
-- The v0.1 benchmark suites (`benchmarks/v0.1/`) are removed; benchmark v0
-  replaces them. Commit `d1d62364` is the last one that holds them.
+- `benchmarks/` is removed: benchmark v0 is in `projects/ja-benchmark-v0/`, and
+  commit `d1d62364` is the last one that holds the earlier suites.
 - The old per-episode dataset formats and their options `split_ratio`,
   `split_mode`, `use_preprocessed` and `use_frame_files` are removed (#114).
 - The Meta-World collector's `--val_fraction` is removed, and it uses a seeded
