@@ -442,9 +442,11 @@ def test_mp4_conversion(pusht_src, pusht_v3):
             )
         }
         sources |= set((root / subset / "obses").glob("episode_*.mp4"))
-    assert set(manifest["sources"]) == {str(p) for p in sources}
+    # keyed by the path inside the source folder, never the machine's absolute path
+    assert set(manifest["sources"]) == {p.relative_to(root).as_posix() for p in sources}
     for p in sources:
-        assert manifest["sources"][str(p)] == hashlib.sha256(p.read_bytes()).hexdigest(), p
+        key = p.relative_to(root).as_posix()
+        assert manifest["sources"][key] == hashlib.sha256(p.read_bytes()).hexdigest(), p
     # extras are copied into their split's meta/jepa_agent/, and hashed as outputs
     extra = pusht_v3 / "train" / "meta" / "jepa_agent" / "plan_targets.pkl"
     assert extra.is_file()
@@ -542,7 +544,7 @@ def test_frames_conversion(kind, request, tmp_path):
                     reader.frames(i, list(range(reader.episode_lengths[i]))), want
                 ), i
         manifest = json.loads((out / "manifest.json").read_text())
-        assert manifest["sources"] == {str(src): hashlib.sha256(src.read_bytes()).hexdigest()}
+        assert manifest["sources"] == {src.name: hashlib.sha256(src.read_bytes()).hexdigest()}
         return
     if kind == "pm":
         src = request.getfixturevalue("pm_src")

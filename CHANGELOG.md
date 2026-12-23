@@ -16,6 +16,8 @@ results.
 
 ### Fixed
 
+- The LeRobot converter's `manifest.json` names each source file by its path inside the
+  source folder, not by its absolute path on the machine that converted it.
 - DMC and Meta-World collectors lock their output through staging and conversion to protect running collections and restore old copies left by interrupted replacements (#185).
 - The Cube paper loader accepts frame and frozen-feature cache options, window stride and views for training and cache builds (#186).
 
