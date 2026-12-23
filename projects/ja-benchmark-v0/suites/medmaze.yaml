@@ -5,10 +5,10 @@ medmaze:
   - objective=all
   dataset:
     data_path: hf://jepa-agent/ja-benchmark/medmaze
-    revision: f558e617132187e77db30bcd7129562dd1680371
+    revision: 69db41dddcbeaa9c8aeaee6436af726aaeea8c11
   tasks:
     hard:
-      file: hf://jepa-agent/ja-benchmark@f558e617132187e77db30bcd7129562dd1680371/medmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/medmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
       sha256:
         100: 9a9daea3ee83308f689fc76d00f36e7b4dc4e40edb04d02cc188762c184cc98f
         101: cef465218b7df9a3b3531194c06fd6d17383abff2b59aa857c168625cfe21fd8

@@ -8,7 +8,7 @@ cube:
     data_path: ${DATASET_DIR}/cube_single_expert
   tasks:
     seg25:
-      file: hf://jepa-agent/ja-benchmark@f558e617132187e77db30bcd7129562dd1680371/cube/seg25_eval/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/cube/seg25_eval/seeds/task_spec_s{seed}.npz
       sha256:
         100: ddad20f9177353d9e961b30c34957cb0ca5a9ddd05e27e14540773ce0e6ba983
         101: c148cc4f82baba26958b60f84049c2d834aa5a8084e3bda68dabb516106d085d

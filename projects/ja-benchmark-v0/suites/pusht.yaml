@@ -9,7 +9,7 @@ pusht:
     revision: 99d32dd014517bbdfa97ec115174cf13bca31985
   tasks:
     seg25:
-      file: hf://jepa-agent/ja-benchmark@f558e617132187e77db30bcd7129562dd1680371/pusht/seg25_eval/seeds/task_spec_s{seed}.npz
+      file: hf://jepa-agent/ja-benchmark@69db41dddcbeaa9c8aeaee6436af726aaeea8c11/pusht/seg25_eval/seeds/task_spec_s{seed}.npz
       sha256:
         100: 5355d50e99c100fffdcb7d1f956f4a0ad172fdf9b1d987b3b9f7e6f128116ded
         101: d49139574852f77b109b3c5bed4852967ccfa94e97b80bf6b5f19cc819dc0c24
