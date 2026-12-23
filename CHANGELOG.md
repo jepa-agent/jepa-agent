@@ -30,6 +30,9 @@ results.
 
 ### Added
 
+- A dataset `data_path` can name a folder inside a Hub repo,
+  `hf://<org>/<repo>[@<revision>]/<folder>`: only that folder is downloaded, and run
+  records and model cards name it.
 - Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 210 planning suites that
   compare five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
   Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
@@ -330,6 +333,19 @@ results.
 
 ### Changed
 
+- Hub ids use the `jepa-agent` org with bare names: collection or model `<name>` is
+  `jepa-agent/<name>`, not `agentic-learning-ai-lab/jepa-agent-<name>`; pass `--repo` for a
+  lab repo. The umaze and medmaze suites read `hf://jepa-agent/ja-benchmark/umaze` and
+  `/medmaze` (the same files as the lab copies the models trained on), the pusht suite reads
+  `jepa-agent/pusht_dinowm_noise`, and the docs point at public repos.
+- Benchmark v0.5 is renamed v0: `projects/ja-benchmark-v0`, the model repo
+  `jepa-agent/ja-benchmark-v0` and suite names `v0-<env>-...`. Specs expanded before the
+  rename name the old entry point: expand them again.
+- `pointmaze_cost_geometry.py` also reads a LeRobot v3.0 collection's `val/` split, such as
+  `hf://jepa-agent/ja-benchmark/medmaze`, and samples the same held-out frames as from the
+  legacy `.pth` layout.
+- An `hf://` data path with a slash in its revision (`@refs/pr/1`) is refused; name the
+  commit instead.
 - The docs site, README, write-ups and newly written Hub model and dataset
   cards link to the public repository, `github.com/jepa-agent/jepa-agent`.
 - Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to

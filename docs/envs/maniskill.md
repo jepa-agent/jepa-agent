@@ -132,7 +132,8 @@ The side views are in the lab's private Hub dataset. Fetch them at the commit
 the models trained on:
 
 ```bash
-uv run python -m jepa_agent.hub fetch maniskill --revision 1c0893e8
+uv run python -m jepa_agent.hub fetch maniskill \
+    --repo agentic-learning-ai-lab/jepa-agent-maniskill --revision 1c0893e8
 ```
 
 A fetch keeps locally added files, such as rendered wrist views, and warns if

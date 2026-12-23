@@ -1,14 +1,14 @@
-# Benchmark v0.5
+# Benchmark v0
 
-Benchmark v0.5 compares five ways of training a JEPA world model on the same
+Benchmark v0 compares five ways of training a JEPA world model on the same
 planning tasks. Every model has a ResNet encoder trained from scratch on pixels,
 with a single latent token of width 384, and is evaluated by closed-loop
 planning. The checkpoints and the task files are pinned on the Hub, and
-`projects/ja-benchmark-v0.5/suites` lists every suite, so each number can
+`projects/ja-benchmark-v0/suites` lists every suite, so each number can
 be rerun with `ja bench`.
 
 The Hub repos are private for now: the models are in one model repo,
-`jepa-agent/ja-benchmark-v0.5`, under `<env>/<method>/`, and the task files
+`jepa-agent/ja-benchmark-v0`, under `<env>/<method>/`, and the task files
 are in the dataset `jepa-agent/ja-benchmark`.
 
 ## Methods
@@ -87,11 +87,11 @@ they need:
 
 ```bash
 # PushT; the filter rejects starts that are already at the goal
-python projects/ja-benchmark-v0.5/plan.py --config-name=plan_mpc planner=gd seed=42 \
+python projects/ja-benchmark-v0/plan.py --config-name=plan_mpc planner=gd seed=42 \
     env=pusht dataset=pusht objective=staged task_source=dset goal_H=25 \
     +min_start_measures.goal_distance=0 ckpt_path=<checkpoint>
 # Cube; the cube must move at least 4 cm
-python projects/ja-benchmark-v0.5/plan.py --config-name=plan_mpc planner=gd seed=42 \
+python projects/ja-benchmark-v0/plan.py --config-name=plan_mpc planner=gd seed=42 \
     env=ogbench_cube_single dataset=ogbench_cube_single objective=all task_source=dset \
     goal_H=25 +min_start_measures.goal_distance=0.04 ckpt_path=<checkpoint>
 ```
@@ -132,19 +132,19 @@ Rendering the goal frames needs a GL backend (`MUJOCO_GL=egl` on a GPU node).
 The suites are defined in `suites/`: `common.yaml` holds the shared protocol and
 each other file one environment, or the four trajectory counts of a
 first-person maze. `ja bench expand` writes one suite spec per
-environment, task set, method and planner, 210 in total. Each spec is named `v0.5-<env>-<tasks>-<method>-<planner>`.
+environment, task set, method and planner, 210 in total. Each spec is named `v0-<env>-<tasks>-<method>-<planner>`.
 
 ```bash
 source env.sh
-bin/ja bench expand projects/ja-benchmark-v0.5/suites          # prints the spec paths
-bin/ja bench run "$BENCH_DIR/specs/v0.5/v0.5-umaze-hard-svreg-cem.yaml"
-bin/ja bench table "$BENCH_DIR/v0.5-umaze-hard-svreg-cem/<stamp>/manifest.json"
+bin/ja bench expand projects/ja-benchmark-v0/suites          # prints the spec paths
+bin/ja bench run "$BENCH_DIR/specs/v0/v0-umaze-hard-svreg-cem.yaml"
+bin/ja bench table "$BENCH_DIR/v0-umaze-hard-svreg-cem/<stamp>/manifest.json"
 ```
 
 To run everything, loop over the specs:
 
 ```bash
-for spec in $(bin/ja bench expand projects/ja-benchmark-v0.5/suites); do
+for spec in $(bin/ja bench expand projects/ja-benchmark-v0/suites); do
   bin/ja bench run "$spec"
 done
 ```

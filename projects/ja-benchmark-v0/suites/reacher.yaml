@@ -1,0 +1,25 @@
+reacher:
+  overrides:
+  - env=dmc_reacher_hard
+  - dataset=dmc_reacher_hard
+  - env.kwargs.action_repeat=2
+  - env.kwargs.render_size=224
+  - env.kwargs.floor_texture_anchor=center
+  - objective=all
+  - raw_action_low=[-1,-1]
+  - raw_action_high=[1,1]
+  dataset:
+    data_path: ${DATASET_DIR}/dmc_reacher_hard_lewm
+  tasks:
+    random:
+      file: hf://jepa-agent/ja-benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/reacher/random_eval/seeds/task_spec_s{seed}.npz
+      sha256:
+        100: 85387e580ee00d66c2ac019bfc3aaff8ae7d4400d8f738652a2ed34ca1dfdaac
+        101: 7349f2d1c4c2bf1b78e11a326015228d1ba829194078990b8490241a40302743
+        102: c4eb3b086e6a37cf992bcc5dadd37837781ecf2f5fd5c2806bb0b4966fa42370
+  models:
+    sg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/reacher/sg", sha256: 775338c519eb78772353b37e2e8e6601fbaf4580e789444f674af07ffd79262a}
+    sg_str: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/reacher/sg_str", sha256: 5c032a1f2580dff2b7ab99a613890061309a754ae831b4ad2de1b7ae57a4a724}
+    sigreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/reacher/sigreg", sha256: 3a95eae6b0c0743f9ff513ed2b4466fb5a08091c6663263b9d568908cca5f516}
+    svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/reacher/svreg", sha256: 32590cac50ce23860fe1079d015338e6f43c8187aa1f0bd9d58788131d0b2ae5}
+    slow_svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/reacher/slow_svreg", sha256: f410f64670893fd8eca7f4c502f582756fe333ffefccc1487dd110b481dac901}

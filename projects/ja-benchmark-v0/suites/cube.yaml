@@ -1,0 +1,21 @@
+cube:
+  overrides:
+  - env=ogbench_cube_single
+  - dataset=ogbench_cube_single
+  - objective=all
+  - goal_H=25
+  dataset:
+    data_path: ${DATASET_DIR}/cube_single_expert
+  tasks:
+    seg25:
+      file: hf://jepa-agent/ja-benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/cube/seg25_eval/seeds/task_spec_s{seed}.npz
+      sha256:
+        100: ddad20f9177353d9e961b30c34957cb0ca5a9ddd05e27e14540773ce0e6ba983
+        101: c148cc4f82baba26958b60f84049c2d834aa5a8084e3bda68dabb516106d085d
+        102: bc1a536f1b06e08a3e5b4c669482e8b78a392cf2bf43048ff39991bc60db209f
+  models:
+    sg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/cube/sg", sha256: 17a4e0ba46d99a32b5dd2ed4c3a56ae452374ceb4175db69e295d0e2e2aedf4c}
+    sg_str: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/cube/sg_str", sha256: 3f8fb82ab05f40609438e0ac6f2be9fc4ede758fbe7a94e8d3883c8d743f197d}
+    sigreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/cube/sigreg", sha256: 449e7f8bd8fc92a1912be884de19ea067ffbc7833a87192ac4ebc6c0707e2a25}
+    svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/cube/svreg", sha256: 7199c6da7fd2601250cb7b377856dcd4774ff879152a2554b74ca4b93d084f1b}
+    slow_svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/cube/slow_svreg", sha256: a6a00c4a36f766f55e472933da913f659fac7320b5cb7867e03d53b1459736d1}

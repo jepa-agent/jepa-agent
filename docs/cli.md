@@ -22,7 +22,7 @@ conversion.
 | [`ja model export`](#hub-models) | Exports a checkpoint's weights for publishing | `ja model export <checkpoint> <out_dir>` |
 | [`ja model push`](#hub-models) | Publishes an exported model to the Hub, privately by default | `ja model push <out_dir> --name <name> --license mit` |
 | [`ja model fetch`](#hub-models) | Downloads a published model and verifies it | `ja model fetch <name>` |
-| [`ja bench expand`](#benchmarks) | Writes one suite spec per cell of a suite matrix | `ja bench expand projects/ja-benchmark-v0.5/suites` |
+| [`ja bench expand`](#benchmarks) | Writes one suite spec per cell of a suite matrix | `ja bench expand projects/ja-benchmark-v0/suites` |
 | [`ja bench run`](#benchmarks) | Runs a planning benchmark suite over its seeds | `ja bench run <spec>` |
 | [`ja bench table`](#benchmarks) | Builds the results table of a finished run | `ja bench table <manifest>` |
 | [`ja doctor`](#setup-checks) | Checks the checkout, venv, container image and cluster setup | `ja doctor` |
@@ -57,9 +57,10 @@ bin/ja submit --sweep --gres=gpu:1 -t 2:00:00 -- \
 
 ## Hub datasets
 
-Collection `<name>` is the Hub dataset repo
-`agentic-learning-ai-lab/jepa-agent-<name>`, which holds a `checksums.sha256`
-file.
+Collection `<name>` is the Hub dataset repo `jepa-agent/<name>`, which holds a
+`checksums.sha256` file. The benchmark's U-maze and Medium data are folders of
+`jepa-agent/ja-benchmark`, not collections of their own: a config reads one
+with `dataset.data_path=hf://jepa-agent/ja-benchmark/umaze`.
 
 ```text
 ja data fetch <name> [<name> ...] [--dest DIR] [--revision REV] [--repo ID] [--allow-unverified]
@@ -81,7 +82,7 @@ ja data push <dir> --name NAME --license ID [--public] [--repo ID] [--message MS
 | --- | --- | --- |
 | `--dest DIR` | `fetch`: directory that receives `<name>/`. | `$DATASET_DIR`, else `data/` |
 | `--revision REV` | `fetch`: Hub tag or commit to download. | latest |
-| `--repo ID` | `fetch`, `push`: repo id, when it is not `agentic-learning-ai-lab/jepa-agent-<name>`. `fetch` takes it with one name only. | from the name |
+| `--repo ID` | `fetch`, `push`: repo id, when it is not `jepa-agent/<name>`. `fetch` takes it with one name only. | from the name |
 | `--allow-unverified` | `fetch`: accept a repo that has no `checksums.sha256`. | off |
 | `--name NAME` | `push`: collection name. Required. | none |
 | `--license ID` | `push`: Hub license id, such as `cc-by-4.0`. Required. | none |
@@ -89,7 +90,8 @@ ja data push <dir> --name NAME --license ID [--public] [--repo ID] [--message MS
 | `--message MSG` | `push`: commit message on the Hub. | `<name>: upload` |
 
 ```bash
-bin/ja data fetch point_maze
+# into $DATASET_DIR/pusht_noise, the folder dataset=pusht reads
+bin/ja data fetch pusht_noise --repo jepa-agent/pusht_dinowm_noise
 ```
 
 ## Dataset conversion
@@ -161,8 +163,8 @@ bin/ja submit -- python -m jepa_agent.models.export <checkpoint> <out_dir>
 A new training run can instead export at the end, with
 `training.export_weights=true`.
 
-`push` uploads an export with a generated model card to
-`agentic-learning-ai-lab/jepa-agent-<name>` and prints the Hub commit. `fetch`
+`push` uploads an export with a generated model card to `jepa-agent/<name>`
+and prints the Hub commit. `fetch`
 also takes an `hf://` model path. It downloads the repo into the Hugging Face
 cache, checks the files against the hashes in `config.json` and prints the
 local directory.
@@ -188,7 +190,7 @@ ja bench table <manifest> [--format md|csv|json] [--baseline FILE]
 ```
 
 `expand` writes the suite specs of a matrix, a YAML file or a folder such as
-`projects/ja-benchmark-v0.5/suites`, and prints their paths. `run` checks the pinned files in a suite spec, submits one Slurm array with a
+`projects/ja-benchmark-v0/suites`, and prints their paths. `run` checks the pinned files in a suite spec, submits one Slurm array with a
 task per seed and prints the path of the run's `manifest.json`. `table` prints
 one row with the mean ± sample SD of each metric, followed by the recorded,
 missing and duplicate seeds.
@@ -203,18 +205,18 @@ missing and duplicate seeds.
 | `--baseline FILE` | `table`: an earlier `--format json` output with a `thresholds` entry. Adds per-metric deltas and regression flags. | none |
 
 ```bash
-bin/ja bench expand projects/ja-benchmark-v0.5/suites
-bin/ja bench run <bench_dir>/specs/v0.5/v0.5-umaze-hard-svreg-cem.yaml
-bin/ja bench table <bench_dir>/v0.5-umaze-hard-svreg-cem/<stamp>/manifest.json
+bin/ja bench expand projects/ja-benchmark-v0/suites
+bin/ja bench run <bench_dir>/specs/v0/v0-umaze-hard-svreg-cem.yaml
+bin/ja bench table <bench_dir>/v0-umaze-hard-svreg-cem/<stamp>/manifest.json
 ```
 
 A baseline's thresholds give each metric a tolerance:
 
 ```bash
-bin/ja bench table <bench_dir>/v0.5-umaze-hard-svreg-cem/<old_stamp>/manifest.json --format json > baseline.json
+bin/ja bench table <bench_dir>/v0-umaze-hard-svreg-cem/<old_stamp>/manifest.json --format json > baseline.json
 # in baseline.json, fill the empty "thresholds" entry, for example
 #   "thresholds": {"final_eval/success_rate": {"threshold": 0.05, "higher_is_better": true}}
-bin/ja bench table <bench_dir>/v0.5-umaze-hard-svreg-cem/<stamp>/manifest.json --baseline baseline.json
+bin/ja bench table <bench_dir>/v0-umaze-hard-svreg-cem/<stamp>/manifest.json --baseline baseline.json
 # a metric is flagged when its mean is worse than the baseline's by more than its threshold
 ```
 

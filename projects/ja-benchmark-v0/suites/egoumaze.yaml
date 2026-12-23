@@ -1,0 +1,100 @@
+egoumaze-1traj:
+  overrides:
+  - env=point_maze_ego
+  - dataset=point_maze_ego
+  - dataset._target_=jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_planning
+  - frameskip=5
+  - objective=all
+  - raw_action_low=[-1,-1]
+  - raw_action_high=[1,1]
+  dataset:
+    data_path: hf://jepa-agent/point_maze_ego_umaze_unique
+    revision: 331e082a8c586ca137235b9283aad45b2c95ac12
+  tasks:
+    hard:
+      file: hf://jepa-agent/ja-benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      sha256:
+        100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
+        101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
+        102: 3930e4c2586c02b7f35f2c1bfe9b6fa6420debb17b84a4119a46726d35950ac6
+  models:
+    sg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-1traj/sg", sha256: 72a169b5ac87bec8b5b60cc520955427948fa9e2af6bb9f6fbfe87e17e51c13b}
+    sg_str: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-1traj/sg_str", sha256: 083613b1957af385d1a8da65ec4e6e6415502855cccf5f06eb1301b71fbdbe74}
+    sigreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-1traj/sigreg", sha256: 11fd4b562f442fe945c01babbaff158de1b38a934d43cc92dca8b6ee05e89949}
+    svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-1traj/svreg", sha256: 08bb38e23fd6b055616f315737751869e769607442d26fbe0a5b8b3c8a923920}
+    slow_svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-1traj/slow_svreg", sha256: 2ae63893e71733f6ed73858f837f1aa7925e90eae2c30ad939722be6e31b5714}
+egoumaze-4traj:
+  overrides:
+  - env=point_maze_ego
+  - dataset=point_maze_ego
+  - dataset._target_=jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_planning
+  - frameskip=5
+  - objective=all
+  - raw_action_low=[-1,-1]
+  - raw_action_high=[1,1]
+  dataset:
+    data_path: hf://jepa-agent/point_maze_ego_umaze_unique
+    revision: 331e082a8c586ca137235b9283aad45b2c95ac12
+  tasks:
+    hard:
+      file: hf://jepa-agent/ja-benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      sha256:
+        100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
+        101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
+        102: 3930e4c2586c02b7f35f2c1bfe9b6fa6420debb17b84a4119a46726d35950ac6
+  models:
+    sg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-4traj/sg", sha256: cf6cf02798fd4729ca953254688d6a21e8f64097991066fdaefe449b1c3cbb18}
+    sg_str: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-4traj/sg_str", sha256: 8a91de13d5962a79a68b6d87f3625eecacdf60f3376925fc171fba12dd5aca58}
+    sigreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-4traj/sigreg", sha256: 71197a4d34e6d3fe953f615c21f49fb6cadb1cea1d28969d84a378f1e10f3ae4}
+    svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-4traj/svreg", sha256: 023cb888ff9d26670742f762713b543411601b838d4013be3f8de2a95ba84d40}
+    slow_svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-4traj/slow_svreg", sha256: c5e7fd12e2b4b25f999593d3d3b62c4f2d273fcb910d2b009dcade70ab9d1c46}
+egoumaze-8traj:
+  overrides:
+  - env=point_maze_ego
+  - dataset=point_maze_ego
+  - dataset._target_=jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_planning
+  - frameskip=5
+  - objective=all
+  - raw_action_low=[-1,-1]
+  - raw_action_high=[1,1]
+  dataset:
+    data_path: hf://jepa-agent/point_maze_ego_umaze_unique
+    revision: 331e082a8c586ca137235b9283aad45b2c95ac12
+  tasks:
+    hard:
+      file: hf://jepa-agent/ja-benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      sha256:
+        100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
+        101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
+        102: 3930e4c2586c02b7f35f2c1bfe9b6fa6420debb17b84a4119a46726d35950ac6
+  models:
+    sg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-8traj/sg", sha256: 081137c34b68b5fcc2e5caad216183016a57badf8886b2c6e76c374e0b53c35f}
+    sg_str: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-8traj/sg_str", sha256: a99dcd329df25233913b524335474e5520fd019e04e5e9dc47526b45048bbfb2}
+    sigreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-8traj/sigreg", sha256: 82fc90bbe1fe62fa683e92416f529ca66d868366485b98eb0d4389a1dd2f0a42}
+    svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-8traj/svreg", sha256: ee967dc07229bc165fc61af6cdfa73706097a301001c968d9faadda52c0c55c9}
+    slow_svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-8traj/slow_svreg", sha256: 64f355fe4c6e754131f41879d87aa9864780ef6cad87e82f67edc75d94f87bec}
+egoumaze-16traj:
+  overrides:
+  - env=point_maze_ego
+  - dataset=point_maze_ego
+  - dataset._target_=jepa_agent.data.envs.point_maze_ego.load_point_maze_ego_planning
+  - frameskip=5
+  - objective=all
+  - raw_action_low=[-1,-1]
+  - raw_action_high=[1,1]
+  dataset:
+    data_path: hf://jepa-agent/point_maze_ego_umaze_unique
+    revision: 331e082a8c586ca137235b9283aad45b2c95ac12
+  tasks:
+    hard:
+      file: hf://jepa-agent/ja-benchmark@5b96d0f3f9104143c764c31cf1bb071bccb2b6c3/egoumaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      sha256:
+        100: 25323c28e4ccfc392f993269015b093bcd948fa4e62837e3a31f1129ea3b9af8
+        101: 436d5520724280dbc1a5244d82de70aae9822cefcec124dfd545854e19281d46
+        102: 3930e4c2586c02b7f35f2c1bfe9b6fa6420debb17b84a4119a46726d35950ac6
+  models:
+    sg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-16traj/sg", sha256: 781fcbc25eef61ded1d046fd6ba1bc08365b31d06949bf67cd48281c0b9ade60}
+    sg_str: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-16traj/sg_str", sha256: 4e6b8f5efd88b03c56176e89334342580a438804899790127ad37f63ee0da832}
+    sigreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-16traj/sigreg", sha256: 383bb8ee6cfc1a2e6ddd6c42443340817f7e8567eac1c48f682b0ab67dd122e7}
+    svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-16traj/svreg", sha256: 2ce588d4f89466811e42567522657e7e5699985e330d8975b73621aa70e977ce}
+    slow_svreg: {path: "hf://jepa-agent/ja-benchmark-v0@ddc352899439f64315c4ae1e96d42ea85535b538/egoumaze-16traj/slow_svreg", sha256: aa5c3d8e094439d9ebf678dee872bd8cc5b3eb45d90a61b9164a1d2fffdad4d0}

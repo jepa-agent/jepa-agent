@@ -77,9 +77,10 @@ There are three collections, each with a `train` and a `val` split.
 the same initial states. They add a bias that steers the agent toward the block
 at every step, so contact is frequent but not guaranteed.
 
-`pusht_noise` and `pushobj` are on the Hub, in LeRobot v3.0 and private, as
-`agentic-learning-ai-lab/jepa-agent-pusht_noise` and `jepa-agent-pushobj`.
-`pushtonly` is not on the Hub.
+`pusht_noise` is on the Hub in LeRobot v3.0 as `jepa-agent/pusht_dinowm_noise`;
+`bin/ja data fetch pusht_noise --repo jepa-agent/pusht_dinowm_noise` downloads it
+into `$DATASET_DIR/pusht_noise`. `pushobj` is in a private lab repo,
+`agentic-learning-ai-lab/jepa-agent-pushobj`, and `pushtonly` is not on the Hub.
 
 ### Segment statistics
 

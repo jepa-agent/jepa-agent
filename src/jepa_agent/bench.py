@@ -393,7 +393,7 @@ def load_spec(path: Path | str, *, expand: bool = False) -> SuiteSpec:
                     f"dataset.revision {revision!r} conflicts with the {ref.revision!r} in "
                     "dataset.data_path; pin the revision in one place"
                 )
-            data_path = str(HubRef(ref.repo_id, revision))
+            data_path = str(HubRef(ref.repo_id, revision, ref.folder))
         else:
             revision = ref.revision
 
@@ -684,7 +684,7 @@ def _pinned_dataset(spec: SuiteSpec) -> tuple[str, dict[str, Any]]:
         }
     ref = HubRef.parse(spec.data_path)
     commit = _pinned_commit(ref, "dataset")
-    return str(HubRef(ref.repo_id, commit)), {"revision": revision, "commit": commit}
+    return str(HubRef(ref.repo_id, commit, ref.folder)), {"revision": revision, "commit": commit}
 
 
 def _pinned_checkpoint(spec: SuiteSpec, checkout: Path) -> tuple[str, dict[str, str] | None]:
