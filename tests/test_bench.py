@@ -163,7 +163,7 @@ def test_the_committed_matrix_expands_to_every_suite(v0_specs):
         assert spec.eval_seeds == [100, 101, 102]
         # every model and task file is pinned on the Hub at a commit
         assert re.fullmatch(
-            r"hf://jepa-agent/ja-benchmark-v0@[0-9a-f]{40}/[\w-]+/\w+", spec.ckpt_path
+            r"hf://jepa-agent/model-zoo@[0-9a-f]{40}/\w+/\w+/ja-v0(-\d+traj)?", spec.ckpt_path
         )
         assert re.match(r"hf://jepa-agent/ja-benchmark@[0-9a-f]{40}/", spec.task_file)
         # the training data is public: a jepa-agent repo or a local collection

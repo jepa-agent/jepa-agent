@@ -7,9 +7,13 @@ planning. The checkpoints and the task files are pinned on the Hub, and
 `projects/ja-benchmark-v0/suites` lists every suite, so each number can
 be rerun with `ja bench`.
 
-The Hub repos are private for now: the models are in one model repo,
-`jepa-agent/ja-benchmark-v0`, under `<env>/<method>/`, and the task files
-are in the dataset `jepa-agent/ja-benchmark`.
+The models are in the model zoo, `jepa-agent/model-zoo`, under
+`<env>/<method>/ja-v0` (`ja-v0-<n>traj` for the first-person mazes, by the
+number of training trajectories), and the task files are in the dataset
+`jepa-agent/ja-benchmark`.
+
+The benchmark is numbered apart from the package. v0 is preliminary: v0.1,
+v0.2 and so on follow until v1.
 
 ## Methods
 

@@ -96,7 +96,7 @@ tasks:
   file: hf://jepa-agent/ja-benchmark@<commit>/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
   sha256: {100: "<digest>", 101: "<digest>", 102: "<digest>"}
 checkpoint:
-  path: hf://jepa-agent/ja-benchmark-v0@<commit>/umaze/svreg
+  path: hf://jepa-agent/model-zoo@<commit>/umaze/svreg/ja-v0
   sha256: "<digest>"
 eval_seeds: [100, 101, 102]
 sbatch: [--gres=gpu:1, --time=4:00:00]
@@ -143,7 +143,7 @@ envs:
     tasks:
       hard: {file: hf://.../task_spec_s{seed}.npz, sha256: {100: ..., 101: ..., 102: ...}}
     models:
-      svreg: {path: hf://jepa-agent/ja-benchmark-v0@<commit>/umaze/svreg, sha256: ...}
+      svreg: {path: hf://jepa-agent/model-zoo@<commit>/umaze/svreg/ja-v0, sha256: ...}
 ```
 
 A matrix can also be a folder, as `projects/ja-benchmark-v0/suites` is.
