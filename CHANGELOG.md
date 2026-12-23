@@ -525,7 +525,7 @@ results.
 ### Removed
 
 - `benchmarks/` is removed: benchmark v0 is in `projects/ja-benchmark-v0/`, and
-  commit `d1d62364` is the last one that holds the earlier suites.
+  commit `d1d62364` is the last one that holds the reproduction suites.
 - The old per-episode dataset formats and their options `split_ratio`,
   `split_mode`, `use_preprocessed` and `use_frame_files` are removed (#114).
 - The Meta-World collector's `--val_fraction` is removed, and it uses a seeded
