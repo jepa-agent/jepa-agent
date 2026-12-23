@@ -25,9 +25,9 @@ are in the dataset `jepa-agent/ja-benchmark`.
 
 ## Environments and tasks
 
-Each maze is evaluated on its hardest level. The first-person Medium
-maze is also evaluated on its `easy` and `medium` levels, with the models
-selected on `hard`.
+Each maze is evaluated on its hardest level. The first-person mazes are also
+evaluated on their easier levels (`easy` for UMaze, `easy` and `medium` for
+Medium), with the models selected on `hard`.
 
 | Name in suites | Environment | Tasks | Planner action bounds |
 | --- | --- | --- | --- |
@@ -132,7 +132,7 @@ Rendering the goal frames needs a GL backend (`MUJOCO_GL=egl` on a GPU node).
 The suites are defined in `suites/`: `common.yaml` holds the shared protocol and
 each other file one environment, or the four trajectory counts of a
 first-person maze. `ja bench expand` writes one suite spec per
-environment, task set, method and planner, 210 in total. Each spec is named `v0-<env>-<tasks>-<method>-<planner>`.
+environment, task set, method and planner, 250 in total. Each spec is named `v0-<env>-<tasks>-<method>-<planner>`.
 
 ```bash
 source env.sh
@@ -156,10 +156,10 @@ done
 For the success rates, see the charts in the
 [benchmarks section](https://jepa-agent.org/#benchmarks) of the landing page
 (`landing/index.html` in this repository). They cover the two top-down mazes,
-PushT, Cube and Reacher under both planners, and the first-person Medium maze
-by number of training trajectories. The full result tables will be published
-with the formal release. Until then, `ja bench table` prints the numbers of a
-run from its manifest.
+the two first-person mazes with one training trajectory (every goal level),
+PushT, Cube and Reacher, under both planners. The full result tables will be published with
+the formal release. Until then, `ja bench table` prints the numbers of a run
+from its manifest.
 
 One model per environment and method was selected from a sweep of 4 learning
 rates and 3 weights.
