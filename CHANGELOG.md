@@ -36,7 +36,7 @@ results.
 - Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 250 planning suites that
 - The landing page and docs pages carry link-preview tags, so Slack and social
   sites show the jepa agent logo card.
-- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 210 planning suites that
+- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 250 planning suites that
   compare five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
   Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
   first-person mazes, with the models and task files on the Hub
