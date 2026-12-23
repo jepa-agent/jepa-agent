@@ -31,6 +31,9 @@ results.
 ### Added
 
 - Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 250 planning suites that
+- The landing page and docs pages carry link-preview tags, so Slack and social
+  sites show the jepa agent logo card.
+- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 210 planning suites that
   compare five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
   Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
   first-person mazes, with the models and task files on the Hub
@@ -335,6 +338,7 @@ results.
   with a layer per goal level, in place of the line charts.
 - Benchmark v0.5 also evaluates first-person UMaze on its `easy` goals, with the
   models selected on `hard`: 250 suites, up from 210.
+- README, CONTRIBUTING.md and SECURITY.md are written for outside contributors and no longer describe the repository as confidential.
 - The docs site, README, write-ups and newly written Hub model and dataset
   cards link to the public repository, `github.com/jepa-agent/jepa-agent`.
 - Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
