@@ -1,7 +1,6 @@
-# Job names (lint, types, test, test-extras, lock, gitleaks) are required-check contexts
-# in branch protection — renaming a job requires updating scripts/setup_branch_protection.sh.
-# `wheel` runs on every PR but is not in the required list yet; add it to both
-# places (with {"context": "wheel"}) once it has some green history.
+# Job names (lint, types, test, test-extras, lock, gitleaks, docs, wheel) are
+# required-check contexts in branch protection — renaming a job requires updating
+# scripts/setup_branch_protection.sh.
 name: ci
 
 on:
@@ -117,7 +116,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv lock --check
 
-  # Docs site (mkdocs.yml). Not a required check; --strict fails on broken
+  # Docs site (mkdocs.yml). --strict fails on broken
   # internal links and anchors.
   docs:
     runs-on: ubuntu-latest

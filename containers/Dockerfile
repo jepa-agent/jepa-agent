@@ -52,8 +52,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 FROM ${BASE}
 
 LABEL org.opencontainers.image.title="jepa-agent-base" \
-      org.opencontainers.image.source="https://github.com/agentic-learning-ai-lab/jepa-agent" \
-      org.opencontainers.image.documentation="https://github.com/agentic-learning-ai-lab/jepa-agent/blob/main/containers/README.md" \
+      org.opencontainers.image.source="https://github.com/jepa-agent/jepa-agent" \
+      org.opencontainers.image.documentation="https://github.com/jepa-agent/jepa-agent/blob/main/containers/README.md" \
       org.opencontainers.image.description="OS layer for jepa-agent jobs: CUDA/cuDNN, FFmpeg 7, EGL/OSMesa and jemalloc. No Python environment; jobs run a jepa-agent checkout's .venv inside it." \
       org.opencontainers.image.licenses="MIT"
 

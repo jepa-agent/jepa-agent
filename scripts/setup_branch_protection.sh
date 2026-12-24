@@ -4,7 +4,7 @@
 # Usage:
 #   bash scripts/setup_branch_protection.sh [owner/repo] [approvals] [enforce_admins]
 #   bash scripts/setup_branch_protection.sh                              # defaults: 1 approval, admins enforced
-#   bash scripts/setup_branch_protection.sh agentic-learning-ai-lab/jepa-agent 1 false
+#   bash scripts/setup_branch_protection.sh jepa-agent/jepa-agent 1 false
 #                                                                        # setup phase: PI can bypass
 #
 # Review gate: approvals must come from a CODE OWNER (.github/CODEOWNERS), so only
@@ -18,7 +18,7 @@
 # - The checks list must match the job names in .github/workflows/ci.yml.
 set -euo pipefail
 
-REPO="${1:-agentic-learning-ai-lab/jepa-agent}"
+REPO="${1:-jepa-agent/jepa-agent}"
 APPROVALS="${2:-1}"
 ENFORCE_ADMINS="${3:-true}"
 
@@ -33,7 +33,9 @@ gh api --method PUT -H "Accept: application/vnd.github+json" \
       {"context": "test"},
       {"context": "test-extras"},
       {"context": "lock"},
-      {"context": "gitleaks"}
+      {"context": "gitleaks"},
+      {"context": "docs"},
+      {"context": "wheel"}
     ]
   },
   "enforce_admins": ${ENFORCE_ADMINS},
