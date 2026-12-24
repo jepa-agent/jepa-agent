@@ -51,9 +51,10 @@ python projects/lewm/train.py env=point_maze dataset=point_maze
 
 ## Planning
 
-`plan_gd`, `plan_cem` and `plan_mpc` run the v0.1 benchmark protocols, and
+`plan_gd`, `plan_cem` and `plan_mpc` run the
+[reproduction protocols](reproduction.md#planning-protocols), and
 `plan_lewm_cem` runs LeWM's own CEM settings. The configs default to PushT and
-its v0.1 settings. If you plan on another env, add `env=<env> dataset=<env>`,
+its reproduction settings. If you plan on another env, add `env=<env> dataset=<env>`,
 and also `objective=all` for `plan_mpc`.
 
 ```bash

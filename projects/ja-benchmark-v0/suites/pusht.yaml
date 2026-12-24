@@ -1,0 +1,22 @@
+pusht:
+  overrides:
+  - env=pusht
+  - dataset=pusht
+  - objective=staged
+  - goal_H=25
+  dataset:
+    data_path: hf://jepa-agent/pusht_dinowm_noise
+    revision: 99d32dd014517bbdfa97ec115174cf13bca31985
+  tasks:
+    seg25:
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/pusht/seg25_eval/seeds/task_spec_s{seed}.npz
+      sha256:
+        100: 5355d50e99c100fffdcb7d1f956f4a0ad172fdf9b1d987b3b9f7e6f128116ded
+        101: d49139574852f77b109b3c5bed4852967ccfa94e97b80bf6b5f19cc819dc0c24
+        102: f257f7443d2df3e2c54e9600f3cc600dfa091ff972f9c03e95bd1ca2f14c0912
+  models:
+    sg: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/pusht/sg/ja-v0", sha256: 4ebb6793a64a43bd55484dd82fc1677b7dd37e76a8928cb9267af41578c36016}
+    sg_str: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/pusht/sg_str/ja-v0", sha256: 518313c5fb101de51553a5ed97474f18f3fc61094ef47b738721f51f9fe19b8d}
+    sigreg: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/pusht/sigreg/ja-v0", sha256: ec52105b3204836c2ea8db41857ed304611c83db674b5bce58cb2f5d8d9d3352}
+    svreg: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/pusht/svreg/ja-v0", sha256: cc808e481984f21e4d0b00b51327d2dc5e30eb7a0876e377a444a6950836a48b}
+    slow_svreg: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/pusht/slow_svreg/ja-v0", sha256: 93891b8ceae8e98e67c24a88bfb68f8d3eb2b518d9a3fa91b368a1d68dc7dc1d}

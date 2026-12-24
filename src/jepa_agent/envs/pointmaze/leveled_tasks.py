@@ -39,11 +39,14 @@ from pathlib import Path
 
 import numpy as np
 
+from jepa_agent.hub import ORG
+
 MAZES = {
-    "point_maze": ("u_maze", "jepa-agent-point_maze"),
-    "point_maze_medium": ("medium", "jepa-agent-point_maze_medium"),
+    "point_maze": ("u_maze", "umaze"),
+    "point_maze_medium": ("medium", "medmaze"),
 }
-"""env name -> (maze preset, Hub dataset name). The training data is read from
+"""env name -> (maze preset, its training data's folder in the Hub dataset
+``<ORG>/ja-benchmark``). The training data is read from
 ``<--dsets>/<env name>``, the layout ``ja data fetch`` and the dataset configs use."""
 EVAL_SEEDS = (100, 101, 102, 42, 43)
 """Test seeds 100-102 take rows 0-149 of a level; validation seeds 42-43 rows 150-249."""
@@ -151,7 +154,7 @@ def sample(args: argparse.Namespace) -> None:
     from jepa_agent.envs.pointmaze.wrapper import SUCCESS_DIST, PointMazeAgentEnv
     from jepa_agent.planning.tasks import TaskSpec
 
-    maze, dset = MAZES[args.env]
+    maze, folder = MAZES[args.env]
     env = PointMazeAgentEnv(maze=maze, task_velocity=args.task_velocity)
     render_env = PointMazeAgentEnv(maze=maze)
     raw = PointMazeEnv(maze_spec=MAZE_SPECS[maze])
@@ -257,7 +260,7 @@ def sample(args: argparse.Namespace) -> None:
             "goal_H": GOAL_H,
             "sampler": "PointMazeAgentEnv.sample_random_start_state / sample_random_goal_state",
             "task_velocity": args.task_velocity,
-            "training_data": f"hf://agentic-learning-ai-lab/{dset} train+val ({len(train)} states)",
+            "training_data": f"hf://{ORG}/ja-benchmark/{folder} train+val ({len(train)} states)",
             "sha256": sha,
             "tasks": rows,
         }

@@ -1,24 +1,26 @@
 """Collections and exported models on the Hugging Face Hub.
 
 ``data_path`` in a dataset config is a local directory or a Hub reference,
-``hf://<org>/<name>[@<revision>]``. :func:`resolve_data_path` turns either
-into a local directory, the Hub one through ``snapshot_download`` into the
-standard cache, so a loader opens files without knowing which it was given.
+``hf://<org>/<name>[@<revision>][/<folder>]``. :func:`resolve_data_path` turns
+either into a local directory, the Hub one through ``snapshot_download`` into
+the standard cache, so a loader opens files without knowing which it was
+given. A folder names one collection inside a repo that holds several (the
+benchmark repo keeps one per environment); only that folder is downloaded.
 Configs pin a tag, which can move; the commit the run actually trained on is
 the snapshot's, and :func:`dataset_provenance` records it so a run's record
 names its data exactly (docs/design/datasets.md, "Hugging Face Hub").
 
-A collection ``<name>`` is the dataset repo
-``agentic-learning-ai-lab/jepa-agent-<name>`` (``--repo`` overrides).
+A collection ``<name>`` is the dataset repo ``jepa-agent/<name>``
+(``--repo`` overrides).
 ``checksums.sha256`` travels with it: one ``sha256sum`` line per data file,
 written by ``push`` before upload and verified by ``fetch`` after download.
 
 An exported model (``jepa_agent.models.export``: ``model.safetensors`` +
 ``config.json``) publishes the same way, as the model repo
-``agentic-learning-ai-lab/jepa-agent-<name>``: :func:`push_model` copies the
-export into a staging directory only that push owns, verifies that copy, and
-uploads it with a card generated from the ``config.json`` it rebuilds out of
-an allowlist of validated fields — three files, none of them able to name a
+``jepa-agent/<name>``: :func:`push_model` copies the export into a staging
+directory only that push owns, verifies that copy, and uploads it with a card
+generated from the ``config.json`` it rebuilds out of an allowlist of
+validated fields — three files, none of them able to name a
 local path or carry a credential; :func:`fetch_model` downloads a snapshot
 and verifies it, and ``load_jepa_wm`` resolves an ``hf://`` reference
 through :func:`resolve_model_path` under the same check. What a model config
@@ -79,25 +81,54 @@ _CHUNK = 1 << 20
 
 @dataclass(frozen=True)
 class HubRef:
-    """A dataset repo on the Hub and, optionally, the revision to read."""
+    """A dataset or model on the Hub: ``hf://<org>/<name>[@<revision>][/<folder>]``.
+    With a subpath, use a commit or a version tag such as ``v1.2`` for the revision."""
 
     repo_id: str
     revision: str | None = None
+    folder: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.revision:
+            return
+        # @feature/x could mean a branch or a folder on branch "feature".
+        # Reserve the slash after a commit or version tag for a path in the repo.
+        if "/" in self.revision or (
+            self.folder
+            and not re.fullmatch(r"[0-9a-fA-F]{7,40}|v[0-9]+(?:\.[0-9]+)*", self.revision)
+        ):
+            raise ValueError(
+                f"Ambiguous Hub path {self}: a revision with a slash is unsupported. "
+                "Use a commit (7 to 40 hex digits) or a version tag like v1 before a subpath."
+            )
 
     @classmethod
     def parse(cls, path: str) -> "HubRef":
         if not path.startswith(HF_PREFIX):
             raise ValueError(f"not a Hub path: {path!r}")
         body = path[len(HF_PREFIX) :]
-        repo_id, at, revision = body.partition("@")
-        if repo_id.count("/") != 1 or not all(repo_id.split("/")):
-            raise ValueError(f"expected hf://<org>/<name>[@<revision>], got {path!r}")
-        if at and (not revision or revision.endswith("/")):
+        org, _, rest = body.partition("/")
+        head, slash, folder = rest.partition("/")
+        name, at, revision = head.partition("@")
+        if not org or not name or "@" in org:
+            raise ValueError(f"expected hf://<org>/<name>[@<revision>][/<folder>], got {path!r}")
+        if at and not revision:
             raise ValueError(f"empty or malformed revision in {path!r}")
-        return cls(repo_id, revision or None)
+        if not slash:
+            return cls(f"{org}/{name}", revision or None)
+        if not folder:
+            raise ValueError(
+                f"empty or malformed revision in {path!r}" if at else f"empty folder in {path!r}"
+            )
+        parts = PurePosixPath(folder)
+        if not parts.parts or parts.is_absolute() or ".." in parts.parts or "@" in folder:
+            raise ValueError(f"the folder must be a relative path inside the repo, got {path!r}")
+        return cls(f"{org}/{name}", revision or None, parts.as_posix())
 
     def __str__(self) -> str:
-        return HF_PREFIX + self.repo_id + (f"@{self.revision}" if self.revision else "")
+        revision = f"@{self.revision}" if self.revision else ""
+        folder = f"/{self.folder}" if self.folder else ""
+        return HF_PREFIX + self.repo_id + revision + folder
 
 
 def is_hub_path(path: str | Path) -> bool:
@@ -107,9 +138,19 @@ def is_hub_path(path: str | Path) -> bool:
 def _download_snapshot(ref: HubRef, repo_type: str) -> Path:
     from huggingface_hub import snapshot_download
 
-    local = Path(snapshot_download(ref.repo_id, repo_type=repo_type, revision=ref.revision))
+    if ref.folder:  # a folder downloads alone, not the other collections beside it
+        snapshot = snapshot_download(
+            ref.repo_id,
+            repo_type=repo_type,
+            revision=ref.revision,
+            allow_patterns=[f"{ref.folder}/*"],
+        )
+    else:
+        snapshot = snapshot_download(ref.repo_id, repo_type=repo_type, revision=ref.revision)
+    root = Path(snapshot)
+    local = root / ref.folder if ref.folder else root
     # the cache lays snapshots out by commit hash, so the directory names the revision
-    log.info("Resolved %s to %s (commit %s)", ref, local, local.name)
+    log.info("Resolved %s to %s (commit %s)", ref, local, root.name)
     return local
 
 
@@ -124,28 +165,19 @@ def resolve_data_path(path: str | Path) -> Path:
 def resolve_hub_file(path: str | Path) -> Path:
     """A local file for ``path``: itself, or ``hf://<org>/<name>[@<revision>]/<file>``,
     one file of a dataset repo, fetched on its own rather than with the whole
-    snapshot. The revision is a commit, tag or branch name without ``/``; the file
-    part is a relative path inside the repo."""
+    snapshot. The file part is a relative path inside the repo."""
     text = str(path)
     if not is_hub_path(text):
         return Path(path)
-    body = text[len(HF_PREFIX) :]
-    parts = body.split("/", 2)
-    if len(parts) < 3 or not parts[2]:
+    ref = HubRef.parse(text)
+    if not ref.folder:
         raise ValueError(f"expected hf://<org>/<name>[@<revision>]/<file>, got {path!r}")
-    ref = HubRef.parse(HF_PREFIX + parts[0] + "/" + parts[1])
-    if ref.revision == "refs":  # `@refs/pr/1/<file>` split at the revision's own slash
-        raise ValueError(
-            f"a revision with a slash (refs/..., refs/pr/N) is not supported in {path!r}; "
-            "name its commit instead"
-        )
-    file = PurePosixPath(parts[2])
-    if file.is_absolute() or ".." in file.parts:
-        raise ValueError(f"the file part must be a relative path inside the repo, got {parts[2]!r}")
     from huggingface_hub import hf_hub_download
 
     local = Path(
-        hf_hub_download(ref.repo_id, filename=str(file), repo_type="dataset", revision=ref.revision)
+        hf_hub_download(
+            ref.repo_id, filename=ref.folder, repo_type="dataset", revision=ref.revision
+        )
     )
     log.info("Resolved %s to %s", path, local)
     return local
@@ -155,51 +187,38 @@ def split_model_path(path: str | Path) -> tuple[HubRef, str | None]:
     """The repo and, when the path names one, the folder of a model inside it:
     ``hf://<org>/<name>[@<revision>][/<folder>]``. A repo that holds several
     models keeps each in its own folder."""
-    text = str(path)
-    parts = text[len(HF_PREFIX) :].split("/", 2) if is_hub_path(text) else []
-    ref = HubRef.parse(HF_PREFIX + "/".join(parts[:2]))
-    if len(parts) < 3:
-        return ref, None
-    folder = PurePosixPath(parts[2])
-    if not parts[2] or folder.is_absolute() or ".." in folder.parts:
-        raise ValueError(f"the folder must be a relative path inside the repo, got {text!r}")
-    return ref, folder.as_posix()
+    ref = HubRef.parse(str(path))
+    return HubRef(ref.repo_id, ref.revision), ref.folder
 
 
 def resolve_model_path(path: str | Path) -> Path:
-    """A local directory for ``path``: itself, or the model snapshot it names.
-    The same ``hf://`` syntax as :func:`resolve_data_path`, with an optional
-    folder after the revision for a repo that holds several models
-    (:func:`split_model_path`); only that folder is downloaded. The caller picks
-    the repo type, since the path alone does not say which it names."""
+    """Resolve a local path or Hub model, downloading only the named folder if given."""
     if not is_hub_path(path):
         return Path(path)
-    ref, folder = split_model_path(path)
-    if folder is None:
-        return _download_snapshot(ref, "model")
-    from huggingface_hub import snapshot_download
-
-    snapshot = snapshot_download(
-        ref.repo_id, repo_type="model", revision=ref.revision, allow_patterns=[f"{folder}/*"]
-    )
-    log.info("Resolved %s to %s/%s", ref, snapshot, folder)
-    return Path(snapshot) / folder
+    return _download_snapshot(HubRef.parse(str(path)), "model")
 
 
 def pin_data_path(path: str | Path) -> str:
     """``path`` pinned to an immutable revision: an ``hf://`` reference is
-    resolved and returned as ``hf://<repo>@<commit>`` (unchanged when the commit
-    cannot be read from the snapshot); a local path is returned as is."""
+    resolved and returned as ``hf://<repo>@<commit>[/<folder>]`` (unchanged when
+    the commit cannot be read from the snapshot); a local path is returned as is."""
     text = str(path)
     if not is_hub_path(text):
         return text
-    commit = _snapshot_commit(resolve_data_path(text))
-    return str(HubRef(HubRef.parse(text).repo_id, commit)) if commit else text
+    ref = HubRef.parse(text)
+    commit = _snapshot_commit(resolve_data_path(text), ref.folder)
+    return str(HubRef(ref.repo_id, commit, ref.folder)) if commit else text
 
 
-def _snapshot_commit(resolved: Path) -> str | None:
+def _snapshot_commit(resolved: Path, folder: str | None = None) -> str | None:
     """The commit a resolved Hub snapshot holds: the cache lays snapshots out
-    as ``snapshots/<commit>``, so the directory's own name is the revision."""
+    as ``snapshots/<commit>``, so the directory's own name is the revision.
+    ``resolved`` is that directory, or ``folder`` inside it."""
+    if folder:
+        depth = len(PurePosixPath(folder).parts)
+        if tuple(resolved.parts[-depth:]) != PurePosixPath(folder).parts:
+            return None
+        resolved = resolved.parents[depth - 1]
     if resolved.parent.name != "snapshots":
         return None
     return resolved.name or None
@@ -224,10 +243,12 @@ def dataset_provenance(
     if is_hub_path(text):
         ref = HubRef.parse(text)
         provenance["repo"] = ref.repo_id
+        if ref.folder:
+            provenance["folder"] = ref.folder
         if ref.revision:
             provenance["revision"] = ref.revision
         if resolved is not None:
-            commit = _snapshot_commit(Path(resolved))
+            commit = _snapshot_commit(Path(resolved), ref.folder)
             if commit:
                 provenance["commit"] = commit
         return provenance
@@ -285,7 +306,7 @@ def _check_repo_name(name: str, what: str) -> None:
 
 def _check_name(name: str) -> None:
     """A collection name is one path segment and a Hub repo name: it names
-    ``dest/<name>`` and the repo ``<org>/jepa-agent-<name>``, so it stays
+    ``dest/<name>`` and the repo ``<org>/<name>``, so it stays
     within the repo-name charset — no separators, whitespace or Markdown
     punctuation can be in it."""
     _check_repo_name(name, "the collection name")
@@ -397,12 +418,11 @@ def verify_checksums(root: Path, *, local_collections: bool = False) -> list[str
 
 # -- fetch and publish -------------------------------------------------------------
 
-ORG = "agentic-learning-ai-lab"
-PREFIX = "jepa-agent-"
+ORG = "jepa-agent"
 
 
 def repo_id(name: str, org: str = ORG) -> str:
-    return f"{org}/{PREFIX}{name}"
+    return f"{org}/{name}"
 
 
 def commit_of(rid: str, revision: str | None, repo_type: str = "dataset") -> str:
@@ -816,18 +836,16 @@ def verify_model_export(export_dir: Path, what: str, *, require_digests: bool = 
         raise RuntimeError(f"{what} failed verification:\n  " + "\n  ".join(problems))
 
 
-def _model_ref(name_or_ref: str) -> tuple[str, str | None]:
-    """(repo id, revision) from a bare ``<name>[@<revision>]`` or a full
-    ``hf://`` model path."""
+def _model_ref(name_or_ref: str) -> HubRef:
+    """A bare ``<name>[@<revision>]`` or a full ``hf://`` model path."""
     text = str(name_or_ref)
     if is_hub_path(text):
-        ref = HubRef.parse(text)
-        return ref.repo_id, ref.revision
+        return HubRef.parse(text)
     name, at, revision = text.partition("@")
     _check_name(name)
     if at and not revision:
         raise ValueError(f"empty revision in {text!r}")
-    return repo_id(name), revision or None
+    return HubRef(repo_id(name), revision or None)
 
 
 def _class_name(target: str) -> str:
@@ -996,6 +1014,15 @@ def _check_hex(value: Any, what: str, length: int) -> None:
         raise ValueError(f"{what} must be {length} hexadecimal characters, got {value!r}")
 
 
+def _check_folder(folder: Any, what: str) -> None:
+    """A folder inside a repo, as published: tokens joined by ``/``, so it can
+    carry neither a local path nor Markdown structure."""
+    if not isinstance(folder, str):
+        raise ValueError(f"{what} must be a string, got {folder!r}")
+    for part in folder.split("/"):
+        _check_token(part, what)
+
+
 def _check_repo_id(repo: Any) -> None:
     """``<org>/<name>``, each part a Hub repo name — the shape every repo id
     in published provenance has. Anything deeper is a path, not a repo."""
@@ -1017,11 +1044,16 @@ def _published_dataset(dataset: Any) -> dict[str, Any] | None:
         return None
     if not isinstance(dataset, dict):
         raise ValueError(f"the dataset provenance is not a mapping: {dataset!r}")
-    if any(dataset.get(key) is not None for key in ("repo", "revision", "commit")):
+    if any(dataset.get(key) is not None for key in ("repo", "folder", "revision", "commit")):
         if dataset.get("repo") is None:
-            raise ValueError("the dataset provenance names a revision or commit but no repo")
+            raise ValueError(
+                "the dataset provenance names a folder, revision or commit but no repo"
+            )
         _check_repo_id(dataset["repo"])
         out = {"repo": dataset["repo"]}
+        if dataset.get("folder") is not None:
+            _check_folder(dataset["folder"], "the dataset provenance's folder")
+            out["folder"] = dataset["folder"]
         if dataset.get("revision") is not None:
             _check_token(dataset["revision"], "the dataset provenance's revision")
             out["revision"] = dataset["revision"]
@@ -1265,13 +1297,20 @@ def _check_results_identity(results: dict, config: dict) -> None:
 
 
 def _training_data_ref(ref: str) -> HubRef:
-    """The ``hf://<org>/<name>@<commit>`` dataset a card names as the training
+    """The ``hf://<org>/<name>@<commit>[/<folder>]`` dataset a card names as the training
     data, pinned to a 40-hex commit: the card quotes it, so it is validated
     like the provenance it stands in for."""
     parsed = HubRef.parse(ref)
     _check_repo_id(parsed.repo_id)
     _check_hex(parsed.revision, "the training data's commit", 40)
+    if parsed.folder is not None:
+        _check_folder(parsed.folder, "the training data's folder")
     return parsed
+
+
+def _data_name(repo: str, folder: str | None) -> str:
+    """How a card names a dataset: the repo, or the folder inside it."""
+    return f"`{folder}/` in `{repo}`" if folder else f"`{repo}`"
 
 
 def model_card(
@@ -1311,11 +1350,12 @@ def model_card(
         body.append(f"- Encoder: {encoder}.")
     if data_ref is not None:
         body.append(
-            f"- Training data: `{data_ref.repo_id}` at commit `{data_ref.revision}` "
+            f"- Training data: {_data_name(data_ref.repo_id, data_ref.folder)} "
+            f"at commit `{data_ref.revision}` "
             "(its card gives the data's license and credit)."
         )
     elif dataset.get("repo"):
-        data = f"`{dataset['repo']}`"
+        data = _data_name(dataset["repo"], dataset.get("folder"))
         if dataset.get("commit"):
             data += f" at commit `{dataset['commit']}`"
         body.append(f"- Training data: {data}.")
@@ -1353,7 +1393,7 @@ def push_model(
 ) -> str:
     """Card and upload the export directory ``export_dir`` as the model
     ``name``; returns the commit. ``repo`` names the model repo when it is not
-    ``<org>/jepa-agent-<name>``.
+    ``<org>/<name>``.
 
     The export is copied into a staging directory only this push owns — in
     the default temp location, which the push can always write even when the
@@ -1448,20 +1488,18 @@ def push_model(
 
 
 def fetch_model(name_or_ref: str, revision: str | None = None) -> Path:
-    """Download the model repo ``name_or_ref`` names into the Hub cache and
-    return its snapshot directory: a complete, digest-verified export.
+    """Download and verify one export, returning its directory in the Hub cache.
 
     The reference is a bare ``<name>``, ``<name>@<revision>`` or a full
     ``hf://`` model path; ``revision`` says the one to read when the
     reference pins none."""
-    rid, pinned = _model_ref(name_or_ref)
-    if revision is not None and pinned is not None and revision != pinned:
-        raise ValueError(f"{name_or_ref!r} pins revision {pinned!r}, not {revision!r}")
-    from huggingface_hub import snapshot_download
-
-    local = Path(snapshot_download(rid, repo_type="model", revision=revision or pinned))
-    verify_model_export(local, rid)
-    log.info("Fetched %s to %s (commit %s)", rid, local, local.name)
+    ref = _model_ref(name_or_ref)
+    if revision is not None:
+        if ref.revision is not None and revision != ref.revision:
+            raise ValueError(f"{name_or_ref!r} pins revision {ref.revision!r}, not {revision!r}")
+        ref = HubRef(ref.repo_id, revision, ref.folder)
+    local = _download_snapshot(ref, "model")
+    verify_model_export(local, str(ref))
     return local
 
 
@@ -1473,7 +1511,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("names", nargs="+")
     p.add_argument("--dest", type=Path, default=None, help="defaults to $DATASET_DIR, else data/")
     p.add_argument("--revision", default=None, help="tag or commit; default is the latest")
-    p.add_argument("--repo", default=None, help="repo id, when it is not <org>/jepa-agent-<name>")
+    p.add_argument("--repo", default=None, help="repo id, when it is not <org>/<name>")
     p.add_argument(
         "--allow-unverified", action="store_true", help=f"accept a repo without {CHECKSUMS}"
     )
@@ -1500,7 +1538,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("dir", type=Path)
     p.add_argument("--name", required=True)
     p.add_argument("--license", required=True, dest="license_id", help="Hub license id, e.g. mit")
-    p.add_argument("--repo", default=None, help="repo id, when it is not <org>/jepa-agent-<name>")
+    p.add_argument("--repo", default=None, help="repo id, when it is not <org>/<name>")
     p.add_argument("--public", action="store_true", help="a public repo (default: private)")
     p.add_argument("--message", default=None)
     p.add_argument(
@@ -1514,7 +1552,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="hf://<org>/<name>@<commit>: the Hub dataset the card names as the training data",
     )
-    p = msub.add_parser("fetch", help="download a model repo into the Hub cache, verified")
+    p = msub.add_parser("fetch", help="download and verify one model export in the Hub cache")
     p.add_argument("name", help="<name>[@<revision>] or an hf:// model path")
 
     args = parser.parse_args(argv)

@@ -1,4 +1,4 @@
-# Open-loop CEM: one plan, executed in full (the v0.1 PushT protocol).
+# Open-loop CEM: one plan, executed in full (the reproduction's PushT protocol).
 defaults:
   - base/plan
   - override /planner: cem

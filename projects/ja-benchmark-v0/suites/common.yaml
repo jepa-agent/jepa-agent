@@ -1,9 +1,9 @@
-# Benchmark v0.5 (../README.md): what every suite shares. Each other file in this
+# Benchmark v0 (../README.md): what every suite shares. Each other file in this
 # folder holds one environment, or the four trajectory counts of a first-person
 # maze. `ja bench expand` on the folder writes one suite spec per environment,
-# task set, model and planner, 210 in all.
-name: v0.5
-entry: projects/ja-benchmark-v0.5/plan.py
+# task set, model and planner, 250 in all.
+name: v0
+entry: projects/ja-benchmark-v0/plan.py
 config: plan_mpc
 overrides: []
 eval_seeds: [100, 101, 102]

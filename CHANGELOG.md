@@ -16,6 +16,12 @@ results.
 
 ### Fixed
 
+- `ja model fetch` downloads and verifies only the requested model folder when a Hub
+  repo contains several exports. Hub paths such as `@feature/x` now raise an error
+  because the slash could be part of the branch name. Before a folder or file, use
+  a commit or a version tag such as `v1.2`.
+- The LeRobot converter's `manifest.json` names each source file by its path inside the
+  source folder, not by its absolute path on the machine that converted it.
 - DMC and Meta-World collectors lock their output through staging and conversion to protect running collections and restore old copies left by interrupted replacements (#185).
 - The Cube paper loader accepts frame and frozen-feature cache options, window stride and views for training and cache builds (#186).
 
@@ -30,13 +36,19 @@ results.
 
 ### Added
 
+- A dataset `data_path` can name a folder inside a Hub repo,
+  `hf://<org>/<repo>[@<revision>]/<folder>`: only that folder is downloaded, and run
+  records and model cards name it.
 - The landing page and docs pages carry link-preview tags, so Slack and social
   sites show the jepa agent logo card.
-- Benchmark v0.5: `projects/ja-benchmark-v0.5/suites` pins 210 planning suites that
+- Benchmark v0: `projects/ja-benchmark-v0/suites` pins 250 planning suites that
   compare five training objectives (stop-grad, stop-grad + straightening, SIGReg, SVReg,
   Slow SVReg) on PointMaze, PushT, OGBench Cube, DM Control Reacher and the
-  first-person mazes, with the models and task files on the Hub
-  (`projects/ja-benchmark-v0.5`).
+  first-person mazes (`projects/ja-benchmark-v0`). The task files are in the Hub dataset
+  `jepa-agent/ja-benchmark`, and the models in the model zoo `jepa-agent/model-zoo`, laid
+  out `<env>/<method>/<variant>`: `umaze/svreg/ja-v0`, or `egoumaze/svreg/ja-v0-1traj` for
+  the first-person mazes. The benchmark is numbered apart from the package: v0 is
+  preliminary, and v0.1, v0.2 and so on follow until v1.
 - `python -m jepa_agent.envs.dmc.reacher_tasks` samples random Reacher tasks, and
   `python -m jepa_agent.envs.pointmaze.ego_tasks` converts top-down maze task
   files into first-person ones.
@@ -57,7 +69,7 @@ results.
 - DM Control Reacher takes `floor_texture_anchor=center`, which keeps the floor
   pattern centred at any render size.
 - First-person PointMaze loaders support `dataset.normalize_action=true`.
-- The landing page shows the v0.5 results as charts and has clips for the
+- The landing page shows the benchmark v0 results as charts and has clips for the
   first-person mazes, ManiSkill, Meta-World and the rope task.
 
 - `training.lr_schedule.final_fraction` (default `0`, in `[0, 1]`) sets the
@@ -142,10 +154,10 @@ results.
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
 - JEPA checkpoints record completed optimizer steps, and a mid-epoch checkpoint resumes at its next batch. `save_every_x_iterations` and `log_every_x_iterations` count completed steps across epochs, so intervals longer than an epoch fire, with their mid-epoch validation probe; logged `global_step` is the number of completed steps, one more than older runs logged for the same step. A resume skips the done batches without loading them.
 
-- PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
-  hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
-  `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
-  generator `python -m jepa_agent.envs.pointmaze.leveled_tasks` (#113).
+- PointMaze evaluation tasks group fixed start and goal pairs by geodesic distance.
+  The Hub dataset `jepa-agent/ja-benchmark` holds them in `umaze/leveled_eval`
+  (easy, hard) and `medmaze/leveled_eval` (easy, medium, hard).
+  Generate them with `python -m jepa_agent.envs.pointmaze.leveled_tasks` (#113).
 - `task_source=file` reads a task file from a dataset repo with
   `task_spec_path=hf://<org>/<name>[@<revision>]/<file>` (`resolve_hub_file`).
 - `projects/temporal-straightening/convert_upstream_checkpoint.py` turns a run of the upstream
@@ -300,8 +312,6 @@ results.
   and paper configs for those two papers.
 - `ja bench` runs pinned planning benchmark suites over several seeds and
   builds tables of their results, as described in `docs/cluster.md` (#76).
-- `benchmarks/v0.1/` holds the v0.1 suites for point maze, two-room and PushT
-  under GD, MPC and CEM, plus MPC suites for LeWM (#116).
 
 #### Hub models
 
@@ -332,11 +342,27 @@ results.
 
 ### Changed
 
+- Hub ids use the `jepa-agent` org with bare names: collection or model `<name>` is
+  `jepa-agent/<name>`, not `agentic-learning-ai-lab/jepa-agent-<name>`; pass `--repo` for a
+  lab repo. The umaze and medmaze suites read `hf://jepa-agent/ja-benchmark/umaze` and
+  `/medmaze` (the same data files as the lab copies the models trained on), the pusht suite reads
+  `jepa-agent/pusht_dinowm_noise`, and the docs point at public repos.
+- `pointmaze_cost_geometry.py` also reads a LeRobot v3.0 collection's `val/` split, such as
+  `hf://jepa-agent/ja-benchmark/medmaze`, and samples the same held-out frames as from the
+  legacy `.pth` layout.
+- An `hf://` data path with a slash in its revision (`@refs/pr/1`) is refused; name the
+  commit instead.
+- The landing page's benchmark section shows bar charts only, with the plots
+  aligned and a shorter caption. The first-person mazes have a bar chart each,
+  with a layer per goal level, in place of the line charts.
+- Benchmark v0 also evaluates first-person UMaze on its `easy` goals, with the
+  models selected on `hard`: 250 suites, up from 210.
 - README, CONTRIBUTING.md and SECURITY.md are written for outside contributors and no longer describe the repository as confidential.
 - The docs site, README, write-ups and newly written Hub model and dataset
   cards link to the public repository, `github.com/jepa-agent/jepa-agent`.
-- Benchmark v0.5 moved from `benchmarks/v0.5.yaml` and `projects/benchmark/` to
-  `projects/ja-benchmark-v0.5/`. Suite specs expanded before the move name the
+- Benchmark v0, called v0.5 before, moved from `benchmarks/v0.5.yaml` and
+  `projects/benchmark/` to `projects/ja-benchmark-v0/`, with suites named `v0-<env>-...`
+  and models from `jepa-agent/model-zoo`. Suite specs expanded before the move name the
   old entry point: expand them again.
 - The SVReg paper's Hub collections carry the method name: `cube_paper80k` is now
   `jepa-agent/svreg_cube_80k`, `dmc_reacher_hard_paper5k` is `svreg_dmc_reacher_hard_5k`,
@@ -379,8 +405,7 @@ results.
   when the data's own differ. Checkpoints from before this carry none, so
   planning, resuming or probing one on a normalized dataset now requires
   `+dataset.stats_from=train_val` (PushT: `constants`) to reproduce what they
-  trained under, or `train` to accept the new rule; the `benchmarks/v0.1` specs
-  name the rule their pinned exports trained under. A DM Control column that is
+  trained under, or `train` to accept the new rule. A DM Control column that is
   constant within `train/` alone now refuses to normalize where train+val did not.
 
 - The `ogbench-cube` converter and the collection loader keep float64 states as float64 (LeWM's qpos and qvel).
@@ -417,10 +442,6 @@ results.
   `val_splits` (#114).
 - DMC data now lives at `$DATASET_DIR/dmc_<task>`, and the Cube config reads
   `$DATASET_DIR/cube_single_expert` (#114).
-- The v0.1 suites now pin the converted Hub datasets, and the U-maze suites read
-  DINO-WM's point maze (#114).
-- The v0.1 suites load their checkpoints from Hub model repos pinned to a
-  commit, instead of a cluster path.
 - ManiSkill dataset configs need an explicit `data_path`.
 - The ManiSkill mmbench2 converter now runs as
   `python -m jepa_agent.data.envs.maniskill.convert`, in the new
@@ -509,8 +530,8 @@ results.
 
 ### Removed
 
-- The v0.1 benchmark suites (`benchmarks/v0.1/`) are removed; benchmark v0.5
-  replaces them. Commit `d1d62364` is the last one that holds them.
+- `benchmarks/` is removed: benchmark v0 is in `projects/ja-benchmark-v0/`, and
+  commit `d1d62364` is the last one that holds the reproduction suites.
 - The old per-episode dataset formats and their options `split_ratio`,
   `split_mode`, `use_preprocessed` and `use_frame_files` are removed (#114).
 - The Meta-World collector's `--val_fraction` is removed, and it uses a seeded

@@ -1,8 +1,9 @@
 # Reproduction: LeWM trained from scratch
 
 This page shows you how to train LeWM (arXiv:2603.19312) from scratch and plan
-with it, under the v0.1 benchmark protocols and under LeWM's own CEM settings.
-The comparison model is the v0.1 DINO-WM checkpoint.
+with it, under the reproduction protocols, the planning suites that came before
+benchmark v0, and under LeWM's own CEM settings. The comparison model is the
+DINO-WM checkpoint those suites pinned.
 
 The main results use held-out goals, so they are not directly comparable with
 the paper's PushT number, whose goals come from LeWM's training file.
@@ -44,7 +45,7 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
 
 ## Planning protocols
 
-- **GD, CEM and MPC** are the v0.1 benchmark suites, with the LeWM checkpoint in
+- **GD, CEM and MPC** are the reproduction suites, with the LeWM checkpoint in
   place of the DINO-WM one. They keep the task file (50
   episodes, goal 25 env steps ahead) and the planner configs. MPC uses
   `objective=all`, except on PushT, where it uses `objective=staged`.
@@ -54,8 +55,8 @@ python projects/lewm/train.py env=<env> dataset=<env> training.seed=<seed>
   steps in all. The cost is the last predicted latent's distance to the goal,
   and success counts at any env step.
 
-The v0.1 suite specs are no longer in the repository, because
-[benchmark v0.5](../ja-benchmark-v0.5/README.md) replaced them. Commit `d1d62364` is the
+The reproduction suite specs are no longer in the repository, because
+[benchmark v0](../ja-benchmark-v0/README.md) replaced them. Commit `d1d62364` is the
 last one that holds them, and its `<env>-mpc-lewm.yaml` specs pin the seed-0
 LeWM checkpoint. For GD and CEM, point copies of the `<env>-gd.yaml` and
 `<env>-cem.yaml` specs at the same checkpoint.
@@ -72,7 +73,7 @@ bin/ja bench run "$BENCH_DIR/specs/pusht-gd-lewm.yaml"
 ## Results
 
 With MPC, LeWM beats DINO-WM on PointMaze UMaze and PushT and trails it on
-PointMaze Medium and TwoRoom. The table gives planning success (%) on the v0.1
+PointMaze Medium and TwoRoom. The table gives planning success (%) on the reproduction
 task sets. Each model is its seed-0 checkpoint, and each value is the mean over
 eval seeds 100, 101 and 102.
 

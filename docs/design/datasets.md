@@ -135,7 +135,8 @@ A data-loader worker keeps at most 64 cache files open at once;
 ## Hugging Face Hub
 
 Published collections live on the Hugging Face Hub, one dataset repo per
-collection, named `agentic-learning-ai-lab/jepa-agent-<name>`. Unreleased
+collection, named `jepa-agent/<name>`. A repo can also hold several
+collections, one per folder, as `jepa-agent/ja-benchmark` does. Unreleased
 collections are in private repos and load the same way.
 
 To download a collection into `$DATASET_DIR/<name>` and verify every file,
@@ -145,9 +146,12 @@ run this command.
 bin/ja data fetch <name>
 ```
 
-You can also set `data_path` to `hf://<org>/<collection>@<revision>`. The
-loader downloads that revision into the Hugging Face cache and reads it like a
-local folder, and the trainer records the exact commit in its checkpoints.
+You can also set `data_path` to `hf://<org>/<collection>@<revision>`, or to
+`hf://<org>/<repo>[@<revision>]/<folder>` for a collection in a folder.
+Before a folder, use a commit or a version tag such as `v1.2`, or omit the
+revision for the default branch. The loader downloads just the requested
+collection into the Hugging Face cache and reads it like a local folder.
+The trainer records the exact commit in its checkpoints.
 
 ## Collection conversion and publishing
 

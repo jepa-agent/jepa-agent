@@ -155,7 +155,11 @@ def test_empty_and_disconnected_metrics():
 def test_layout_from_run_config():
     from omegaconf import OmegaConf
 
-    cfg = OmegaConf.create({"dataset": {"data_path": "agentic-learning-ai-lab/point_maze_medium"}})
+    cfg = OmegaConf.create({"dataset": {"data_path": "hf://jepa-agent/ja-benchmark/medmaze"}})
+    assert m.resolve_layout(cfg)[0] == "medium"
+    cfg.dataset.data_path = "hf://jepa-agent/ja-benchmark@" + "0" * 40 + "/umaze"
+    assert m.resolve_layout(cfg)[0] == "u_maze"
+    cfg.dataset.data_path = "/data/point_maze_medium"
     assert m.resolve_layout(cfg)[0] == "medium"
     cfg.env = {"kwargs": {"maze": "u_maze_eval"}}
     assert m.resolve_layout(cfg)[0] == "u_maze_eval"
@@ -202,6 +206,65 @@ def test_sampled_loader_reads_only_selected_frames(tmp_path, monkeypatch):
     assert len(metadata["episodes"]) == 1
     np.testing.assert_equal(frames["step"] % 2, 0)
     assert len(frames["xy"]) == 7
+
+
+def test_a_converted_collection_gives_the_legacy_held_out_frames(tmp_path, monkeypatch):
+    """The LeRobot val split is the legacy seed-42 split written down, so the
+    sampled episodes, steps, states and pixels are the same on both layouts."""
+    torch = pytest.importorskip("torch")
+    try:
+        import torchcodec  # noqa: F401  (loads FFmpeg shared libraries at import)
+    except Exception:  # RuntimeError when FFmpeg is missing, not just ImportError
+        pytest.skip("torchcodec/FFmpeg unavailable")
+    from omegaconf import OmegaConf
+
+    from jepa_agent.data.lerobot import convert_frames
+
+    legacy = tmp_path / "legacy"
+    (legacy / "obses").mkdir(parents=True)
+    g = torch.Generator().manual_seed(0)
+    n, steps, size = 12, 10, 16
+    torch.save(torch.full((n,), steps), legacy / "seq_lengths.pth")
+    torch.save(torch.rand(n, steps, 4, generator=g).double(), legacy / "states.pth")
+    torch.save(torch.rand(n, steps, 2, generator=g) - 0.5, legacy / "actions.pth")
+    for ep in range(n):
+        frames = torch.randint(0, 256, (steps, size, size, 3), dtype=torch.uint8, generator=g)
+        torch.save(frames, legacy / "obses" / f"episode_{ep:03d}.pth")
+    converted = tmp_path / "v3"
+    convert_frames(legacy, converted, fps=10, split_ratio=0.5, preset="ultrafast")
+
+    def held_out(data_path):
+        seen = []
+
+        def encode(model, transform, raw, device, proprio):
+            seen.append(np.array(raw))
+            return {"visual": np.zeros((len(raw), 1, 2))}
+
+        monkeypatch.setattr(m.geometry, "encode_latent_frames", encode)
+        cfg = OmegaConf.create(
+            {"dataset": {"data_path": str(data_path), "split_ratio": 0.5}, "frameskip": 2}
+        )
+        args = SimpleNamespace(
+            valid_data=None,
+            seed=3,
+            max_episodes=4,
+            frames_per_episode=3,
+            chunk_size=2,
+            device="cpu",
+            proprio_stats=None,
+        )
+        model = SimpleNamespace(encoder=SimpleNamespace(modalities=("visual",)))
+        frames, _ = m.load_frames(cfg, model, None, args)
+        return frames, np.concatenate(seen)
+
+    old, old_pixels = held_out(legacy)
+    new, new_pixels = held_out(converted)
+    assert len(set(old["episode"])) == 4
+    for key in ("episode", "step", "xy"):
+        np.testing.assert_array_equal(new[key], old[key])
+    np.testing.assert_array_equal(new_pixels, old_pixels)
+    with pytest.raises(ValueError, match="one LeRobot split"):
+        m.held_out_split(converted / "val", explicit=None)
 
 
 def test_temporal_neighbours_are_excluded():

@@ -78,18 +78,21 @@ shorter.
 ### Leveled tasks
 
 The leveled tasks are fixed start and goal sets for the U-maze and Medium,
-grouped by how far the goal is along the maze. They are on the Hub as
-`agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, revision
-`1d975e7febd96e15aaf46beb71f331c1688d4f05`, with one folder per env and level.
+grouped by how far the goal is along the maze. They are on the Hub in
+`jepa-agent/ja-benchmark`, revision `d36521df9517656b000f198463a91740f72444eb`, as
+`umaze/leveled_eval/<level>/` and `medmaze/leveled_eval/<level>/`.
 
 - `seeds/task_spec_s<seed>.npz` holds 50 tasks. Seeds 100, 101 and 102 are the
-  test draws, and 42 and 43 are validation draws for choosing hyperparameters.
+  test draws. The validation draws for choosing hyperparameters, seeds 42 and
+  43, have no files of their own on the Hub;
+  [Benchmark v0](../../projects/ja-benchmark-v0/README.md#validation-tasks)
+  gives the commands that make them.
 - `task_spec.npz` holds all 500 sampled tasks, the five draws first. It is the
   pool, not an evaluation set, because it includes the validation rows.
 - `tasks.json` lists each task's seed, distances, bends and scripted steps.
 
 Load a file with `task_source=file` and `task_spec_path`, as a local path or as
-`hf://agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval@<revision>/<env>/<level>/<file>`.
+`hf://jepa-agent/ja-benchmark@<revision>/<umaze|medmaze>/leveled_eval/<level>/<file>`.
 The evaluation protocol and results are on the
 [temporal-straightening reproduction page](../../projects/temporal-straightening/reproduction.md).
 

@@ -143,52 +143,55 @@ def record_env(**extra: str) -> dict:
 # -- the suite spec ----------------------------------------------------------------
 
 
-MATRIX = ROOT / "projects" / "ja-benchmark-v0.5" / "suites"
+MATRIX = ROOT / "projects" / "ja-benchmark-v0" / "suites"
 
 
 @pytest.fixture(scope="module")
-def v05_specs(tmp_path_factory):
-    """The suite specs the committed v0.5 matrix expands to."""
-    return bench.expand_matrix(MATRIX, tmp_path_factory.mktemp("v05"))
+def v0_specs(tmp_path_factory):
+    """The suite specs the committed v0 matrix expands to."""
+    return bench.expand_matrix(MATRIX, tmp_path_factory.mktemp("v0"))
 
 
-def test_the_committed_matrix_expands_to_every_suite(v05_specs):
-    specs = [bench.load_spec(p) for p in v05_specs]
-    assert len(specs) == 210  # 130 on the hardest tasks, 80 on first-person Medium easy and medium
-    assert len({s.suite for s in specs}) == 210
+def test_the_committed_matrix_expands_to_every_suite(v0_specs):
+    specs = [bench.load_spec(p) for p in v0_specs]
+    # 130 on the hardest tasks, 120 on the first-person mazes' easier levels
+    assert len(specs) == 250
+    assert len({s.suite for s in specs}) == 250
     for spec in specs:
-        assert spec.entry == "projects/ja-benchmark-v0.5/plan.py"
+        assert spec.entry == "projects/ja-benchmark-v0/plan.py"
         assert spec.config == "plan_mpc"
         assert spec.eval_seeds == [100, 101, 102]
         # every model and task file is pinned on the Hub at a commit
         assert re.fullmatch(
-            r"hf://jepa-agent/ja-benchmark-v0\.5@[0-9a-f]{40}/[\w-]+/\w+", spec.ckpt_path
+            r"hf://jepa-agent/model-zoo@[0-9a-f]{40}/\w+/\w+/ja-v0(-\d+traj)?", spec.ckpt_path
         )
         assert re.match(r"hf://jepa-agent/ja-benchmark@[0-9a-f]{40}/", spec.task_file)
+        # the training data is public: a jepa-agent repo or a local collection
+        assert spec.data_path.startswith(("hf://jepa-agent/", "${DATASET_DIR}/")), spec.data_path
         assert sorted(spec.task_sha256) == ["100", "101", "102"]
 
 
 #: one suite per environment family: env name, objective mode, action bounds
-V05_PROTOCOLS = {
-    "v0.5-umaze-hard-svreg-cem": ("point_maze", "all", None),
-    "v0.5-medmaze-hard-sg-gd": ("point_maze_medium", "all", None),
-    "v0.5-pusht-seg25-sg_str-cem": ("pusht", "staged", None),
-    "v0.5-cube-seg25-sigreg-gd": ("ogbench_cube_single", "all", None),
-    "v0.5-reacher-random-slow_svreg-cem": ("dmc_reacher_hard", "all", [-1, -1]),
-    "v0.5-egoumaze-16traj-hard-svreg-gd": ("point_maze", "all", [-1, -1]),
-    "v0.5-egomedmaze-1traj-hard-sg-cem": ("point_maze_medium", "all", [-1, -1]),
+V0_PROTOCOLS = {
+    "v0-umaze-hard-svreg-cem": ("point_maze", "all", None),
+    "v0-medmaze-hard-sg-gd": ("point_maze_medium", "all", None),
+    "v0-pusht-seg25-sg_str-cem": ("pusht", "staged", None),
+    "v0-cube-seg25-sigreg-gd": ("ogbench_cube_single", "all", None),
+    "v0-reacher-random-slow_svreg-cem": ("dmc_reacher_hard", "all", [-1, -1]),
+    "v0-egoumaze-16traj-hard-svreg-gd": ("point_maze", "all", [-1, -1]),
+    "v0-egomedmaze-1traj-hard-sg-cem": ("point_maze_medium", "all", [-1, -1]),
 }
 
 
-@pytest.mark.parametrize("suite", sorted(V05_PROTOCOLS))
-def test_a_v05_suite_composes(monkeypatch, tmp_path, v05_specs, suite):
+@pytest.mark.parametrize("suite", sorted(V0_PROTOCOLS))
+def test_a_v0_suite_composes(monkeypatch, tmp_path, v0_specs, suite):
     """A suite's task line composes: its config with the spec's overrides and
     the ones `run` adds, exactly as the array task passes them."""
     from hydra import compose, initialize_config_dir
 
     monkeypatch.setenv("DATASET_DIR", "/scratch/user/datasets")
-    spec = bench.load_spec(next(p for p in v05_specs if p.stem == suite), expand=True)
-    env, mode, low = V05_PROTOCOLS[suite]
+    spec = bench.load_spec(next(p for p in v0_specs if p.stem == suite), expand=True)
+    env, mode, low = V0_PROTOCOLS[suite]
     argv = shlex.split(
         bench.task_command(
             spec, ROOT, spec.eval_seeds[0], tmp_path / "run", spec.data_path, spec.ckpt_path
@@ -436,6 +439,12 @@ def test_a_revision_conflicting_with_the_data_path_is_refused(tmp_path):
     body["dataset"] = {"data_path": "hf://org/name@v2", "revision": "v1"}
     with pytest.raises(bench.BenchError, match="conflicts"):
         bench.load_spec(dump_spec(tmp_path, body))
+
+
+def test_a_separate_revision_cannot_be_misread_as_a_dataset_folder(tmp_path):
+    spec = write_spec(tmp_path, dataset={"data_path": "hf://org/name", "revision": "feature/x"})
+    with pytest.raises(bench.BenchError, match="revision with a slash"):
+        bench.load_spec(spec)
 
 
 # -- ${NAME} in spec paths -----------------------------------------------------------

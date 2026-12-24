@@ -385,17 +385,17 @@ def load_spec(path: Path | str, *, expand: bool = False) -> SuiteSpec:
     if data_path.startswith(HF_PREFIX):
         try:
             ref = HubRef.parse(data_path)
+            if revision is not None:
+                if ref.revision is not None and ref.revision != revision:
+                    raise bad(
+                        f"dataset.revision {revision!r} conflicts with the {ref.revision!r} in "
+                        "dataset.data_path; pin the revision in one place"
+                    )
+                data_path = str(HubRef(ref.repo_id, revision, ref.folder))
+            else:
+                revision = ref.revision
         except ValueError as err:
             raise bad(f"dataset.data_path: {err}") from err
-        if revision is not None:
-            if ref.revision is not None and ref.revision != revision:
-                raise bad(
-                    f"dataset.revision {revision!r} conflicts with the {ref.revision!r} in "
-                    "dataset.data_path; pin the revision in one place"
-                )
-            data_path = str(HubRef(ref.repo_id, revision))
-        else:
-            revision = ref.revision
 
     seeds = raw.get("eval_seeds")
     if not isinstance(seeds, list) or not seeds:
@@ -684,7 +684,7 @@ def _pinned_dataset(spec: SuiteSpec) -> tuple[str, dict[str, Any]]:
         }
     ref = HubRef.parse(spec.data_path)
     commit = _pinned_commit(ref, "dataset")
-    return str(HubRef(ref.repo_id, commit)), {"revision": revision, "commit": commit}
+    return str(HubRef(ref.repo_id, commit, ref.folder)), {"revision": revision, "commit": commit}
 
 
 def _pinned_checkpoint(spec: SuiteSpec, checkout: Path) -> tuple[str, dict[str, str] | None]:

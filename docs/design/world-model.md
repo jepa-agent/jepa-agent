@@ -200,7 +200,7 @@ ja model fetch <name>[@<rev>]
 ```
 
 `push` uploads an export and a generated model card to the model repo
-`agentic-learning-ai-lab/jepa-agent-<name>`, which is private unless you pass
+`jepa-agent/<name>`, which is private unless you pass
 `--public`. By convention the name is `<env>-<encoder>-<arm>`, and the license
 must be a Hub license id such as `mit` or `cc-by-4.0`.
 [Hub models](../cli.md#hub-models) lists every option.

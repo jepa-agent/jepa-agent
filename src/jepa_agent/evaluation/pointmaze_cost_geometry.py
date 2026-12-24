@@ -1,9 +1,12 @@
 """PointMaze planner-cost geometry on sparsely sampled held-out tensor frames.
 
-Uses the PointMazeDataset .pth format, including the local download of
-agentic-learning-ai-lab/point_maze_medium. No dataset constructor, fingerprint,
-normalization scan, or full episode materialization is performed. Legacy torch
-files without mmap support must be converted before use. Distances describe a
+Reads a LeRobot v3.0 collection, local or on the Hub (such as
+hf://jepa-agent/ja-benchmark/medmaze), or the legacy PointMazeDataset .pth
+layout. A converted collection's val/ split is the seed-42 split the loader
+computes on the legacy layout, written down in the same order, so both give the
+same held-out frames. No dataset constructor, fingerprint, normalization scan,
+or full episode materialization is performed. Legacy torch files without mmap
+support must be converted before use. Distances describe a
 point in free space for legacy configs; configured radii erode free space by
 sphere-to-wall distance, with no diagonal corner cuts.
 
@@ -106,9 +109,10 @@ def resolve_layout(cfg, override=None):
     name = override or cfg.get("env", {}).get("kwargs", {}).get("maze")
     if name is None:
         path = str(cfg.get("dataset", {}).get("data_path", "")).lower()
-        if "point_maze_medium" in path or "medium" in Path(path).name:
+        name = Path(path).name
+        if "point_maze_medium" in path or "medium" in name or "medmaze" in name:
             name = "medium"
-        elif "umaze" in path or Path(path).name == "point_maze":
+        elif "umaze" in path or name == "point_maze":
             name = "u_maze"
         else:
             raise ValueError("cannot identify layout; pass --layout or set env.kwargs.maze")
@@ -125,22 +129,63 @@ def mapped(path):
         raise ValueError(f"{path}: requires mmap-compatible torch.save format") from exc
 
 
+def held_out_split(root, explicit):
+    """The held-out LeRobot v3.0 split at ``root``, or None for the legacy .pth
+    layout: a collection's ``val/`` split, which is the training loader's
+    validation set, or one split an explicit validation path names."""
+    from jepa_agent.data.lerobot import LeRobotV3Reader
+
+    if (root / "meta" / "info.json").is_file():
+        if not explicit:
+            raise ValueError(
+                f"{root} is one LeRobot split; point data_path at the collection "
+                "that holds train/ and val/"
+            )
+        return LeRobotV3Reader(root)
+    if (root / "val" / "meta" / "info.json").is_file():
+        return LeRobotV3Reader(root / "val")
+    return None
+
+
+def source_episodes(reader):
+    """Each episode's number in the source a converter read, when its sidecar
+    records one for every episode; else the split's own positions."""
+    sources = reader.episode_field("source_episode")
+    if len(sources) == reader.num_episodes and all(isinstance(s, int) for s in sources):
+        return sources
+    return list(range(reader.num_episodes))
+
+
 def load_frames(cfg, model, transform, args):
     """Select validation episodes using the training loader's exact seed-42 split."""
     import torch
 
+    from jepa_agent.hub import resolve_data_path
+
     dataset = cfg.dataset
     explicit = args.valid_data or dataset.get("valid_data_path")
-    root = Path(explicit or dataset.data_path).expanduser()
+    root = Path(resolve_data_path(explicit or dataset.data_path)).expanduser()
     if explicit and root.resolve() == Path(dataset.data_path).expanduser().resolve():
         raise ValueError("explicit validation directory equals the training directory")
-    lengths = mapped(root / "seq_lengths.pth")
-    states = mapped(root / "states.pth")
-    n = min(len(lengths), dataset.get("n_rollout") or len(lengths))
-    episodes = np.arange(n)
-    if not explicit:
-        episodes = torch.randperm(n, generator=torch.Generator().manual_seed(42)).numpy()
-        episodes = episodes[int(dataset.get("split_ratio", 0.9) * n) :]
+    reader = held_out_split(root, explicit)
+    row_of = None  # LeRobot: the split's row of each episode, which is named by its source number
+    if reader is not None:
+        lengths = reader.episode_lengths
+        states = reader.column("observation.state")
+        # the training loader keeps the first n_rollout episodes of the val split
+        n = min(len(lengths), dataset.get("n_rollout") or len(lengths))
+        labels = source_episodes(reader)[:n]
+        row_of = {int(label): row for row, label in enumerate(labels)}
+        # the source numbers in split order: the legacy seed-42 permutation's tail
+        episodes = np.asarray(labels)
+    else:
+        lengths = mapped(root / "seq_lengths.pth")
+        states = mapped(root / "states.pth")
+        n = min(len(lengths), dataset.get("n_rollout") or len(lengths))
+        episodes = np.arange(n)
+        if not explicit:
+            episodes = torch.randperm(n, generator=torch.Generator().manual_seed(42)).numpy()
+            episodes = episodes[int(dataset.get("split_ratio", 0.9) * n) :]
     rng = np.random.default_rng(args.seed)
     episodes = np.sort(rng.choice(episodes, min(len(episodes), args.max_episodes), replace=False))
     has_proprio = "proprio" in model.encoder.modalities
@@ -158,7 +203,7 @@ def load_frames(cfg, model, transform, args):
     }
     # Explicit schema/config detection avoids interpreting a legacy target x
     # column as heading. New collector manifests also support --valid-data.
-    manifest_path = root / "manifest.json"
+    manifest_path = (reader.root.parent if reader is not None else root) / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     ego = manifest.get("view", cfg.get("env", {}).get("kwargs", {}).get("view")) == "egocentric"
     if ego and states.shape[-1] < 7:
@@ -166,19 +211,22 @@ def load_frames(cfg, model, transform, args):
     records = []
     frameskip = int(cfg.get("frameskip", 1))
     for episode in episodes:
-        length = int(lengths[int(episode)])
+        row = int(episode) if row_of is None else row_of[int(episode)]
+        length = int(lengths[row])
         size = (length + frameskip - 1) // frameskip
         steps = np.sort(rng.choice(size, min(size, args.frames_per_episode), replace=False))
         steps *= frameskip
         if not len(steps):
             continue
         episode_tensor = None
-        if not dataset.get("use_frame_files", False):
+        if reader is None and not dataset.get("use_frame_files", False):
             episode_tensor = mapped(root / "obses" / f"episode_{episode:03d}.pth")
         for start in range(0, len(steps), args.chunk_size):
             block = steps[start : start + args.chunk_size]
-            state = states[int(episode), block].float().numpy()
-            if episode_tensor is None:
+            state = states[row, block].float().numpy()
+            if reader is not None:
+                raw = reader.frames(row, block)
+            elif episode_tensor is None:
                 raw = torch.stack(
                     [
                         mapped(root / "obses" / f"episode_{episode:03d}_frame_{step:03d}.pth")

@@ -684,6 +684,16 @@ def _write_sidecar(out: Path, sidecar: dict[str, Any]) -> None:
     (out / "meta" / "jepa_agent.json").write_text(json.dumps(sidecar, indent=2))
 
 
+def _source_digests(sources: Sequence[Path]) -> dict[str, str]:
+    """sha256 of each source file, keyed by its path inside the folder that
+    holds them all, so a manifest names no machine's paths."""
+    if not sources:
+        return {}
+    paths = [Path(os.path.abspath(path)) for path in sources]
+    root = Path(os.path.commonpath([path.parent for path in paths]))
+    return {path.relative_to(root).as_posix(): _sha256(path) for path in paths}
+
+
 def _write_root_files(out: Path, splits: Sequence[str], sources: list[Path]) -> None:
     """``<out>/manifest.json`` (sha256 of every source read and output file,
     across splits) and ``<out>/README.md`` (the split layout)."""
@@ -712,7 +722,7 @@ def _write_root_files(out: Path, splits: Sequence[str], sources: list[Path]) -> 
     manifest = {
         "converter_version": CONVERTER_VERSION,
         "splits": list(splits),
-        "sources": {str(path): _sha256(path) for path in sources},
+        "sources": _source_digests(sources),
         "outputs": outputs(),  # after the README, so it is covered too
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2))

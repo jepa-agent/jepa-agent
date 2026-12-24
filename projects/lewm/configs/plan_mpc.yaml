@@ -1,5 +1,5 @@
-# Closed-loop MPC with GD, replanning every 5 executed env steps (the v0.1
-# PushT protocol: staged objective).
+# Closed-loop MPC with GD, replanning every 5 executed env steps (the
+# reproduction's PushT protocol: staged objective).
 defaults:
   - base/plan
   - override /objective: staged

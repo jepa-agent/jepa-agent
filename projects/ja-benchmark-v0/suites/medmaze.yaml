@@ -1,0 +1,21 @@
+medmaze:
+  overrides:
+  - env=point_maze_medium
+  - dataset=point_maze_medium
+  - objective=all
+  dataset:
+    data_path: hf://jepa-agent/ja-benchmark/medmaze
+    revision: d36521df9517656b000f198463a91740f72444eb
+  tasks:
+    hard:
+      file: hf://jepa-agent/ja-benchmark@d36521df9517656b000f198463a91740f72444eb/medmaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
+      sha256:
+        100: 9a9daea3ee83308f689fc76d00f36e7b4dc4e40edb04d02cc188762c184cc98f
+        101: cef465218b7df9a3b3531194c06fd6d17383abff2b59aa857c168625cfe21fd8
+        102: c5038bf46582c08ee2cef7ef21bd671c6a826c77b4317320f78cf378f42d1c21
+  models:
+    sg: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/medmaze/sg/ja-v0", sha256: 3fe31e76b530738e1637e8c53ae9528b003130931fadb818f316982954c292c9}
+    sg_str: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/medmaze/sg_str/ja-v0", sha256: 442708e7a04dc4799f62ff41832511a4083888c5ac80c4507f4b86aa15bc05b7}
+    sigreg: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/medmaze/sigreg/ja-v0", sha256: 1bf284f18b7731e8ffca5b62a3aff9b0dfdd6fceeba75ef57de280346790c295}
+    svreg: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/medmaze/svreg/ja-v0", sha256: ed6f7eb5ab7316eb0cb97f9eace1bc8885c10fceb18cd41a7e76faf49b6eace2}
+    slow_svreg: {path: "hf://jepa-agent/model-zoo@46af7f622db5673c87af65daf237121ce87bbaec/medmaze/slow_svreg/ja-v0", sha256: 29764fe88b0286f77bf4fbb31de7fcc288cdb368abf98fcb8d574f5b162c195e}

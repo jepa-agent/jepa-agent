@@ -34,9 +34,46 @@ def test_hub_ref_parses_org_name_and_optional_revision():
     assert HubRef.parse("hf://org/name") == HubRef("org/name", None)
     assert HubRef.parse("hf://org/name@v1") == HubRef("org/name", "v1")
     assert str(HubRef("org/name", "v1")) == "hf://org/name@v1"
-    for bad in ("hf://name", "hf:///name", "hf://org/", "hf://a/b/c", "org/name"):
+    for bad in ("hf://name", "hf:///name", "hf://org/", "hf://@org/name", "org/name"):
         with pytest.raises(ValueError):
             HubRef.parse(bad)
+
+
+def test_hub_ref_parses_a_folder_inside_the_repo():
+    assert HubRef.parse("hf://org/bench/umaze") == HubRef("org/bench", None, "umaze")
+    assert HubRef.parse("hf://org/bench@v1/umaze/") == HubRef("org/bench", "v1", "umaze")
+    assert HubRef.parse("hf://org/bench@v1/a/b") == HubRef("org/bench", "v1", "a/b")
+    assert str(HubRef("org/bench", "v1", "umaze")) == "hf://org/bench@v1/umaze"
+    assert str(HubRef("org/bench", None, "umaze")) == "hf://org/bench/umaze"
+    for bad in (
+        "hf://org/bench/",
+        "hf://org/bench/.",
+        "hf://org/bench/../x",
+        "hf://org/bench/a@v1",
+    ):
+        with pytest.raises(ValueError, match="folder"):
+            HubRef.parse(bad)
+
+
+@pytest.mark.parametrize("revision", ["feature/x", "refs/pr/1", "release/candidate/one"])
+def test_hub_paths_reject_ambiguous_revisions_before_download(revision):
+    path = f"hf://org/bench@{revision}"
+    with pytest.raises(ValueError, match="revision with a slash"):
+        HubRef.parse(path)
+    with pytest.raises(ValueError, match="revision with a slash"):
+        hub.split_model_path(path)
+    with pytest.raises(ValueError, match="revision with a slash"):
+        resolve_hub_file(f"{path}/tasks.npz")
+
+
+def test_a_named_revision_without_a_folder_still_works():
+    assert HubRef.parse("hf://org/bench@feature") == HubRef("org/bench", "feature")
+
+
+def test_subpaths_round_trip_with_commit_pins_and_version_tags():
+    for revision in ("46af7f6", "a" * 40, "v1.2.3"):
+        path = f"hf://org/name@{revision}/umaze/sg/ja-v0"
+        assert str(HubRef.parse(path)) == path
 
 
 def test_hub_ref_rejects_an_empty_or_trailing_slash_revision():
@@ -65,6 +102,20 @@ def test_hub_path_resolves_through_snapshot_download(tmp_path, monkeypatch):
     assert calls == [("org/coll", "dataset", "v2")]
 
 
+def test_hub_folder_downloads_only_that_folder(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision, allow_patterns):
+        calls.append((repo_id, repo_type, revision, allow_patterns))
+        return str(tmp_path / "snap")
+
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    assert resolve_data_path("hf://org/bench@v2/umaze") == tmp_path / "snap" / "umaze"
+    assert calls == [("org/bench", "dataset", "v2", ["umaze/*"])]
+
+
 def test_hub_file_downloads_one_file_of_a_dataset_repo(tmp_path, monkeypatch):
     import huggingface_hub
 
@@ -83,8 +134,6 @@ def test_hub_file_downloads_one_file_of_a_dataset_repo(tmp_path, monkeypatch):
         resolve_hub_file("hf://org/tasks")
     with pytest.raises(ValueError, match="relative path"):
         resolve_hub_file("hf://org/tasks/../../etc/passwd")
-    with pytest.raises(ValueError, match="revision with a slash"):
-        resolve_hub_file("hf://org/tasks@refs/pr/1/point_maze/easy/task_spec.npz")
 
 
 def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):
@@ -100,6 +149,23 @@ def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):
     assert pin_data_path("hf://org/coll@v2") == f"hf://org/coll@{commit}"
     assert pin_data_path("hf://org/coll") == f"hf://org/coll@{commit}"
     assert pin_data_path(tmp_path / "local") == str(tmp_path / "local")
+
+
+def test_pin_data_path_keeps_the_folder(tmp_path, monkeypatch):
+    commit = "a" * 40
+    snap = tmp_path / "hub" / "datasets--org--bench" / "snapshots" / commit
+
+    def fake_snapshot_download(repo_id, *, repo_type, revision, allow_patterns):
+        return str(snap)
+
+    import huggingface_hub
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
+    assert pin_data_path("hf://org/bench@v2/umaze") == f"hf://org/bench@{commit}/umaze"
+    provenance = dataset_provenance("hf://org/bench@v2/umaze", resolved=snap / "umaze")
+    assert provenance is not None
+    assert provenance["repo"] == "org/bench" and provenance["folder"] == "umaze"
+    assert provenance["commit"] == commit
 
 
 # -- dataset provenance -------------------------------------------------------------
@@ -369,14 +435,14 @@ def test_the_writer_refuses_what_the_reader_would(tmp_path):
 
 
 def test_repo_naming():
-    assert hub.repo_id("pushobj") == "agentic-learning-ai-lab/jepa-agent-pushobj"
+    assert hub.repo_id("pushobj") == "jepa-agent/pushobj"
 
 
 def test_fetch_downloads_into_dest_name_verifies_and_records_the_commit(tmp_path, fake_hub):
     dest = tmp_path / "datasets"
     got = hub.fetch("pushobj", dest, revision="v1")
     assert got == dest / "pushobj"
-    rid = "agentic-learning-ai-lab/jepa-agent-pushobj"
+    rid = "jepa-agent/pushobj"
     # the download names the commit the tag resolved to, so files and record agree
     assert fake_hub.calls == [(rid, "dataset", "c0ffee", dest / ".pushobj.partial")]
     assert verify_checksums(got) == []
@@ -689,7 +755,7 @@ def test_push_writes_checksums_and_card_then_creates_and_uploads(tmp_path, fake_
     assert hub.push(src, "pushobj", "cc-by-4.0") == "abc123"
     assert verify_checksums(src) == []
     card = (src / "README.md").read_text()
-    rid = "agentic-learning-ai-lab/jepa-agent-pushobj"
+    rid = "jepa-agent/pushobj"
     assert card.startswith("---\nlicense: cc-by-4.0\n")
     assert "Environment: `pushobj`." in card and f"hf://{rid}@" in card
     assert "fetch pushobj`" in card  # the default repo needs no --repo
@@ -876,7 +942,7 @@ def test_push_model_uploads_exactly_three_files_to_a_private_model_repo(tmp_path
     (src / ".env").write_text("secret")
     name = "pointmaze-dino_channel-base"
     assert hub.push_model(src, name, "mit") == "abc123"
-    rid = "agentic-learning-ai-lab/jepa-agent-pointmaze-dino_channel-base"
+    rid = "jepa-agent/pointmaze-dino_channel-base"
     create, upload = fake_api.calls
     assert create == ("create", rid, "model", True)  # private by default, like dataset push
     assert upload[0] == "upload" and upload[2:] == (rid, "model", f"{name}: upload")
@@ -1435,6 +1501,9 @@ def test_the_card_names_a_given_training_dataset_and_refuses_an_unpinned_one(tmp
     card = fake_api.uploaded[CARD].decode()
     assert "Training data: `org/jepa-agent-point_maze` at commit `" + "3" * 40 in card
     assert "local dataset" not in card
+    hub.push_model(src, "m", "mit", training_data="hf://org/bench@" + "3" * 40 + "/umaze")
+    card = fake_api.uploaded[CARD].decode()
+    assert "Training data: `umaze/` in `org/bench` at commit `" + "3" * 40 in card
     config = json.loads((src / CONFIG_FILE).read_text())
     bad_refs = (
         "hf://org/jepa-agent-point_maze",  # unpinned
@@ -1540,18 +1609,43 @@ def fake_model_hub(tmp_path, monkeypatch):
 
 def test_fetch_model_returns_the_verified_snapshot_dir(fake_model_hub):
     assert hub.fetch_model("m") == fake_model_hub.snap
-    assert fake_model_hub.calls == [("agentic-learning-ai-lab/jepa-agent-m", "model", None)]
+    assert fake_model_hub.calls == [("jepa-agent/m", "model", None)]
 
 
 def test_fetch_model_takes_a_revision_or_a_full_path(fake_model_hub):
     hub.fetch_model("m@v1")
     hub.fetch_model("hf://me/my-model", revision="dev")
     assert fake_model_hub.calls == [
-        ("agentic-learning-ai-lab/jepa-agent-m", "model", "v1"),
+        ("jepa-agent/m", "model", "v1"),
         ("me/my-model", "model", "dev"),
     ]
     with pytest.raises(ValueError, match="pins revision"):
         hub.fetch_model("m@v1", revision="v2")
+
+
+def test_cli_model_fetch_downloads_and_verifies_only_the_named_folder(
+    tmp_path, monkeypatch, capsys
+):
+    import huggingface_hub
+
+    snap = tmp_path / "snapshots" / "46af7f6"
+    folder = "umaze/sg/ja-v0"
+    export = an_export(snap / folder)
+    calls = []
+
+    def snapshot_download(repo_id, *, repo_type, revision, allow_patterns=None):
+        calls.append((repo_id, repo_type, revision, allow_patterns))
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    path = f"hf://jepa-agent/model-zoo@46af7f6/{folder}"
+    assert hub.main(["model", "fetch", path]) == 0
+    assert calls == [("jepa-agent/model-zoo", "model", "46af7f6", [f"{folder}/*"])]
+    assert capsys.readouterr().out.strip() == str(export)
+
+    (export / WEIGHTS_FILE).write_bytes(b"tampered")
+    with pytest.raises(RuntimeError, match=rf"altered: {WEIGHTS_FILE}"):
+        hub.fetch_model(path)
 
 
 def test_fetch_model_refuses_a_snapshot_that_fails_verification(fake_model_hub):
@@ -1625,7 +1719,7 @@ def test_cli_model_push_uploads_with_a_results_table(tmp_path, fake_api, capsys)
         )
         == 0
     )
-    assert fake_api.calls[0] == ("create", "agentic-learning-ai-lab/jepa-agent-m", "model", True)
+    assert fake_api.calls[0] == ("create", "jepa-agent/m", "model", True)
     assert "| `final_eval/success_rate` | 0.420 (n=3) |" in fake_api.uploaded[CARD].decode()
 
 
@@ -1643,7 +1737,7 @@ def test_cli_model_push_requires_a_name_and_a_license(tmp_path):
     [
         ("hf://org/name", "org/name", None, None),
         ("hf://org/name@abc", "org/name", "abc", None),
-        ("hf://org/name@abc/umaze/sg", "org/name", "abc", "umaze/sg"),
+        ("hf://org/name@46af7f6/umaze/sg", "org/name", "46af7f6", "umaze/sg"),
         ("hf://org/name/umaze", "org/name", None, "umaze"),
     ],
 )
@@ -1652,7 +1746,7 @@ def test_split_model_path_reads_an_optional_folder(path, repo, revision, folder)
     assert (ref.repo_id, ref.revision, got) == (repo, revision, folder)
 
 
-@pytest.mark.parametrize("path", ["hf://org/name@abc/", "hf://org/name@abc/../x"])
+@pytest.mark.parametrize("path", ["hf://org/name@46af7f6/", "hf://org/name@46af7f6/../x"])
 def test_split_model_path_refuses_a_folder_outside_the_repo(path):
     with pytest.raises(ValueError):
         hub.split_model_path(path)

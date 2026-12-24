@@ -84,19 +84,19 @@ checkpoints can be compared on exactly the same tasks. A suite spec pins every
 input.
 
 ```yaml
-# one of the specs that `ja bench expand projects/ja-benchmark-v0.5/suites` writes
-suite: v0.5-umaze-hard-svreg-cem
-entry: projects/ja-benchmark-v0.5/plan.py
+# one of the specs that `ja bench expand projects/ja-benchmark-v0/suites` writes
+suite: v0-umaze-hard-svreg-cem
+entry: projects/ja-benchmark-v0/plan.py
 config: plan_mpc
 overrides: [env=point_maze, dataset=point_maze, objective=all, planner=cem]
 dataset:
-  data_path: hf://agentic-learning-ai-lab/jepa-agent-point_maze
-  revision: e3b9d6038b1d3d5fff272c76a2ef9b1afedc7e29
+  data_path: hf://jepa-agent/ja-benchmark/umaze
+  revision: d36521df9517656b000f198463a91740f72444eb
 tasks:
   file: hf://jepa-agent/ja-benchmark@<commit>/umaze/leveled_eval/hard/seeds/task_spec_s{seed}.npz
   sha256: {100: "<digest>", 101: "<digest>", 102: "<digest>"}
 checkpoint:
-  path: hf://jepa-agent/ja-benchmark-v0.5@<commit>/umaze/svreg
+  path: hf://jepa-agent/model-zoo@<commit>/umaze/svreg/ja-v0
   sha256: "<digest>"
 eval_seeds: [100, 101, 102]
 sbatch: [--gres=gpu:1, --time=4:00:00]
@@ -127,8 +127,8 @@ for every combination of environment, task set, model and planner, named
 
 ```yaml
 # a matrix in one file
-name: v0.5
-entry: projects/ja-benchmark-v0.5/plan.py
+name: v0
+entry: projects/ja-benchmark-v0/plan.py
 config: plan_mpc
 overrides: []                        # for every suite
 eval_seeds: [100, 101, 102]
@@ -143,10 +143,10 @@ envs:
     tasks:
       hard: {file: hf://.../task_spec_s{seed}.npz, sha256: {100: ..., 101: ..., 102: ...}}
     models:
-      svreg: {path: hf://jepa-agent/ja-benchmark-v0.5@<commit>/umaze/svreg, sha256: ...}
+      svreg: {path: hf://jepa-agent/model-zoo@<commit>/umaze/svreg/ja-v0, sha256: ...}
 ```
 
-A matrix can also be a folder, as `projects/ja-benchmark-v0.5/suites` is.
+A matrix can also be a folder, as `projects/ja-benchmark-v0/suites` is.
 `common.yaml` holds everything but `envs`, and every other `*.yaml` file maps
 environment names to their cells:
 
@@ -158,10 +158,10 @@ suites/
 ```
 
 ```bash
-bin/ja bench expand projects/ja-benchmark-v0.5/suites     # writes $BENCH_DIR/specs/v0.5/*.yaml, prints the paths
+bin/ja bench expand projects/ja-benchmark-v0/suites     # writes $BENCH_DIR/specs/v0/*.yaml, prints the paths
 ```
 
-The generated specs are not committed. [Benchmark v0.5](../projects/ja-benchmark-v0.5/README.md)
+The generated specs are not committed. [Benchmark v0](../projects/ja-benchmark-v0/README.md)
 describes its environments, methods and protocol.
 
 ### Suite runs
@@ -169,7 +169,7 @@ describes its environments, methods and protocol.
 `ja bench run` submits one Slurm array with a task per seed:
 
 ```bash
-bin/ja bench run "$BENCH_DIR/specs/v0.5/v0.5-umaze-hard-svreg-cem.yaml"
+bin/ja bench run "$BENCH_DIR/specs/v0/v0-umaze-hard-svreg-cem.yaml"
 ```
 
 Each run lands under `${BENCH_DIR:-$SCRATCH/jepa-bench}/<suite>/<stamp>/`,
