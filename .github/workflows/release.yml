@@ -1,0 +1,54 @@
+# Builds the wheel and sdist on a version tag, smoke-tests the wheel, and
+# publishes to PyPI through trusted publishing (OIDC; no token or secret).
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check the tagged commit is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Check tag matches __version__
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          PYTHONPATH=src uv run --no-project python -c '
+          import os, sys, jepa_agent
+          expected = f"v{jepa_agent.__version__}"
+          tag = os.environ["TAG"]
+          if tag != expected:
+              sys.exit(f"tag {tag!r} does not match __version__ ({expected!r})")
+          '
+      - run: uv build
+      - run: uv run --no-project python scripts/ci/wheel_smoke.py dist/jepa_agent-*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

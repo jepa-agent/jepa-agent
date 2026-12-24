@@ -18,6 +18,13 @@ dependencies = [
     "numpy>=2",
 ]
 
+[project.urls]
+Homepage = "https://jepa-agent.org"
+Documentation = "https://jepa-agent.org/docs/"
+Repository = "https://github.com/jepa-agent/jepa-agent"
+Changelog = "https://github.com/jepa-agent/jepa-agent/blob/main/CHANGELOG.md"
+Issues = "https://github.com/jepa-agent/jepa-agent/issues"
+
 # Optional extras are added together with the code that needs them (see docs/roadmap.md).
 [project.optional-dependencies]
 envs-pusht = [

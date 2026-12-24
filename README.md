@@ -1,6 +1,6 @@
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/icon-dark.svg">
-  <img alt="jepa-agent: a robot head next to a latent-grid block" src="docs/assets/icon-light.svg" width="124">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jepa-agent/jepa-agent/main/docs/assets/icon-dark.svg">
+  <img alt="jepa-agent: a robot head next to a latent-grid block" src="https://raw.githubusercontent.com/jepa-agent/jepa-agent/main/docs/assets/icon-light.svg" width="124">
 </picture>
 
 # jepa-agent
@@ -47,27 +47,27 @@ this downloads the public PushT dataset (2.3 GB):
 bin/ja data fetch pusht_noise --repo jepa-agent/pusht_dinowm_noise
 ```
 
-[Running on a cluster](docs/cluster.md) covers setup, sweeps and
+[Running on a cluster](https://github.com/jepa-agent/jepa-agent/blob/main/docs/cluster.md) covers setup, sweeps and
 troubleshooting.
 
 ## Repository layout
 
 | Path | Purpose |
 | --- | --- |
-| `src/jepa_agent/` | The installable library: envs, data collectors and converters, models, planning, training ([roadmap](docs/roadmap.md)) |
+| `src/jepa_agent/` | The installable library: envs, data collectors and converters, models, planning, training ([roadmap](https://github.com/jepa-agent/jepa-agent/blob/main/docs/roadmap.md)) |
 | `src/jepa_agent/configs/` | Hydra configs, packaged with the library |
-| `projects/` | One directory per paper: entry points and configs built on the library ([conventions](projects/README.md)) |
+| `projects/` | One directory per paper: entry points and configs built on the library ([conventions](https://github.com/jepa-agent/jepa-agent/blob/main/projects/README.md)) |
 | `tests/` | Unit tests, plus the `env`, `slow` and `gpu` tiers |
-| `bin/` | `ja`, the command line: `submit`, `data`, `model`, `bench`, `doctor` ([reference](docs/cli.md)) |
+| `bin/` | `ja`, the command line: `submit`, `data`, `model`, `bench`, `doctor` ([reference](https://github.com/jepa-agent/jepa-agent/blob/main/docs/cli.md)) |
 | `scripts/` | Repo tooling (CI, docs build, Slurm launchers, PR checks), and analysis and rendering scripts in `scripts/diagnostics/` |
 | `docs/` | The documentation site |
 
 ## Contributing
 
 Bug reports and pull requests are welcome. Before your first PR, read
-[CONTRIBUTING.md](CONTRIBUTING.md) for branching, CI, style and tests, and
-[SECURITY.md](SECURITY.md) for what must never be committed.
+[CONTRIBUTING.md](https://github.com/jepa-agent/jepa-agent/blob/main/CONTRIBUTING.md) for branching, CI, style and tests, and
+[SECURITY.md](https://github.com/jepa-agent/jepa-agent/blob/main/SECURITY.md) for what must never be committed.
 
 ## License
 
-jepa-agent is released under the [MIT License](LICENSE).
+jepa-agent is released under the [MIT License](https://github.com/jepa-agent/jepa-agent/blob/main/LICENSE).
