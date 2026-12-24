@@ -240,6 +240,6 @@ fails. Off the cluster it skips the cluster checks:
 
 ```text
 note    no sbatch — off-cluster; skipping env.sh, tools, artifacts, image SIF, venv stamp and $HOME checks
-ok      containers/IMAGE pins ghcr.io/agentic-learning-ai-lab/jepa-agent-base@sha256:6bb40d2945253b928b6f6628f41b452605ed2a14ad8fab1d9a41b54122799057
+ok      containers/IMAGE pins ghcr.io/jepa-agent/jepa-agent-base@sha256:892e31588c4718a468a65b7b17ffbe1900bcb24d688d6cd848edc4c0145dcc46
 ok      .venv/bin/python present (the stamp is written by cluster prep jobs)
 ```

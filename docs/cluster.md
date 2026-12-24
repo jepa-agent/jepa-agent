@@ -235,7 +235,7 @@ and a checkout can install only one of them.
 
 ## Container image
 
-Jobs run in `ghcr.io/agentic-learning-ai-lab/jepa-agent-base`, which holds only
+Jobs run in `ghcr.io/jepa-agent/jepa-agent-base`, which holds only
 the OS layer: CUDA and cuDNN, FFmpeg 7, the EGL and GL front ends, OSMesa,
 jemalloc and uv. `containers/IMAGE` pins its digest, and the next `submit`
 after a change to that line pulls the new image. To use a specific image file

@@ -342,6 +342,7 @@ results.
 
 ### Changed
 
+- The cluster container image moved to `ghcr.io/jepa-agent/jepa-agent-base`, which pulls without a login.
 - Hub ids use the `jepa-agent` org with bare names: collection or model `<name>` is
   `jepa-agent/<name>`, not `agentic-learning-ai-lab/jepa-agent-<name>`; pass `--repo` for a
   lab repo. The umaze and medmaze suites read `hf://jepa-agent/ja-benchmark/umaze` and
