@@ -27,10 +27,9 @@ branch.
 
 ## Pull requests
 
-A PR needs six CI checks to pass: `lint`, `types`, `test`, `test-extras`,
-`lock` and `gitleaks`. The `wheel` and `docs` jobs also run on every PR but are
-not required. A PR also needs approval from a code owner in
-`.github/CODEOWNERS` other than its author. On a first-time contributor's PR,
+A PR needs eight CI checks to pass: `lint`, `types`, `test`, `test-extras`,
+`lock`, `gitleaks`, `docs` and `wheel`. A PR also needs approval from a code
+owner in `.github/CODEOWNERS` other than its author. On a first-time contributor's PR,
 CI checks start once a maintainer approves the run. By opening a PR, you
 license your contribution under the repository's [MIT License](LICENSE).
 
