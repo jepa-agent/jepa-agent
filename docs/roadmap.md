@@ -177,9 +177,9 @@ unported.]
       Drive links
       [loaders resolve `hf://<org>/<name>@<rev>` paths, and
       `ja data` (`python -m jepa_agent.hub`) fetches or publishes a collection
-      with a checksum file (`jepa_agent/hub.py`); the LeRobot v3.0 collections the configs
-      read are uploaded privately and the v0 suites pin them; public
-      release is #66]
+      with a checksum file (`jepa_agent/hub.py`). The v0 suites pin public Hub data
+      under `jepa-agent`, including the maze collections in `jepa-agent/ja-benchmark`.
+      Cube and Reacher still read local LeWM collections.]
 - [x] Trained models on the Hub (#84): `model.safetensors` + `config.json`
       exports (`jepa_agent/models/export.py`, trainer `training.export_weights`)
       publish to model repos — `ja model push` uploads the export's two files

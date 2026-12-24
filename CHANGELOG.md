@@ -16,6 +16,10 @@ results.
 
 ### Fixed
 
+- `ja model fetch` downloads and verifies only the requested model folder when a Hub
+  repo contains several exports. Hub paths such as `@feature/x` now raise an error
+  because the slash could be part of the branch name. Before a folder or file, use
+  a commit or a version tag such as `v1.2`.
 - The LeRobot converter's `manifest.json` names each source file by its path inside the
   source folder, not by its absolute path on the machine that converted it.
 - DMC and Meta-World collectors lock their output through staging and conversion to protect running collections and restore old copies left by interrupted replacements (#185).
@@ -150,10 +154,10 @@ results.
 - `training.max_steps` caps JEPA optimizer steps, shortens the LR horizon, and resumes partial epochs.
 - JEPA checkpoints record completed optimizer steps, and a mid-epoch checkpoint resumes at its next batch. `save_every_x_iterations` and `log_every_x_iterations` count completed steps across epochs, so intervals longer than an epoch fire, with their mid-epoch validation probe; logged `global_step` is the number of completed steps, one more than older runs logged for the same step. A resume skips the done batches without loading them.
 
-- PointMaze leveled evaluation tasks: fixed start/goal sets for U-maze (easy,
-  hard) and Medium (easy, hard, long) by geodesic distance band, on the Hub as
-  `agentic-learning-ai-lab/jepa-agent-pointmaze-leveled-eval`, with the
-  generator `python -m jepa_agent.envs.pointmaze.leveled_tasks` (#113).
+- PointMaze evaluation tasks group fixed start and goal pairs by geodesic distance.
+  The Hub dataset `jepa-agent/ja-benchmark` holds them in `umaze/leveled_eval`
+  (easy, hard) and `medmaze/leveled_eval` (easy, medium, hard).
+  Generate them with `python -m jepa_agent.envs.pointmaze.leveled_tasks` (#113).
 - `task_source=file` reads a task file from a dataset repo with
   `task_spec_path=hf://<org>/<name>[@<revision>]/<file>` (`resolve_hub_file`).
 - `projects/temporal-straightening/convert_upstream_checkpoint.py` turns a run of the upstream

@@ -441,6 +441,12 @@ def test_a_revision_conflicting_with_the_data_path_is_refused(tmp_path):
         bench.load_spec(dump_spec(tmp_path, body))
 
 
+def test_a_separate_revision_cannot_be_misread_as_a_dataset_folder(tmp_path):
+    spec = write_spec(tmp_path, dataset={"data_path": "hf://org/name", "revision": "feature/x"})
+    with pytest.raises(bench.BenchError, match="revision with a slash"):
+        bench.load_spec(spec)
+
+
 # -- ${NAME} in spec paths -----------------------------------------------------------
 
 

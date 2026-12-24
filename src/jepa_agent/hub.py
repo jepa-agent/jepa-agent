@@ -81,14 +81,26 @@ _CHUNK = 1 << 20
 
 @dataclass(frozen=True)
 class HubRef:
-    """A dataset repo on the Hub and, optionally, the revision to read and the
-    folder inside the repo that holds the collection:
-    ``hf://<org>/<name>[@<revision>][/<folder>]``. The revision is a commit,
-    tag or branch name without ``/``."""
+    """A dataset or model on the Hub: ``hf://<org>/<name>[@<revision>][/<folder>]``.
+    With a subpath, use a commit or a version tag such as ``v1.2`` for the revision."""
 
     repo_id: str
     revision: str | None = None
     folder: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.revision:
+            return
+        # @feature/x could mean a branch or a folder on branch "feature".
+        # Reserve the slash after a commit or version tag for a path in the repo.
+        if "/" in self.revision or (
+            self.folder
+            and not re.fullmatch(r"[0-9a-fA-F]{7,40}|v[0-9]+(?:\.[0-9]+)*", self.revision)
+        ):
+            raise ValueError(
+                f"Ambiguous Hub path {self}: a revision with a slash is unsupported. "
+                "Use a commit (7 to 40 hex digits) or a version tag like v1 before a subpath."
+            )
 
     @classmethod
     def parse(cls, path: str) -> "HubRef":
@@ -102,11 +114,6 @@ class HubRef:
             raise ValueError(f"expected hf://<org>/<name>[@<revision>][/<folder>], got {path!r}")
         if at and not revision:
             raise ValueError(f"empty or malformed revision in {path!r}")
-        if revision == "refs":  # `@refs/pr/1` split at the revision's own slash
-            raise ValueError(
-                f"a revision with a slash (refs/..., refs/pr/N) is not supported in {path!r}; "
-                "name its commit instead"
-            )
         if not slash:
             return cls(f"{org}/{name}", revision or None)
         if not folder:
@@ -114,7 +121,7 @@ class HubRef:
                 f"empty or malformed revision in {path!r}" if at else f"empty folder in {path!r}"
             )
         parts = PurePosixPath(folder)
-        if parts.is_absolute() or ".." in parts.parts or "@" in folder:
+        if not parts.parts or parts.is_absolute() or ".." in parts.parts or "@" in folder:
             raise ValueError(f"the folder must be a relative path inside the repo, got {path!r}")
         return cls(f"{org}/{name}", revision or None, parts.as_posix())
 
@@ -140,10 +147,11 @@ def _download_snapshot(ref: HubRef, repo_type: str) -> Path:
         )
     else:
         snapshot = snapshot_download(ref.repo_id, repo_type=repo_type, revision=ref.revision)
-    local = Path(snapshot)
+    root = Path(snapshot)
+    local = root / ref.folder if ref.folder else root
     # the cache lays snapshots out by commit hash, so the directory names the revision
-    log.info("Resolved %s to %s (commit %s)", ref, local, local.name)
-    return local / ref.folder if ref.folder else local
+    log.info("Resolved %s to %s (commit %s)", ref, local, root.name)
+    return local
 
 
 def resolve_data_path(path: str | Path) -> Path:
@@ -157,23 +165,19 @@ def resolve_data_path(path: str | Path) -> Path:
 def resolve_hub_file(path: str | Path) -> Path:
     """A local file for ``path``: itself, or ``hf://<org>/<name>[@<revision>]/<file>``,
     one file of a dataset repo, fetched on its own rather than with the whole
-    snapshot. The revision is a commit, tag or branch name without ``/``; the file
-    part is a relative path inside the repo."""
+    snapshot. The file part is a relative path inside the repo."""
     text = str(path)
     if not is_hub_path(text):
         return Path(path)
-    body = text[len(HF_PREFIX) :]
-    parts = body.split("/", 2)
-    if len(parts) < 3 or not parts[2]:
+    ref = HubRef.parse(text)
+    if not ref.folder:
         raise ValueError(f"expected hf://<org>/<name>[@<revision>]/<file>, got {path!r}")
-    ref = HubRef.parse(HF_PREFIX + parts[0] + "/" + parts[1])
-    file = PurePosixPath(parts[2])
-    if file.is_absolute() or ".." in file.parts:
-        raise ValueError(f"the file part must be a relative path inside the repo, got {parts[2]!r}")
     from huggingface_hub import hf_hub_download
 
     local = Path(
-        hf_hub_download(ref.repo_id, filename=str(file), repo_type="dataset", revision=ref.revision)
+        hf_hub_download(
+            ref.repo_id, filename=ref.folder, repo_type="dataset", revision=ref.revision
+        )
     )
     log.info("Resolved %s to %s", path, local)
     return local
@@ -183,35 +187,15 @@ def split_model_path(path: str | Path) -> tuple[HubRef, str | None]:
     """The repo and, when the path names one, the folder of a model inside it:
     ``hf://<org>/<name>[@<revision>][/<folder>]``. A repo that holds several
     models keeps each in its own folder."""
-    text = str(path)
-    parts = text[len(HF_PREFIX) :].split("/", 2) if is_hub_path(text) else []
-    ref = HubRef.parse(HF_PREFIX + "/".join(parts[:2]))
-    if len(parts) < 3:
-        return ref, None
-    folder = PurePosixPath(parts[2])
-    if not parts[2] or folder.is_absolute() or ".." in folder.parts:
-        raise ValueError(f"the folder must be a relative path inside the repo, got {text!r}")
-    return ref, folder.as_posix()
+    ref = HubRef.parse(str(path))
+    return HubRef(ref.repo_id, ref.revision), ref.folder
 
 
 def resolve_model_path(path: str | Path) -> Path:
-    """A local directory for ``path``: itself, or the model snapshot it names.
-    The same ``hf://`` syntax as :func:`resolve_data_path`, with an optional
-    folder after the revision for a repo that holds several models
-    (:func:`split_model_path`); only that folder is downloaded. The caller picks
-    the repo type, since the path alone does not say which it names."""
+    """Resolve a local path or Hub model, downloading only the named folder if given."""
     if not is_hub_path(path):
         return Path(path)
-    ref, folder = split_model_path(path)
-    if folder is None:
-        return _download_snapshot(ref, "model")
-    from huggingface_hub import snapshot_download
-
-    snapshot = snapshot_download(
-        ref.repo_id, repo_type="model", revision=ref.revision, allow_patterns=[f"{folder}/*"]
-    )
-    log.info("Resolved %s to %s/%s", ref, snapshot, folder)
-    return Path(snapshot) / folder
+    return _download_snapshot(HubRef.parse(str(path)), "model")
 
 
 def pin_data_path(path: str | Path) -> str:
@@ -852,18 +836,16 @@ def verify_model_export(export_dir: Path, what: str, *, require_digests: bool = 
         raise RuntimeError(f"{what} failed verification:\n  " + "\n  ".join(problems))
 
 
-def _model_ref(name_or_ref: str) -> tuple[str, str | None]:
-    """(repo id, revision) from a bare ``<name>[@<revision>]`` or a full
-    ``hf://`` model path."""
+def _model_ref(name_or_ref: str) -> HubRef:
+    """A bare ``<name>[@<revision>]`` or a full ``hf://`` model path."""
     text = str(name_or_ref)
     if is_hub_path(text):
-        ref = HubRef.parse(text)
-        return ref.repo_id, ref.revision
+        return HubRef.parse(text)
     name, at, revision = text.partition("@")
     _check_name(name)
     if at and not revision:
         raise ValueError(f"empty revision in {text!r}")
-    return repo_id(name), revision or None
+    return HubRef(repo_id(name), revision or None)
 
 
 def _class_name(target: str) -> str:
@@ -1506,20 +1488,18 @@ def push_model(
 
 
 def fetch_model(name_or_ref: str, revision: str | None = None) -> Path:
-    """Download the model repo ``name_or_ref`` names into the Hub cache and
-    return its snapshot directory: a complete, digest-verified export.
+    """Download and verify one export, returning its directory in the Hub cache.
 
     The reference is a bare ``<name>``, ``<name>@<revision>`` or a full
     ``hf://`` model path; ``revision`` says the one to read when the
     reference pins none."""
-    rid, pinned = _model_ref(name_or_ref)
-    if revision is not None and pinned is not None and revision != pinned:
-        raise ValueError(f"{name_or_ref!r} pins revision {pinned!r}, not {revision!r}")
-    from huggingface_hub import snapshot_download
-
-    local = Path(snapshot_download(rid, repo_type="model", revision=revision or pinned))
-    verify_model_export(local, rid)
-    log.info("Fetched %s to %s (commit %s)", rid, local, local.name)
+    ref = _model_ref(name_or_ref)
+    if revision is not None:
+        if ref.revision is not None and revision != ref.revision:
+            raise ValueError(f"{name_or_ref!r} pins revision {ref.revision!r}, not {revision!r}")
+        ref = HubRef(ref.repo_id, revision, ref.folder)
+    local = _download_snapshot(ref, "model")
+    verify_model_export(local, str(ref))
     return local
 
 
@@ -1572,7 +1552,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="hf://<org>/<name>@<commit>: the Hub dataset the card names as the training data",
     )
-    p = msub.add_parser("fetch", help="download a model repo into the Hub cache, verified")
+    p = msub.add_parser("fetch", help="download and verify one model export in the Hub cache")
     p.add_argument("name", help="<name>[@<revision>] or an hf:// model path")
 
     args = parser.parse_args(argv)

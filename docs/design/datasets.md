@@ -147,9 +147,11 @@ bin/ja data fetch <name>
 ```
 
 You can also set `data_path` to `hf://<org>/<collection>@<revision>`, or to
-`hf://<org>/<repo>@<revision>/<folder>` for a collection in a folder. The
-loader downloads that revision (only the folder, when there is one) into the
-Hugging Face cache and reads it like a local folder, and the trainer records the exact commit in its checkpoints.
+`hf://<org>/<repo>[@<revision>]/<folder>` for a collection in a folder.
+Before a folder, use a commit or a version tag such as `v1.2`, or omit the
+revision for the default branch. The loader downloads just the requested
+collection into the Hugging Face cache and reads it like a local folder.
+The trainer records the exact commit in its checkpoints.
 
 ## Collection conversion and publishing
 

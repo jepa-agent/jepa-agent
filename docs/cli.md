@@ -62,6 +62,12 @@ Collection `<name>` is the Hub dataset repo `jepa-agent/<name>`, which holds a
 `jepa-agent/ja-benchmark`, not collections of their own: a config reads one
 with `dataset.data_path=hf://jepa-agent/ja-benchmark/umaze`.
 
+For datasets and models, a path such as `@feature/x` could name a branch or
+a folder on a branch. Before a folder or file, omit the revision to use the
+default branch, or specify a commit (7 to 40 hex digits) or a version tag
+such as `v1` or `v1.2`. A repo without a subpath also accepts a branch or tag
+name without a slash.
+
 ```text
 ja data fetch <name> [<name> ...] [--dest DIR] [--revision REV] [--repo ID] [--allow-unverified]
 ja data verify <dir>
@@ -149,6 +155,7 @@ ja model export <checkpoint> <out_dir>
 ja model push <out_dir> --name NAME --license ID [--public] [--repo ID] [--message MSG]
               [--results FILE] [--training-data REF]
 ja model fetch <name>[@<revision>]
+ja model fetch hf://<org>/<repo>[@<revision>][/<folder>]
 ```
 
 `export` reads a JEPA world-model training checkpoint, such as
@@ -164,10 +171,14 @@ A new training run can instead export at the end, with
 `training.export_weights=true`.
 
 `push` uploads an export with a generated model card to `jepa-agent/<name>`
-and prints the Hub commit. `fetch`
-also takes an `hf://` model path. It downloads the repo into the Hugging Face
-cache, checks the files against the hashes in `config.json` and prints the
-local directory.
+and prints the Hub commit. `fetch` downloads the export into the Hugging Face
+cache, checks the files against the hashes in its `config.json` and prints
+the local directory. To fetch only the UMaze stop-grad model from the
+model zoo, run the following command.
+
+```bash
+bin/ja model fetch hf://jepa-agent/model-zoo@46af7f6/umaze/sg/ja-v0
+```
 
 | Option | Meaning | Default |
 | --- | --- | --- |

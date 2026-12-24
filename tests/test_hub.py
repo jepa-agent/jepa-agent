@@ -45,11 +45,35 @@ def test_hub_ref_parses_a_folder_inside_the_repo():
     assert HubRef.parse("hf://org/bench@v1/a/b") == HubRef("org/bench", "v1", "a/b")
     assert str(HubRef("org/bench", "v1", "umaze")) == "hf://org/bench@v1/umaze"
     assert str(HubRef("org/bench", None, "umaze")) == "hf://org/bench/umaze"
-    for bad in ("hf://org/bench/", "hf://org/bench/../x", "hf://org/bench/a@v1"):
+    for bad in (
+        "hf://org/bench/",
+        "hf://org/bench/.",
+        "hf://org/bench/../x",
+        "hf://org/bench/a@v1",
+    ):
         with pytest.raises(ValueError, match="folder"):
             HubRef.parse(bad)
+
+
+@pytest.mark.parametrize("revision", ["feature/x", "refs/pr/1", "release/candidate/one"])
+def test_hub_paths_reject_ambiguous_revisions_before_download(revision):
+    path = f"hf://org/bench@{revision}"
     with pytest.raises(ValueError, match="revision with a slash"):
-        HubRef.parse("hf://org/bench@refs/pr/1")
+        HubRef.parse(path)
+    with pytest.raises(ValueError, match="revision with a slash"):
+        hub.split_model_path(path)
+    with pytest.raises(ValueError, match="revision with a slash"):
+        resolve_hub_file(f"{path}/tasks.npz")
+
+
+def test_a_named_revision_without_a_folder_still_works():
+    assert HubRef.parse("hf://org/bench@feature") == HubRef("org/bench", "feature")
+
+
+def test_subpaths_round_trip_with_commit_pins_and_version_tags():
+    for revision in ("46af7f6", "a" * 40, "v1.2.3"):
+        path = f"hf://org/name@{revision}/umaze/sg/ja-v0"
+        assert str(HubRef.parse(path)) == path
 
 
 def test_hub_ref_rejects_an_empty_or_trailing_slash_revision():
@@ -110,8 +134,6 @@ def test_hub_file_downloads_one_file_of_a_dataset_repo(tmp_path, monkeypatch):
         resolve_hub_file("hf://org/tasks")
     with pytest.raises(ValueError, match="relative path"):
         resolve_hub_file("hf://org/tasks/../../etc/passwd")
-    with pytest.raises(ValueError, match="revision with a slash"):
-        resolve_hub_file("hf://org/tasks@refs/pr/1/point_maze/easy/task_spec.npz")
 
 
 def test_pin_data_path_pins_a_hub_tag_to_its_commit(tmp_path, monkeypatch):
@@ -1601,6 +1623,31 @@ def test_fetch_model_takes_a_revision_or_a_full_path(fake_model_hub):
         hub.fetch_model("m@v1", revision="v2")
 
 
+def test_cli_model_fetch_downloads_and_verifies_only_the_named_folder(
+    tmp_path, monkeypatch, capsys
+):
+    import huggingface_hub
+
+    snap = tmp_path / "snapshots" / "46af7f6"
+    folder = "umaze/sg/ja-v0"
+    export = an_export(snap / folder)
+    calls = []
+
+    def snapshot_download(repo_id, *, repo_type, revision, allow_patterns=None):
+        calls.append((repo_id, repo_type, revision, allow_patterns))
+        return str(snap)
+
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", snapshot_download)
+    path = f"hf://jepa-agent/model-zoo@46af7f6/{folder}"
+    assert hub.main(["model", "fetch", path]) == 0
+    assert calls == [("jepa-agent/model-zoo", "model", "46af7f6", [f"{folder}/*"])]
+    assert capsys.readouterr().out.strip() == str(export)
+
+    (export / WEIGHTS_FILE).write_bytes(b"tampered")
+    with pytest.raises(RuntimeError, match=rf"altered: {WEIGHTS_FILE}"):
+        hub.fetch_model(path)
+
+
 def test_fetch_model_refuses_a_snapshot_that_fails_verification(fake_model_hub):
     (fake_model_hub.snap / WEIGHTS_FILE).write_bytes(b"tampered")
     with pytest.raises(RuntimeError, match=rf"altered: {WEIGHTS_FILE}"):
@@ -1690,7 +1737,7 @@ def test_cli_model_push_requires_a_name_and_a_license(tmp_path):
     [
         ("hf://org/name", "org/name", None, None),
         ("hf://org/name@abc", "org/name", "abc", None),
-        ("hf://org/name@abc/umaze/sg", "org/name", "abc", "umaze/sg"),
+        ("hf://org/name@46af7f6/umaze/sg", "org/name", "46af7f6", "umaze/sg"),
         ("hf://org/name/umaze", "org/name", None, "umaze"),
     ],
 )
@@ -1699,7 +1746,7 @@ def test_split_model_path_reads_an_optional_folder(path, repo, revision, folder)
     assert (ref.repo_id, ref.revision, got) == (repo, revision, folder)
 
 
-@pytest.mark.parametrize("path", ["hf://org/name@abc/", "hf://org/name@abc/../x"])
+@pytest.mark.parametrize("path", ["hf://org/name@46af7f6/", "hf://org/name@46af7f6/../x"])
 def test_split_model_path_refuses_a_folder_outside_the_repo(path):
     with pytest.raises(ValueError):
         hub.split_model_path(path)
