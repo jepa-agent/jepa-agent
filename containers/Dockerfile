@@ -7,7 +7,7 @@
 #
 # The OCI image is the artifact: .github/workflows/build-image.yml builds it,
 # checks it under both Docker and Apptainer, and publishes it as
-#   ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>
+#   ghcr.io/jepa-agent/jepa-agent-base:<variant>
 # Clusters derive the SIF from it (apptainer pull docker://...); Docker users
 # run it as is.
 

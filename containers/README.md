@@ -10,7 +10,7 @@ checkout's `.venv` inside it, and the published artifact is the OCI image.
 The `build-image` workflow builds one image per CUDA variant on every change to
 this directory and on manual dispatch. It checks each image under Docker and,
 after deriving a SIF from it, under Apptainer. Then it publishes the image as
-`ghcr.io/agentic-learning-ai-lab/jepa-agent-base:<variant>`.
+`ghcr.io/jepa-agent/jepa-agent-base:<variant>`.
 
 Only a run on `main` publishes, while a pull request or a manual dispatch from
 any other branch builds and checks the image without pushing tags. The image that
@@ -25,9 +25,9 @@ public, so you don't need to log in:
 ```bash
 # Apptainer (other workflows): derive a SIF
 apptainer pull jepa-agent-base_cuda13.0.sif \
-    docker://ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
+    docker://ghcr.io/jepa-agent/jepa-agent-base:cuda13.0
 # Docker (workstations, cloud queues)
-docker pull ghcr.io/agentic-learning-ai-lab/jepa-agent-base:cuda13.0
+docker pull ghcr.io/jepa-agent/jepa-agent-base:cuda13.0
 ```
 
 Tags are overwritten on every rebuild, so to reproduce a run, pull the digest
